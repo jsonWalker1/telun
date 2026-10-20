@@ -74,6 +74,8 @@ final class BonjourDiscovery: NSObject, ObservableObject {
     private let browser = NetServiceBrowser()
     private var publishedService: NetService?
     private var services: [String: NetService] = [:]
+    /// When each service was last re-resolved on request (bounds refresh(serviceName:)).
+    private var refreshedAt: [String: Date] = [:]
     private var isRunning = false
     private let deviceID: String
     private var deviceName: String
@@ -141,6 +143,20 @@ final class BonjourDiscovery: NSObject, ObservableObject {
         publishedService = service
     }
 
+    /// Resolves an already discovered service again. A resolved NetService keeps the host it had
+    /// when it was found; when the peer comes back with a new mDNS hostname under the same service
+    /// name (Android picks a new random hostname after a network change) the browser reports
+    /// nothing, so a caller whose connect attempt failed asks for a fresh resolution. At most once
+    /// per service every 2 s; a no-op for a service that is not currently browsed.
+    func refresh(serviceName: String) {
+        guard let service = services[serviceName] else { return }
+        if let last = refreshedAt[serviceName], Date().timeIntervalSince(last) < 2 { return }
+        refreshedAt[serviceName] = Date()
+        service.stop()
+        service.resolve(withTimeout: 5)
+        BridgeyLog.discovery("re-resolving service=\(serviceName)")
+    }
+
     private func accept(_ service: NetService) {
         guard service.name != ownServiceName else { return }
         let attributes = service.txtRecordData().map(NetService.dictionary(fromTXTRecord:)) ?? [:]
@@ -168,6 +184,7 @@ extension BonjourDiscovery: NetServiceBrowserDelegate {
     nonisolated func netServiceBrowser(_ browser: NetServiceBrowser, didRemove service: NetService, moreComing: Bool) {
         Task { @MainActor in
             services.removeValue(forKey: service.name)
+            refreshedAt.removeValue(forKey: service.name)
             peers.removeAll { $0.serviceName == service.name }
             BridgeyLog.discovery("peer lost service=\(service.name)")
         }

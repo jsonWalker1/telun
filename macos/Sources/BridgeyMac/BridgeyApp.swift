@@ -816,9 +816,15 @@ private struct SettingsView: View {
                 }
             }
             Section("Diagnostics") {
-                Text("Exports a bounded event log without clipboard text, notification content, file names, addresses, or device identifiers.")
+                Text("Exports a bounded event log without clipboard text, notification content, file names, or addresses; devices appear only as short identifier prefixes.")
+                    .font(.caption).foregroundStyle(.secondary)
+                Text("The connection history is kept only on this Mac (about 1 MB) and is included in the export.")
                     .font(.caption).foregroundStyle(.secondary)
                 Button("Export Diagnostics…") { pairing.exportDiagnostics() }
+                Button("Show Diagnostics Log Folder") { pairing.revealDiagnosticsFolder() }
+                if pairing.bleTransportRunning {
+                    Button("Test BLE Link") { pairing.testBleLinks() }
+                }
             }
             Text("Bridgey communicates directly over your local network. Clipboard, files, and notification content are encrypted in transit.")
                 .font(.caption).foregroundStyle(.secondary)

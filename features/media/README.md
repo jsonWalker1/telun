@@ -28,7 +28,8 @@ access, so `MediaContinuityManager` passes the `BridgeyNotificationListenerServi
 Payloads: `media.remote.v1` in [docs/protocol.md](../../docs/protocol.md).
 
 ## Rules
-Commands carry the session generation (stale commands are ignored); track changes are throttled
+Commands carry the session generation (stale commands are ignored) and are executed at most once
+per (sending Mac, requestId) - a repeat gets the first ack again (`MediaActionIdempotency`); track changes are throttled
 (900 ms); controls are gated by what the active session supports.
 MD-10: Android → Mac goes to exactly one Mac - the preferred Mac (no fallback while it is offline),
 else the routed one; every other eligible Mac gets `hasSession=false` once per session. Android
@@ -36,6 +37,10 @@ accepts `media.remote.action` only from that Mac and acks on the same session. T
 player of the phone that sent it (whatever the Mac routes to), sends commands only to that phone,
 and clears it only when that phone disconnects or turns media off. Mac → Android stays routed-only.
 
+P5 (development, BLE off by default): without a TCP session, `media.remote.action`, its ack and
+`media.remote.state` may use the authenticated BLE link to the same device - see "Media Continuity
+over BLE" in docs/protocol.md (`MediaContinuityBle` on Android, `MediaContinuityHold` on macOS).
+
 ## Tests
 `tests/android/MediaContinuityManagerTest.kt`, `MediaRemoteRoutingTest.kt`, `tests/macos/MediaRemoteControllerTests.swift`,
-`MediaRemoteCardLayoutTests.swift`, `GlobalMediaCommandCenterTests.swift`.
+`MediaRemoteCardLayoutTests.swift`, `GlobalMediaCommandCenterTests.swift`, `MediaContinuityBleTests.swift`, `MediaContinuityBleTest.kt`, `MediaActionIdempotencyTest.kt`.

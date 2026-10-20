@@ -1,6 +1,7 @@
 package dev.bridgey.android
 
 import android.content.Context
+import android.content.SharedPreferences
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -58,6 +59,8 @@ data class BridgeySettingsState(
     val deviceRoutingMode: DeviceRoutingMode = DeviceRoutingMode.SINGLE_ACTIVE,
     /** The device today's single-peer features prefer when it is connected. Kept while offline. */
     val preferredDeviceId: String? = null,
+    /** BLE transport (Phase B1): off unless explicitly enabled; never routes production features. */
+    val bleTransportEnabled: Boolean = false,
 )
 
 internal fun effectiveFeatureEnabled(
@@ -68,8 +71,10 @@ internal fun effectiveFeatureEnabled(
 internal fun effectiveFeatureAvailable(localEnabled: Boolean, remoteEnabled: Boolean): Boolean =
     localEnabled && remoteEnabled
 
-class BridgeySettings(context: Context, defaultDeviceName: String) {
-    private val preferences = context.getSharedPreferences("bridgey.settings", Context.MODE_PRIVATE)
+class BridgeySettings internal constructor(private val preferences: SharedPreferences, defaultDeviceName: String) {
+    constructor(context: Context, defaultDeviceName: String) :
+        this(context.getSharedPreferences("bridgey.settings", Context.MODE_PRIVATE), defaultDeviceName)
+
     private val mutableState = MutableStateFlow(load(defaultDeviceName))
     val state: StateFlow<BridgeySettingsState> = mutableState.asStateFlow()
 
@@ -155,6 +160,12 @@ class BridgeySettings(context: Context, defaultDeviceName: String) {
         mutableState.value = mutableState.value.copy(deviceRoutingMode = mode)
     }
 
+    /** No UI yet (Phase B1): set only through the explicit test path (debug builds). */
+    fun setBleTransportEnabled(enabled: Boolean) {
+        preferences.edit().putBoolean(KEY_BLE_TRANSPORT_ENABLED, enabled).apply()
+        mutableState.value = mutableState.value.copy(bleTransportEnabled = enabled)
+    }
+
     @Synchronized
     fun setPreferredDevice(deviceId: String?) {
         if (mutableState.value.preferredDeviceId == deviceId) return
@@ -207,6 +218,7 @@ class BridgeySettings(context: Context, defaultDeviceName: String) {
             autoPocketDetectionEnabled = preferences.getBoolean(KEY_AUTO_POCKET_DETECTION_ENABLED, false),
             deviceRoutingMode = DeviceRoutingMode.fromKey(preferences.getString(KEY_ROUTING_MODE, null)),
             preferredDeviceId = preferences.getString(KEY_PREFERRED_DEVICE_ID, null),
+            bleTransportEnabled = preferences.getBoolean(KEY_BLE_TRANSPORT_ENABLED, false),
         )
     }
 
@@ -219,6 +231,7 @@ class BridgeySettings(context: Context, defaultDeviceName: String) {
         private const val KEY_POCKET_MODE_ENABLED = "pocket_mode.enabled"
         private const val KEY_AUTO_POCKET_DETECTION_ENABLED = "pocket_mode.auto_detection_enabled"
         private const val KEY_ROUTING_MODE = "routing.mode"
+        private const val KEY_BLE_TRANSPORT_ENABLED = "transport.ble.enabled"
         private const val KEY_PREFERRED_DEVICE_ID = "routing.preferred_device_id"
         private const val KEY_PREFERRED_MIGRATED = "routing.preferred_migrated"
     }

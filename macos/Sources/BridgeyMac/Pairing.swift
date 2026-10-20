@@ -320,6 +320,8 @@ final class PairingCoordinator: ObservableObject {
     private var authorizationSnapshot: (global: [BridgeyFeature: Bool], perDevice: [String: [BridgeyFeature: Bool]])
     private var failureMessage: String?
     private var discoveryCancellable: AnyCancellable?
+    /// Discovery, for re-resolving a peer's service after a failed connect (endpoint refresh).
+    private weak var discovery: BonjourDiscovery?
     private var settingsCancellable: AnyCancellable?
     private var routingCancellable: AnyCancellable?
     private var reconnectWork: [String: DispatchWorkItem] = [:]
@@ -377,10 +379,42 @@ final class PairingCoordinator: ObservableObject {
     private var telemetrySamplingWorkItem: DispatchWorkItem?
     /// MD-4c display side: the peer our own panel shows (survives that peer's reconnects).
     private var telemetrySubscription = TelemetrySubscription()
-    private let diagnostics = BridgeyDiagnostics()
+    // PERSISTENT DIAGNOSTICS V1: every event also goes to rotating JSONL files in
+    // ~/Library/Application Support/Bridgey/Diagnostics.
+    private let diagnostics = BridgeyDiagnostics(log: DiagnosticLog())
+    /// Observation only (never drives connections): network path and sleep/wake for diagnostics.
+    private var pathMonitor: NWPathMonitor?
+    private var lastPathSignature: String?
+    private var lifecycleObservers: [NSObjectProtocol] = []
+    private let presenceTracker = PresenceTracker()
+    private let presenceDebouncer = PresenceDebouncer()
+    private var presenceFlushArmed = false
+    private let peerDialsFallback = PeerDialsFallback()
+    private let reconnectDecisions = ReconnectDecisionLog()
+    // CONNECTIVITY DIAGNOSTICS V1: per-peer outages, the last one kept across app restarts.
+    private let diagnosticWrites: DiagnosticWriteCounter
+    private let linkOutages: LinkOutageTracker
+    // R3a SHADOW RETRY POLICY: predicts what a candidate retry policy would do. Fed from the real
+    // connection paths below; its verdicts are never read back, so connection behavior is unchanged.
+    private lazy var retryShadow = RetryShadow(
+        store: UserDefaultsShadowStore(),
+        writes: diagnosticWrites,
+        diagnosticsTotal: { [diagnostics] in diagnostics.recordedTotal },
+        record: { [diagnostics] event, outcome, peer, attempts in
+            diagnostics.record(category: "shadow", event: event, outcome: outcome, peer: peer, attempts: attempts,
+                               kind: BridgeyDiagnosticEvent.kindPrediction)
+        },
+        onAttempt: { [diagnostics] entry in
+            diagnostics.record(category: "attempt", event: entry.event, outcome: entry.result, peer: entry.peer,
+                               durationMs: entry.durationMs, attempt: entry.n, session: entry.session, data: entry.facts)
+        }
+    )
     private let notificationHistoryStore: NotificationHistoryStore
 
     init(local: LocalDevice, settings: BridgeySettings) {
+        let diagnosticWrites = DiagnosticWriteCounter()
+        self.diagnosticWrites = diagnosticWrites
+        linkOutages = LinkOutageTracker(store: CountingOutageStore(UserDefaultsOutageStore(), counter: diagnosticWrites))
         self.deviceID = local.deviceID
         self.deviceName = local.name
         self.settings = settings
@@ -429,6 +463,15 @@ final class PairingCoordinator: ObservableObject {
         UNUserNotificationCenter.current().setNotificationCategories(Set(remoteNotificationCategories.values))
         UNUserNotificationCenter.current().delegate = notificationPresenter
         refreshNotificationAuthorization()
+        diagnostics.recordStart(
+            appVersion: Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "development",
+            platformVersion: "macos_\(ProcessInfo.processInfo.operatingSystemVersion.majorVersion)_\(ProcessInfo.processInfo.operatingSystemVersion.minorVersion)"
+        )
+        startDiagnosticObservers()
+        startBleTransportIfEnabled()
+        #if DEBUG
+        startBlePocTrigger()
+        #endif
         startListener()
         // MD-7: handoff cards and links are per peer (applicability per deviceId, addressed sends).
         quickActions.receivable = { [weak self] in self?.applicability(of: .webHandoff, with: $0, localIsSource: false) == .offered }
@@ -499,6 +542,7 @@ final class PairingCoordinator: ObservableObject {
                     // MD-10: the Android player stays unless media was turned off for its phone.
                     if let phone = self.mediaRemote.deviceID, !self.settings.isEnabled(.media, for: phone) {
                         self.mediaRemote.reset(deviceID: phone)
+                        self.mediaPlayerReset(phone)
                     }
                     self.videoChannel.reset()
                     self.screenStreamDecoder.reset()
@@ -578,11 +622,47 @@ final class PairingCoordinator: ObservableObject {
     }
 
     func observe(_ discovery: BonjourDiscovery) {
+        self.discovery = discovery
         discoveryCancellable = discovery.$peers.sink { [weak self] peers in
             guard let self else { return }
             // Presence is keyed by the advertised deviceId, never by service name/host/address.
             self.registry.updatePresence(DevicePresence.group(peers, localDeviceID: self.deviceID))
+            // RECONNECT DIAGNOSTICS: trusted peers appearing / disappearing in discovery (kinds only).
+            // Flapping is merged by the debouncer before it reaches the log (diagnostics only).
+            let changes = self.presenceTracker.update(trusted: self.registry.trustedDeviceIDs, presence: self.registry.presence)
+            self.recordPresence(self.presenceDebouncer.offer(changes, nowMs: Self.presenceNowMs()))
+            self.retryShadow.presence(self.registry.presence.mapValues { $0.endpoints.map { "\($0.host):\($0.port)" } })
             self.connectTrustedPeersIfNeeded()
+        }
+    }
+
+    /// Monotonic, including sleep: a quiet period spans a Mac sleep.
+    private static func presenceNowMs() -> Int64 { Int64(clock_gettime_nsec_np(CLOCK_MONOTONIC) / 1_000_000) }
+
+    /// Writes debounced presence entries and arms one timer for the next held entry.
+    private func recordPresence(_ records: [PresenceRecord]) {
+        for record in records {
+            switch record {
+            case let .change(change, delayedMs):
+                var data: [String: Any?] = ["endpointKinds": change.endpointKinds, "endpointCount": change.endpointCount,
+                                            "endpointsHash": change.endpointsHash]
+                if delayedMs > 0 { data["delayedMs"] = delayedMs }
+                diagnostics.record(category: "discovery", event: change.event, peer: change.peer, data: data)
+            case let .flapping(summary):
+                diagnostics.record(category: "discovery", event: "peer_flapping", peer: summary.peer,
+                                   durationMs: summary.spanMs,
+                                   data: ["changes": summary.changes, "found": summary.found, "lost": summary.lost,
+                                          "endpointsChanged": summary.endpointsChanged, "finalEvent": summary.final.event,
+                                          "endpointKinds": summary.final.endpointKinds, "endpointCount": summary.final.endpointCount,
+                                          "endpointsHash": summary.final.endpointsHash])
+            }
+        }
+        guard !presenceFlushArmed, let delayMs = presenceDebouncer.nextFlushDelayMs(nowMs: Self.presenceNowMs()) else { return }
+        presenceFlushArmed = true
+        DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(Int(delayMs) + 50)) { [weak self] in
+            guard let self else { return }
+            self.presenceFlushArmed = false
+            self.recordPresence(self.presenceDebouncer.flushDue(nowMs: Self.presenceNowMs()))
         }
     }
 
@@ -597,13 +677,22 @@ final class PairingCoordinator: ObservableObject {
                 return
             }
         }
-        dial(host: host, port: port, peerName: peerName, expectedDeviceID: peerID)
+        dial(host: host, port: port, peerName: peerName, expectedDeviceID: peerID, trigger: .user)
     }
 
     /// Opens one outgoing session. Never touches any other device's session.
-    private func dial(host: String, port: Int, peerName: String, expectedDeviceID: String?) {
+    private func dial(host: String, port: Int, peerName: String, expectedDeviceID: String?, trigger: RetryTrigger) {
         if let expectedDeviceID { reconnectWork.removeValue(forKey: expectedDeviceID)?.cancel() }
-        diagnostics.record(category: "pairing", event: "connection_started")
+        var shadowAttempt: Int?
+        let trusted = expectedDeviceID.map { registry.trustedDeviceIDs.contains($0) } ?? false
+        if let expectedDeviceID, trusted {
+            let endpoints = registry.endpoints(for: expectedDeviceID)
+            let index = endpoints.firstIndex { $0.host == host && $0.port == port }
+            shadowAttempt = retryShadow.attemptStarted(expectedDeviceID, trigger: trigger, endpointKind: classifyEndpoint(host),
+                                                       endpointIndex: index, endpointCount: index.map { _ in endpoints.count })
+        }
+        diagnostics.record(category: "connect", event: "attempt_started", outcome: trigger.rawValue, peer: expectedDeviceID,
+                           attempt: shadowAttempt, data: ["endpointKind": classifyEndpoint(host), "trusted": trusted])
         guard let endpointPort = NWEndpoint.Port(rawValue: UInt16(port)) else {
             failureMessage = "Invalid peer port"
             refreshState()
@@ -616,6 +705,7 @@ final class PairingCoordinator: ObservableObject {
         current.remoteHost = host
         current.initiatedLocally = true
         current.expectedDeviceID = expectedDeviceID
+        current.shadowAttempt = shadowAttempt
         current.id = UUID().uuidString.lowercased()
         current.privateKey = P256.KeyAgreement.PrivateKey()
         current.localEphemeralKey = current.privateKey!.publicKey.x963Representation.base64EncodedString()
@@ -699,7 +789,14 @@ final class PairingCoordinator: ObservableObject {
     }
 
     func forget(deviceID: String) {
+        // P5: nothing of this phone is held over BLE once it is forgotten (before its session ends).
+        mediaFlowedOverTCP.remove(deviceID)
+        if mediaHeldOverBle == deviceID { mediaHeldOverBle = nil }
+        bleMediaEvidence[deviceID] = nil
+        bleCentral?.closeDevice(deviceID)
         registry.forget(deviceID)
+        linkOutages.forget(deviceID)
+        retryShadow.forget(deviceID)
         trustedDeviceIDs = registry.trustedDeviceIDs
         settings.removeDevice(deviceID)
         if settings.preferredDeviceID == deviceID { settings.setPreferredDevice(nil) }
@@ -811,18 +908,13 @@ final class PairingCoordinator: ObservableObject {
     /// session has since changed underneath the Mac.
     private func sendMediaRemoteAction(action: String, value: Int64?, generation: Int64, to deviceID: String) {
         // MD-10: only the phone whose player is shown; never another device if it is unavailable.
-        guard let current = mediaRemoteSession(for: deviceID),
+        // MD-10 over TCP, or (P5) the same phone held over its authenticated BLE link.
+        guard mediaRemoteSession(for: deviceID) != nil || acceptsMediaOverBle(deviceID),
               let plaintext = try? JSONEncoder().encode(MediaRemoteActionPayload(
                 version: 1, requestId: UUID().uuidString.lowercased(), action: action, value: value, generation: generation
-              )),
-              let encrypted = try? encrypt(plaintext, key: current.pairingKey!) else { return }
-        current.send(PairingMessage(
-            kind: "media.remote.action",
-            sessionId: current.id,
-            messageId: UUID().uuidString.lowercased(),
-            nonce: encrypted.nonce,
-            ciphertext: encrypted.ciphertext
-        ))
+              )) else { return }
+        // A small, idempotent (P1) command: over the phone's TCP session, else (P5) its BLE link - never both.
+        guard send(to: deviceID, kind: "media.remote.action", payload: plaintext, deliveryClass: .smallControl) else { return }
         diagnostics.record(category: "media", event: "remote_action_sent", outcome: action)
     }
 
@@ -1367,7 +1459,19 @@ final class PairingCoordinator: ObservableObject {
         clipboardDeviceEnded(deviceID) // MD-5
         endFileTransfers(of: deviceID) // MD-6
         quickActions.deviceEnded(deviceID) // MD-7
-        mediaRemote.reset(deviceID: deviceID) // MD-10: that phone's player cannot be controlled any more
+        // MD-10: that phone's player cannot be controlled any more - unless (P5) its authenticated BLE
+        // link keeps Media Continuity going (MediaContinuityHold); then it goes when that link goes.
+        if MediaContinuityHold.keepOnSessionEnd(phone: deviceID, shownFrom: mediaRemote.deviceID,
+                                                mediaFlowedOverTCP: mediaFlowedOverTCP.contains(deviceID),
+                                                bleLinkReady: bleLinkReady(deviceID),
+                                                locallyAllowed: settings.isEnabled(.media, for: deviceID)) {
+            mediaHeldOverBle = deviceID
+            diagnostics.record(category: "media", event: "player_held", outcome: "ble_link", peer: deviceID)
+        } else {
+            if mediaRemote.deviceID == deviceID { mediaPlayerReset(deviceID) }
+            mediaRemote.reset(deviceID: deviceID)
+            mediaFlowedOverTCP.remove(deviceID)
+        }
         // MD-9: this phone's notification call card cannot be answered without its session.
         if let call = remoteCall, call.source == .notification, call.deviceID == deviceID { clearRemoteCall() }
         if pings.deviceEnded(deviceID) { setTransientPingStatus("\(displayName(deviceID)) disconnected") }
@@ -1469,12 +1573,26 @@ final class PairingCoordinator: ObservableObject {
         let localFeatures = Dictionary(uniqueKeysWithValues: BridgeyFeature.allCases.map {
             ($0, settings.isEnabled($0, for: nil))
         })
-        guard let report = try? diagnostics.report(
+        // PERSISTENT DIAGNOSTICS V1: main-actor state is captured here; reading the on-disk history
+        // (up to ~1 MB) and serialising happen off the main thread, so connections never wait for it.
+        guard var payload = try? diagnostics.reportPayload(
             connectionState: stateName,
             transfers: Array(fileTransfers.values),
             localFeatures: localFeatures,
-            remoteFeatures: remoteFeatures
+            remoteFeatures: remoteFeatures,
+            peers: peerLinkReports(),
+            retryShadow: retryShadow.report()
         ) else { return }
+        payload["reachability"] = peerReachability().map { $0.json() }
+        let persistentLog = diagnostics.persistentLogReader()
+        DispatchQueue.global(qos: .userInitiated).async {
+            payload["persistentLog"] = persistentLog()
+            guard let report = try? JSONSerialization.data(withJSONObject: payload, options: [.prettyPrinted, .sortedKeys]) else { return }
+            DispatchQueue.main.async { Self.saveDiagnostics(report) }
+        }
+    }
+
+    private static func saveDiagnostics(_ report: Data) {
         let panel = NSSavePanel()
         panel.title = "Export Bridgey Diagnostics"
         panel.nameFieldStringValue = "Bridgey-Diagnostics.json"
@@ -1482,6 +1600,59 @@ final class PairingCoordinator: ObservableObject {
         NSApp.activate(ignoringOtherApps: true)
         guard panel.runModal() == .OK, let url = panel.url else { return }
         try? report.write(to: url, options: .atomic)
+    }
+
+    /// PERSISTENT DIAGNOSTICS V1: the raw JSONL files, for copying them off this Mac.
+    func revealDiagnosticsFolder() {
+        let directory = DiagnosticLog.defaultDirectory
+        try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        NSWorkspace.shared.activateFileViewerSelecting([directory])
+    }
+
+    /// P2 PEER REACHABILITY (read-only): every trusted or connected peer across TCP, BLE, discovery
+    /// and proven feature freshness. Reads existing state only; sends nothing and decides nothing.
+    func peerReachability() -> [PeerReachability] {
+        let ble = bleCentral?.statusSnapshot()
+        let ids = Set(registry.trustedDeviceIDs).union(peers.connectedInOrder.map(\.deviceID))
+        return ids.sorted().map { id in
+            let session = peers.connectedSession(for: id)
+            return PeerReachabilityBuilder.build(PeerReachabilityBuilder.Inputs(
+                deviceID: id,
+                tcpState: peers.state(of: id),
+                tcpLastReceivedAt: session?.lastReceivedAt,
+                tcpHeartbeatSupported: session?.heartbeatSupported ?? false,
+                link: linkOutages.links[id],
+                bleRunning: ble?.running ?? false,
+                bluetoothOn: ble?.bluetoothOn,
+                bleLink: ble?.links[id],
+                presence: registry.presence[id],
+                capabilitiesReceived: peers.capabilities(for: id) != nil,
+                resyncVerified: session?.resyncVerified ?? [],
+                bleMediaVerified: ble?.links[id].map { bleMediaEvidence[id] == $0.session } ?? false,
+                peerIsAndroid: registry.device(id)?.platform == "android" || registry.presence[id]?.platform == "android",
+                preferred: settings.preferredDeviceID == id,
+                active: activePeerID == id
+            ), now: Date())
+        }
+    }
+
+    /// CONNECTIVITY DIAGNOSTICS V1: every trusted, connected or recently failing peer.
+    private func peerLinkReports() -> [PeerLinkReport] {
+        let ids = Set(registry.trustedDeviceIDs).union(peers.connectedInOrder.map(\.deviceID))
+        return ids.sorted().map { id in
+            PeerLinkReport(
+                deviceID: id,
+                state: String(describing: peers.state(of: id)),
+                lastReceivedAgeMs: peers.connectedSession(for: id).map { Int64(Date().timeIntervalSince($0.lastReceivedAt) * 1000) },
+                reconnectAttempts: reconnectAttempts[id, default: 0],
+                link: linkOutages.links[id],
+                lastOutage: linkOutages.lastOutages[id]
+            )
+        }
+    }
+
+    private func recordLink(_ events: [LinkEvent]) {
+        events.forEach { diagnostics.record($0) }
     }
 
     private func prepareFile(_ url: URL, to deviceID: String) {
@@ -1751,6 +1922,232 @@ final class PairingCoordinator: ObservableObject {
         fileTransferActive = true
     }
 
+    // MARK: - BLE TRANSPORT (Phase B1, BleCentral.swift; off by default)
+
+    // Created only when `settings.transport.ble.enabled` is set: otherwise no CBCentralManager exists
+    // (no Bluetooth prompt, no scanning). A separate authenticated channel to trusted phones - never a
+    // session, never routed to by any feature. Read-only access to identity and trust, on the main thread.
+    private var bleCentral: BleCentral?
+    /// P5: phones whose media state was applied over their TCP session (MD-10 source + media offered).
+    private var mediaFlowedOverTCP: Set<String> = []
+    /// P5: the phone whose player is kept over its BLE link while its TCP session is gone (at most one).
+    private var mediaHeldOverBle: String?
+
+    /// P5: the shown phone's player is gone (reset) - nothing stays held, its TCP flow is forgotten.
+    private func mediaPlayerReset(_ deviceID: String?) {
+        if let deviceID { mediaFlowedOverTCP.remove(deviceID) }
+        if mediaHeldOverBle == deviceID || deviceID == nil { mediaHeldOverBle = nil }
+    }
+
+    private func acceptsMediaOverBle(_ deviceID: String) -> Bool {
+        MediaContinuityHold.acceptsOverBle(sender: deviceID, held: mediaHeldOverBle, shownFrom: mediaRemote.deviceID,
+                                           bleLinkReady: bleLinkReady(deviceID), locallyAllowed: settings.isEnabled(.media, for: deviceID))
+    }
+    /// P5: the BLE link session on which a phone's media state was last APPLIED (freshness evidence).
+    private var bleMediaEvidence: [String: String] = [:]
+
+    private func bleLinkReady(_ deviceID: String) -> Bool { bleCentral?.statusSnapshot().links[deviceID] != nil }
+
+    /// Read once at launch, like the flag itself (shows the Diagnostics test button).
+    var bleTransportRunning: Bool { settings.bleTransportEnabled }
+
+    private func startBleTransportIfEnabled() {
+        guard settings.bleTransportEnabled, bleCentral == nil else { return }
+        // The BLE queue calls in here; the main thread never waits for the BLE queue (no deadlock).
+        func onMain<T>(_ body: @escaping @MainActor () -> T) -> T { DispatchQueue.main.sync { MainActor.assumeIsolated(body) } }
+        let central = BleCentral(context: BleCentralContext(
+            identity: BleIdentity(
+                deviceID: deviceID,
+                identityKey: { [weak self] in onMain { self?.identity.publicKey } },
+                sign: { [weak self] data in onMain { self?.identity.sign(data) } }
+            ),
+            trustedKey: { [weak self] id in
+                onMain {
+                    guard let self, self.registry.trustedDeviceIDs.contains(id), self.registry.device(id)?.platform == "android" else { return nil }
+                    return self.registry.identityKey(for: id)
+                }
+            },
+            trustedAndroidIDs: { [weak self] in
+                onMain { Set(self?.registry.trustedDeviceIDs.filter { self?.registry.device($0)?.platform == "android" } ?? []) }
+            },
+            record: { [weak self] event, outcome, peer, session, durationMs, data in
+                DispatchQueue.main.async {
+                    self?.diagnostics.record(category: "ble", event: event, outcome: outcome, peer: peer,
+                                             durationMs: durationMs, session: session, data: data)
+                }
+            },
+            acceptedMessageKinds: ["media.remote.state", "media.remote.action.ack"], // P5: media only
+            onMessage: { [weak self] deviceID, kind, plaintext, session in
+                DispatchQueue.main.async { self?.receiveBleMessage(deviceID: deviceID, kind: kind, plaintext: plaintext, linkSession: session) }
+            },
+            onLinkChanged: { [weak self] deviceID, up in
+                DispatchQueue.main.async { self?.bleLinkChanged(deviceID, up: up) }
+            }
+        ))
+        bleCentral = central
+        central.start()
+    }
+
+    /// The explicit BLE test path (Diagnostics): pings every BLE link and reports the round trips.
+    func testBleLinks() {
+        guard let bleCentral else { return }
+        bleCentral.testLinks { [weak self] results in
+            guard let self else { return }
+            let lines = results.map { result in
+                let name = self.registry.device(result.deviceID)?.name ?? String(result.deviceID.prefix(8))
+                return result.rttMs.map { "\(name): \($0) ms" } ?? "\(name): no answer"
+            }
+            let alert = NSAlert()
+            alert.messageText = "BLE Link Test"
+            alert.informativeText = lines.isEmpty ? "No authenticated BLE link." : lines.joined(separator: "\n")
+            alert.runModal()
+        }
+    }
+
+    /// P5: Media Continuity messages from a phone over its authenticated BLE link. Same checks and
+    /// handlers as over TCP; accepted only while that phone's player is held over BLE (MediaContinuityHold).
+    private func receiveBleMessage(deviceID: String, kind: String, plaintext: Data, linkSession: String) {
+        guard acceptsMediaOverBle(deviceID) else {
+            diagnostics.record(category: "media", event: "ble_message_ignored", outcome: "not_held", peer: deviceID)
+            return
+        }
+        switch kind {
+        case "media.remote.state":
+            guard plaintext.count <= 32_768, let payload = try? JSONDecoder().decode(MediaRemoteStatePayload.self, from: plaintext),
+                  payload.version == 1 else {
+                diagnostics.record(category: "media", event: "ble_message_ignored", outcome: "invalid", peer: deviceID)
+                return
+            }
+            // Received is not applied: only an applied state is evidence of fresh media state.
+            if mediaRemote.receive(payload, from: deviceID) {
+                bleMediaEvidence[deviceID] = linkSession
+            }
+        case "media.remote.action.ack":
+            guard deviceID == mediaRemote.deviceID,
+                  let payload = try? JSONDecoder().decode(MediaRemoteActionAckPayload.self, from: plaintext), payload.version == 1 else { return }
+            mediaRemote.receiveAck(payload)
+        default:
+            return
+        }
+    }
+
+    /// P5: a phone's BLE link changed. Losing it releases a player that only the link kept.
+    private func bleLinkChanged(_ deviceID: String, up: Bool) {
+        guard !up else { return }
+        let tcpConnected = peers.connectedSession(for: deviceID) != nil
+        let linkStillReady = bleLinkReady(deviceID) // a replacement link may already be ready
+        if !linkStillReady { bleMediaEvidence[deviceID] = nil }
+        if MediaContinuityHold.releaseOnLinkLost(phone: deviceID, held: mediaHeldOverBle, tcpConnected: tcpConnected, linkStillReady: linkStillReady) {
+            mediaRemote.reset(deviceID: deviceID)
+            mediaPlayerReset(deviceID)
+            diagnostics.record(category: "media", event: "player_released", outcome: "ble_link_lost", peer: deviceID)
+        } else if !tcpConnected && !linkStillReady {
+            mediaFlowedOverTCP.remove(deviceID) // neither path left: it must flow over TCP again first
+        }
+    }
+
+    #if DEBUG
+    // MARK: - BLE TRANSPORT POC (experiments/ble-transport-poc; DEBUG builds only)
+
+    // Inert unless `defaults write dev.bridgey.mac experiment.blePoc.enabled -bool true`. The POC gets
+    // read-only access: this Mac's identity signature, the identity keys it already trusts and the
+    // discovered endpoints of trusted Android peers. It never touches sessions, pairing or reconnect.
+    private var blePocRunner: BlePocRunner?
+    private var blePocObserver: NSObjectProtocol?
+
+    private func startBlePocTrigger() {
+        guard UserDefaults.standard.bool(forKey: "experiment.blePoc.enabled") else { return }
+        blePocObserver = DistributedNotificationCenter.default().addObserver(
+            forName: Notification.Name("dev.bridgey.blepoc.run"), object: nil, queue: .main
+        ) { [weak self] note in
+            MainActor.assumeIsolated {
+                guard let self else { return }
+                if self.blePocRunner == nil {
+                    // Every lookup is live and runs on the main thread (the POC calls from its own queue;
+                    // the main thread never waits for that queue, so this cannot deadlock).
+                    func onMain<T>(_ body: @escaping @MainActor () -> T) -> T { DispatchQueue.main.sync { MainActor.assumeIsolated(body) } }
+                    self.blePocRunner = BlePocRunner(context: BlePocContext(
+                        localID: self.deviceID,
+                        sign: { [weak self] data in onMain { self?.identity.sign(data) } },
+                        trustedKey: { [weak self] id in onMain { self?.registry.identityKey(for: id) } },
+                        trustedAndroidIDs: { [weak self] in
+                            onMain { Set(self?.registry.trustedDeviceIDs.filter { self?.registry.device($0)?.platform == "android" } ?? []) }
+                        },
+                        androidPeers: { [weak self] in
+                            onMain {
+                                guard let self else { return [] }
+                                return self.registry.presence.values
+                                    .filter { self.registry.trustedDeviceIDs.contains($0.deviceID) && $0.platform == "android" }
+                                    .map { (id: $0.deviceID, hosts: $0.endpoints.map(\.host)) }
+                            }
+                        }
+                    ))
+                }
+                self.blePocRunner?.run(note.object as? String ?? "A")
+            }
+        }
+    }
+    #endif
+
+    // MARK: - PERSISTENT DIAGNOSTICS V1 (observation only)
+
+    /// The first resync of a feature on a session: the peer's state actually arrived here.
+    private func recordResyncVerified(_ feature: String, sender: String, in current: Session) {
+        guard !current.resyncVerified.contains(feature) else { return }
+        current.resyncVerified.insert(feature)
+        diagnostics.record(category: "feature", event: "resync_verified", outcome: feature, peer: sender,
+                           session: sessionPseudonym(current.id))
+    }
+
+    /// The first media state on a session (sent by the phone after it connects; not a reply to a request).
+    private func recordFirstMediaState(sender: String, in current: Session) {
+        guard !current.resyncVerified.contains("media") else { return }
+        current.resyncVerified.insert("media")
+        diagnostics.record(category: "feature", event: "first_state_received", outcome: "media", peer: sender,
+                           session: sessionPseudonym(current.id))
+    }
+
+    /// Network path, sleep/wake and termination, for the persistent log. Nothing here drives
+    /// connections or reconnects.
+    private func startDiagnosticObservers() {
+        let monitor = NWPathMonitor()
+        monitor.pathUpdateHandler = { [weak self] path in
+            let types = [(NWInterface.InterfaceType.wifi, "wifi"), (.wiredEthernet, "ethernet"), (.cellular, "cellular"), (.other, "other")]
+                .filter { path.usesInterfaceType($0.0) }.map(\.1).joined(separator: "+")
+            let status = String(describing: path.status)
+            let signature = "\(status)|\(types)|v4=\(path.supportsIPv4)|v6=\(path.supportsIPv6)"
+            let ipv4 = path.supportsIPv4, ipv6 = path.supportsIPv6, expensive = path.isExpensive
+            DispatchQueue.main.async {
+                guard let self, signature != self.lastPathSignature else { return }
+                self.lastPathSignature = signature
+                self.diagnostics.record(category: "net", event: "path_changed", outcome: status, data: [
+                    "interfaces": types.isEmpty ? "none" : types, "ipv4": ipv4, "ipv6": ipv6, "expensive": expensive,
+                ])
+            }
+        }
+        monitor.start(queue: DispatchQueue(label: "dev.bridgey.diagnostics.path", qos: .utility))
+        pathMonitor = monitor
+        let workspace = NSWorkspace.shared.notificationCenter
+        let power: [(Notification.Name, String, String)] = [
+            (NSWorkspace.willSleepNotification, "system", "will_sleep"),
+            (NSWorkspace.didWakeNotification, "system", "did_wake"),
+            (NSWorkspace.screensDidSleepNotification, "screen", "off"),
+            (NSWorkspace.screensDidWakeNotification, "screen", "on"),
+        ]
+        lifecycleObservers = power.map { name, event, outcome in
+            workspace.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
+                self?.diagnostics.record(category: "power", event: event, outcome: outcome)
+            }
+        }
+        lifecycleObservers.append(NotificationCenter.default.addObserver(
+            forName: NSApplication.willTerminateNotification, object: nil, queue: .main
+        ) { [weak self] _ in
+            guard let self else { return }
+            self.recordPresence(self.presenceDebouncer.flushAll(nowMs: Self.presenceNowMs()))
+            self.diagnostics.recordStop()
+        })
+    }
+
     private func startListener() {
         diagnostics.record(category: "transport", event: "listener_started")
         do {
@@ -1758,14 +2155,20 @@ final class PairingCoordinator: ObservableObject {
             listener.newConnectionHandler = { [weak self] connection in
                 DispatchQueue.main.async { self?.accept(connection) }
             }
-            listener.stateUpdateHandler = { newState in
+            listener.stateUpdateHandler = { [weak self] newState in
                 if case let .failed(error) = newState {
                     NSLog("PAIRING listener failed error=%@", String(describing: error))
+                    DispatchQueue.main.async {
+                        self?.diagnostics.record(category: "link", event: "listener_down", outcome: LinkReason.localError.token)
+                        self?.retryShadow.localFault()
+                    }
                 }
             }
             listener.start(queue: .main)
             self.listener = listener
         } catch {
+            diagnostics.record(category: "link", event: "listener_down", outcome: LinkReason.localError.token)
+            retryShadow.localFault()
             failureMessage = "Could not start pairing listener"
             refreshState()
         }
@@ -1787,6 +2190,7 @@ final class PairingCoordinator: ObservableObject {
         // A new socket is pending until it says which device it is (pairing.offer). Duplicate
         // protection is then applied per deviceId, so it can never displace another device's session.
         NSLog("CONNECT accepting incoming connection")
+        diagnostics.record(category: "connect", event: "incoming_accepted")
         let current = Session(connection: connection, peerName: "Bridgey device")
         current.remoteHost = Self.remoteHostString(connection)
         current.initiatedLocally = false
@@ -1798,7 +2202,17 @@ final class PairingCoordinator: ObservableObject {
     private func configure(_ current: Session, onReady: @escaping () -> Void) {
         current.onMessage = { [weak self, weak current] message in
             guard let self, let current else { return }
+            let authenticatedBefore = !current.shadowActiveReported && self.peers.phase(of: current) == .connected
             self.receive(message, in: current)
+            // R3a: the first message after authentication is the evidence of an ACTIVE session.
+            if authenticatedBefore {
+                current.shadowActiveReported = true
+                if let id = self.peers.connectedDeviceID(of: current) {
+                    self.diagnostics.record(category: "session", event: "active", peer: id, attempt: current.shadowAttempt,
+                                            session: sessionPseudonym(current.id))
+                    self.retryShadow.active(id, attempt: current.shadowAttempt)
+                }
+            }
         }
         current.onFailure = { [weak self, weak current] in
             // Transport failure in any phase: only this session ends; reconnect is per device.
@@ -1811,13 +2225,36 @@ final class PairingCoordinator: ObservableObject {
         current.connection.stateUpdateHandler = { [weak self, weak current] newState in
             DispatchQueue.main.async {
                 guard let self, let current else { return }
+                current.lastTransportState = transportStateToken(newState)
                 switch newState {
                 case .ready:
                     NSLog("TRANSPORT connected")
+                    current.transportReady = true
+                    if current.initiatedLocally {
+                        self.diagnostics.record(category: "connect", event: "tcp_connected", peer: current.expectedDeviceID,
+                                                attempt: current.shadowAttempt,
+                                                data: ["route": attemptRoute(current.connection.currentPath, evidence: "connected_path").type])
+                    }
+                    if let peer = current.expectedDeviceID, let attempt = current.shadowAttempt {
+                        self.retryShadow.attemptTransport(peer, attempt: attempt)
+                        self.retryShadow.attemptRoute(peer, attempt: attempt, route: attemptRoute(current.connection.currentPath, evidence: "connected_path"))
+                    }
                     current.receive()
                     onReady()
                 case let .failed(error):
                     NSLog("TRANSPORT connection failed error=%@", String(describing: error))
+                    current.lastError = error
+                    // A failed TCP connect is not a protocol error and not the loss of a session.
+                    // Only our own dial that never connected is a TCP connect failure; an accepted
+                    // (incoming) connection or an established one failing is a transport failure.
+                    let connectFailure = current.initiatedLocally && !current.transportReady
+                    self.diagnostics.record(category: connectFailure ? "connect" : "transport",
+                                            event: connectFailure ? "tcp_failed" : (current.initiatedLocally ? "failed" : "incoming_failed"),
+                                            outcome: classifyConnectFailure(error).token, peer: current.expectedDeviceID,
+                                            attempt: current.shadowAttempt, data: ["error": nwErrorToken(error)])
+                    if let peer = current.expectedDeviceID, let attempt = current.shadowAttempt, !current.transportReady {
+                        self.retryShadow.attemptRoute(peer, attempt: attempt, route: attemptRoute(current.connection.currentPath, evidence: "attempt_path"))
+                    }
                     current.onFailure?()
                 case .cancelled:
                     NSLog("TRANSPORT connection cancelled")
@@ -1827,6 +2264,19 @@ final class PairingCoordinator: ObservableObject {
                     self.failureMessage = "Local Network access is off. Enable Bridgey in System Settings → Privacy & Security → Local Network."
                     self.endSession(current, scheduleReconnect: false)
                     self.diagnostics.record(category: "transport", event: "local_network_denied", outcome: "permission_required")
+                case let .waiting(error):
+                    // CONNECTIVITY DIAGNOSTICS V1: keep why the connect is waiting (e.g. host
+                    // unreachable) so a later connection timeout reports the real cause.
+                    if current.lastError.map(nwErrorToken) != nwErrorToken(error) {
+                        self.diagnostics.record(category: "connect", event: "waiting", outcome: classifyConnectFailure(error).token,
+                                                peer: current.expectedDeviceID, attempt: current.shadowAttempt,
+                                                data: ["error": nwErrorToken(error)])
+                    }
+                    current.lastError = error
+                    if let peer = current.expectedDeviceID, let attempt = current.shadowAttempt, !current.transportReady {
+                        self.retryShadow.attemptRoute(peer, attempt: attempt, route: attemptRoute(current.connection.currentPath, evidence: "attempt_path"))
+                    }
+                    NSLog("TRANSPORT connection state=%@", String(describing: newState))
                 default:
                     // DIAGNOSTIC (temporary, logging only): otherwise-unlogged NWConnection state
                     // transitions (.setup, .preparing, other .waiting cases), to see whether the
@@ -1847,8 +2297,59 @@ final class PairingCoordinator: ObservableObject {
         // Lifecycle is bound to this session object: only the session that was started ends its
         // device (a failed pending dial or an older session never ends a newer one).
         let identifiedDeviceID = peers.deviceID(of: current)
+        let wasConnected = peers.phase(of: current) == .connected
         let deviceID = peers.remove(current)
         current.close()
+        let endReason = current.closeReason.map(\.token) ?? (!scheduleReconnect ? "local_close"
+            : (wasConnected ? classifyTransportEnd(current.lastError) : current.lastError.map { classifyConnectFailure($0) } ?? .unknown).token)
+        diagnostics.record(
+            category: "session", event: wasConnected ? "lost" : "ended_before_auth", outcome: endReason,
+            peer: identifiedDeviceID ?? current.expectedDeviceID,
+            durationMs: Int64(Date().timeIntervalSince(current.createdAt) * 1000),
+            attempt: current.shadowAttempt, session: sessionPseudonym(current.id),
+            data: [
+                "direction": current.initiatedLocally ? "outgoing" : "incoming",
+                "sinceLastReceivedMs": Int64(Date().timeIntervalSince(current.lastReceivedAt) * 1000),
+                "reconnect": scheduleReconnect ? "backoff" : "none",
+            ]
+        )
+        // CONNECTIVITY DIAGNOSTICS V1: only ends that reconnect are outages (pause/forget are not).
+        if scheduleReconnect {
+            if wasConnected, let identifiedDeviceID {
+                let reason = current.closeReason ?? classifyTransportEnd(current.lastError)
+                if registry.trustedDeviceIDs.contains(identifiedDeviceID) {
+                    recordLink(linkOutages.disconnected(identifiedDeviceID, reason: reason))
+                    retryShadow.attemptEnded(identifiedDeviceID, attempt: current.shadowAttempt)
+                    retryShadow.sessionLost(identifiedDeviceID)
+                }
+            } else if current.initiatedLocally || identifiedDeviceID != nil,
+                      let target = identifiedDeviceID ?? current.expectedDeviceID,
+                      // Only trusted devices have outages (an announced id is no proof before
+                      // authentication), and not while another session of it is connected.
+                      registry.trustedDeviceIDs.contains(target), peers.connectedSession(for: target) == nil {
+                let reason = current.closeReason ?? (current.lastError.map { classifyConnectFailure($0) } ?? .unknown)
+                recordLink(linkOutages.connectFailed(target, result: reason))
+                retryShadow.attemptFailed(target, reason: reason, identityMismatch: current.shadowIdentityMismatch, attempt: current.shadowAttempt)
+            }
+        }
+        // ENDPOINT REFRESH: our own dial ended before TCP connected (e.g. stuck resolving a hostname
+        // the peer no longer uses - Android picks a new mDNS hostname after a network change and the
+        // browser reports nothing). Discovery resolves that service again, so the next attempt the
+        // existing backoff makes uses the current host. Retry timing and selection are unchanged.
+        if shouldRefreshEndpoint(scheduleReconnect: scheduleReconnect, initiatedLocally: current.initiatedLocally,
+                                 transportReady: current.transportReady),
+           let target = identifiedDeviceID ?? current.expectedDeviceID,
+           let serviceName = registry.endpoints(for: target).first(where: { $0.host == current.remoteHost })?.serviceName,
+           let discovery {
+            diagnostics.record(category: "reconnect", event: "endpoint_refresh", outcome: endReason, peer: target,
+                               attempt: current.shadowAttempt, data: ["nwState": current.lastTransportState])
+            discovery.refresh(serviceName: serviceName)
+        }
+        // R3a attempt journal: an attempt that lost to another connected session of the same peer.
+        if !wasConnected, let attempt = current.shadowAttempt, let target = identifiedDeviceID ?? current.expectedDeviceID,
+           peers.connectedSession(for: target) != nil {
+            retryShadow.attemptSuperseded(target, attempt: attempt)
+        }
         if wasActive { interruptFeatureTransfers() }
         recomputeActivePeer()
         if let identifiedDeviceID { peerLifecycle.sessionEnded(deviceID: identifiedDeviceID, session: current) }
@@ -1862,19 +2363,29 @@ final class PairingCoordinator: ObservableObject {
         let (result, displaced) = peers.identify(current, as: remoteID)
         guard result == .identified else {
             NSLog("CONNECT rejecting connection for peer=%@: %@", String(remoteID.prefix(8)), String(describing: result))
+            diagnostics.record(category: "session", event: "rejected", outcome: String(describing: result), peer: remoteID,
+                               attempt: current.shadowAttempt, data: [
+                                   "direction": current.initiatedLocally ? "outgoing" : "incoming",
+                                   "existingState": String(describing: peers.state(of: remoteID)),
+                                   "existingSinceLastReceivedMs": peers.connectedSession(for: remoteID).map { Int64(Date().timeIntervalSince($0.lastReceivedAt) * 1000) },
+                               ])
             let identifiedDeviceID = peers.deviceID(of: current)
             peers.remove(current)
             if let identifiedDeviceID { peerLifecycle.sessionEnded(deviceID: identifiedDeviceID, session: current) }
             current.timeoutWork?.cancel()
             current.close()
+            retryShadow.attemptSuperseded(remoteID, attempt: current.shadowAttempt)
             refreshState()
             return false
         }
         if let displaced {
             NSLog("CONNECT simultaneous dial with peer=%@: keeping the lower-id initiated connection", String(remoteID.prefix(8)))
+            diagnostics.record(category: "session", event: "displaced", outcome: "simultaneous_dial", peer: remoteID,
+                               attempt: displaced.shadowAttempt)
             displaced.heartbeatWork?.cancel()
             displaced.timeoutWork?.cancel()
             displaced.close()
+            retryShadow.attemptSuperseded(remoteID, attempt: displaced.shadowAttempt)
         }
         return true
     }
@@ -2043,7 +2554,15 @@ final class PairingCoordinator: ObservableObject {
                         identityKey: identityKey
                       ),
                       verifySignature(signature, identityKey: identityKey, data: authTranscript(current))
-                else { throw PairingError.invalidMessage }
+                else {
+                    current.closeReason = .authError
+                    // R3a: tag only a confirmed pinned-key mismatch (read-only check).
+                    if let remoteID = message.deviceId, let identityKey = message.identityKey,
+                       registry.evaluate(deviceID: remoteID, identityKey: identityKey) == .identityMismatch {
+                        current.shadowIdentityMismatch = true
+                    }
+                    throw PairingError.invalidMessage
+                }
                 current.remoteIdentityKey = identityKey
                 current.remoteConfirmed = true
                 completeIfConfirmed(current)
@@ -2074,6 +2593,7 @@ final class PairingCoordinator: ObservableObject {
                 // MD-10: this phone's player goes only when it turns media off (not on every update).
                 if mediaRemoteClearedByFeatureUpdate(capabilities: capabilities, peer: current.remoteDeviceID,
                                                      shownFrom: mediaRemote.deviceID) {
+                    mediaPlayerReset(mediaRemote.deviceID)
                     mediaRemote.reset()
                 }
                 // MD-9: this peer's mirrored notifications (and its call card) go when it turns them off.
@@ -2291,6 +2811,7 @@ final class PairingCoordinator: ObservableObject {
                 // phone moved its notifications to another Mac) removes only this phone's copies.
                 if let snapshot = notificationSyncAssembler.add(payload, deviceID: sender) {
                     reconcileRemoteNotifications(deviceID: sender, snapshot: snapshot)
+                    recordResyncVerified("notifications", sender: sender, in: current)
                 }
             case "calls.started", "calls.confirmation_required", "calls.rejected":
                 guard message.messageId == callRequestID else { return }
@@ -2350,7 +2871,11 @@ final class PairingCoordinator: ObservableObject {
                       payload.version == 1 else {
                     throw PairingError.invalidMessage
                 }
-                mediaRemote.receive(payload, from: sender)
+                if mediaRemote.receive(payload, from: sender) {
+                    mediaFlowedOverTCP.insert(sender)
+                    mediaHeldOverBle = nil // TCP media again (this phone back, or another phone took over)
+                }
+                recordFirstMediaState(sender: sender, in: current)
             case "media.remote.action.ack":
                 guard let sender = mediaRemoteSender(current), sender == mediaRemote.deviceID else { return }
                 guard message.sessionId == current.id,
@@ -2602,6 +3127,8 @@ final class PairingCoordinator: ObservableObject {
             }
         } catch {
             NSLog("PROTOCOL invalid message kind=%@ from peer=%@, closing that session", message.kind, String(current.remoteDeviceID.prefix(8)))
+            // Protocol violations throw PairingError; anything else is local (e.g. writing a file).
+            if current.closeReason == nil { current.closeReason = error is PairingError ? .protocolError : .localError }
             current.close()
             diagnostics.record(category: "protocol", event: "message_rejected", outcome: "session_closed")
         }
@@ -2630,7 +3157,11 @@ final class PairingCoordinator: ObservableObject {
             peers.markConnected(current)
             failureMessage = nil
             registry.recordConnection(deviceID: id, name: current.peerName, at: Date())
-            diagnostics.record(category: "pairing", event: "connected")
+            diagnostics.record(category: "session", event: "authenticated", peer: id, attempt: current.shadowAttempt,
+                               session: sessionPseudonym(current.id),
+                               data: ["direction": current.initiatedLocally ? "outgoing" : "incoming"])
+            recordLink(linkOutages.connected(id))
+            retryShadow.attemptAuthenticated(id, attempt: current.shadowAttempt, session: sessionPseudonym(current.id))
             reconnectAttempts[id] = 0
             reconnectWork.removeValue(forKey: id)?.cancel()
             // Per-device last endpoint from current discovery, whichever side initiated.
@@ -2692,9 +3223,16 @@ final class PairingCoordinator: ObservableObject {
 
     /// Addressed messaging: sends an encrypted feature message to exactly this device's connected
     /// session, independent of the routed (active) peer. False when that device is not connected.
+    /// `deliveryClass` declares what the message needs (PeerDelivery): the session when connected, else
+    /// (P5, enabled media kinds only) the device's BLE link - never both, never another peer.
     @discardableResult
-    func send(to deviceID: String, kind: String, payload: Data, messageID: String = UUID().uuidString.lowercased()) -> Bool {
-        peers.deliver(to: deviceID) { session in
+    func send(to deviceID: String, kind: String, payload: Data, messageID: String = UUID().uuidString.lowercased(),
+              deliveryClass: DeliveryClass = .sessionOnly) -> Bool {
+        PeerDelivery.deliver(
+            to: deviceID, kind: kind, deliveryClass: deliveryClass, peers: peers,
+            sessionIndependentLinkReady: bleCentral?.statusSnapshot().links[deviceID] != nil,
+            viaSessionIndependent: { [weak self] in self?.bleCentral?.sendMessage(to: deviceID, kind: kind, plaintext: payload) ?? false }
+        ) { session in
             guard let key = session.pairingKey, let encrypted = try? encrypt(payload, key: key) else { return false }
             session.send(PairingMessage(
                 kind: kind,
@@ -2824,6 +3362,7 @@ final class PairingCoordinator: ObservableObject {
 
     /// Dials every trusted, discovered device that has no session yet (lower deviceId dials).
     private func connectTrustedPeersIfNeeded() {
+        recordReconnectDecisions(trigger: RetryTrigger.presence.rawValue)
         let targets = ReconnectPlanner.discoveryDialTargets(
             localDeviceID: deviceID,
             trustedDeviceIDs: registry.trustedDeviceIDs,
@@ -2834,7 +3373,61 @@ final class PairingCoordinator: ObservableObject {
         for target in targets {
             let name = registry.presence[target.deviceID]?.name ?? "Bridgey device"
             NSLog("RECONNECT discovery match peer=%@", name)
-            dial(host: target.endpoint.host, port: target.endpoint.port, peerName: name, expectedDeviceID: target.deviceID)
+            dial(host: target.endpoint.host, port: target.endpoint.port, peerName: name, expectedDeviceID: target.deviceID, trigger: .presence)
+        }
+        armPeerDialsFallback()
+    }
+
+    /// The trusted peers whose ONLY reason not to be dialled now is `peer_dials` (discovered, with
+    /// endpoints, no session, no attempt, no handshake, no backoff pending).
+    private func peerDialsOnlyPeers() -> Set<String> {
+        Set(registry.trustedDeviceIDs.filter { id in
+            reconnectSkipReason(localDeviceID: deviceID, peerID: id, trusted: true, state: peers.state(of: id),
+                                sessionBusy: peers.isBusy(id), backoffPending: reconnectWork[id] != nil,
+                                presence: registry.presence[id]) == "peer_dials"
+        })
+    }
+
+    /// PEER_DIALS FALLBACK (see `peerDialsFallbackGrace`): one grace timer per such peer; when it
+    /// fires, the peer is re-checked and dialled once only if it is still in exactly that state.
+    private func armPeerDialsFallback() {
+        for peer in peerDialsFallback.arm(peerDialsOnlyPeers(), fire: { [weak self] peer in
+            MainActor.assumeIsolated { self?.firePeerDialsFallback(peer) }
+        }) {
+            diagnostics.record(category: "reconnect", event: "fallback_armed", outcome: "peer_dials", peer: peer,
+                               data: ["graceMs": Int64(peerDialsFallbackGrace * 1000)])
+        }
+    }
+
+    private func firePeerDialsFallback(_ peer: String) {
+        let reason = reconnectSkipReason(localDeviceID: deviceID, peerID: peer, trusted: registry.trustedDeviceIDs.contains(peer),
+                                         state: peers.state(of: peer), sessionBusy: peers.isBusy(peer),
+                                         backoffPending: reconnectWork[peer] != nil, presence: registry.presence[peer])
+        guard reason == "peer_dials", let presence = registry.presence[peer], !presence.endpoints.isEmpty else {
+            // Connected, handshaking, already retrying, no longer discovered or trusted: nothing to do.
+            diagnostics.record(category: "reconnect", event: "fallback_skipped", outcome: reason ?? "dialled_normally", peer: peer)
+            return
+        }
+        let endpoint = presence.endpoints[reconnectAttempts[peer, default: 0] % presence.endpoints.count]
+        NSLog("RECONNECT peer_dials fallback: peer=%@ did not connect within %.0fs", String(peer.prefix(8)), peerDialsFallbackGrace)
+        diagnostics.record(category: "reconnect", event: "fallback_dial", outcome: "peer_dials_grace_expired", peer: peer,
+                           data: ["endpointKind": classifyEndpoint(endpoint.host)])
+        dial(host: endpoint.host, port: endpoint.port, peerName: presence.name, expectedDeviceID: peer, trigger: .presence)
+    }
+
+    /// RECONNECT DIAGNOSTICS: why each trusted peer is (not) dialled by the discovery pass, recorded
+    /// only when a peer's reason changes. Read-only - computed independently of the planner call.
+    private func recordReconnectDecisions(trigger: String) {
+        var reasons: [String: String?] = [:]
+        for id in registry.trustedDeviceIDs {
+            reasons[id] = .some(reconnectSkipReason(
+                localDeviceID: deviceID, peerID: id, trusted: true, state: peers.state(of: id),
+                sessionBusy: peers.isBusy(id), backoffPending: reconnectWork[id] != nil, presence: registry.presence[id]
+            ))
+        }
+        for (peer, reason) in reconnectDecisions.changes(reasons) {
+            diagnostics.record(category: "reconnect", event: "skipped", outcome: reason, peer: peer,
+                               data: ["trigger": trigger, "reconnectAttempts": reconnectAttempts[peer, default: 0]])
         }
     }
 
@@ -2846,6 +3439,9 @@ final class PairingCoordinator: ObservableObject {
         guard let endpoint = (known.isEmpty ? nil : known[attempt % known.count]).map({ (host: $0.host, port: $0.port) })
                 ?? lastEndpoints[deviceID].map({ (host: $0.host, port: $0.port) }) else {
             NSLog("RECONNECT skipped: no known endpoint for peer=%@", String(deviceID.prefix(8)))
+            // Nothing else retries this peer until discovery sees it again.
+            diagnostics.record(category: "reconnect", event: "stopped", outcome: "no_known_endpoint", peer: deviceID,
+                               data: ["reconnectAttempts": attempt])
             return
         }
         reconnectWork[deviceID]?.cancel()
@@ -2856,16 +3452,22 @@ final class PairingCoordinator: ObservableObject {
         reconnectAttempts[deviceID] = attempt + 1
         let name = registry.device(deviceID)?.name ?? lastEndpoints[deviceID]?.name ?? "Bridgey device"
         NSLog("RECONNECT scheduling attempt to peer=%@ %@:%d in %.1fs", String(deviceID.prefix(8)), endpoint.host, endpoint.port, delay)
-        diagnostics.record(category: "reconnect", event: "scheduled")
+        diagnostics.record(category: "reconnect", event: "scheduled", peer: deviceID, attempts: attempt,
+                           data: ["delayMs": Int64(delay * 1000), "endpointKind": classifyEndpoint(endpoint.host)])
         let work = DispatchWorkItem { [weak self] in
             guard let self else { return }
             self.reconnectWork[deviceID] = nil
-            guard !self.peers.isBusy(deviceID), self.registry.trustedDeviceIDs.contains(deviceID) else { return }
+            guard !self.peers.isBusy(deviceID), self.registry.trustedDeviceIDs.contains(deviceID) else {
+                self.diagnostics.record(category: "reconnect", event: "skipped",
+                                        outcome: self.peers.isBusy(deviceID) ? "session_exists" : "not_trusted", peer: deviceID,
+                                        data: ["trigger": RetryTrigger.backoff.rawValue, "reconnectAttempts": attempt])
+                return
+            }
             let current = self.registry.endpoints(for: deviceID)
             let target = (current.isEmpty ? nil : current[attempt % current.count]).map { (host: $0.host, port: $0.port) } ?? endpoint
             NSLog("RECONNECT attempting peer=%@ %@:%d", String(deviceID.prefix(8)), target.host, target.port)
-            self.diagnostics.record(category: "reconnect", event: "attempt")
-            self.dial(host: target.host, port: target.port, peerName: name, expectedDeviceID: deviceID)
+            self.diagnostics.record(category: "reconnect", event: "attempt", peer: deviceID, attempts: attempt)
+            self.dial(host: target.host, port: target.port, peerName: name, expectedDeviceID: deviceID, trigger: .backoff)
         }
         reconnectWork[deviceID] = work
         DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: work)
@@ -2879,6 +3481,23 @@ final class PairingCoordinator: ObservableObject {
             let phase = self.peers.phase(of: current)
             guard phase == nil || phase == .connecting else { return }
             NSLog("TRANSPORT connection timed out")
+            self.diagnostics.record(category: "connect", event: current.transportReady ? "handshake_timeout" : "timeout",
+                                    peer: current.expectedDeviceID ?? self.peers.deviceID(of: current), attempt: current.shadowAttempt,
+                                    data: ["nwState": current.lastTransportState])
+            // R3a attempt journal: a connect can time out without passing .waiting/.failed - read the
+            // path it was using now, before the session (and its connection) is closed.
+            if let peer = current.expectedDeviceID, let attempt = current.shadowAttempt, !current.transportReady {
+                self.retryShadow.attemptRoute(peer, attempt: attempt, route: attemptRoute(current.connection.currentPath, evidence: "attempt_path"))
+            }
+            if current.closeReason == nil {
+                if current.transportReady {
+                    current.closeReason = .handshakeTimeout
+                } else {
+                    // A known waiting error (host or network unreachable, refused) beats a bare timeout.
+                    let known = classifyConnectFailure(current.lastError)
+                    current.closeReason = known == .unknown ? .connectTimeout : known
+                }
+            }
             self.endSession(current, scheduleReconnect: true)
         }
         current.timeoutWork = timeout
@@ -3136,6 +3755,12 @@ final class PairingCoordinator: ObservableObject {
             let sinceLastReceived = Date().timeIntervalSince(current.lastReceivedAt)
             if heartbeatExpired(supported: current.heartbeatSupported, lastReceivedAt: current.lastReceivedAt) {
                 NSLog("CONNECTION lost: heartbeat timed out (sinceLastReceived=%.1fs) peer=%@", sinceLastReceived, String(current.remoteDeviceID.prefix(8)))
+                self.diagnostics.record(category: "heartbeat", event: "timeout", peer: current.remoteDeviceID, attempt: current.shadowAttempt,
+                                        session: sessionPseudonym(current.id), data: [
+                                            "sinceLastReceivedMs": Int64(sinceLastReceived * 1000),
+                                            "heartbeatSupported": current.heartbeatSupported,
+                                        ])
+                current.closeReason = .heartbeat
                 current.close()
                 return
             }
@@ -3443,6 +4068,7 @@ final class PairingCoordinator: ObservableObject {
         guard let identityKey = current.remoteIdentityKey else { return }
         registry.remember(deviceID: current.remoteDeviceID, name: current.peerName, identityKey: identityKey)
         trustedDeviceIDs = registry.trustedDeviceIDs
+        bleCentral?.peersChanged()
     }
 
 }
@@ -3466,6 +4092,21 @@ private final class Session {
     var remoteConfirmed = false
     var lastReceivedAt = Date()
     var heartbeatSupported = false
+    /// CONNECTIVITY DIAGNOSTICS V1: why this session ended (set where the cause is known), the
+    /// transport's last error and whether the TCP connection ever became ready.
+    var closeReason: LinkReason?
+    var lastError: NWError?
+    var transportReady = false
+    /// R3a shadow policy: the first post-authentication message was seen / the pinned key differed.
+    var shadowActiveReported = false
+    var shadowIdentityMismatch = false
+    /// R3a attempt journal: the outgoing attempt that opened this session (nil for inbound).
+    var shadowAttempt: Int?
+    /// PERSISTENT DIAGNOSTICS V1: session age and the features already verified as resynced.
+    let createdAt = Date()
+    /// The last NWConnection state seen (diagnostics only: where a connect attempt stopped).
+    var lastTransportState = "setup"
+    var resyncVerified: Set<String> = []
     // Per-session lifecycle (multi-device Core): each device's session owns its own timers.
     var heartbeatWork: DispatchWorkItem?
     var timeoutWork: DispatchWorkItem?
@@ -3516,6 +4157,7 @@ private final class Session {
                         self.onMessage?(message)
                     } catch {
                         NSLog("TRANSPORT invalid message error=%@", String(describing: error))
+                        if self.closeReason == nil { self.closeReason = .protocolError }
                         self.close()
                         self.onFailure?()
                         return
@@ -3523,10 +4165,12 @@ private final class Session {
                 }
                 guard self.buffer.count <= maximumProtocolFrameBytes else {
                     NSLog("TRANSPORT protocol frame exceeded size limit")
+                    if self.closeReason == nil { self.closeReason = .protocolError }
                     self.close()
                     self.onFailure?()
                     return
                 }
+                if let error { self.lastError = error }
                 if complete || error != nil { self.onFailure?() } else { self.receive() }
             }
         }

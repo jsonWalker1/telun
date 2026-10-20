@@ -107,6 +107,13 @@ final class BridgeySettings: ObservableObject {
     @Published private(set) var preferredDeviceID: String?
     /// MD-6: file transfers with other Macs. Off by default; Android <-> Mac is unaffected.
     @Published private(set) var macToMacFilesEnabled: Bool
+    /// BLE transport (Phase B1): off unless set explicitly; read once at launch, no UI yet. It never
+    /// routes production features. Test path: `defaults write dev.bridgey.mac settings.transport.ble.enabled -bool true`.
+    let bleTransportEnabled: Bool
+
+    nonisolated static let bleTransportKey = "settings.transport.ble.enabled"
+
+    nonisolated static func bleTransportEnabled(in defaults: UserDefaults) -> Bool { defaults.bool(forKey: bleTransportKey) }
 
     private let defaults = UserDefaults.standard
 
@@ -120,6 +127,7 @@ final class BridgeySettings: ObservableObject {
             .flatMap(DeviceRoutingMode.init(rawValue:)) ?? .singleActive
         preferredDeviceID = storedDefaults.string(forKey: "settings.routing.preferredDeviceID")
         macToMacFilesEnabled = storedDefaults.bool(forKey: "settings.files.macToMac.enabled")
+        bleTransportEnabled = Self.bleTransportEnabled(in: storedDefaults)
         globalFeatures = Dictionary(uniqueKeysWithValues: BridgeyFeature.allCases.map {
             ($0, storedDefaults.object(forKey: "settings.global.\($0.rawValue)") as? Bool ?? !(([.media, .photoSync] as Set<BridgeyFeature>).union(BridgeyFeature.optIn).contains($0)))
         })

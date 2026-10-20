@@ -394,32 +394,38 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun exportDiagnostics() {
-        val report = pairing.diagnosticsReport()
-        val diagnosticsDirectory = File(cacheDir, "diagnostics")
-        val reportFile = runCatching {
-            check(diagnosticsDirectory.exists() || diagnosticsDirectory.mkdirs())
-            File(diagnosticsDirectory, "Bridgey-Diagnostics.json").apply {
-                writeText(report, Charsets.UTF_8)
+        // PERSISTENT DIAGNOSTICS V1: the report includes the on-disk history, so it is built off
+        // the main thread; only the share sheet runs on it.
+        Thread({
+            val reportFile = runCatching {
+                val report = pairing.diagnosticsReport()
+                val diagnosticsDirectory = File(cacheDir, "diagnostics")
+                check(diagnosticsDirectory.exists() || diagnosticsDirectory.mkdirs())
+                File(diagnosticsDirectory, "Bridgey-Diagnostics.json").apply { writeText(report, Charsets.UTF_8) }
+            }.getOrNull()
+            runOnUiThread {
+                if (isFinishing || isDestroyed) return@runOnUiThread
+                if (reportFile == null) {
+                    android.widget.Toast.makeText(this, "Could not create diagnostics file", android.widget.Toast.LENGTH_LONG).show()
+                    return@runOnUiThread
+                }
+                val reportUri = FileProvider.getUriForFile(
+                    this,
+                    "$packageName.fileprovider",
+                    reportFile,
+                )
+                startActivity(Intent.createChooser(
+                    Intent(Intent.ACTION_SEND).apply {
+                        type = "application/json"
+                        putExtra(Intent.EXTRA_SUBJECT, "Bridgey diagnostics")
+                        putExtra(Intent.EXTRA_STREAM, reportUri)
+                        clipData = ClipData.newUri(contentResolver, "Bridgey diagnostics", reportUri)
+                        addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                    },
+                    "Export Bridgey diagnostics",
+                ))
             }
-        }.getOrElse {
-            android.widget.Toast.makeText(this, "Could not create diagnostics file", android.widget.Toast.LENGTH_LONG).show()
-            return
-        }
-        val reportUri = FileProvider.getUriForFile(
-            this,
-            "$packageName.fileprovider",
-            reportFile,
-        )
-        startActivity(Intent.createChooser(
-            Intent(Intent.ACTION_SEND).apply {
-                type = "application/json"
-                putExtra(Intent.EXTRA_SUBJECT, "Bridgey diagnostics")
-                putExtra(Intent.EXTRA_STREAM, reportUri)
-                clipData = ClipData.newUri(contentResolver, "Bridgey diagnostics", reportUri)
-                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-            },
-            "Export Bridgey diagnostics",
-        ))
+        }, "bridgey-diagnostics-export").start()
     }
 
     companion object {
@@ -588,6 +594,7 @@ private fun BridgeyApp(
                 findTargets = findTargets,
                 deviceItems = deviceItems,
                 selectedDeviceId = selection,
+                preferredDeviceId = settingsState.preferredDeviceId,
                 onSelectDevice = { selectedDeviceId = if (selection == it) null else it },
                 // Changes the legacy routed peer only; the selection is untouched.
                 onUseForFeatures = { settings.setPreferredDevice(it) },
@@ -1089,6 +1096,7 @@ private fun DeviceScreen(
     findTargets: List<Pair<String, String>>,
     deviceItems: List<DeviceListItem>,
     selectedDeviceId: String?,
+    preferredDeviceId: String?,
     onSelectDevice: (String) -> Unit,
     onUseForFeatures: (String) -> Unit,
     telemetry: Map<String, DeviceTelemetry>,
@@ -1124,10 +1132,12 @@ private fun DeviceScreen(
     ) {
         // MD-4b device-centric shell: the peers, the selected peer's card, and where legacy single-peer
         // features currently go. The selected peer never shows another peer's feature state.
+        val directory = pairing.deviceDirectory()
         val context = SelectedDeviceContext.make(
             deviceItems,
             selectedDeviceId,
-            pairing.deviceDirectory().firstOrNull { it.isRouted }?.deviceId,
+            directory.firstOrNull { it.isRouted }?.deviceId,
+            preferredDeviceId,
         )
         val legacy = context.legacyFeaturesApply
         // MD-7: links from every Mac, each naming its sender (also after it disconnected).
@@ -1183,6 +1193,17 @@ private fun DeviceScreen(
                         routedName = routed.name,
                         selected = context.selected,
                         transferActive = fileTransfers.values.any { it.active },
+                        onUseForFeatures = onUseForFeatures,
+                    )
+                }
+            }
+            // The preferred Mac is offline and the selected one only stands in for it: notifications
+            // and Mac media reach no Mac until the user switches (no automatic fallback, MD-9/10).
+            context.selected?.takeIf { context.selectedStandsInForPreferred }?.let { selected ->
+                item {
+                    PreferredDeviceOfflineRow(
+                        preferredName = directory.firstOrNull { it.deviceId == preferredDeviceId }?.name ?: "another device",
+                        selected = selected,
                         onUseForFeatures = onUseForFeatures,
                     )
                 }
@@ -1546,6 +1567,19 @@ private fun LegacyRoutingRow(routedName: String, selected: DeviceListItem?, tran
                 Text("Switching stops the file transfer in progress.", style = MaterialTheme.typography.labelSmall)
             }
         }
+    }
+}
+
+/** The preferred device is not connected: say that nothing is forwarded and offer the explicit switch. */
+@Composable
+private fun PreferredDeviceOfflineRow(preferredName: String, selected: DeviceListItem, onUseForFeatures: (String) -> Unit) {
+    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+        Text(
+            "Notifications and Mac media are set to $preferredName, which is not connected, so they are not forwarded.",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        TextButton(onClick = { onUseForFeatures(selected.deviceId) }) { Text("Use ${selected.name} for these features") }
     }
 }
 

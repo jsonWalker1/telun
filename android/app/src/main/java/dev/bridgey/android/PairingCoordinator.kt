@@ -158,7 +158,10 @@ class PairingCoordinator(
     val mediaRemote = MediaContinuityManager(
         appContext,
         target = { mediaTargets.target },
-        send = { deviceId, kind, payload -> send(deviceId, kind, payload.toString().toByteArray(Charsets.UTF_8)) },
+        // P5: media.remote.state is a versioned small control message (BLE when the session is gone).
+        send = { deviceId, kind, payload ->
+            send(deviceId, kind, payload.toString().toByteArray(Charsets.UTF_8), deliveryClass = DeliveryClass.SMALL_CONTROL)
+        },
     )
     // M1: transport/security/lifecycle foundation only - no BridgeyFeature gate yet (that's M3),
     // no encoder/decoder/KVM consumer wired up yet (M2/M4/M5).
@@ -183,6 +186,14 @@ class PairingCoordinator(
         AndroidTrustRegistry(context.applicationContext.getSharedPreferences("bridgey.trust", Context.MODE_PRIVATE)),
     )
     private val peers = PeerSessionManager<Session>(localDeviceId)
+    private val mediaActionIdempotency = MediaActionIdempotency(now = SystemClock::elapsedRealtime)
+    private val mediaContinuityBle = MediaContinuityBle()
+    @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
+    private val bleMediaActions = Dispatchers.IO.limitedParallelism(1)
+    // BLE TRANSPORT (Phase B1, BlePeripheral.kt): created only while the flag is on. A separate
+    // authenticated channel to trusted devices: never a session, never routed to by any feature.
+    private val bleLock = Any()
+    private var blePeripheral: BlePeripheral? = null
     val trustedDeviceIds: StateFlow<Set<String>> = registry.trustedDeviceIdsFlow
     val trustedDevices: StateFlow<List<TrustedDevice>> = registry.trustedDevicesFlow
     /**
@@ -279,7 +290,30 @@ class PairingCoordinator(
     @Volatile private var server: ServerSocket? = null
     private var acceptJob: Job? = null
     private var findRingtone: Ringtone? = null
-    private val diagnostics = BridgeyDiagnostics()
+    // PERSISTENT DIAGNOSTICS V1: every event also goes to rotating JSONL files in files/diagnostics.
+    private val diagnostics = BridgeyDiagnostics(
+        log = DiagnosticLog(java.io.File(appContext.filesDir, "diagnostics")),
+        mono = SystemClock::elapsedRealtime,
+    )
+    // CONNECTIVITY DIAGNOSTICS V1: per-peer outages, the last one kept across app restarts.
+    private val diagnosticWrites = DiagnosticWriteCounter()
+    private val linkOutages = LinkOutageTracker(CountingOutageStore(SharedPreferencesOutageStore(appContext), diagnosticWrites))
+    // R3a SHADOW RETRY POLICY: predicts what a candidate retry policy would do. Fed from the real
+    // connection paths below; its verdicts are never read back, so connection behavior is unchanged.
+    private val retryShadow = RetryShadow(
+        store = SharedPreferencesShadowStore(appContext),
+        writes = diagnosticWrites,
+        diagnosticsTotal = { diagnostics.recordedTotal },
+        record = { event, outcome, peer, attempts ->
+            diagnostics.record("shadow", event, outcome, peer = peer, attempts = attempts, kind = DiagnosticEvent.KIND_PREDICTION)
+        },
+        onAttempt = { entry ->
+            diagnostics.record(
+                "attempt", entry.event, entry.result, peer = entry.peer, durationMs = entry.durationMs,
+                attempt = entry.n, session = entry.session, data = entry.facts,
+            )
+        },
+    )
     private val remoteCallRequest = RemoteCallRequest(appContext)
     private var lastRemoteCallRequestAt = 0L
 
@@ -292,10 +326,62 @@ class PairingCoordinator(
     private val powerManager = appContext.getSystemService(PowerManager::class.java)
     private val wifiManager = appContext.getSystemService(WifiManager::class.java)
     private val connectivityManager = appContext.getSystemService(ConnectivityManager::class.java)
+    // R3a attempt journal: read-only network facts for diagnostics (never binds or routes sockets).
+    private val networkProbe = AndroidNetworkProbe(connectivityManager)
     private var connectionWakeLock: PowerManager.WakeLock? = null
     private var connectionWifiLock: WifiManager.WifiLock? = null
     private var networkCallbackRegistered = false
     private var lastNetworkLossHandledElapsedMs = 0L
+    @Volatile private var lastLinkSignature: String? = null
+    private val presenceTracker = PresenceTracker()
+    private val presenceDebouncer = PresenceDebouncer()
+    private val presenceFlushArmed = java.util.concurrent.atomic.AtomicBoolean(false)
+    private val reconnectDecisions = ReconnectDecisionLog()
+    private var powerReceiverRegistered = false
+
+    // PERSISTENT DIAGNOSTICS V1: screen and idle (doze) changes, observation only - a dozing phone
+    // explains slow detection and delayed reconnects.
+    private val powerReceiver = object : android.content.BroadcastReceiver() {
+        override fun onReceive(context: Context, intent: android.content.Intent) {
+            when (intent.action) {
+                android.content.Intent.ACTION_SCREEN_ON -> diagnostics.record("power", "screen", "on")
+                android.content.Intent.ACTION_SCREEN_OFF -> diagnostics.record("power", "screen", "off")
+                PowerManager.ACTION_DEVICE_IDLE_MODE_CHANGED ->
+                    diagnostics.record("power", "device_idle", if (powerManager?.isDeviceIdleMode == true) "on" else "off")
+                PowerManager.ACTION_POWER_SAVE_MODE_CHANGED ->
+                    diagnostics.record("power", "power_save", if (powerManager?.isPowerSaveMode == true) "on" else "off")
+            }
+        }
+    }
+
+    private fun registerPowerReceiver() {
+        if (powerReceiverRegistered) return
+        val filter = android.content.IntentFilter().apply {
+            addAction(android.content.Intent.ACTION_SCREEN_ON)
+            addAction(android.content.Intent.ACTION_SCREEN_OFF)
+            addAction(PowerManager.ACTION_DEVICE_IDLE_MODE_CHANGED)
+            addAction(PowerManager.ACTION_POWER_SAVE_MODE_CHANGED)
+        }
+        runCatching {
+            if (Build.VERSION.SDK_INT >= 33) {
+                appContext.registerReceiver(powerReceiver, filter, Context.RECEIVER_NOT_EXPORTED)
+            } else {
+                @Suppress("UnspecifiedRegisterReceiverFlag")
+                appContext.registerReceiver(powerReceiver, filter)
+            }
+        }.onSuccess { powerReceiverRegistered = true }
+    }
+
+    private fun defaultNetworkType(network: Network): String = runCatching {
+        val capabilities = connectivityManager?.getNetworkCapabilities(network)
+        when {
+            capabilities == null -> "unknown"
+            capabilities.hasTransport(android.net.NetworkCapabilities.TRANSPORT_VPN) -> "vpn"
+            capabilities.hasTransport(android.net.NetworkCapabilities.TRANSPORT_CELLULAR) -> "cellular"
+            capabilities.hasTransport(android.net.NetworkCapabilities.TRANSPORT_ETHERNET) -> "ethernet"
+            else -> "other"
+        }
+    }.getOrDefault("unknown")
 
     // Neither platform previously reacted to a network change for the *control* connection - only
     // Android's mDNS discovery layer did (NsdDiscoveryService's own NetworkCallback, scoped to
@@ -306,13 +392,42 @@ class PairingCoordinator(
     // onCapabilitiesChanged) and only closes the socket - the existing read-loop exit/cleanup path
     // and reconnect backoff handle everything else unchanged.
     private val networkCallback = object : ConnectivityManager.NetworkCallback() {
+        // R3a: observation only - a Wi-Fi default network is a significant event for the shadow policy.
+        override fun onAvailable(network: Network) {
+            val wifi = runCatching {
+                connectivityManager?.getNetworkCapabilities(network)?.hasTransport(android.net.NetworkCapabilities.TRANSPORT_WIFI) == true
+            }.getOrDefault(false)
+            if (wifi) retryShadow.event(RetryTrigger.NETWORK)
+            diagnostics.record("net", "default_available", if (wifi) "wifi" else defaultNetworkType(network))
+        }
+
+        // PERSISTENT DIAGNOSTICS V1: observation only (address families of the default network).
+        override fun onLinkPropertiesChanged(network: Network, linkProperties: android.net.LinkProperties) {
+            val addresses = linkProperties.linkAddresses.mapNotNull { it.address }
+            val signature = "ipv4=${addresses.count { it is java.net.Inet4Address }}_ipv6=${addresses.count { it is java.net.Inet6Address }}"
+            if (signature == lastLinkSignature) return
+            lastLinkSignature = signature
+            diagnostics.record("net", "default_addresses_changed", signature)
+        }
+
         override fun onLost(network: Network) {
             val now = SystemClock.elapsedRealtime()
-            if (!shouldActOnNetworkLoss(lastNetworkLossHandledElapsedMs, now)) return
+            lastLinkSignature = null
+            if (!shouldActOnNetworkLoss(lastNetworkLossHandledElapsedMs, now)) {
+                diagnostics.record("net", "default_lost", "debounced")
+                return
+            }
             lastNetworkLossHandledElapsedMs = now
-            if (!anyPeerConnected.value) return
+            if (!anyPeerConnected.value) {
+                diagnostics.record("net", "default_lost", "no_session")
+                return
+            }
             android.util.Log.w("Bridgey", "CONNECTION network lost (ConnectivityManager.onLost) - closing sessions early")
-            peers.identifiedSessions().forEach { it.close() }
+            diagnostics.record("net", "default_lost", "closing_sessions")
+            peers.identifiedSessions().forEach {
+                if (it.closeReason == null) it.closeReason = LinkReason.NETWORK_LOST
+                it.close()
+            }
         }
     }
 
@@ -346,6 +461,11 @@ class PairingCoordinator(
     }
 
     init {
+        // PERSISTENT DIAGNOSTICS V1: the first event of this run (and how the previous run ended).
+        diagnostics.recordStart(
+            appVersion = runCatching { appContext.packageManager.getPackageInfo(appContext.packageName, 0).versionName }.getOrNull() ?: "unknown",
+            platformVersion = "android_api_${Build.VERSION.SDK_INT}",
+        )
         // MD-3: device-addressed features drop a device's state only when that device's session ends.
         peerLifecycle.addObserver(object : PeerLifecycleObserver {
             override fun sessionStarted(deviceId: String) {
@@ -399,37 +519,113 @@ class PairingCoordinator(
                 .distinctUntilChanged()
                 .collect { recomputeActivePeer() }
         }
+        scope.launch {
+            settings.state.map { it.bleTransportEnabled }
+                .distinctUntilChanged()
+                .collect { applyBleTransport(it) }
+        }
+    }
+
+    /**
+     * Starts or stops the BLE transport. Off (the default): nothing BLE exists - no thread, no
+     * advertising. Phase B1 runs only in debuggable builds: a release build never starts it, even
+     * with the flag left over from a debug install (it lacks the Bluetooth permissions anyway).
+     */
+    private fun applyBleTransport(enabled: Boolean) = synchronized(bleLock) {
+        val debuggable = appContext.applicationInfo.flags and android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE != 0
+        if (!enabled || !debuggable) {
+            blePeripheral?.shutdown()
+            blePeripheral = null
+            return@synchronized
+        }
+        if (!running) return@synchronized // paused: start() applies the flag again
+        val peripheral = blePeripheral ?: BlePeripheral(
+            context = appContext,
+            identity = BleIdentity(
+                deviceId = localDeviceId,
+                identityKey = { runCatching { identity.publicKey() }.getOrNull() },
+                sign = { data -> runCatching { identity.sign(data) }.getOrNull() },
+            ),
+            trustedKey = { deviceId -> registry.identityKey(deviceId)?.takeIf { deviceId in registry.trustedDeviceIds() } },
+            diagnostics = diagnostics,
+            acceptedMessageKinds = setOf("media.remote.action"), // P5: media only
+            onMessage = { deviceId, kind, plaintext, _ ->
+                // One at a time, in arrival order (as on the TCP reader): pause/play never swap.
+                if (kind == "media.remote.action") scope.launch(bleMediaActions) { receiveBleMediaAction(deviceId, plaintext) }
+            },
+            onLinksChanged = { scope.launch { refreshMediaTarget() } }, // P5: MD-10 candidates over BLE
+        ).also { blePeripheral = it }
+        peripheral.start()
     }
 
     fun start() {
         if (acceptJob != null) return
         diagnostics.record("transport", "listener_started")
+        registerPowerReceiver()
         if (!networkCallbackRegistered) {
             runCatching { connectivityManager?.registerDefaultNetworkCallback(networkCallback) }
                 .onSuccess { networkCallbackRegistered = true }
                 .onFailure { android.util.Log.w("Bridgey", "CONNECTION could not register network callback: ${it.message}") }
         }
         val listener = runCatching { ServerSocket(port) }.getOrElse {
+            diagnostics.record("link", "listener_down", LinkReason.LOCAL_ERROR.token)
+            retryShadow.localFault()
             failureMessage = "Pairing listener failed"
             refreshState()
             return
         }
         server = listener
         running = true
+        applyBleTransport(settings.state.value.bleTransportEnabled)
         acceptJob = scope.launch {
             // Every accepted socket gets its own coroutine: one peer's session never blocks another.
             acceptConnections(listener, this, onFailure = {
+                diagnostics.record("link", "listener_down", LinkReason.LOCAL_ERROR.token)
+                retryShadow.localFault()
                 failureMessage = "Pairing listener failed"
                 refreshState()
             }) { socket -> handle(socket, initiatedLocally = false, peerHint = null, expectedDeviceId = null, dialKey = null) }
         }
-        connectTrustedPeersIfNeeded()
+        connectTrustedPeersIfNeeded(RetryTrigger.APP_START)
     }
 
     /** Discovery snapshot: presence is keyed by the advertised deviceId, never by service name/host. */
     fun onDiscovery(discovered: List<dev.bridgey.core.discovery.DiscoveredPeer>) {
         registry.updatePresence(DevicePresence.group(discovered, localDeviceId))
-        connectTrustedPeersIfNeeded()
+        // RECONNECT DIAGNOSTICS: trusted peers appearing / disappearing in discovery (kinds only).
+        // Flapping is merged by the debouncer before it reaches the log (diagnostics only).
+        runCatching { presenceTracker.update(registry.trustedDeviceIds(), registry.presence()) }.getOrNull()?.let {
+            recordPresence(presenceDebouncer.offer(it, SystemClock.elapsedRealtime()))
+        }
+        runCatching { registry.presence().mapValues { (_, p) -> p.endpoints.map { "${it.host}:${it.port}" } } }
+            .onSuccess(retryShadow::presence)
+        connectTrustedPeersIfNeeded(RetryTrigger.PRESENCE)
+    }
+
+    /** Writes debounced presence entries and arms one timer for the next held entry. */
+    private fun recordPresence(records: List<PresenceRecord>) {
+        records.forEach { record ->
+            when (record) {
+                is PresenceRecord.Change -> diagnostics.record(
+                    "discovery", record.change.event, peer = record.change.peer,
+                    data = mapOf("endpointKinds" to record.change.endpointKinds, "endpointCount" to record.change.endpointCount,
+                        "delayedMs" to record.delayedMs.takeIf { it > 0 }),
+                )
+                is PresenceRecord.Flapping -> diagnostics.record(
+                    "discovery", "peer_flapping", peer = record.peer, durationMs = record.spanMs,
+                    data = mapOf("changes" to record.changes, "found" to record.found, "lost" to record.lost,
+                        "endpointsChanged" to record.endpointsChanged, "finalEvent" to record.final.event,
+                        "endpointKinds" to record.final.endpointKinds, "endpointCount" to record.final.endpointCount),
+                )
+            }
+        }
+        val delayMs = presenceDebouncer.nextFlushDelayMs(SystemClock.elapsedRealtime()) ?: return
+        if (!presenceFlushArmed.compareAndSet(false, true)) return
+        scope.launch {
+            delay(delayMs + 50)
+            presenceFlushArmed.set(false)
+            recordPresence(presenceDebouncer.flushDue(SystemClock.elapsedRealtime()))
+        }
     }
 
     /**
@@ -445,31 +641,59 @@ class PairingCoordinator(
                 return
             }
         }
-        dial(host, port, peerName, deviceId)
+        dial(host, port, peerName, deviceId, RetryTrigger.USER)
     }
 
     /** Opens one outgoing session. Never touches any other device's session. */
-    private fun dial(host: String, port: Int, peerName: String, expectedDeviceId: String?) {
+    private fun dial(host: String, port: Int, peerName: String, expectedDeviceId: String?, trigger: RetryTrigger) {
         expectedDeviceId?.let { reconnectJobs.remove(it)?.cancel() }
         val dialKey = expectedDeviceId ?: "$host:$port"
         if (outgoingDials.putIfAbsent(dialKey, peerName) != null) return
-        diagnostics.record("pairing", "connection_started")
+        val shadowPeer = expectedDeviceId?.takeIf { it in registry.trustedDeviceIds() }
+        val shadowAttempt = shadowPeer?.let { id ->
+            val endpoints = registry.endpoints(id)
+            val index = endpoints.indexOfFirst { it.host == host && it.port == port }.takeIf { it >= 0 }
+            retryShadow.attemptStarted(id, trigger, classifyEndpoint(host), index, index?.let { endpoints.size })
+        }
+        diagnostics.record(
+            "connect", "attempt_started", trigger.token, peer = expectedDeviceId, attempt = shadowAttempt,
+            data = mapOf("endpointKind" to classifyEndpoint(host), "trusted" to (shadowPeer != null)),
+        )
         android.util.Log.i("Bridgey", "CONNECT attempting $host:$port peer=$peerName")
         refreshState()
         scope.launch {
             runCatching { connectWithTimeout(host, port) }
                 .onSuccess {
                     android.util.Log.i("Bridgey", "CONNECT established $host:$port")
-                    handle(it, initiatedLocally = true, peerHint = peerName, expectedDeviceId = expectedDeviceId, dialKey = dialKey)
+                    diagnostics.record("connect", "tcp_connected", peer = expectedDeviceId, attempt = shadowAttempt)
+                    if (shadowPeer != null && shadowAttempt != null) {
+                        val local = it.localAddress?.hostAddress
+                        retryShadow.attemptTransport(shadowPeer, shadowAttempt)
+                        scope.launch { retryShadow.attemptRoute(shadowPeer, shadowAttempt, networkProbe.route(local, "socket_local_address")) }
+                    }
+                    handle(it, initiatedLocally = true, peerHint = peerName, expectedDeviceId = expectedDeviceId, dialKey = dialKey, shadowAttempt = shadowAttempt)
                 }
                 .onFailure {
                     outgoingDials.remove(dialKey)
                     android.util.Log.w("Bridgey", "CONNECT failed $host:$port: ${it.javaClass.simpleName}: ${it.message}")
+                    expectedDeviceId?.let { id -> recordConnectFailed(id, classifyConnectFailure(it), attempt = shadowAttempt) }
+                    if (shadowPeer != null && shadowAttempt != null) {
+                        val local = localAddressFromConnectError(it.message)
+                        scope.launch { retryShadow.attemptRoute(shadowPeer, shadowAttempt, networkProbe.route(local, "connect_error_local_address")) }
+                    }
                     failureMessage = "Could not connect to $peerName"
-                    diagnostics.record("protocol", "session_failed", "rejected")
+                    // A failed TCP connect is not a protocol error and not the loss of a session.
+                    diagnostics.record(
+                        "connect", "tcp_failed", classifyConnectFailure(it).token, peer = expectedDeviceId, attempt = shadowAttempt,
+                        data = mapOf("error" to it.javaClass.simpleName),
+                    )
                     if (expectedDeviceId != null && expectedDeviceId in registry.trustedDeviceIds()) scheduleReconnect(expectedDeviceId)
                     refreshState()
                 }
+        }
+        // R3a: network facts at the start of this attempt, read in parallel (never delays the connect).
+        if (shadowPeer != null && shadowAttempt != null) {
+            scope.launch { retryShadow.attemptNetwork(shadowPeer, shadowAttempt, networkProbe.snapshot(host)) }
         }
     }
 
@@ -518,7 +742,12 @@ class PairingCoordinator(
     }
 
     fun forget(deviceId: String) {
+        // P5: nothing of this Mac stays a media candidate over BLE (before its session ends).
+        mediaContinuityBle.forget(deviceId)
+        synchronized(bleLock) { blePeripheral?.closeDevice(deviceId) }
         registry.forget(deviceId)
+        linkOutages.forget(deviceId)
+        retryShadow.forget(deviceId)
         settings.removeDevice(deviceId)
         if (settings.state.value.preferredDeviceId == deviceId) settings.setPreferredDevice(null)
         reconnectJobs.remove(deviceId)?.cancel()
@@ -1179,6 +1408,7 @@ class PairingCoordinator(
             val step = notificationTargets.update(target, eligible)
             step.clear.forEach { sendNotificationClear(it, eligible.getValue(it)) }
             step.reconcile?.let(BridgeyNotificationListenerService::requestReconciliation)
+            step.reconcile?.let { diagnostics.record("feature", "resync_requested", "notifications", peer = it) }
             if (step.reconcile != null || step.clear.isNotEmpty()) {
                 android.util.Log.i(
                     "Bridgey",
@@ -1195,13 +1425,24 @@ class PairingCoordinator(
      */
     private fun refreshMediaTarget() {
         synchronized(mediaTargets) {
-            val eligible = targets(FeatureApplicability.Feature.MEDIA_REMOTE)
+            val overTcp = targets(FeatureApplicability.Feature.MEDIA_REMOTE)
                 .mapNotNull { entry -> peers.connectedSession(entry.deviceId)?.let { entry.deviceId to it } }
                 .toMap()
-            val target = mediaRemoteTarget(settings.state.value.preferredDeviceId, activePeerId, eligible.keys.toList())
+            // P5: a TCP candidate stays one over its authenticated BLE link while the session is gone.
+            val bleLinks = synchronized(bleLock) { blePeripheral }?.status()?.links?.mapValues { it.value.session }.orEmpty()
+            val candidates = mediaContinuityBle.candidates(overTcp, bleLinks) { settings.isEnabled(BridgeyFeature.MEDIA, it) }
+            val eligible = candidates.tokens
+            candidates.releasedOverLink.forEach(mediaRemote::sendCleared) // over the link: no session
+            // P5: a committed target whose session is gone but whose BLE link holds it stays the target -
+            // a TCP outage never moves media to another Mac (the preferred Mac, when set, decides first).
+            val routed = mediaTargets.target?.takeIf { it in eligible && it !in overTcp } ?: activePeerId
+            val target = mediaRemoteTarget(settings.state.value.preferredDeviceId, routed, eligible.keys.toList())
             val step = mediaTargets.update(target, eligible)
             step.clear.forEach(mediaRemote::sendCleared)
-            if (step.reconcile != null) mediaRemote.sendFreshState()
+            if (step.reconcile != null) {
+                mediaRemote.sendFreshState()
+                diagnostics.record("feature", "resync_requested", "media", peer = step.reconcile)
+            }
             if (step.reconcile != null || step.clear.isNotEmpty()) {
                 android.util.Log.i(
                     "Bridgey",
@@ -1656,7 +1897,75 @@ class PairingCoordinator(
             is PairingState.Failed -> "failed"
         }
         val localFeatures = BridgeyFeature.entries.associateWith { settings.isEnabled(it, null) }
-        return diagnostics.report(appContext, stateName, mutableFileTransfers.value.values, localFeatures, mutableRemoteFeatures.value)
+        return diagnostics.report(
+            appContext, stateName, mutableFileTransfers.value.values, localFeatures, mutableRemoteFeatures.value, peerLinkReports(),
+            retryShadow.report(), peerReachability(),
+        )
+    }
+
+    /**
+     * P2 PEER REACHABILITY (read-only): every trusted or connected peer across TCP, BLE, discovery
+     * and proven feature freshness. Reads existing state only; sends nothing and decides nothing.
+     */
+    internal fun peerReachability(): List<PeerReachability> {
+        val links = linkOutages.links()
+        val ble = synchronized(bleLock) { blePeripheral }?.status()
+        val presence = registry.presence()
+        val now = SystemClock.elapsedRealtime()
+        val preferred = settings.state.value.preferredDeviceId
+        val active = activePeerId
+        return (registry.trustedDeviceIds() + peers.connectedInOrder().map { it.deviceId }).distinct().sorted().map { id ->
+            val session = peers.connectedSession(id)
+            PeerReachabilityBuilder.build(
+                PeerReachabilityBuilder.Inputs(
+                    deviceId = id,
+                    tcpState = peers.state(id),
+                    tcpLastReceivedMs = session?.lastReceivedAtMillis,
+                    tcpHeartbeatSupported = session?.heartbeatSupported == true,
+                    link = links[id],
+                    ble = ble,
+                    presence = presence[id],
+                    capabilitiesReceived = peers.capabilities(id) != null,
+                    preferred = preferred == id,
+                    active = active == id,
+                ),
+                now,
+            )
+        }
+    }
+
+    /** CONNECTIVITY DIAGNOSTICS V1: every trusted, connected or recently failing peer. */
+    private fun peerLinkReports(): List<PeerLinkReport> {
+        val links = linkOutages.links()
+        val lastOutages = linkOutages.lastOutages()
+        val now = SystemClock.elapsedRealtime()
+        val trusted = registry.trustedDeviceIds()
+        return (trusted + peers.connectedInOrder().map { it.deviceId }).distinct().sorted().map { id ->
+            PeerLinkReport(
+                deviceId = id,
+                state = peers.state(id).name.lowercase(),
+                lastReceivedAgeMs = peers.connectedSession(id)?.let { now - it.lastReceivedAtMillis },
+                reconnectAttempts = reconnectAttempts[id] ?: 0,
+                link = links[id],
+                lastOutage = lastOutages[id],
+            )
+        }
+    }
+
+    private fun recordLink(events: List<LinkEvent>) = events.forEach { diagnostics.record(it) }
+
+    /**
+     * Only trusted devices have outages (an announced id is not proof before authentication), and
+     * not while the device has another, connected session (a losing duplicate dial is no outage).
+     */
+    private fun recordConnectFailed(deviceId: String, reason: LinkReason, identityMismatch: Boolean = false, attempt: Int? = null) {
+        if (deviceId !in registry.trustedDeviceIds()) return
+        if (peers.connectedSession(deviceId) != null) {
+            retryShadow.attemptSuperseded(deviceId, attempt) // another session of this peer is connected
+            return
+        }
+        recordLink(linkOutages.connectFailed(deviceId, reason))
+        retryShadow.attemptFailed(deviceId, reason, identityMismatch, attempt)
     }
 
     fun clearTransferHistory() {
@@ -1668,11 +1977,19 @@ class PairingCoordinator(
 
     fun stop() {
         pause()
+        synchronized(bleLock) {
+            blePeripheral?.shutdown()
+            blePeripheral = null
+        }
         scope.cancel()
     }
 
     fun pause() {
+        recordPresence(presenceDebouncer.flushAll(SystemClock.elapsedRealtime()))
+        diagnostics.flushSuppressedAttempts()
+        diagnostics.record("app", "paused")
         running = false
+        synchronized(bleLock) { blePeripheral?.stop() }
         reconnectJobs.values.forEach(Job::cancel)
         reconnectJobs.clear()
         (peers.identifiedSessions() + peers.pendingSessions()).forEach { endSession(it, Reconnect.NONE) }
@@ -1701,18 +2018,21 @@ class PairingCoordinator(
         refreshState()
     }
 
-    private fun handle(socket: Socket, initiatedLocally: Boolean, peerHint: String?, expectedDeviceId: String?, dialKey: String?) {
+    private fun handle(socket: Socket, initiatedLocally: Boolean, peerHint: String?, expectedDeviceId: String?, dialKey: String?, shadowAttempt: Int? = null) {
         // A socket is pending until it says which device it is; duplicate protection is then applied
         // per deviceId (identify), so it can never displace another device's session.
         socket.keepAlive = true
         socket.tcpNoDelay = true
         socket.soTimeout = HEARTBEAT_INTERVAL_MILLIS.toInt()
         val current = Session(socket, SessionWriter(scope))
+        current.shadowAttempt = shadowAttempt
         current.initiatedLocally = initiatedLocally
         current.expectedDeviceId = expectedDeviceId
         dialKey?.let(outgoingDials::remove)
+        if (!initiatedLocally) diagnostics.record("connect", "incoming_accepted")
         if (!running || peers.pendingSessions().size >= MAX_PENDING_SESSIONS) {
             android.util.Log.w("Bridgey", "CONNECT refusing connection (running=$running)")
+            diagnostics.record("session", "refused", if (!running) "not_running" else "too_many_pending", attempt = shadowAttempt)
             current.close()
             return
         }
@@ -1741,7 +2061,16 @@ class PairingCoordinator(
                         break
                     }
                     current.lastReceivedAtMillis = SystemClock.elapsedRealtime()
+                    val authenticatedBefore = !current.shadowActiveReported && peers.phase(current) == PeerSessionPhase.CONNECTED
                     receive(current, Message.decode(line))
+                    // R3a: the first message after authentication is the evidence of an ACTIVE session.
+                    if (authenticatedBefore) {
+                        current.shadowActiveReported = true
+                        peers.connectedDeviceId(current)?.let {
+                            diagnostics.record("session", "active", peer = it, attempt = current.shadowAttempt, session = sessionPseudonym(current.id))
+                            retryShadow.active(it, current.shadowAttempt)
+                        }
+                    }
                 } catch (_: SocketTimeoutException) {
                     if (!peers.contains(current)) break
                     val sinceLastReceivedMs = SystemClock.elapsedRealtime() - current.lastReceivedAtMillis
@@ -1752,6 +2081,8 @@ class PairingCoordinator(
                     if (phase == null || phase == PeerSessionPhase.CONNECTING) {
                         if (SystemClock.elapsedRealtime() - current.createdAtMillis > HANDSHAKE_TIMEOUT_MILLIS) {
                             android.util.Log.w("Bridgey", "TRANSPORT handshake timed out")
+                            diagnostics.record("session", "handshake_timeout", peer = peers.deviceId(current), attempt = current.shadowAttempt)
+                            current.closeReason = LinkReason.HANDSHAKE_TIMEOUT
                             break
                         }
                     }
@@ -1767,6 +2098,12 @@ class PairingCoordinator(
                                 "Bridgey",
                                 "CONNECTION lost: heartbeat timed out (sinceLastReceivedMs=$sinceLastReceivedMs)",
                             )
+                            diagnostics.record(
+                                "heartbeat", "timeout", peer = peers.deviceId(current), attempt = current.shadowAttempt,
+                                session = sessionPseudonym(current.id),
+                                data = mapOf("sinceLastReceivedMs" to sinceLastReceivedMs, "heartbeatSupported" to current.heartbeatSupported),
+                            )
+                            current.closeReason = LinkReason.HEARTBEAT
                             break
                         }
                         if (!current.send(Message(
@@ -1776,6 +2113,8 @@ class PairingCoordinator(
                             ))
                         ) {
                             android.util.Log.w("Bridgey", "CONNECTION lost: heartbeat.ping send failed")
+                            diagnostics.record("heartbeat", "send_failed", peer = peers.deviceId(current), session = sessionPseudonym(current.id))
+                            current.closeReason = LinkReason.READ_WRITE_ERROR
                             break
                         }
                     }
@@ -1786,6 +2125,7 @@ class PairingCoordinator(
             android.util.Log.w("Bridgey", "CONNECTION read loop ended with exception: ${it.javaClass.simpleName}: ${it.message}")
         }
         if (!peers.contains(current)) return // already ended (duplicate, displaced, forgotten, paused)
+        if (current.closeReason == null) current.closeReason = classifyReadLoopEnd(result.exceptionOrNull())
         if (peers.phase(current) == PeerSessionPhase.CONNECTED) {
             current.deviceIdForLog().let { android.util.Log.i("Bridgey", "CONNECTION lost: clean disconnect after being connected peer=$it") }
             diagnostics.record("transport", "disconnected", "reconnecting")
@@ -1809,23 +2149,58 @@ class PairingCoordinator(
         // Lifecycle is bound to this session object: only the session that was started ends its
         // device (a failed pending dial or an older session never ends a newer one).
         val identifiedDeviceId = peers.deviceId(current)
+        val wasConnected = peers.phase(current) == PeerSessionPhase.CONNECTED
         val deviceId = peers.remove(current)
         current.close()
+        val now = SystemClock.elapsedRealtime()
+        diagnostics.record(
+            "session", if (wasConnected) "lost" else "ended_before_auth",
+            current.closeReason?.token ?: if (reconnect == Reconnect.NONE) "local_close" else LinkReason.UNKNOWN.token,
+            peer = identifiedDeviceId ?: current.expectedDeviceId, durationMs = now - current.createdAtMillis,
+            attempt = current.shadowAttempt, session = sessionPseudonym(current.id),
+            data = mapOf(
+                "direction" to if (current.initiatedLocally) "outgoing" else "incoming",
+                "sinceLastReceivedMs" to now - current.lastReceivedAtMillis,
+                "reconnect" to reconnect.name,
+            ),
+        )
+        // CONNECTIVITY DIAGNOSTICS V1: only ends that reconnect are outages (pause/forget are not).
+        if (reconnect != Reconnect.NONE) {
+            val reason = current.closeReason ?: LinkReason.UNKNOWN
+            if (wasConnected && identifiedDeviceId != null) {
+                if (identifiedDeviceId in registry.trustedDeviceIds()) {
+                    recordLink(linkOutages.disconnected(identifiedDeviceId, reason))
+                    retryShadow.attemptEnded(identifiedDeviceId, current.shadowAttempt)
+                    retryShadow.sessionLost(identifiedDeviceId)
+                }
+            } else if (current.initiatedLocally || identifiedDeviceId != null) {
+                (identifiedDeviceId ?: current.expectedDeviceId)?.let { recordConnectFailed(it, reason, current.shadowIdentityMismatch, current.shadowAttempt) }
+            }
+        }
         recomputeActivePeer()
         identifiedDeviceId?.let { peerLifecycle.sessionEnded(it, current) }
         if (deviceId == null || deviceId !in registry.trustedDeviceIds()) return
         when (reconnect) {
             Reconnect.NONE -> Unit
-            Reconnect.IMMEDIATE -> connectTrustedPeersIfNeeded()
+            Reconnect.IMMEDIATE -> connectTrustedPeersIfNeeded(RetryTrigger.SESSION_LOST)
             Reconnect.BACKOFF -> scheduleReconnect(deviceId)
         }
     }
 
     /** Fails one session (handshake or protocol error) and backs off reconnecting to that device only. */
-    private fun failSession(current: Session, message: String) {
+    private fun failSession(current: Session, message: String, reason: LinkReason = LinkReason.PROTOCOL_ERROR) {
         android.util.Log.w("Bridgey", "PAIRING failed: $message (peer=${current.deviceIdForLog()})")
+        if (current.closeReason == null) current.closeReason = reason
         failureMessage = message
-        diagnostics.record("protocol", "session_failed", "rejected")
+        // Only a real protocol/authentication failure is a protocol event; every other end before
+        // authentication is recorded by endSession as session/ended_before_auth with its reason.
+        val failure = current.closeReason ?: reason
+        if (failure == LinkReason.PROTOCOL_ERROR || failure == LinkReason.AUTH_ERROR) {
+            diagnostics.record(
+                "protocol", "session_failed", failure.token,
+                peer = peers.deviceId(current) ?: current.expectedDeviceId, attempt = current.shadowAttempt,
+            )
+        }
         endSession(current, Reconnect.BACKOFF)
     }
 
@@ -1834,16 +2209,27 @@ class PairingCoordinator(
         val outcome = peers.identify(current, remoteId)
         if (outcome.result != PeerIdentifyResult.IDENTIFIED) {
             android.util.Log.i("Bridgey", "CONNECT rejecting connection for peer=${remoteId.take(8)}: ${outcome.result}")
+            diagnostics.record(
+                "session", "rejected", outcome.result.name, peer = remoteId, attempt = current.shadowAttempt,
+                data = mapOf(
+                    "direction" to if (current.initiatedLocally) "outgoing" else "incoming",
+                    "existingState" to peers.state(remoteId).name,
+                    "existingSinceLastReceivedMs" to peers.connectedSession(remoteId)?.let { SystemClock.elapsedRealtime() - it.lastReceivedAtMillis },
+                ),
+            )
             val identifiedDeviceId = peers.deviceId(current)
             peers.remove(current)
             identifiedDeviceId?.let { peerLifecycle.sessionEnded(it, current) }
             current.close()
+            retryShadow.attemptSuperseded(remoteId, current.shadowAttempt)
             refreshState()
             return false
         }
         outcome.displaced?.let {
             android.util.Log.i("Bridgey", "CONNECT simultaneous dial with peer=${remoteId.take(8)}: keeping the lower-id initiated connection")
+            diagnostics.record("session", "displaced", "simultaneous_dial", peer = remoteId, attempt = it.shadowAttempt)
             it.close()
+            retryShadow.attemptSuperseded(remoteId, it.shadowAttempt)
         }
         return true
     }
@@ -1916,9 +2302,13 @@ class PairingCoordinator(
     }
 
     /** Dials every trusted, discovered device that has no session yet (lower deviceId dials). */
-    private fun connectTrustedPeersIfNeeded() {
-        if (server == null) return
+    private fun connectTrustedPeersIfNeeded(trigger: RetryTrigger) {
+        if (server == null) {
+            recordReconnectDecisions(trigger, listening = false)
+            return
+        }
         synchronized(coreLock) {
+            recordReconnectDecisions(trigger, listening = true)
             ReconnectPlanner.discoveryDialTargets(
                 localDeviceId,
                 registry.trustedDeviceIds(),
@@ -1929,8 +2319,28 @@ class PairingCoordinator(
             }.forEach { (id, endpoint) ->
                 val name = registry.presence()[id]?.name ?: "Bridgey device"
                 android.util.Log.i("Bridgey", "RECONNECT auto-pair match peer=$name")
-                dial(endpoint.host, endpoint.port, name, id)
+                dial(endpoint.host, endpoint.port, name, id, trigger)
             }
+        }
+    }
+
+    /**
+     * RECONNECT DIAGNOSTICS: why each trusted peer is (not) dialled by this pass, recorded only when
+     * a peer's reason changes. Read-only - computed before and independently of the planner call.
+     */
+    private fun recordReconnectDecisions(trigger: RetryTrigger, listening: Boolean) = runCatching {
+        val presence = registry.presence()
+        val reasons = registry.trustedDeviceIds().associateWith { id ->
+            if (!listening) "not_listening" else reconnectSkipReason(
+                localDeviceId, id, trusted = true, state = peers.state(id), sessionBusy = peers.isBusy(id),
+                dialInFlight = outgoingDials.containsKey(id), backoffPending = reconnectJobs.containsKey(id), presence = presence[id],
+            )
+        }
+        reconnectDecisions.changes(reasons).forEach { (peer, reason) ->
+            diagnostics.record(
+                "reconnect", "skipped", reason, peer = peer,
+                data = mapOf("trigger" to trigger.token, "reconnectAttempts" to (reconnectAttempts[peer] ?: 0)),
+            )
         }
     }
 
@@ -2023,7 +2433,8 @@ class PairingCoordinator(
                 val proof = message.proof ?: return failSession(current, "Invalid pairing confirmation")
                 val signature = message.signature ?: return failSession(current, "Invalid pairing confirmation")
                 if (registry.evaluate(remoteId, identityKey) == TrustEvaluation.IDENTITY_MISMATCH) {
-                    return failSession(current, "Pinned identity changed")
+                    current.shadowIdentityMismatch = true
+                    return failSession(current, "Pinned identity changed", LinkReason.AUTH_ERROR)
                 }
                 if (
                     remoteId != current.remoteDeviceId || !Crypto.verifyConfirmationProof(
@@ -2033,7 +2444,7 @@ class PairingCoordinator(
                         identityKey,
                         proof,
                     ) || !Crypto.verifySignature(identityKey, authTranscript(current), signature)
-                ) return failSession(current, "Pairing authentication failed")
+                ) return failSession(current, "Pairing authentication failed", LinkReason.AUTH_ERROR)
                 current.remoteIdentityKey = identityKey
                 current.remoteConfirmed = true
                 completeIfConfirmed(current)
@@ -2257,7 +2668,7 @@ class PairingCoordinator(
     private fun receiveMediaRemoteAction(current: Session, message: Message) {
         val messageId = message.messageId ?: return
         val sender = peers.connectedDeviceId(current)
-        if (!acceptsMediaRemoteAction(sender, mediaTargets.target)) {
+        if (sender == null || !acceptsMediaRemoteAction(sender, mediaTargets.target)) {
             android.util.Log.i("Bridgey", "MEDIA action ignored: sender is not the media target Mac")
             return
         }
@@ -2278,20 +2689,60 @@ class PairingCoordinator(
         if (payload.optInt("version") != 1 || runCatching { UUID.fromString(requestId) }.isFailure) {
             return failSession(current, "Invalid media action")
         }
-        val (accepted, reason) = mediaRemote.handleAction(payload, sender)
+        executeMediaRemoteAction(sender, payload, requestId) { ack ->
+            // MD-10: the ack goes back to the session the action came from, never to another peer.
+            if (peers.connectedSession(sender) === current) {
+                send(sender, "media.remote.action.ack", ack, deliveryClass = DeliveryClass.SMALL_CONTROL)
+            }
+        }
+    }
+
+    /**
+     * P5: a media.remote.action that arrived over the authenticated BLE link of [sender] - the same
+     * checks as over TCP (target Mac, local grant, size, version, requestId) and the same execution;
+     * the ack goes back over that link. An invalid message is ignored (there is no session to fail).
+     */
+    private fun receiveBleMediaAction(sender: String, plaintext: ByteArray) {
+        if (!acceptsMediaRemoteAction(sender, mediaTargets.target)) {
+            diagnostics.record("media", "ble_message_ignored", outcome = "not_target", peer = sender)
+            return
+        }
+        if (!settings.isEnabled(BridgeyFeature.MEDIA, sender) || plaintext.size > 4_096) return
+        val payload = runCatching { JSONObject(plaintext.toString(Charsets.UTF_8)) }.getOrNull() ?: return
+        val requestId = payload.optString("requestId")
+        if (payload.optInt("version") != 1 || runCatching { UUID.fromString(requestId) }.isFailure) return
+        // The ack goes to the same Mac: its session if it is back, else the link (PeerDelivery).
+        executeMediaRemoteAction(sender, payload, requestId) { ack ->
+            send(sender, "media.remote.action.ack", ack, deliveryClass = DeliveryClass.SMALL_CONTROL)
+        }
+    }
+
+    /** P1 + P5: executes one validated action at most once per (sender, requestId) and acks it via [reply]. */
+    private fun executeMediaRemoteAction(sender: String, payload: JSONObject, requestId: String, reply: (ByteArray) -> Unit) {
+        // P1: executed at most once per (sender, requestId); a repeat gets the first outcome again.
+        val result = mediaActionIdempotency.handle(sender, requestId) { mediaRemote.handleAction(payload, sender) }
+        val (accepted, reason) = when (result) {
+            is MediaActionIdempotency.Result.Executed -> result.outcome.accepted to result.outcome.reason
+            is MediaActionIdempotency.Result.Replayed -> {
+                diagnostics.record("media", "action_duplicate", outcome = "replayed", peer = sender)
+                result.outcome.accepted to result.outcome.reason
+            }
+            MediaActionIdempotency.Result.InProgress -> {
+                diagnostics.record("media", "action_duplicate", outcome = "in_progress", peer = sender)
+                return // the first delivery is still executing; it sends the ack
+            }
+        }
         android.util.Log.i(
             "Bridgey",
-            "MEDIA action received action=${payload.optString("action")} accepted=$accepted reason=${reason ?: "-"}",
+            "MEDIA action received action=${payload.optString("action")} accepted=$accepted reason=${reason ?: "-"}" +
+                if (result is MediaActionIdempotency.Result.Replayed) " (repeat, not executed)" else "",
         )
         val ackPayload = JSONObject()
             .put("version", 1)
             .put("requestId", requestId)
             .put("accepted", accepted)
             .apply { reason?.let { put("reason", it) } }
-        // MD-10: the ack goes back to the session the action came from, never to another peer.
-        if (sender != null && peers.connectedSession(sender) === current) {
-            send(sender, "media.remote.action.ack", ackPayload.toString().toByteArray(Charsets.UTF_8))
-        }
+        reply(ackPayload.toString().toByteArray(Charsets.UTF_8))
         diagnostics.record("media", "action_received", outcome = "${payload.optString("action")}:${if (accepted) "accepted" else reason}")
     }
 
@@ -2438,11 +2889,11 @@ class PairingCoordinator(
             incomingFiles.contains(FileTransferKey(sender, transferId))
         ) return failSession(current, "Invalid file offer")
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) {
-            return failSession(current, "Receiving files requires Android 10 or newer")
+            return failSession(current, "Receiving files requires Android 10 or newer", LinkReason.LOCAL_ERROR)
         }
         val transfer = runCatching {
             IncomingFileTransfer(appContext, transferId, name, mimeType, size, hash)
-        }.getOrElse { return failSession(current, "Could not create file in Downloads") }
+        }.getOrElse { return failSession(current, "Could not create file in Downloads", LinkReason.LOCAL_ERROR) }
         val key = FileTransferKey(sender, transferId)
         incomingFiles.insert(key, transfer)
         val status = FileTransferText.receiving(transfer.displayName, displayName(sender), transfer.progress.status(0, force = true).orEmpty())
@@ -2648,7 +3099,12 @@ class PairingCoordinator(
             reconnectJobs.remove(id)?.cancel()
             reconnectAttempts.remove(id)
             failureMessage = null
-            diagnostics.record("pairing", "connected")
+            diagnostics.record(
+                "session", "authenticated", peer = id, attempt = current.shadowAttempt, session = sessionPseudonym(current.id),
+                data = mapOf("direction" to if (current.initiatedLocally) "outgoing" else "incoming"),
+            )
+            recordLink(linkOutages.connected(id))
+            retryShadow.attemptAuthenticated(id, current.shadowAttempt, sessionPseudonym(current.id))
             sendFeatureState(current)
             if (settings.state.value.preferredDeviceId == null) settings.setPreferredDevice(id)
             recomputeActivePeer()
@@ -2700,11 +3156,18 @@ class PairingCoordinator(
 
     /**
      * Addressed messaging: queues an encrypted feature message on exactly this device's connected
-     * session (its own outbox), independent of the routed (active) peer. False when that device is
-     * not connected.
+     * session (its own outbox), independent of the routed (active) peer. [deliveryClass] declares what
+     * the message needs (PeerDelivery): the session when connected, else (P5, enabled media kinds
+     * only) the device's BLE link - never both, never another peer. False when neither is available.
      */
-    fun send(to: String, kind: String, payload: ByteArray, messageId: String = UUID.randomUUID().toString()): Boolean =
-        peers.deliver(to) { session ->
+    fun send(
+        to: String, kind: String, payload: ByteArray, messageId: String = UUID.randomUUID().toString(),
+        deliveryClass: DeliveryClass = DeliveryClass.SESSION_ONLY,
+    ): Boolean = PeerDelivery.deliver(
+        to, kind, deliveryClass, peers,
+        sessionIndependentLinkReady = synchronized(bleLock) { blePeripheral }?.status()?.links?.containsKey(to) == true,
+        viaSessionIndependent = { sendOverBle(to, kind, payload) },
+    ) { session ->
         val key = session.pairingKey ?: return@deliver false
         session.outbox.enqueue {
             val encrypted = Crypto.encrypt(key, payload)
@@ -2719,6 +3182,16 @@ class PairingCoordinator(
             )
         }
         true
+    }
+
+    /** P5: an enabled media message over [to]'s BLE link; a state that does not fit drops only its artwork. */
+    private fun sendOverBle(to: String, kind: String, payload: ByteArray): Boolean {
+        val plaintext = bleMediaPlaintext(kind, payload) ?: run {
+            diagnostics.record("media", "ble_message_not_sent", outcome = "too_large", peer = to, data = mapOf("kind" to kind))
+            return false
+        }
+        if (plaintext !== payload) diagnostics.record("media", "ble_artwork_omitted", peer = to)
+        return synchronized(bleLock) { blePeripheral }?.sendMessage(to, kind, plaintext) == true
     }
 
     private fun emitLocalAuthorizationChanges(state: BridgeySettingsState) {
@@ -2918,15 +3391,15 @@ class PairingCoordinator(
         // and keep colliding on every subsequent retry.
         val delayMillis = reconnectDelayMillis(attempt) + kotlin.random.Random.nextLong(1_000L)
         android.util.Log.i("Bridgey", "RECONNECT scheduling retry for peer=${deviceId.take(8)} in ${delayMillis}ms (attempt=$attempt)")
-        diagnostics.record("reconnect", "scheduled")
+        diagnostics.record("reconnect", "scheduled", peer = deviceId, attempts = attempt, data = mapOf("delayMs" to delayMillis))
         val job = scope.launch {
             delay(delayMillis)
             reconnectJobs.remove(deviceId)
             android.util.Log.i("Bridgey", "RECONNECT attempt $attempt for peer=${deviceId.take(8)}: retrying discovery")
-            diagnostics.record("reconnect", "attempt")
+            diagnostics.record("reconnect", "attempt", peer = deviceId, attempts = attempt)
             failureMessage = null
             refreshState()
-            connectTrustedPeersIfNeeded()
+            connectTrustedPeersIfNeeded(RetryTrigger.BACKOFF)
         }
         reconnectJobs.put(deviceId, job)?.cancel()
     }
@@ -2997,6 +3470,13 @@ class PairingCoordinator(
         var remoteConfirmed = false
         @Volatile var lastReceivedAtMillis = SystemClock.elapsedRealtime()
         @Volatile var heartbeatSupported = false
+        /** CONNECTIVITY DIAGNOSTICS V1: why this session ended, set where the cause is known. */
+        @Volatile var closeReason: LinkReason? = null
+        /** R3a shadow policy: the first post-authentication message was seen / the pinned key differed. */
+        @Volatile var shadowActiveReported = false
+        @Volatile var shadowIdentityMismatch = false
+        /** R3a attempt journal: the outgoing attempt that opened this session (null for inbound). */
+        @Volatile var shadowAttempt: Int? = null
         /** The device an outgoing dial targets (discovery hint) until the peer identifies itself. */
         var expectedDeviceId: String? = null
         val createdAtMillis = SystemClock.elapsedRealtime()

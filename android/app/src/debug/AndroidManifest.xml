@@ -1,0 +1,32 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- DEBUG-ONLY additions for experiments/ble-transport-poc and the BLE transport test path. Merged into debug builds only; a
+     release build has neither these permissions nor the receiver (nor the POC code). -->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <uses-permission android:name="android.permission.BLUETOOTH" android:maxSdkVersion="30" />
+    <uses-permission android:name="android.permission.BLUETOOTH_ADMIN" android:maxSdkVersion="30" />
+    <uses-permission android:name="android.permission.BLUETOOTH_ADVERTISE" />
+    <uses-permission android:name="android.permission.BLUETOOTH_CONNECT" />
+
+    <application>
+        <!-- Started from adb only: the DUMP permission is held by the shell, never by other apps. -->
+        <receiver
+            android:name=".BlePocReceiver"
+            android:exported="true"
+            android:permission="android.permission.DUMP">
+            <intent-filter>
+                <action android:name="dev.bridgey.blepoc.START" />
+                <action android:name="dev.bridgey.blepoc.STOP" />
+            </intent-filter>
+        </receiver>
+        <!-- BLE transport (Phase B1) test path: toggles the off-by-default flag. Shell only (DUMP). -->
+        <receiver
+            android:name=".BleTransportTestReceiver"
+            android:exported="true"
+            android:permission="android.permission.DUMP">
+            <intent-filter>
+                <action android:name="dev.bridgey.ble.ENABLE" />
+                <action android:name="dev.bridgey.ble.DISABLE" />
+            </intent-filter>
+        </receiver>
+    </application>
+</manifest>

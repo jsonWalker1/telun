@@ -40,6 +40,8 @@ internal data class SelectedDeviceContext(
     val selected: DeviceListItem?,
     /** The connected peer legacy single-peer features currently use (preferredDeviceId routing). */
     val routed: DeviceListItem?,
+    /** The user's preferred device (settings), connected or not; null when none is set. */
+    val preferredDeviceId: String? = null,
 ) {
     /**
      * Legacy feature state (telemetry, media, calls, files, clipboard, links, screen share) belongs
@@ -52,10 +54,24 @@ internal data class SelectedDeviceContext(
     val legacyFeaturesUseOtherPeer: DeviceListItem?
         get() = routed?.takeIf { it.deviceId != selected?.deviceId }
 
+    /**
+     * The selected peer is routed only as a stand-in: the preferred device is another, unconnected
+     * one. Notifications and Mac media follow the preferred device without fallback (MD-9/10), so
+     * nothing reaches the selected peer until the user makes it the preferred device.
+     */
+    val selectedStandsInForPreferred: Boolean
+        get() = legacyFeaturesApply && preferredDeviceId != null && preferredDeviceId != routed?.deviceId
+
     companion object {
-        fun make(items: List<DeviceListItem>, selectedDeviceId: String?, routedDeviceId: String?) = SelectedDeviceContext(
+        fun make(
+            items: List<DeviceListItem>,
+            selectedDeviceId: String?,
+            routedDeviceId: String?,
+            preferredDeviceId: String? = null,
+        ) = SelectedDeviceContext(
             selected = items.firstOrNull { it.deviceId == selectedDeviceId && it.isConnected },
             routed = items.firstOrNull { it.deviceId == routedDeviceId && it.isConnected },
+            preferredDeviceId = preferredDeviceId,
         )
     }
 }

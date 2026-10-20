@@ -148,18 +148,21 @@ final class MediaRemoteController: ObservableObject {
     private var ordering = MediaRemoteOrderingGuard()
     private let artworkCache = MediaRemoteArtworkCache()
 
-    func receive(_ payload: MediaRemoteStatePayload, from deviceID: String? = nil) {
-        guard allowed() else { return }
+    /// True when the state was APPLIED (shown); false when it was refused (not allowed, another
+    /// phone's "nothing here", or older than what is shown). Received is not the same as applied.
+    @discardableResult
+    func receive(_ payload: MediaRemoteStatePayload, from deviceID: String? = nil) -> Bool {
+        guard allowed() else { return false }
         if let deviceID, deviceID != self.deviceID {
             // Another phone's "nothing here" (e.g. it targets another Mac) never hides the player
             // of the phone that is shown.
-            if !payload.hasSession && state.hasSession { return }
+            if !payload.hasSession && state.hasSession { return false }
             // Another phone's counters are unrelated to the previous phone's.
             ordering.reset()
         }
         guard ordering.accept(generation: payload.generation, sequence: payload.sequence) else {
             NSLog("MEDIA remote state rejected as stale generation=%lld sequence=%lld", payload.generation, payload.sequence)
-            return
+            return false
         }
         var artwork: NSImage?
         if let hash = payload.artworkHash {
@@ -193,6 +196,7 @@ final class MediaRemoteController: ObservableObject {
             String(payload.playing), payload.position, payload.duration, payload.generation, payload.sequence,
             payload.artworkHash ?? "-", payload.volume.map(String.init) ?? "-"
         )
+        return true
     }
 
     func command(_ action: String, value: Int64? = nil) {

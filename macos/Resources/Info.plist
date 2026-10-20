@@ -18,6 +18,8 @@
 	<string>Bridgey.icns</string>
     <key>CFBundleIconName</key>
     <string>AppIcon</string>
+    <key>NSBluetoothAlwaysUsageDescription</key>
+    <string>Bridgey uses Bluetooth only for a developer experiment that is off by default.</string>
     <key>NSLocalNetworkUsageDescription</key>
     <string>Bridgey discovers and connects to your paired Android devices on your local network.</string>
     <key>NSAppleEventsUsageDescription</key>

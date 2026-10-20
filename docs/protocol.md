@@ -206,6 +206,11 @@ Mac" — can never collide or be confused with each other.
 - `media.remote.action.ack`: Android → Mac. `version`, `requestId`, boolean
   `accepted`, optional `reason` (`no_session`, `stale_generation`,
   `unsupported`, `invalid`, `execution_failed`, `rate_limited`).
+- Android executes a `requestId` at most once per sending Mac (kept about two
+  minutes, bounded). A repeated request is not executed again and gets the same
+  ack (`accepted`/`reason`) as its first execution, failures included; a sender
+  that wants another try uses a new `requestId`. Today's Mac sends every command
+  with a fresh `requestId` and never repeats one.
 
 MD-10: Android sends `media.remote.state` to exactly one Mac (its preferred
 Mac while connected and eligible, never another one; the routed Mac only when
@@ -750,6 +755,119 @@ only pointer `MOVE` is coalescible/droppable; pointer down/up, key down/up,
 and text are never dropped — the policies differ because a lost video delta
 just costs a frame until the next keyframe, while a lost key or click is a
 correctness bug from the user's perspective.
+
+### Delivery classes (P4) — routing enabled for Media Continuity only (P5)
+
+Every addressed feature message is sent through one path (`send(to:kind:payload:…)` on both
+platforms, `PeerDelivery` in `PeerDelivery.swift` / `PeerDelivery.kt`) with a **delivery class**: a
+fixed property of the message or of the call, declared by the sending feature.
+
+- `sessionOnly` (default for every existing message): only over the addressed peer's authenticated
+  TCP session; if that peer has no connected session, the message is not sent.
+- `smallControl`: a small message whose feature has made it idempotent or versioned (for example
+  `media.remote.action`, executed at most once per sender and `requestId`, and its
+  `media.remote.action.ack`). It **only declares intent**: a later phase may allow such a kind over a
+  transport independent of the TCP session (the BLE link).
+
+Rules (enforced by `PeerDelivery.route` and its tests):
+- Only kinds on the enabled list may leave the TCP session. P4 left it empty; **P5 enables exactly
+  `media.remote.action`, `media.remote.action.ack` and `media.remote.state`** (see "Media Continuity
+  over BLE" below). Every other message goes over the session or is not sent. TCP wire format,
+  routing and `preferredDeviceId` are unchanged.
+- One route per message: a connected session always wins; there is no dual-send and no automatic
+  fallback. A message for one peer is never delivered to another peer instead.
+- A future BLE use must be enabled for one specific kind by its feature, backed by that feature's
+  requirements on idempotency, size, ordering and acknowledgement. The Health Engine observes and
+  proposes; it has no authority to change a delivery class or a route.
+- Not unified (they stay bound to their session by design): pairing, heartbeat, `features.update`,
+  replies that must use the session a request came on (clipboard / files acks), file transfers,
+  calls, notification commands, video/input channels.
+
+### Media Continuity over BLE (P5, development; BLE off by default)
+
+When the phone and its media Mac have **no TCP session** but an **authenticated BLE link to the same
+device** exists, Media Continuity continues over that link. Development only: BLE stays off by
+default, and **P3 (SIGMA-I-style handshake + rate limiting) is required before BLE is offered more
+widely**.
+
+- **Messages:** only `media.remote.action` (Mac → phone), `media.remote.action.ack` and
+  `media.remote.state` (phone → Mac). On the link they travel as the sealed message
+  `{"t":"msg","kind":"<kind>","p":"<the same JSON plaintext the TCP session would encrypt>"}`; TCP
+  messages are unchanged. Both ends enforce the kind list (sender: `PeerDelivery`; receiver: the
+  accepted kinds of `BleCentral` / `BlePeripheral`). At most 8 KiB of plaintext per message.
+- **Transport choice:** the TCP session whenever the addressed device has one; otherwise its BLE
+  link; otherwise not sent. Never both, never another device.
+- **Size:** a `media.remote.state` that does not fit drops only `artwork` (`artworkHash` stays: the
+  Mac shows its cached artwork, or none); the next TCP resync sends the artwork again. Anything else
+  that does not fit is not sent.
+- **Commands and acks:** `requestId` is executed at most once per sending Mac (P1), whichever
+  transport delivers it; a repeat gets the first ack again. The ack returns the way the command came
+  (session or link). The Mac never retries a command; a new attempt is a new `requestId`.
+- **Target (MD-10), phone:** a Mac that was a media candidate over TCP stays a candidate while its BLE
+  link is authenticated; a link alone never makes a Mac a candidate. A committed target held over BLE
+  stays the target (a TCP outage never moves media to another Mac); the preferred Mac, when set,
+  still decides first and is never replaced. Each change of path (TCP ↔ BLE, new link) sends one
+  fresh state.
+- **Player, Mac:** when the phone's TCP session ends, its player is kept ("held", at most one
+  phone) only if its media flowed over that TCP session, its BLE link is authenticated and media is
+  still allowed here. Media over BLE is accepted only from the held phone while its player is still
+  shown. The hold ends when the link ends without TCP (the player is released as MD-10 does today),
+  when the player is reset or another phone's TCP state takes it over, when media is turned off here,
+  or when the phone is forgotten.
+- **Media turned off on the phone while only the link holds a Mac:** that Mac gets one "no session"
+  state over the link (`features.update` cannot travel over BLE). Commands over BLE run one at a time
+  in arrival order, as over TCP.
+- **Freshness:** a state is evidence only when it was **applied** (newer `generation`/`sequence`), not
+  when it was merely received. `PeerReachability` reports media `verified` from the current TCP
+  session, or - without a session - from a state applied over the current BLE link.
+
+### BLE link (`ble.link.v1`) — Phase B1 transport foundation, off by default
+
+Status: implemented on both platforms behind a flag that is **off by default** (Android
+`transport.ble.enabled` in `bridgey.settings`, only settable through the debug-build test receiver;
+macOS `settings.transport.ble.enabled`). No feature routes traffic over it yet; TCP is unchanged.
+Code: `android/.../BleTransport.kt`, `BlePeripheral.kt`, `BleLinkLimits.kt`;
+`macos/.../BleTransport.swift`, `BleCentral.swift`, `BleLinkLifecycle.swift`.
+
+A BLE link is an additional authenticated channel to an **already trusted** device. It is not a
+session: it never enters `PeerSessionManager`, never negotiates features and never pairs. Trust,
+identity keys and primitives are the production ones of a trusted reconnect.
+
+- **GATT:** the phone is the peripheral and advertises only service
+  `8f700001-bbf7-48b7-b961-96ea99d3934c` (no device name). The Mac writes its byte stream to
+  `8f700002-…` (write without response); the phone notifies its stream on `8f700003-…`. Each stream is
+  a sequence of frames `u32 big-endian length || payload`, chunked to at most 512 bytes per ATT value.
+  Payload byte 0: `0x00` handshake JSON, `0x01` sealed. Before authentication a frame is at most
+  2 KiB, after it 16 KiB.
+- **Handshake** (Mac = initiator, phone = responder; `linkId` is a fresh UUID chosen by the Mac):
+  1. `ble.offer {v: 1, linkId, deviceId, publicKey}` — ephemeral P-256. The phone refuses an unknown
+     `deviceId` before any key work.
+  2. `ble.answer {v, linkId, deviceId, publicKey, identityKey, proof, signature}`.
+  3. `ble.confirm {linkId, deviceId, identityKey, proof, signature}`.
+  4. The phone sends the first sealed message `{"t":"ready"}`; the Mac uses the link only after it.
+
+  `key = pairingMaterial(ECDH, sessionId = linkId)` (`bridgey-pairing-v1`);
+  `proof = confirmationProof(key, linkId, ownDeviceId, ownIdentityKey)`;
+  `signature` = identity ECDSA over
+  `"bridgey-ble-auth-v1" \0 linkId \0 macId \0 phoneId \0 macEph \0 phoneEph` — the shape of the
+  session transcript `bridgey-auth-v1`, with its own label so neither can stand in for the other.
+  A presented identity key must **equal** the pinned one; trust is re-read at the confirm.
+- **Channel:** `ChannelSecurity.deriveChannelKey(key, linkId, "ble", "i2r" | "r2i")`; a sealed payload is
+  `0x01 || nonce(12) || AES-GCM(u64 sequence || JSON)`. The sequence starts at 0 per direction and must
+  be exactly the next one: a replayed, reordered, dropped or tampered frame closes the link.
+- **Messages (B1):** `ready`, `ping {n}` (Mac, every 5 s) and `pong {n}`. Unknown types are ignored. A
+  link silent for 15 s is closed.
+- **Limits:** the phone admits at most 4 BLE connections, closes one that has not authenticated within
+  10 s and keeps one authenticated link per deviceId (a newer one replaces the older). Outgoing queues
+  are bounded (128 chunks); a frame is queued whole or refused.
+- **Lifecycle:** the Mac makes one attempt at a time with the existing `reconnectDelay` backoff, waits
+  while Bluetooth is off and drops every link on system sleep (no attempt until wake). The phone
+  restarts its GATT server only on a Bluetooth adapter off → on transition.
+- **Diagnostics:** category `ble` (`started`, `unavailable`, `available`, `bluetooth`,
+  `connection_opened`, `connecting`, `auth_started`, `authenticated`, `peer_rejected`, `auth_failed`,
+  `auth_timeout`, `connection_limit`, `link_replaced`, `link_lost`, `link_silent`, `connection_closed`,
+  `transport_error`, `queue_full`, `reconnect_*`, `sleep_suspended`, `wake_resumed`, `link_test`).
+  `session` is the first 8 characters of `linkId`; never a Bluetooth address or a payload.
 
 ## Compatibility
 

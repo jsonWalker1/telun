@@ -1,0 +1,70 @@
+import Foundation
+
+// P4 DELIVERY CLASS: what a message requires of its transport, declared by the feature that sends it
+// (a fixed property of the message or the call - never chosen at runtime by a Health Engine or by
+// the transport). Mirrors android/.../PeerDelivery.kt. See docs/protocol.md "Delivery classes".
+//
+// P5 enables exactly the Media Continuity kinds (docs/protocol.md "Media Continuity over BLE"): their
+// feature has defined idempotency (requestId, P1), size (no artwork over BLE when it does not fit),
+// ordering (generation/sequence) and acknowledgement. Every other message goes over the peer's TCP
+// session or is not sent at all.
+
+enum DeliveryClass: Equatable {
+    /// Only over the peer's authenticated TCP session (the default for every existing message).
+    case sessionOnly
+    /// A small, idempotent or versioned control message that a later phase MAY allow over a
+    /// transport independent of the TCP session (BLE). Declares intent only.
+    case smallControl
+}
+
+enum DeliveryRoute: Equatable {
+    /// The peer's connected TCP session.
+    case session
+    /// A session-independent transport (BLE link). Never returned while the kind is not enabled.
+    case sessionIndependent
+    /// Not sent: the addressed peer has no usable route. Never another peer instead.
+    case unavailable
+}
+
+enum PeerDelivery {
+    /// Message kinds a feature has explicitly enabled for a session-independent transport (P5:
+    /// Media Continuity only). `smallControl` on any other kind never leaves the TCP session.
+    static let enabledSessionIndependentKinds: Set<String> = ["media.remote.action", "media.remote.action.ack", "media.remote.state"]
+
+    /// One route, for exactly one addressed peer. The session is used whenever it is connected (no
+    /// dual-send); a session-independent route only for an enabled smallControl kind while the
+    /// session is gone and that transport has an authenticated link to the same peer.
+    static func route(
+        kind: String,
+        deliveryClass: DeliveryClass,
+        sessionConnected: Bool,
+        sessionIndependentLinkReady: Bool,
+        enabledKinds: Set<String> = enabledSessionIndependentKinds
+    ) -> DeliveryRoute {
+        if sessionConnected { return .session }
+        guard deliveryClass == .smallControl, enabledKinds.contains(kind), sessionIndependentLinkReady else { return .unavailable }
+        return .sessionIndependent
+    }
+
+    /// Addressed delivery to exactly `deviceID`: its connected session, else (enabled smallControl
+    /// kinds only) its authenticated BLE link, else not sent. Never both, never another peer.
+    @discardableResult
+    static func deliver<Session: AnyObject>(
+        to deviceID: String,
+        kind: String,
+        deliveryClass: DeliveryClass,
+        peers: PeerSessionManager<Session>,
+        sessionIndependentLinkReady: Bool,
+        enabledKinds: Set<String> = enabledSessionIndependentKinds,
+        viaSessionIndependent: () -> Bool = { false },
+        viaSession: (Session) -> Bool
+    ) -> Bool {
+        switch route(kind: kind, deliveryClass: deliveryClass,
+                     sessionConnected: peers.connectedSession(for: deviceID) != nil,
+                     sessionIndependentLinkReady: sessionIndependentLinkReady, enabledKinds: enabledKinds) {
+        case .session: return peers.deliver(to: deviceID, viaSession)
+        case .sessionIndependent: return viaSessionIndependent()
+        case .unavailable: return false
+        }
+    }
+}

@@ -20,6 +20,10 @@ fun featureDirectories(subdirectory: String): List<File> =
 val domains = listOf("context", "diagnostics")
 fun domainDirectories(subdirectory: String): List<File> =
     domains.map { repositoryRoot.resolve("$it/$subdirectory") }.filter { it.isDirectory }
+/** Experiments compiled into DEBUG builds only, never into a release (see experiments/README.md). */
+val debugExperiments = listOf("ble-transport-poc")
+fun experimentDirectories(subdirectory: String): List<File> =
+    debugExperiments.map { repositoryRoot.resolve("experiments/$it/$subdirectory") }.filter { it.isDirectory }
 
 android {
     namespace = "dev.bridgey.android"
@@ -63,6 +67,8 @@ android {
     sourceSets {
         getByName("main").kotlin.directories.addAll((featureDirectories("android") + domainDirectories("android")).map { it.path })
         getByName("test").kotlin.directories.addAll((featureDirectories("tests/android") + domainDirectories("tests/android")).map { it.path })
+        getByName("debug").kotlin.directories.addAll(experimentDirectories("android").map { it.path })
+        getByName("testDebug").kotlin.directories.addAll(experimentDirectories("tests/android").map { it.path })
     }
 
     buildFeatures { compose = true }
