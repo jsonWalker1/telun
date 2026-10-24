@@ -188,6 +188,10 @@ class PairingCoordinator(
     private val peers = PeerSessionManager<Session>(localDeviceId)
     private val mediaActionIdempotency = MediaActionIdempotency(now = SystemClock::elapsedRealtime)
     private val mediaContinuityBle = MediaContinuityBle()
+    /** P5: media states over BLE, latest wins (players emit bursts; each would be a notification). */
+    private val bleMediaStates = BleMediaStateCoalescer(schedule = { delayMs, block -> scope.launch { delay(delayMs); block() } })
+    /** P5: re-evaluates the media target when a waiting Mac's grace ends (see MediaContinuityBle). */
+    @Volatile private var mediaGraceRefresh: Job? = null
     @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
     private val bleMediaActions = Dispatchers.IO.limitedParallelism(1)
     // BLE TRANSPORT (Phase B1, BlePeripheral.kt): created only while the flag is on. A separate
@@ -744,6 +748,7 @@ class PairingCoordinator(
     fun forget(deviceId: String) {
         // P5: nothing of this Mac stays a media candidate over BLE (before its session ends).
         mediaContinuityBle.forget(deviceId)
+        bleMediaStates.forget(deviceId)
         synchronized(bleLock) { blePeripheral?.closeDevice(deviceId) }
         registry.forget(deviceId)
         linkOutages.forget(deviceId)
@@ -1430,8 +1435,19 @@ class PairingCoordinator(
                 .toMap()
             // P5: a TCP candidate stays one over its authenticated BLE link while the session is gone.
             val bleLinks = synchronized(bleLock) { blePeripheral }?.status()?.links?.mapValues { it.value.session }.orEmpty()
-            val candidates = mediaContinuityBle.candidates(overTcp, bleLinks) { settings.isEnabled(BridgeyFeature.MEDIA, it) }
+            val candidates = mediaContinuityBle.candidates(
+                overTcp, bleLinks, locallyAllowed = { settings.isEnabled(BridgeyFeature.MEDIA, it) },
+                sessionUp = peers.connectedInOrder().map { it.deviceId }.toSet(),
+            )
             val eligible = candidates.tokens
+            // Nothing else changes when only time passes: re-evaluate when the earliest grace ends.
+            mediaGraceRefresh?.cancel()
+            mediaGraceRefresh = candidates.graceEndsAtMs?.let { endsAt ->
+                scope.launch {
+                    delay(maxOf(0L, endsAt - System.currentTimeMillis()) + 200)
+                    refreshMediaTarget()
+                }
+            }
             candidates.releasedOverLink.forEach(mediaRemote::sendCleared) // over the link: no session
             // P5: a committed target whose session is gone but whose BLE link holds it stays the target -
             // a TCP outage never moves media to another Mac (the preferred Mac, when set, decides first).
@@ -3191,7 +3207,14 @@ class PairingCoordinator(
             return false
         }
         if (plaintext !== payload) diagnostics.record("media", "ble_artwork_omitted", peer = to)
-        return synchronized(bleLock) { blePeripheral }?.sendMessage(to, kind, plaintext) == true
+        val deliver = {
+            // A delayed (coalesced) state whose session came back meanwhile is not sent over BLE: the
+            // session's own resync carries the current state, and a BLE message while the session is
+            // up would make the Mac treat that session as not reaching this phone.
+            if (peers.connectedSession(to) != null) true
+            else synchronized(bleLock) { blePeripheral }?.sendMessage(to, kind, plaintext) == true
+        }
+        return if (kind == "media.remote.state") bleMediaStates.offer(to, deliver) else deliver()
     }
 
     private fun emitLocalAuthorizationChanges(state: BridgeySettingsState) {

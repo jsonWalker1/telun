@@ -21,6 +21,110 @@ final class DeviceListTests: XCTestCase {
          entry(mac, "Tomášův MacBook", .macos, .computer)]
     }
 
+    // MARK: - P5: a phone reachable only over BLE
+
+    func testTcpLostWithAnAuthenticatedBleLinkKeepsThePhoneListed() {
+        // Test 1: TCP gone, link authenticated - the card (and the held player in it) stays.
+        let items = DeviceList.items([entry(phone, "S23 Ultra", .android, .phone, connected: false)], bluetoothLinked: [phone])
+        XCTAssertEqual(items.map(\.deviceID), [phone])
+        XCTAssertTrue(items[0].isConnected)
+        XCTAssertTrue(items[0].bluetoothOnly)
+        XCTAssertEqual(DeviceList.reconcile(selected: phone, items: items), phone, "the selection is kept")
+    }
+
+    func testTcpLostWithoutABleLinkTheDeviceGoesAsBefore() {
+        // Test 2.
+        XCTAssertEqual(DeviceList.items([entry(phone, "S23 Ultra", .android, .phone, connected: false)]), [])
+        XCTAssertEqual(DeviceList.items([entry(phone, "S23 Ultra", .android, .phone, connected: false)], bluetoothLinked: [mac]), [],
+                       "another device's link does not keep this one")
+    }
+
+    func testTcpAndBleTogetherIsOneEntryNotBluetoothOnly() {
+        let items = DeviceList.items([entry(phone, "S23 Ultra", .android, .phone)], bluetoothLinked: [phone])
+        XCTAssertEqual(items.count, 1, "never a duplicate")
+        XCTAssertFalse(items[0].bluetoothOnly)
+    }
+
+    private func reach(tcp: PeerConnectionState = .offline, tcpAgo: TimeInterval? = 2, lastDisconnect: Bool = false,
+                       ble: BleLinkStatus? = nil, bleRunning: Bool = true, bluetoothOn: Bool? = true,
+                       resync: Set<String> = [], bleMedia: Bool = false) -> PeerReachability {
+        let now = Date(timeIntervalSince1970: 1_000_000)
+        let link = lastDisconnect ? LinkOutageTracker.PeerLink(lastDisconnect: (reason: .heartbeat, atMs: 1)) : nil
+        return PeerReachabilityBuilder.build(.init(
+            deviceID: phone, tcpState: tcp, tcpLastReceivedAt: tcpAgo.map { now.addingTimeInterval(-$0) }, tcpHeartbeatSupported: true,
+            link: link, bleRunning: bleRunning, bluetoothOn: bluetoothOn, bleLink: ble, presence: nil, capabilitiesReceived: true,
+            resyncVerified: resync, bleMediaVerified: bleMedia, peerIsAndroid: true, preferred: false, active: false), now: now)
+    }
+
+    private func link(silence: TimeInterval) -> BleLinkStatus {
+        let now = Date(timeIntervalSince1970: 1_000_000)
+        return BleLinkStatus(session: "a73941af", authenticatedAt: now.addingTimeInterval(-60), lastReceivedAt: now.addingTimeInterval(-silence))
+    }
+
+    private func status(_ r: PeerReachability, path: MediaPath, suspect: Bool = false, player: Bool = false,
+                        unreachable: Bool = false) -> DeviceConnectionStatus {
+        DeviceConnectionStatus.make(r, path: path, tcpSuspect: suspect, playerShown: player, heldUnreachable: unreachable)
+    }
+
+    func testTcpOnly() {
+        let s = status(reach(tcp: .connected, bluetoothOn: true, resync: ["media"]), path: .tcp, player: true)
+        XCTAssertEqual(s.tcp.text, "Local network: connected")
+        XCTAssertEqual(s.ble?.text, "Bluetooth: no link")
+        XCTAssertEqual(s.media?.text, "Player: live")
+        XCTAssertEqual(s.reachable, "reachable")
+        XCTAssertNil(status(reach(tcp: .connected, bleRunning: false), path: .tcp).ble, "BLE off on this Mac: nothing said about it")
+    }
+
+    func testBothTransportsUpTheLinkIsStandbyNotTheMediaPath() {
+        let s = status(reach(tcp: .connected, ble: link(silence: 2), resync: ["media"]), path: .tcp, player: true)
+        XCTAssertEqual(s.tcp.text, "Local network: connected")
+        XCTAssertEqual(s.ble?.text, "Bluetooth: linked", "not 'carrying media' while the session carries it")
+        XCTAssertEqual(s.media?.text, "Player: live")
+    }
+
+    func testBleOnlyKeepsThePhoneAndSaysTheSessionIsLostNotThatWifiIsOff() {
+        let s = status(reach(lastDisconnect: true, ble: link(silence: 2), bleMedia: true), path: .ble, player: true)
+        XCTAssertEqual(s.tcp.text, "Local network: session lost")
+        XCTAssertFalse(s.tcp.text.contains("Wi-Fi"))
+        XCTAssertEqual(s.ble?.text, "Bluetooth: linked · carrying media")
+        XCTAssertEqual(s.media?.text, "Player: live over Bluetooth")
+        XCTAssertEqual(s.reachable, "reachable")
+    }
+
+    func testAStaleLinkIsNotResponsiveAndItsMediaIsOnlyLastKnown() {
+        let s = status(reach(ble: link(silence: 17), bleMedia: true), path: .ble, player: true)
+        XCTAssertEqual(s.ble?.text, "Bluetooth: linked, no reply for 17 s")
+        XCTAssertEqual(s.ble?.tone, .warning)
+        XCTAssertEqual(s.media?.text, "Player: last known state", "never presented as fresh")
+    }
+
+    func testAStaleOrSuspectSessionIsNotResponding() {
+        XCTAssertEqual(status(reach(tcp: .connected, tcpAgo: 40), path: .tcp).tcp.text, "Local network: not responding")
+        XCTAssertEqual(status(reach(tcp: .connected, tcpAgo: 40, resync: ["media"]), path: .tcp, player: true).media?.text,
+                       "Player: last known state")
+        XCTAssertEqual(status(reach(tcp: .connected, ble: link(silence: 1)), path: .ble, suspect: true).tcp.text,
+                       "Local network: not responding (phone uses Bluetooth)")
+    }
+
+    func testBothUnavailableIsUnknownNotOffline() {
+        let s = status(reach(lastDisconnect: true, bluetoothOn: true), path: .none, player: true, unreachable: true)
+        XCTAssertEqual(s.reachable, "unknown")
+        XCTAssertEqual(s.media?.text, "Player: last known state · phone unreachable")
+        XCTAssertEqual(status(reach(bluetoothOn: nil), path: .none).ble?.text, "Bluetooth: unknown", "the radio state was not readable")
+        XCTAssertEqual(status(reach(bluetoothOn: false), path: .none).ble?.text, "Bluetooth: off or not allowed on this Mac")
+        XCTAssertEqual(status(reach(), path: .none).tcp.text, "Local network: not connected", "no session yet: nothing lost")
+        XCTAssertEqual(status(reach(tcp: .connecting), path: .none).tcp.text, "Local network: connecting…")
+    }
+
+    func testNoPlayerNoPlayerLine() {
+        XCTAssertNil(status(reach(tcp: .connected), path: .tcp).media)
+    }
+
+    func testForgottenPhoneIsNotKeptByAnything() {
+        // forget() removes it from the directory and from the kept set; nothing else lists it.
+        XCTAssertEqual(DeviceList.items([], bluetoothLinked: [phone]), [], "a kept id without a directory entry is never listed")
+    }
+
     func testEmptyDirectory() {
         XCTAssertEqual(DeviceList.items([]), [])
         XCTAssertNil(DeviceList.reconcile(selected: phone, items: []))

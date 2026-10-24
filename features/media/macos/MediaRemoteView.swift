@@ -25,7 +25,6 @@ struct MediaRemoteCard: View {
     /// Play/Pause must feel instant even though the real state only echoes back once Android's next
     /// media.remote.state arrives. This shows the tapped state immediately and is cleared the moment
     /// a real `playing` value comes in - Android's state is authoritative the instant it lands.
-    @State private var optimisticPlaying: Bool?
     private let ticker = Timer.publish(every: 1, on: .main, in: .common).autoconnect()
 
     var body: some View {
@@ -39,7 +38,9 @@ struct MediaRemoteCard: View {
         let currentMs = extrapolatedPosition(snapshot, nowMs: Int64(now.timeIntervalSince1970 * 1000))
         let hasSeek = snapshot.capabilities.contains("seek")
         let hasVolume = snapshot.capabilities.contains("volume")
-        let playing = optimisticPlaying ?? snapshot.playing
+        // A pending play/pause shows its expected result until the phone's state confirms it or the
+        // check runs out (MediaRemoteController.pending) - never a result that was not seen.
+        let playing = media.displayPlaying
         return VStack(alignment: .leading, spacing: 12) {
             HStack(alignment: .top, spacing: 12) {
                 artwork(snapshot)
@@ -94,7 +95,6 @@ struct MediaRemoteCard: View {
                 .disabled(!snapshot.capabilities.contains("previous"))
 
                 Button {
-                    optimisticPlaying = !playing
                     media.command("toggle")
                 } label: {
                     Image(systemName: playing ? "pause.circle.fill" : "play.circle.fill")
@@ -139,7 +139,6 @@ struct MediaRemoteCard: View {
         .padding(12)
         .background(Color.accentColor.opacity(0.08), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
         .onReceive(ticker) { now = $0 }
-        .onChange(of: media.state.playing) { _ in optimisticPlaying = nil }
     }
 
     @ViewBuilder
@@ -166,6 +165,9 @@ struct MediaRemoteCard: View {
         switch reason {
         case "stale_generation": return "The session changed on Android before that command arrived."
         case "no_session": return "Android has no active session to control."
+        case "unreachable": return "The phone can't be reached right now - nothing was sent."
+        case "no_response": return "No answer from the phone - the command may not have arrived."
+        case "not_applied": return "The phone got the command, but playback didn't change."
         default: return "Android couldn't complete that command."
         }
     }

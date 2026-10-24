@@ -6,16 +6,46 @@ import MediaPlayer
 
 /// Precedence when both sides have something loaded: whichever is actually playing wins, Mac-native
 /// breaking ties (it's what's audibly coming out of this Mac); otherwise whichever has *any* loaded
-/// session, Mac-native first. Deliberately dumb and stated up front, not "smart" auto-switching.
+/// session (see `pausedPhoneFirst` for which first). Deliberately dumb and stated up front, not
+/// "smart" auto-switching.
+///
+/// With the active tap the phone's paused session ranks above a paused Mac player, because a Mac "session" is only an
+/// open player with a track loaded - Music opened by the media key itself (macOS launches it when
+/// no app is Now Playing) used to take every later key away from the phone shown in Bridgey.
 ///
 /// A free function rather than a method so the precedence rule is testable without constructing
 /// real MediaController/MediaRemoteController instances.
-func preferMacNativeMediaSource(macPlaying: Bool, macHasSession: Bool, androidPlaying: Bool, androidHasSession: Bool) -> Bool {
+///
+/// `pausedPhoneFirst` is set only while the active tap runs: it can keep the key from macOS. With
+/// the passive monitor macOS acts on the key as well, so the paused Mac player keeps precedence
+/// there (else both would start playing).
+func preferMacNativeMediaSource(macPlaying: Bool, macHasSession: Bool, androidPlaying: Bool, androidHasSession: Bool,
+                                pausedPhoneFirst: Bool = false) -> Bool {
     if macPlaying { return true }
     if androidPlaying { return false }
+    if pausedPhoneFirst && androidHasSession { return false }
     if macHasSession { return true }
     if androidHasSession { return false }
     return true
+}
+
+/// What the active media-key tap does with one key event.
+enum MediaKeyRoute: Equatable {
+    /// Consumed (macOS never sees it, so it cannot also toggle or launch Music) and sent to the phone.
+    case remote
+    /// Left to macOS exactly as without Bridgey: native Now Playing, or launching Music.
+    case passThrough
+}
+
+/// The tap's decision: a media key belongs to the phone while its player is the valid remote target
+/// (shown - which the lifecycle guarantees only for the target phone, kept at most for the
+/// unreachable grace after both transports dropped - Media allowed here, and the Mac's own playback
+/// not taking precedence). It is then consumed even if the phone is momentarily unreachable: the
+/// command is reported as not sent, never silently handed to Music. No valid target, another key or
+/// Mac audio playing: passed through untouched.
+func mediaKeyRoute(isMediaKey: Bool, remoteTarget: Bool, remoteAllowed: Bool, preferMacNative: Bool) -> MediaKeyRoute {
+    guard isMediaKey, remoteTarget, remoteAllowed, !preferMacNative else { return .passThrough }
+    return .remote
 }
 
 /// Real hardware media keys (a keyboard's dedicated Play/Pause/Next/Previous, or the Touch Bar
@@ -42,19 +72,42 @@ private let mediaKeyCodePrevious: Int32 = 18
 private let mediaKeyCodeFastForward: Int32 = 19
 private let mediaKeyCodeRewind: Int32 = 20
 private let mediaKeyStateDown: Int = 0x0A
+private let mediaKeyCodes: Set<Int32> = [mediaKeyCodePlayPause, mediaKeyCodeNext, mediaKeyCodePrevious, mediaKeyCodeFastForward, mediaKeyCodeRewind]
+/// NX_SYSDEFINED: the CGEventType of media-key events (not in the Swift enum).
+private let systemDefinedEventType = CGEventType(rawValue: 14)!
+
+/// The key code and down state of a systemDefined media-key event, nil for any other event.
+func mediaKeyEvent(subtype: Int16, data1: Int) -> (keyCode: Int32, down: Bool, isRepeat: Bool)? {
+    guard subtype == mediaKeySystemDefinedSubtype else { return nil }
+    let keyCode = Int32((data1 & 0xFFFF_0000) >> 16)
+    guard mediaKeyCodes.contains(keyCode) else { return nil }
+    return (keyCode, (data1 & 0x0000_FF00) >> 8 == mediaKeyStateDown, data1 & 0x1 == 1)
+}
 
 @MainActor
 final class GlobalMediaCommandCenter {
     private let mediaRemote: MediaRemoteController
     private let mediaController: MediaController
+    private let remoteRoutable: () -> Bool
+    /// Diagnostics (event, outcome) - no key content beyond which route a press took.
+    private let record: (_ event: String, _ outcome: String) -> Void
     private var cancellables: Set<AnyCancellable> = []
     private var globalMonitor: Any?
+    /// Active tap (needs Accessibility): can consume a media key meant for the phone. Without it the
+    /// passive global monitor is used, which can only observe.
+    private var eventTap: CFMachPort?
+    private var eventTapSource: CFRunLoopSource?
+    /// Key codes whose down was consumed: their up/repeat events are consumed too.
+    private var consumedKeyCodes: Set<Int32> = []
     private var lastHandledKeyCode: Int32?
     private var lastHandledAt: Date?
 
-    init(mediaRemote: MediaRemoteController, mediaController: MediaController) {
+    init(mediaRemote: MediaRemoteController, mediaController: MediaController, remoteRoutable: @escaping () -> Bool = { true },
+         record: @escaping (_ event: String, _ outcome: String) -> Void = { _, _ in }) {
         self.mediaRemote = mediaRemote
         self.mediaController = mediaController
+        self.remoteRoutable = remoteRoutable
+        self.record = record
         startHardwareKeyTap()
         mediaRemote.$state
             .combineLatest(mediaController.$snapshot)
@@ -65,6 +118,11 @@ final class GlobalMediaCommandCenter {
 
     deinit {
         if let globalMonitor { NSEvent.removeMonitor(globalMonitor) }
+        if let eventTap {
+            CGEvent.tapEnable(tap: eventTap, enable: false)
+            CFMachPortInvalidate(eventTap) // userInfo is an unretained self
+        }
+        if let eventTapSource { CFRunLoopRemoveSource(CFRunLoopGetMain(), eventTapSource, .commonModes) }
     }
 
     /// Whether macOS currently grants the Input Monitoring access the hardware-key tap needs.
@@ -91,18 +149,94 @@ final class GlobalMediaCommandCenter {
     /// players, including YouTube, surface as a transient "can't play this content" error rather
     /// than silently landing two tracks over). The global monitor alone reliably receives these
     /// events regardless of what's frontmost, so the local monitor was redundant, not additive.
+    ///
+    /// With Accessibility granted an active tap replaces the monitor (never both: one press, one
+    /// dispatch). It consumes a key only when it goes to the phone (`mediaKeyRoute`); every other
+    /// key event passes through, so macOS's own media-key behaviour is unchanged.
     private func startHardwareKeyTap() {
+        if startEventTap() {
+            record("media_keys_mode", "tap")
+            return
+        }
+        // Without the tap macOS also acts on every key (and may open Music): visible in diagnostics.
+        record("media_keys_mode", AXIsProcessTrusted() ? "monitor_only_tap_failed" : "monitor_only_no_accessibility")
         globalMonitor = NSEvent.addGlobalMonitorForEvents(matching: .systemDefined) { [weak self] event in
-            self?.handle(event)
+            guard let self else { return }
+            // Accessibility granted since launch: switch to the tap from the next press on.
+            if AXIsProcessTrusted(), self.startEventTap() {
+                if let monitor = self.globalMonitor { NSEvent.removeMonitor(monitor) }
+                self.globalMonitor = nil
+                self.record("media_keys_mode", "tap")
+            }
+            if let key = mediaKeyEvent(subtype: event.subtype.rawValue, data1: event.data1), key.down, !key.isRepeat {
+                self.record("media_key", "monitor_macos_also_acts")
+            }
+            self.handle(event)
         }
     }
 
+    private func startEventTap() -> Bool {
+        guard eventTap == nil, AXIsProcessTrusted() else { return false }
+        let callback: CGEventTapCallBack = { _, type, event, userInfo in
+            guard let userInfo else { return Unmanaged.passUnretained(event) }
+            let center = Unmanaged<GlobalMediaCommandCenter>.fromOpaque(userInfo).takeUnretainedValue()
+            // The source is on the main run loop, so this runs on the main thread.
+            return MainActor.assumeIsolated { center.tapped(type: type, event: event) }
+        }
+        guard let tap = CGEvent.tapCreate(
+            tap: .cgSessionEventTap, place: .headInsertEventTap, options: .defaultTap,
+            eventsOfInterest: CGEventMask(1) << CGEventMask(systemDefinedEventType.rawValue),
+            callback: callback, userInfo: Unmanaged.passUnretained(self).toOpaque()
+        ) else { return false }
+        let source = CFMachPortCreateRunLoopSource(nil, tap, 0)
+        CFRunLoopAddSource(CFRunLoopGetMain(), source, .commonModes)
+        CGEvent.tapEnable(tap: tap, enable: true)
+        eventTap = tap
+        eventTapSource = source
+        return true
+    }
+
+    private func tapped(type: CGEventType, event: CGEvent) -> Unmanaged<CGEvent>? {
+        if type == .tapDisabledByTimeout || type == .tapDisabledByUserInput {
+            if let eventTap { CGEvent.tapEnable(tap: eventTap, enable: true) }
+            return Unmanaged.passUnretained(event)
+        }
+        guard type == systemDefinedEventType, let nsEvent = NSEvent(cgEvent: event),
+              let key = mediaKeyEvent(subtype: nsEvent.subtype.rawValue, data1: nsEvent.data1) else {
+            return Unmanaged.passUnretained(event)
+        }
+        guard key.down else {
+            // The up of a consumed press is consumed too; any other passes.
+            if consumedKeyCodes.remove(key.keyCode) != nil { return nil }
+            return Unmanaged.passUnretained(event)
+        }
+        if key.isRepeat {
+            // A repeat follows its press: consumed with it, or left to macOS with it.
+            return consumedKeyCodes.contains(key.keyCode) ? nil : passThrough(nsEvent, event)
+        }
+        let route = mediaKeyRoute(isMediaKey: true, remoteTarget: mediaRemote.state.hasSession,
+                                  remoteAllowed: mediaRemote.allowed(), preferMacNative: preferMacNative)
+        guard route == .remote else {
+            consumedKeyCodes.remove(key.keyCode)
+            record("media_key", mediaRemote.state.hasSession && preferMacNative ? "mac_native" : "macos")
+            return passThrough(nsEvent, event)
+        }
+        record("media_key", remoteRoutable() ? "phone" : "phone_unreachable")
+        consumedKeyCodes.insert(key.keyCode)
+        handle(nsEvent)
+        return nil
+    }
+
+    /// macOS gets the key as without the tap, and Bridgey dispatches it as the passive monitor did
+    /// (Mac-native player commands), so a key that is not the phone's behaves exactly as before.
+    private func passThrough(_ nsEvent: NSEvent, _ event: CGEvent) -> Unmanaged<CGEvent>? {
+        handle(nsEvent)
+        return Unmanaged.passUnretained(event)
+    }
+
     func handle(_ event: NSEvent) {
-        guard event.subtype.rawValue == mediaKeySystemDefinedSubtype else { return }
-        let data1 = event.data1
-        let keyCode = Int32((data1 & 0xFFFF_0000) >> 16)
-        let keyState = (data1 & 0x0000_FF00) >> 8
-        guard keyState == mediaKeyStateDown else { return }
+        guard let key = mediaKeyEvent(subtype: event.subtype.rawValue, data1: event.data1), key.down else { return }
+        let keyCode = key.keyCode
         // Belt-and-suspenders against any other source of duplicate delivery (some keyboard/macOS
         // combinations are known to occasionally redeliver the same physical press): the same key
         // code within 250ms is treated as one press, not two.
@@ -132,7 +266,8 @@ final class GlobalMediaCommandCenter {
             macPlaying: mediaController.snapshot.playing,
             macHasSession: mediaController.player != .off && !mediaController.snapshot.title.isEmpty,
             androidPlaying: mediaRemote.state.playing,
-            androidHasSession: mediaRemote.state.hasSession
+            androidHasSession: mediaRemote.state.hasSession,
+            pausedPhoneFirst: eventTap != nil
         )
     }
 

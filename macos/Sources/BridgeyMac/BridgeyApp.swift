@@ -35,7 +35,9 @@ struct BridgeyApp: App {
         NSApplication.shared.servicesProvider = services
         NSUpdateDynamicServices()
 
-        globalMediaCommandCenter = GlobalMediaCommandCenter(mediaRemote: pairing.mediaRemote, mediaController: pairing.mediaController)
+        globalMediaCommandCenter = GlobalMediaCommandCenter(mediaRemote: pairing.mediaRemote, mediaController: pairing.mediaController,
+                                                            remoteRoutable: { [weak pairing] in pairing?.mediaRemoteRoutable() ?? false },
+                                                            record: { [weak pairing] event, outcome in pairing?.recordMediaDiagnostic(event: event, outcome: outcome) })
         phoneURLHandler.configure { [weak pairing] number in pairing?.sendCallWhenConnected(number) }
     }
 
@@ -71,7 +73,11 @@ private struct BridgeyPanel: View {
     @State private var panelVisible = false
 
     /// MD-4: every connected peer from the directory.
-    private var deviceItems: [DeviceListItem] { DeviceList.items(pairing.deviceDirectory) }
+    private var deviceItems: [DeviceListItem] {
+        // P5: a phone without a TCP session stays listed (marked Bluetooth-only) while its BLE link is
+        // up or its held player waits, unreachable, for the grace.
+        DeviceList.items(pairing.deviceDirectory, bluetoothLinked: pairing.devicesKeptWithoutSession)
+    }
 
     /// MD-4b: the selected peer, kept apart from the peer legacy features are routed through.
     private var context: SelectedDeviceContext {
@@ -105,6 +111,10 @@ private struct BridgeyPanel: View {
             showSelectedTelemetry()
         }
         .onChange(of: pairing.state) { _ in
+            deviceSelection.reconcile(with: deviceItems)
+            showSelectedTelemetry()
+        }
+        .onChange(of: pairing.devicesKeptWithoutSession) { _ in
             deviceSelection.reconcile(with: deviceItems)
             showSelectedTelemetry()
         }
@@ -187,7 +197,12 @@ private struct BridgeyPanel: View {
     private var headerSubtitle: String {
         switch deviceItems.count {
         case 0: "Ready on your local network"
-        case 1: "Connected securely"
+        case 1:
+            if pairing.mediaUnreachable == deviceItems[0].deviceID && !pairing.bleLinkedDeviceIDs.contains(deviceItems[0].deviceID) {
+                "Phone unreachable"
+            } else {
+                deviceItems[0].bluetoothOnly ? "Connected over Bluetooth" : "Connected securely"
+            }
         default: "\(deviceItems.count) devices connected"
         }
     }
@@ -236,6 +251,13 @@ private struct BridgeyPanel: View {
         }
     }
 
+    private func statusLine(_ line: DeviceConnectionStatus.Line) -> some View {
+        Text(line.text)
+            .font(.caption2)
+            .foregroundStyle(line.tone == .warning ? Color.orange : Color.secondary)
+            .lineLimit(2)
+    }
+
     @ViewBuilder
     /// The selected peer's card. Its identity comes from the directory; `legacy` sections (state of
     /// features that still use the routed peer) appear only when this peer IS the routed peer.
@@ -256,6 +278,17 @@ private struct BridgeyPanel: View {
                     Text(device.name).font(.headline).lineLimit(1)
                     if !device.detail.isEmpty {
                         Text(device.detail).font(.caption2).foregroundStyle(.secondary)
+                    }
+                    // P5: TCP and Bluetooth, each on its own line (only while BLE is on; without it the
+                    // card exists only with a TCP session). From PeerReachability, refreshed every 5 s.
+                    if pairing.bleTransportRunning {
+                        TimelineView(.periodic(from: .now, by: 5)) { _ in
+                            let status = pairing.connectionStatus(for: device.deviceID)
+                            VStack(alignment: .leading, spacing: 1) {
+                                statusLine(status.tcp)
+                                if let ble = status.ble { statusLine(ble) }
+                            }
+                        }
                     }
                     if pairing.isTelemetryAvailable(.battery, for: device.deviceID) {
                         if let battery = deviceTelemetry?.battery {
@@ -306,11 +339,13 @@ private struct BridgeyPanel: View {
                 }
                 .buttonStyle(.plain)
                 .help("\(device.name) details")
-                Button { pairing.disconnect(deviceID: device.deviceID) } label: { Image(systemName: "xmark.circle.fill") }
-                    .buttonStyle(.plain)
-                    .foregroundStyle(.secondary)
-                    .disabled(legacy && pairing.fileTransferActive)
-                    .help("Disconnect \(device.name)")
+                if !device.bluetoothOnly { // no TCP session to disconnect
+                    Button { pairing.disconnect(deviceID: device.deviceID) } label: { Image(systemName: "xmark.circle.fill") }
+                        .buttonStyle(.plain)
+                        .foregroundStyle(.secondary)
+                        .disabled(legacy && pairing.fileTransferActive)
+                        .help("Disconnect \(device.name)")
+                }
             }
 
             if legacy, let call = pairing.remoteCall {
@@ -344,6 +379,12 @@ private struct BridgeyPanel: View {
             // MD-10: the player belongs to the phone it came from, not to the routed peer.
             if pairing.mediaRemote.deviceID == device.deviceID {
                 MediaRemoteCard(media: pairing.mediaRemote)
+                // P5: whether the shown state is live on the path in use, or only the last known one.
+                if pairing.bleTransportRunning { TimelineView(.periodic(from: .now, by: 5)) { _ in
+                    if let media = pairing.connectionStatus(for: device.deviceID).media {
+                        statusLine(media)
+                    }
+                } }
             }
 
             LazyVGrid(columns: quickActionColumns, spacing: 8) {

@@ -56,11 +56,14 @@ enum PeerDelivery {
         peers: PeerSessionManager<Session>,
         sessionIndependentLinkReady: Bool,
         enabledKinds: Set<String> = enabledSessionIndependentKinds,
+        /// False when the session still exists here but is known not to reach the peer (P5: the peer
+        /// already uses its BLE link) - the session is then not chosen; nothing is sent twice.
+        sessionUsable: Bool = true,
         viaSessionIndependent: () -> Bool = { false },
         viaSession: (Session) -> Bool
     ) -> Bool {
         switch route(kind: kind, deliveryClass: deliveryClass,
-                     sessionConnected: peers.connectedSession(for: deviceID) != nil,
+                     sessionConnected: peers.connectedSession(for: deviceID) != nil && sessionUsable,
                      sessionIndependentLinkReady: sessionIndependentLinkReady, enabledKinds: enabledKinds) {
         case .session: return peers.deliver(to: deviceID, viaSession)
         case .sessionIndependent: return viaSessionIndependent()

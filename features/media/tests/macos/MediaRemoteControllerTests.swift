@@ -156,7 +156,7 @@ final class MediaRemoteControllerTests: XCTestCase {
         let controller = makeController()
         controller.receive(MediaRemoteStatePayload(version: 1, generation: 7, sequence: 1, hasSession: true, title: "Track A"))
         var sent: (action: String, value: Int64?, generation: Int64)?
-        controller.sendAction = { action, value, generation, _ in sent = (action, value, generation) }
+        controller.sendAction = { action, value, generation, _ in sent = (action, value, generation); return "r" }
         controller.command("pause")
         XCTAssertEqual(sent?.action, "pause")
         XCTAssertEqual(sent?.generation, 7)
@@ -166,7 +166,7 @@ final class MediaRemoteControllerTests: XCTestCase {
     func testCommandDoesNothingWithoutAnActiveSession() {
         let controller = makeController()
         var called = false
-        controller.sendAction = { _, _, _, _ in called = true }
+        controller.sendAction = { _, _, _, _ in called = true; return "r" }
         controller.command("pause")
         XCTAssertFalse(called)
     }
@@ -204,6 +204,122 @@ final class MediaRemoteControllerTests: XCTestCase {
         XCTAssertNil(controller.lastActionRejectedReason)
     }
 
+    // MARK: - Command result (sent is not done; an ack is not done either)
+
+    @MainActor
+    private func controllerWithResultChecks(sent: Bool) -> (MediaRemoteController, () -> Void) {
+        let controller = MediaRemoteController()
+        controller.allowed = { true }
+        controller.sendAction = { _, _, _, _ in sent ? "r" : nil }
+        var due: (() -> Void)?
+        controller.scheduleResultCheck = { _, check in due = check }
+        controller.receive(MediaRemoteStatePayload(version: 1, generation: 1, sequence: 1, hasSession: true, title: "T", playing: true),
+                           from: "25b15cab")
+        return (controller, { due?() })
+    }
+
+    @MainActor
+    func testACommandWithNoRouteIsReportedNotSentAndChangesNothing() {
+        // Test 11: never shown as done because a key was pressed.
+        let (controller, _) = controllerWithResultChecks(sent: false)
+        controller.command("toggle")
+        XCTAssertNil(controller.pending)
+        XCTAssertEqual(controller.lastActionRejectedReason, "unreachable")
+        XCTAssertTrue(controller.displayPlaying, "still playing as last reported")
+    }
+
+    @MainActor
+    func testPausePendingUntilThePhonesStateConfirmsIt() {
+        // Test 8: the panel shows the expected result only while it is pending; the phone's state decides.
+        let (controller, _) = controllerWithResultChecks(sent: true)
+        controller.command("toggle")
+        XCTAssertEqual(controller.pending?.expectedPlaying, false)
+        XCTAssertFalse(controller.displayPlaying)
+        controller.receiveAck(MediaRemoteActionAckPayload(version: 1, requestId: "r", accepted: true))
+        XCTAssertNotNil(controller.pending, "an ack only says the phone got it")
+        controller.receive(MediaRemoteStatePayload(version: 1, generation: 1, sequence: 2, hasSession: true, title: "T", playing: false))
+        XCTAssertNil(controller.pending, "confirmed by the state")
+        XCTAssertFalse(controller.displayPlaying)
+        XCTAssertNil(controller.lastActionRejectedReason)
+    }
+
+    @MainActor
+    func testAckedButUnchangedIsNotAppliedAndNoAckIsNoResponse() {
+        let (acked, ackedDue) = controllerWithResultChecks(sent: true)
+        acked.command("toggle")
+        acked.receiveAck(MediaRemoteActionAckPayload(version: 1, requestId: "r", accepted: true))
+        ackedDue()
+        XCTAssertNil(acked.pending)
+        XCTAssertEqual(acked.lastActionRejectedReason, "not_applied")
+        XCTAssertTrue(acked.displayPlaying, "back to what the phone reported - music still playing")
+
+        let (silent, silentDue) = controllerWithResultChecks(sent: true)
+        silent.command("toggle")
+        silentDue()
+        XCTAssertEqual(silent.lastActionRejectedReason, "no_response")
+        XCTAssertTrue(silent.displayPlaying)
+    }
+
+    @MainActor
+    func testARejectedAckEndsThePendingCommandAndAnOldCheckDoesNotTouchANewerOne() {
+        let (controller, firstDue) = controllerWithResultChecks(sent: true)
+        controller.command("toggle")
+        controller.receiveAck(MediaRemoteActionAckPayload(version: 1, requestId: "r", accepted: false, reason: "stale_generation"))
+        XCTAssertNil(controller.pending)
+        XCTAssertEqual(controller.lastActionRejectedReason, "stale_generation")
+        controller.command("next")
+        firstDue() // the check of the next command (the scheduler keeps the latest one)
+        XCTAssertEqual(controller.lastActionRejectedReason, "no_response")
+    }
+
+    @MainActor
+    func testALateAckOfAnEarlierCommandDoesNotCountForThePendingOne() {
+        let (controller, due) = controllerWithResultChecks(sent: true) // every command gets requestId "r"
+        controller.command("toggle")
+        controller.receiveAck(MediaRemoteActionAckPayload(version: 1, requestId: "older", accepted: false, reason: "stale_generation"))
+        XCTAssertNotNil(controller.pending, "not this command's ack")
+        XCTAssertNil(controller.lastActionRejectedReason)
+        due()
+        XCTAssertEqual(controller.lastActionRejectedReason, "no_response")
+    }
+
+    @MainActor
+    func testASecondToggleWhilePendingAimsAtTheOppositeOfWhatIsShown() {
+        let (controller, _) = controllerWithResultChecks(sent: true)
+        controller.command("toggle")
+        XCTAssertFalse(controller.displayPlaying)
+        controller.command("toggle")
+        XCTAssertEqual(controller.pending?.expectedPlaying, true)
+        controller.receive(MediaRemoteStatePayload(version: 1, generation: 1, sequence: 2, hasSession: true, title: "T", playing: true))
+        XCTAssertNil(controller.pending, "the final state confirms the second toggle")
+        XCTAssertNil(controller.lastActionRejectedReason)
+    }
+
+    @MainActor
+    func testUnreachableClearsOnceThePhoneAnswersAndAnotherPhonesStateEndsThePending() {
+        let (controller, _) = controllerWithResultChecks(sent: false)
+        controller.command("toggle")
+        XCTAssertEqual(controller.lastActionRejectedReason, "unreachable")
+        controller.receive(MediaRemoteStatePayload(version: 1, generation: 1, sequence: 2, hasSession: true, title: "T", playing: true))
+        XCTAssertNil(controller.lastActionRejectedReason)
+
+        let (other, _) = controllerWithResultChecks(sent: true)
+        other.command("toggle")
+        other.receive(MediaRemoteStatePayload(version: 1, generation: 7, sequence: 1, hasSession: true, title: "B", playing: false),
+                      from: "ff185f1a")
+        XCTAssertNil(other.pending, "phone B's state says nothing about a command sent to phone A")
+    }
+
+    @MainActor
+    func testResetClearsAPendingCommand() {
+        let (controller, due) = controllerWithResultChecks(sent: true)
+        controller.command("toggle")
+        controller.reset()
+        XCTAssertNil(controller.pending)
+        due()
+        XCTAssertNil(controller.lastActionRejectedReason, "a check after reset changes nothing")
+    }
+
     // MARK: - Global media shortcuts: Mac-native vs. Android precedence
 
     func testPlayingSourceTakesPrecedenceOverAMerelyLoadedOne() {
@@ -218,6 +334,46 @@ final class MediaRemoteControllerTests: XCTestCase {
     func testFallsBackToWhicheverHasASessionWhenNeitherIsPlaying() {
         XCTAssertTrue(preferMacNativeMediaSource(macPlaying: false, macHasSession: true, androidPlaying: false, androidHasSession: false))
         XCTAssertFalse(preferMacNativeMediaSource(macPlaying: false, macHasSession: false, androidPlaying: false, androidHasSession: true))
+    }
+
+    func testAPausedPhoneSessionWinsOverAPausedMacPlayer() {
+        // Music opened (e.g. by the media key itself) must not take the keys away from the phone.
+        XCTAssertFalse(preferMacNativeMediaSource(macPlaying: false, macHasSession: true, androidPlaying: false, androidHasSession: true,
+                                                  pausedPhoneFirst: true))
+    }
+
+    func testWithoutTheActiveTapAPausedMacPlayerKeepsPrecedence() {
+        // The passive monitor cannot keep the key from macOS: sending it to the phone too would start both.
+        XCTAssertTrue(preferMacNativeMediaSource(macPlaying: false, macHasSession: true, androidPlaying: false, androidHasSession: true))
+    }
+
+    // MARK: - Media-key tap (which key events are consumed)
+
+    func testAMediaKeyGoesToThePhoneOnlyWithAnEligibleRemoteTarget() {
+        XCTAssertEqual(mediaKeyRoute(isMediaKey: true, remoteTarget: true, remoteAllowed: true, preferMacNative: false), .remote)
+    }
+
+    func testWithoutAnEligibleRemoteTargetMacOSKeepsTheKey() {
+        XCTAssertEqual(mediaKeyRoute(isMediaKey: true, remoteTarget: false, remoteAllowed: true, preferMacNative: false), .passThrough,
+                       "no valid remote target (no player shown: gone, released, nothing held)")
+        XCTAssertEqual(mediaKeyRoute(isMediaKey: true, remoteTarget: true, remoteAllowed: false, preferMacNative: false), .passThrough,
+                       "Media turned off here")
+        XCTAssertEqual(mediaKeyRoute(isMediaKey: true, remoteTarget: true, remoteAllowed: true, preferMacNative: true), .passThrough,
+                       "the Mac is playing: native control")
+        XCTAssertEqual(mediaKeyRoute(isMediaKey: false, remoteTarget: true, remoteAllowed: true, preferMacNative: false), .passThrough,
+                       "not a media key")
+    }
+
+    func testMediaKeyEventsAreDecodedAndOtherSystemEventsIgnored() {
+        let playDown = (16 << 16) | (0x0A << 8)
+        XCTAssertEqual(mediaKeyEvent(subtype: 8, data1: playDown)?.keyCode, 16)
+        XCTAssertEqual(mediaKeyEvent(subtype: 8, data1: playDown)?.down, true)
+        XCTAssertEqual(mediaKeyEvent(subtype: 8, data1: playDown)?.isRepeat, false)
+        XCTAssertEqual(mediaKeyEvent(subtype: 8, data1: playDown | 1)?.isRepeat, true)
+        XCTAssertEqual(mediaKeyEvent(subtype: 8, data1: (17 << 16) | (0x0B << 8))?.down, false, "key up")
+        XCTAssertNil(mediaKeyEvent(subtype: 8, data1: (0 << 16) | (0x0A << 8)), "sound-up key: macOS keeps it")
+        XCTAssertNil(mediaKeyEvent(subtype: 8, data1: (7 << 16) | (0x0A << 8)), "mute key: macOS keeps it")
+        XCTAssertNil(mediaKeyEvent(subtype: 7, data1: playDown), "another systemDefined subtype")
     }
 
     func testMacNativeIsTheHarmlessDefaultWhenNeitherSourceHasAnything() {
@@ -262,7 +418,7 @@ final class MediaRemoteControllerTests: XCTestCase {
         let controller = makeController()
         controller.receive(MediaRemoteStatePayload(version: 1, generation: 3, sequence: 1, hasSession: true, title: "Track A"), from: "phone-1")
         var target: String?
-        controller.sendAction = { _, _, _, deviceID in target = deviceID }
+        controller.sendAction = { _, _, _, deviceID in target = deviceID; return "r" }
         controller.command("toggle")
         XCTAssertEqual(controller.deviceID, "phone-1")
         XCTAssertEqual(target, "phone-1")

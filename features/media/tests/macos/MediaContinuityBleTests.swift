@@ -83,14 +83,85 @@ final class MediaContinuityBleTests: XCTestCase {
         XCTAssertFalse(MediaContinuityHold.releaseOnLinkLost(phone: phone, held: otherPhone, tcpConnected: false, linkStillReady: false), "not the held phone")
     }
 
+    private func accepts(sender: String? = nil, held: String?, shown: String?, flowed: Bool = false,
+                         link: Bool = true, allowed: Bool = true) -> Bool {
+        MediaContinuityHold.acceptsOverBle(sender: sender ?? phone, held: held, shownFrom: shown, mediaFlowedOverTCP: flowed,
+                                           bleLinkReady: link, locallyAllowed: allowed)
+    }
+
     func testOnlyTheHeldPhoneThatIsStillShownIsAcceptedOverBle() {
-        XCTAssertTrue(MediaContinuityHold.acceptsOverBle(sender: phone, held: phone, shownFrom: phone, bleLinkReady: true, locallyAllowed: true))
-        XCTAssertFalse(MediaContinuityHold.acceptsOverBle(sender: phone, held: phone, shownFrom: otherPhone, bleLinkReady: true, locallyAllowed: true),
+        XCTAssertTrue(accepts(held: phone, shown: phone))
+        XCTAssertFalse(accepts(held: phone, shown: otherPhone, flowed: true),
                        "another phone took the player over TCP: the held phone cannot take it back over BLE")
-        XCTAssertFalse(MediaContinuityHold.acceptsOverBle(sender: phone, held: nil, shownFrom: phone, bleLinkReady: true, locallyAllowed: true),
-                       "never held (e.g. its session never ended while linked): nothing over BLE")
-        XCTAssertFalse(MediaContinuityHold.acceptsOverBle(sender: phone, held: phone, shownFrom: phone, bleLinkReady: false, locallyAllowed: true))
-        XCTAssertFalse(MediaContinuityHold.acceptsOverBle(sender: phone, held: phone, shownFrom: phone, bleLinkReady: true, locallyAllowed: false))
+        XCTAssertFalse(accepts(held: phone, shown: phone, link: false))
+        XCTAssertFalse(accepts(held: phone, shown: phone, allowed: false))
+    }
+
+    func testTheShownPhoneWhoseMediaFlowedOverTcpSwitchesToBleWithoutWaitingForTheHeartbeat() {
+        // Test 4: the phone uses its link only once its own TCP session is gone; the Mac's session may
+        // still exist (~30 s heartbeat) - the shown player is accepted at once.
+        XCTAssertTrue(accepts(held: nil, shown: phone, flowed: true))
+    }
+
+    func testABleLinkAloneNeverCreatesOrRevivesAPlayer() {
+        // Test 7: linked and authenticated, but nothing of its media is shown or flowed over TCP.
+        XCTAssertFalse(accepts(held: nil, shown: nil, flowed: false), "no player at all: a link does not create one")
+        XCTAssertFalse(accepts(held: nil, shown: phone, flowed: false), "never flowed over TCP")
+        XCTAssertFalse(accepts(held: nil, shown: nil, flowed: true), "released player: not revived over BLE")
+        XCTAssertFalse(accepts(sender: otherPhone, held: phone, shown: phone, flowed: true), "a non-target phone")
+        XCTAssertFalse(accepts(sender: otherPhone, held: nil, shown: phone, flowed: true))
+        XCTAssertFalse(accepts(held: nil, shown: phone, flowed: true, allowed: false), "Media turned off here")
+        XCTAssertFalse(accepts(held: nil, shown: phone, flowed: true, link: false))
+    }
+
+    func testASessionKnownNotToReachThePhoneIsNotUsedForCommands() {
+        // Test 4: the session still exists here, but the phone already reaches this Mac over BLE.
+        let peers = manager(connected: [phone])
+        var tcp = 0, ble = 0
+        let sent = PeerDelivery.deliver(to: phone, kind: "media.remote.action", deliveryClass: .smallControl, peers: peers,
+                                        sessionIndependentLinkReady: true, sessionUsable: false,
+                                        viaSessionIndependent: { ble += 1; return true }) { _ in tcp += 1; return true }
+        XCTAssertTrue(sent)
+        XCTAssertEqual([tcp, ble], [0, 1], "exactly one copy, over the link")
+        // Without a link it is not sent at all (never the dead session, never another phone).
+        tcp = 0; ble = 0
+        XCTAssertFalse(PeerDelivery.deliver(to: phone, kind: "media.remote.action", deliveryClass: .smallControl, peers: peers,
+                                            sessionIndependentLinkReady: false, sessionUsable: false,
+                                            viaSessionIndependent: { ble += 1; return true }) { _ in tcp += 1; return true })
+        XCTAssertEqual([tcp, ble], [0, 0])
+        // A session-only message still uses the session: only media commands follow the suspicion.
+        tcp = 0
+        XCTAssertTrue(PeerDelivery.deliver(to: phone, kind: "clipboard.update", deliveryClass: .sessionOnly, peers: peers,
+                                           sessionIndependentLinkReady: true) { _ in tcp += 1; return true })
+        XCTAssertEqual(tcp, 1)
+    }
+
+    // MARK: - The path media commands take (MediaContinuityHold.path)
+
+    func testTheSessionIsThePathWhileItReachesThePhone() {
+        // Test 1: a healthy session wins, whatever the link does.
+        XCTAssertEqual(MediaContinuityHold.path(tcpConnected: true, tcpSuspect: false, bleAccepted: true), .tcp)
+        XCTAssertEqual(MediaContinuityHold.path(tcpConnected: true, tcpSuspect: false, bleAccepted: false), .tcp,
+                       "test 2: Bluetooth off - the session stays the path")
+    }
+
+    func testTheLinkIsThePathOnlyOnceTheSessionIsKnownNotToReachThePhone() {
+        // Test 3: the phone already uses its link - no wait for the heartbeat.
+        XCTAssertEqual(MediaContinuityHold.path(tcpConnected: true, tcpSuspect: true, bleAccepted: true), .ble)
+        XCTAssertEqual(MediaContinuityHold.path(tcpConnected: false, tcpSuspect: false, bleAccepted: true), .ble)
+        XCTAssertEqual(MediaContinuityHold.path(tcpConnected: true, tcpSuspect: true, bleAccepted: false), .none,
+                       "the dead session is not a path, and an unaccepted link is not one either")
+        XCTAssertEqual(MediaContinuityHold.path(tcpConnected: false, tcpSuspect: false, bleAccepted: false), .none)
+    }
+
+    func testABriefLinkDropIsAGraceNotTheEndOfTheSession() {
+        // Test 5/10: both gone - unreachable for the grace (not released at once); TCP or a replacement
+        // link back - nothing to wait for.
+        XCTAssertGreaterThan(MediaContinuityHold.unreachableGrace, BleCentral.silenceLimit + 10,
+                             "longer than one link drop + relink (~25 s observed)")
+        XCTAssertTrue(MediaContinuityHold.releaseOnLinkLost(phone: phone, held: phone, tcpConnected: false, linkStillReady: false))
+        // While unreachable it is still the held phone: its next link is accepted again (held == sender).
+        XCTAssertTrue(accepts(held: phone, shown: phone, flowed: false))
     }
 
     // MARK: - State over BLE

@@ -11,7 +11,10 @@ struct DeviceListItem: Equatable, Identifiable {
     let name: String
     let platform: DevicePlatform
     let kind: DeviceKind
+    /// Reachable over an authenticated path now: its TCP session, or (P5) only its BLE link.
     let isConnected: Bool
+    /// P5: no TCP session, listed because an authenticated BLE link to it exists.
+    var bluetoothOnly: Bool = false
 
     var id: String { deviceID }
 
@@ -57,10 +60,15 @@ enum DeviceTarget: Equatable {
 
 enum DeviceList {
     /// Connected devices first, then the directory's stable order (name, then deviceId).
-    static func items(_ entries: [DeviceDirectoryEntry], connectedOnly: Bool = true) -> [DeviceListItem] {
-        let items = entries.map {
-            DeviceListItem(deviceID: $0.deviceID, name: $0.name, platform: $0.platform, kind: $0.kind,
-                           isConnected: $0.connection == .connected)
+    /// `bluetoothLinked`: devices with an authenticated BLE link (P5) - listed even without a TCP
+    /// session, marked `bluetoothOnly`. One entry per device, never a duplicate.
+    static func items(_ entries: [DeviceDirectoryEntry], connectedOnly: Bool = true,
+                      bluetoothLinked: Set<String> = []) -> [DeviceListItem] {
+        let items = entries.map { entry -> DeviceListItem in
+            let tcp = entry.connection == .connected
+            let ble = !tcp && bluetoothLinked.contains(entry.deviceID)
+            return DeviceListItem(deviceID: entry.deviceID, name: entry.name, platform: entry.platform, kind: entry.kind,
+                                  isConnected: tcp || ble, bluetoothOnly: ble)
         }
         let filtered = connectedOnly ? items.filter(\.isConnected) : items
         return filtered.enumerated()
@@ -123,5 +131,75 @@ final class DeviceSelection: ObservableObject {
     func reconcile(with items: [DeviceListItem]) {
         let next = DeviceList.reconcile(selected: selectedDeviceID, items: items)
         if next != selectedDeviceID { selectedDeviceID = next }
+    }
+}
+
+/// P5: what the panel says about a device, derived ONLY from PeerReachability (P2) plus the media
+/// path and hold state Pairing already keeps - no tracking of its own. TCP, BLE and the player are
+/// separate lines; nothing claims more than the evidence: a lost session is not "Wi-Fi off", no
+/// path is "unknown" unless something says more, and a media state is "live" only when it arrived
+/// on the path in use now.
+struct DeviceConnectionStatus: Equatable {
+    enum Tone: Equatable { case normal, warning }
+    struct Line: Equatable {
+        let text: String
+        let tone: Tone
+    }
+
+    let path: MediaPath
+    let tcp: Line
+    /// nil while the BLE transport is off on this Mac (nothing to say about it).
+    let ble: Line?
+    /// nil when this device's player is not shown.
+    let media: Line?
+    /// "reachable" only with an authenticated path now (PeerReachability.reachable), else "unknown".
+    let reachable: String
+
+    static func make(_ r: PeerReachability, path: MediaPath, tcpSuspect: Bool, playerShown: Bool,
+                     heldUnreachable: Bool) -> DeviceConnectionStatus {
+        let tcp: Line
+        switch r.tcp.state {
+        case "connected" where tcpSuspect:
+            tcp = Line(text: "Local network: not responding (phone uses Bluetooth)", tone: .warning)
+        case "connected" where r.tcp.liveness == .stale:
+            tcp = Line(text: "Local network: not responding", tone: .warning)
+        case "connected":
+            tcp = Line(text: "Local network: connected", tone: .normal)
+        case "connecting", "verifying":
+            tcp = Line(text: "Local network: connecting…", tone: .normal)
+        default:
+            // A session that ended says nothing about the phone's Wi-Fi itself.
+            tcp = Line(text: r.tcp.lastDisconnectReason == nil ? "Local network: not connected" : "Local network: session lost",
+                       tone: .warning)
+        }
+        let ble: Line?
+        switch r.ble {
+        case .disabled: ble = nil
+        case .unavailable: ble = Line(text: "Bluetooth: off or not allowed on this Mac", tone: .warning)
+        case .noLink: ble = Line(text: "Bluetooth: no link", tone: .normal)
+        case .unknown: ble = Line(text: "Bluetooth: unknown", tone: .normal)
+        case let .authenticated(_, _, lastReceivedAgeMs, liveness):
+            let carrying = path == .ble ? " · carrying media" : ""
+            ble = liveness == .current
+                ? Line(text: "Bluetooth: linked\(carrying)", tone: .normal)
+                : Line(text: "Bluetooth: linked, no reply for \(lastReceivedAgeMs / 1000) s", tone: .warning)
+        }
+        var media: Line?
+        if playerShown {
+            let bleCurrent: Bool
+            if case .authenticated(_, _, _, .current) = r.ble { bleCurrent = true } else { bleCurrent = false }
+            let verified = r.features["media"] == .verified
+            if heldUnreachable {
+                media = Line(text: "Player: last known state · phone unreachable", tone: .warning)
+            } else if path == .tcp && verified && r.tcp.liveness != .stale {
+                media = Line(text: "Player: live", tone: .normal)
+            } else if path == .ble && verified && bleCurrent {
+                media = Line(text: "Player: live over Bluetooth", tone: .normal)
+            } else {
+                media = Line(text: "Player: last known state", tone: .warning)
+            }
+        }
+        return DeviceConnectionStatus(path: path, tcp: tcp, ble: ble, media: media,
+                                      reachable: heldUnreachable && r.authenticatedPath == .none ? "unknown" : r.reachable)
     }
 }

@@ -69,6 +69,10 @@ struct MediaSettingsView: View {
                 Text("Needs Input Monitoring access (Privacy & Security) so Bridgey can see your keyboard's media keys. Bridgey never reads anything you type.")
                     .font(.caption).foregroundStyle(.secondary)
             }
+            if !AXIsProcessTrusted() {
+                Text("With Accessibility access (Privacy & Security), a media key meant for your phone no longer also opens or controls Music on this Mac. Other keys and this Mac's own playback are left to macOS.")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
         }
         .onAppear { hardwareKeyAccessGranted = GlobalMediaCommandCenter.hardwareKeyAccessGranted }
     }

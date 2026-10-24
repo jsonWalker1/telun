@@ -268,8 +268,9 @@ final class BleCentral: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate
     private func dropEverything(reason: String) {
         guard let central else { return }
         central.stopScan()
-        for link in links.values { recordLinkLost(link, reason: reason) }
+        let lost = Array(links.values)
         links.removeAll()
+        for link in lost { recordLinkLost(link, reason: reason) }
         attempt = nil
         if central.state == .poweredOn {
             book.takeAll().forEach { central.cancelPeripheralConnection($0) }
@@ -414,8 +415,9 @@ final class BleCentral: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate
         if !on {
             // Radio gone: every link of the old radio session is invalid. The peripherals stay in the
             // book (they cannot be cancelled while powered off) and are cancelled before the next attempt.
-            for link in links.values { recordLinkLost(link, reason: "bluetooth_off") }
+            let lost = Array(links.values)
             links.removeAll()
+            for link in lost { recordLinkLost(link, reason: "bluetooth_off") }
             attempt = nil
             book.abandonAll()
         }
@@ -614,12 +616,13 @@ final class BleCentral: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate
         book.promote(id: link.peripheral.identifier)
         if let old = links[deviceID], old !== link {
             record("link_replaced", peer: deviceID, session: old.session)
-            links[deviceID] = nil
             _ = book.forget(id: old.peripheral.identifier)
             central?.cancelPeripheralConnection(old.peripheral)
-            recordLinkLost(old, reason: "replaced")
         }
+        let replaced = links[deviceID].flatMap { $0 !== link ? $0 : nil }
         links[deviceID] = link
+        // The old link's "down" comes with the new link already published: it is a replacement.
+        if let replaced { recordLinkLost(replaced, reason: "replaced") }
         publishStatus()
         context.onLinkChanged(deviceID, true)
         record("authenticated", peer: deviceID, session: link.session,
@@ -641,7 +644,6 @@ final class BleCentral: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate
         _ = book.forget(id: link.peripheral.identifier)
         central?.cancelPeripheralConnection(link.peripheral)
         recordLinkLost(link, reason: reason)
-        publishStatus()
         acquisition.linkLost()
     }
 
@@ -649,6 +651,9 @@ final class BleCentral: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate
         record("link_lost", reason, peer: link.deviceID, session: link.session,
                durationMs: link.readyAt.map { Int64(Date().timeIntervalSince($0) * 1000) },
                data: writeDiagnostics(link).merging(["error": error]) { a, _ in a })
+        // Callers remove the link from `links` first; the status is published here, BEFORE the callback
+        // (which hops to main and reads the published status), so "down" is never seen as still ready.
+        publishStatus()
         if let deviceID = link.deviceID, link.readyAt != nil { context.onLinkChanged(deviceID, false) }
     }
 

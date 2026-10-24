@@ -143,7 +143,32 @@ final class MediaRemoteController: ObservableObject {
     /// MD-10: the Android device the displayed state came from; commands go back to it only.
     @Published private(set) var deviceID: String?
     var allowed: () -> Bool = { false }
-    var sendAction: (_ action: String, _ value: Int64?, _ generation: Int64, _ deviceID: String?) -> Void = { _, _, _, _ in }
+    /// The command's requestId when it was handed to a route (the phone's session or its BLE link),
+    /// nil when nothing was sent.
+    var sendAction: (_ action: String, _ value: Int64?, _ generation: Int64, _ deviceID: String?) -> String? = { _, _, _, _ in nil }
+
+    /// The last command until its RESULT is seen. Sent is not done, and an ack is not done either: the
+    /// phone acks once the command reached its player; only a later state shows what happened.
+    struct PendingCommand: Equatable {
+        let token: UUID
+        let requestID: String
+        let action: String
+        /// The playing state this command should lead to (play/pause/toggle), nil for others.
+        let expectedPlaying: Bool?
+        var acknowledged = false
+    }
+    @Published private(set) var pending: PendingCommand?
+    /// Diagnostics of command results (event, outcome) - action names only.
+    var reportResult: (_ event: String, _ outcome: String) -> Void = { _, _ in }
+    /// How long a command may stay without a visible result before the panel says so.
+    var resultTimeout: TimeInterval = 4
+    var scheduleResultCheck: (TimeInterval, @escaping () -> Void) -> Void = { delay, check in
+        DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: check)
+    }
+
+    /// Playing as the panel shows it: the expected result of a pending play/pause/toggle until the
+    /// phone's state confirms it or the check runs out (never a result that was not seen).
+    var displayPlaying: Bool { pending?.expectedPlaying ?? state.playing }
 
     private var ordering = MediaRemoteOrderingGuard()
     private let artworkCache = MediaRemoteArtworkCache()
@@ -157,8 +182,10 @@ final class MediaRemoteController: ObservableObject {
             // Another phone's "nothing here" (e.g. it targets another Mac) never hides the player
             // of the phone that is shown.
             if !payload.hasSession && state.hasSession { return false }
-            // Another phone's counters are unrelated to the previous phone's.
+            // Another phone's counters are unrelated to the previous phone's, and its state says
+            // nothing about a command sent to the previous one.
             ordering.reset()
+            pending = nil
         }
         guard ordering.accept(generation: payload.generation, sequence: payload.sequence) else {
             NSLog("MEDIA remote state rejected as stale generation=%lld sequence=%lld", payload.generation, payload.sequence)
@@ -173,6 +200,9 @@ final class MediaRemoteController: ObservableObject {
             }
         }
         if let deviceID { self.deviceID = deviceID }
+        // The phone answers again: "it can't be reached" no longer holds.
+        if lastActionRejectedReason == "unreachable" { lastActionRejectedReason = nil }
+        defer { confirmPendingIfDone() }
         state = MediaRemoteState(
             hasSession: payload.hasSession,
             generation: payload.generation,
@@ -201,13 +231,56 @@ final class MediaRemoteController: ObservableObject {
 
     func command(_ action: String, value: Int64? = nil) {
         guard allowed(), state.hasSession else { return }
+        // A second toggle while one is pending aims at the opposite of what the panel shows now.
+        let shownPlaying = displayPlaying
+        guard let requestID = sendAction(action, value, state.generation, deviceID) else {
+            // No route to the phone right now: nothing was sent, and nothing pretends it was.
+            NSLog("MEDIA command not sent action=%@ reason=unreachable", action)
+            pending = nil
+            lastActionRejectedReason = "unreachable"
+            return
+        }
         NSLog("MEDIA command sent action=%@ generation=%lld", action, state.generation)
-        sendAction(action, value, state.generation, deviceID)
+        lastActionRejectedReason = nil
+        let expected: Bool? = switch action {
+        case "toggle": !shownPlaying
+        case "play": true
+        case "pause": false
+        default: nil
+        }
+        let token = UUID()
+        pending = PendingCommand(token: token, requestID: requestID, action: action, expectedPlaying: expected)
+        scheduleResultCheck(resultTimeout) { [weak self] in self?.resultCheckDue(token) }
     }
 
     func receiveAck(_ payload: MediaRemoteActionAckPayload) {
         NSLog("MEDIA action ack requestId=%@ accepted=%@ reason=%@", payload.requestId, String(payload.accepted), payload.reason ?? "-")
+        reportResult("remote_action_ack", payload.accepted ? "accepted" : (payload.reason ?? "rejected"))
+        // Only the ack of the pending command counts for it; a late ack of an earlier one changes nothing.
+        guard pending == nil || pending?.requestID == payload.requestId else { return }
         lastActionRejectedReason = payload.accepted ? nil : (payload.reason ?? "rejected")
+        if payload.accepted { pending?.acknowledged = true } else { pending = nil }
+    }
+
+    /// A state that shows the expected playing state confirms the command; for commands without one
+    /// (next, seek, volume) any state after the ack does.
+    private func confirmPendingIfDone() {
+        guard let pending else { return }
+        let done = pending.expectedPlaying.map { state.playing == $0 } ?? pending.acknowledged
+        if done {
+            NSLog("MEDIA command result confirmed action=%@", pending.action)
+            reportResult("remote_action_result", "confirmed")
+            self.pending = nil
+        }
+    }
+
+    private func resultCheckDue(_ token: UUID) {
+        guard let pending, pending.token == token else { return }
+        // Acked but no change: the player ignored it. No ack at all: it never reached the phone.
+        lastActionRejectedReason = pending.acknowledged ? "not_applied" : "no_response"
+        NSLog("MEDIA command result missing action=%@ reason=%@", pending.action, lastActionRejectedReason ?? "-")
+        reportResult("remote_action_result", lastActionRejectedReason ?? "missing")
+        self.pending = nil
     }
 
     func reset() {
@@ -216,6 +289,7 @@ final class MediaRemoteController: ObservableObject {
         artworkCache.reset()
         state = MediaRemoteState()
         lastActionRejectedReason = nil
+        pending = nil
         deviceID = nil
     }
 

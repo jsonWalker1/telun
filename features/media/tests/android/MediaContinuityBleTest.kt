@@ -25,13 +25,141 @@ class MediaContinuityBleTest {
         assertTrue("the token is the link, not the old session", held.getValue(macA) !== sessionA)
     }
 
-    @Test fun bothTransportsGoneTheCandidateIsReleasedAndALinkAloneNeverMakesOne() {
+    @Test fun aSessionLostWithoutAnyLinkIsReleasedAtOnceAsBeforeP5() {
+        // MD-10 unchanged for a Mac that was never reachable over BLE: no grace, a later link is not enough.
         val ble = MediaContinuityBle()
-        ble.candidates(mapOf(macA to sessionA), emptyMap(), allowed)
-        assertTrue(ble.candidates(emptyMap(), emptyMap(), allowed).tokens.isEmpty())
-        assertTrue("released: a link appearing later does not bring it back", ble.candidates(emptyMap(), mapOf(macA to "l1"), allowed).tokens.isEmpty())
+        ble.candidates(mapOf(macA to sessionA), emptyMap(), allowed, nowMs = 0)
+        assertTrue(ble.candidates(emptyMap(), emptyMap(), allowed, nowMs = 1).tokens.isEmpty())
+        assertTrue("released: a link appearing later does not bring it back", ble.candidates(emptyMap(), mapOf(macA to "l1"), allowed, nowMs = 2).tokens.isEmpty())
         assertTrue("never a TCP candidate: its link alone is not enough", MediaContinuityBle().candidates(emptyMap(), mapOf(macB to "l2"), allowed).tokens.isEmpty())
     }
+
+    @Test fun aLinkDropWhileHeldIsAGraceAndTheSameMacResumesOnItsNextLink() {
+        // Test 5: a temporary transport loss is not the end of the Mac's role as the target.
+        val ble = MediaContinuityBle(graceMs = 60_000)
+        val tracker = NotificationTargetTracker()
+        fun step(tcp: Map<String, Any>, links: Map<String, String>, now: Long) =
+            ble.candidates(tcp, links, allowed, nowMs = now).also { tracker.update(macA, it.tokens) }
+        step(mapOf(macA to sessionA), mapOf(macA to "l1"), 0)
+        step(emptyMap(), mapOf(macA to "l1"), 1_000)
+        val waiting = step(emptyMap(), emptyMap(), 2_000)
+        assertEquals("still the candidate (no transport)", setOf(macA), waiting.tokens.keys)
+        assertEquals(setOf(macA), waiting.waiting)
+        assertNull("nothing to resync while waiting", tracker.update(macA, ble.candidates(emptyMap(), emptyMap(), allowed, nowMs = 3_000).tokens).reconcile)
+        val back = ble.candidates(emptyMap(), mapOf(macA to "l2"), allowed, nowMs = 20_000)
+        assertTrue(back.waiting.isEmpty())
+        assertEquals("the new link resyncs it once", macA, tracker.update(macA, back.tokens).reconcile)
+    }
+
+    @Test fun theGraceEndsAndThenTheMacIsReleased() {
+        val ble = MediaContinuityBle(graceMs = 60_000)
+        ble.candidates(mapOf(macA to sessionA), mapOf(macA to "l1"), allowed, nowMs = 0)
+        ble.candidates(emptyMap(), mapOf(macA to "l1"), allowed, nowMs = 500)
+        val waiting = ble.candidates(emptyMap(), emptyMap(), allowed, nowMs = 1_000)
+        assertEquals("re-evaluate exactly when the grace ends", 61_000L, waiting.graceEndsAtMs)
+        assertEquals(setOf(macA), ble.candidates(emptyMap(), emptyMap(), allowed, nowMs = 60_999).tokens.keys)
+        val ended = ble.candidates(emptyMap(), emptyMap(), allowed, nowMs = 61_000)
+        assertTrue(ended.tokens.isEmpty())
+        assertNull(ended.graceEndsAtMs)
+        assertTrue("released: a later link does not revive it", ble.candidates(emptyMap(), mapOf(macA to "l3"), allowed, nowMs = 62_000).tokens.isEmpty())
+    }
+
+    @Test fun mediaTurnedOffOrForgottenEndsTheGraceAtOnce() {
+        val off = MediaContinuityBle()
+        off.candidates(mapOf(macA to sessionA), mapOf(macA to "l1"), allowed, nowMs = 0)
+        off.candidates(emptyMap(), mapOf(macA to "l1"), allowed, nowMs = 1)
+        assertEquals(setOf(macA), off.candidates(emptyMap(), emptyMap(), allowed, nowMs = 2).waiting)
+        assertTrue(off.candidates(emptyMap(), emptyMap(), { false }, nowMs = 2).tokens.isEmpty())
+        val forgotten = MediaContinuityBle()
+        forgotten.candidates(mapOf(macA to sessionA), mapOf(macA to "l1"), allowed, nowMs = 0)
+        forgotten.candidates(emptyMap(), mapOf(macA to "l1"), allowed, nowMs = 1)
+        assertEquals(setOf(macA), forgotten.candidates(emptyMap(), emptyMap(), allowed, nowMs = 2).waiting)
+        forgotten.forget(macA)
+        assertTrue(forgotten.candidates(emptyMap(), mapOf(macA to "l2"), allowed, nowMs = 2).tokens.isEmpty())
+    }
+
+    @Test fun aMacThatLosesSessionAndLinkTogetherIsReleasedAtOnceLikeTheMacDoes() {
+        // Only a Mac carried by its link alone waits (the Mac's held player needs the same).
+        val ble = MediaContinuityBle()
+        ble.candidates(mapOf(macA to sessionA), mapOf(macA to "l1"), allowed, nowMs = 0)
+        val r = ble.candidates(emptyMap(), emptyMap(), allowed, nowMs = 1)
+        assertTrue(r.tokens.isEmpty())
+        assertTrue(r.waiting.isEmpty())
+    }
+
+    @Test fun aMacWithASessionButNoMediaOfferedIsNeverACandidateOverItsLink() {
+        val ble = MediaContinuityBle()
+        ble.candidates(mapOf(macA to sessionA), mapOf(macA to "l1"), allowed, nowMs = 0)
+        val r = ble.candidates(emptyMap(), mapOf(macA to "l1"), allowed, nowMs = 1, sessionUp = setOf(macA))
+        assertTrue("its session says it no longer takes media", r.tokens.isEmpty())
+    }
+
+    @Test fun aSecondDropWithinTheGraceDoesNotExtendTheFirstOne() {
+        val ble = MediaContinuityBle(graceMs = 60_000)
+        ble.candidates(mapOf(macA to sessionA), mapOf(macA to "l1"), allowed, nowMs = 0)
+        ble.candidates(emptyMap(), mapOf(macA to "l1"), allowed, nowMs = 1)
+        ble.candidates(emptyMap(), emptyMap(), allowed, nowMs = 1_000)
+        ble.candidates(emptyMap(), mapOf(macA to "l2"), allowed, nowMs = 10_000)
+        assertEquals("a link that came back ended the wait", null, ble.candidates(emptyMap(), mapOf(macA to "l2"), allowed, nowMs = 10_001).graceEndsAtMs)
+        assertEquals("a new drop starts a new grace", 90_000L, ble.candidates(emptyMap(), emptyMap(), allowed, nowMs = 30_000).graceEndsAtMs)
+    }
+
+    @Test fun bluetoothOffWithAHealthySessionChangesNothing() {
+        // Test 2: losing the link while the session is up keeps the session as the candidate token.
+        val ble = MediaContinuityBle()
+        ble.candidates(mapOf(macA to sessionA), mapOf(macA to "l1"), allowed, nowMs = 0)
+        val r = ble.candidates(mapOf(macA to sessionA), emptyMap(), allowed, nowMs = 1)
+        assertSame(sessionA, r.tokens.getValue(macA))
+        assertTrue(r.waiting.isEmpty())
+        assertTrue(r.releasedOverLink.isEmpty())
+    }
+
+    // region Media states over BLE: latest wins
+
+    private class Clock(var t: Long = 0)
+    private fun coalescer(clock: Clock, scheduled: MutableList<Pair<Long, () -> Unit>>) =
+        BleMediaStateCoalescer(minIntervalMs = 250, now = { clock.t }, schedule = { d, b -> scheduled += d to b })
+
+    @Test fun aBurstOfStatesSendsTheFirstAtOnceAndOnlyTheNewestAfterwards() {
+        val clock = Clock()
+        val scheduled = mutableListOf<Pair<Long, () -> Unit>>()
+        val c = coalescer(clock, scheduled)
+        val sent = mutableListOf<Int>()
+        assertTrue(c.offer(macA) { sent += 1; true })
+        repeat(80) { i -> clock.t += 4; assertTrue(c.offer(macA) { sent += i + 2; true }) }
+        assertEquals(listOf(1), sent)
+        assertEquals("one flush scheduled for the whole burst", 1, scheduled.size)
+        assertEquals(250L - 4, scheduled[0].first)
+        clock.t = 250; scheduled[0].second()
+        assertEquals("the newest state, once", listOf(1, 81), sent)
+    }
+
+    @Test fun separateMacsAndSpacedStatesAreNotDelayed() {
+        val clock = Clock()
+        val scheduled = mutableListOf<Pair<Long, () -> Unit>>()
+        val c = coalescer(clock, scheduled)
+        var sends = 0
+        c.offer(macA) { sends++; true }
+        c.offer(macB) { sends++; true }
+        clock.t = 300
+        c.offer(macA) { sends++; true }
+        assertEquals(3, sends)
+        assertTrue(scheduled.isEmpty())
+    }
+
+    @Test fun aForgottenMacsPendingStateIsDropped() {
+        val clock = Clock()
+        val scheduled = mutableListOf<Pair<Long, () -> Unit>>()
+        val c = coalescer(clock, scheduled)
+        var sends = 0
+        c.offer(macA) { sends++; true }
+        c.offer(macA) { sends++; true }
+        c.forget(macA)
+        scheduled.single().second()
+        assertEquals(1, sends)
+    }
+
+    // endregion
 
     @Test fun aLinkToAnotherMacOrALocallyDisabledMacIsNotUsed() {
         val ble = MediaContinuityBle()
@@ -39,7 +167,7 @@ class MediaContinuityBleTest {
         assertTrue("macB's link does not keep macA", ble.candidates(emptyMap(), mapOf(macB to "l2"), allowed).tokens.isEmpty())
         val other = MediaContinuityBle()
         other.candidates(mapOf(macA to sessionA), mapOf(macA to "l1"), allowed)
-        assertTrue("media turned off for macA here", other.candidates(emptyMap(), mapOf(macA to "l1")) { false }.tokens.isEmpty())
+        assertTrue("media turned off for macA here", other.candidates(emptyMap(), mapOf(macA to "l1"), locallyAllowed = { false }).tokens.isEmpty())
     }
 
     @Test fun eachTransportChangeReconcilesExactlyOnceWithTheRealTargetTracker() {
@@ -60,10 +188,10 @@ class MediaContinuityBleTest {
         val ble = MediaContinuityBle()
         ble.candidates(mapOf(macA to sessionA), mapOf(macA to "l1"), allowed)
         assertTrue(ble.candidates(emptyMap(), mapOf(macA to "l1"), allowed).releasedOverLink.isEmpty())
-        val off = ble.candidates(emptyMap(), mapOf(macA to "l1")) { false } // media turned off for macA here
+        val off = ble.candidates(emptyMap(), mapOf(macA to "l1"), locallyAllowed = { false }) // media turned off for macA here
         assertEquals(setOf(macA), off.releasedOverLink)
         assertTrue(off.tokens.isEmpty())
-        assertTrue("once", ble.candidates(emptyMap(), mapOf(macA to "l1")) { false }.releasedOverLink.isEmpty())
+        assertTrue("once", ble.candidates(emptyMap(), mapOf(macA to "l1"), locallyAllowed = { false }).releasedOverLink.isEmpty())
         // A Mac whose link is gone too gets nothing (no path); one with its session back gets features.update instead.
         val gone = MediaContinuityBle().apply { candidates(mapOf(macA to sessionA), mapOf(macA to "l1"), allowed); candidates(emptyMap(), mapOf(macA to "l1"), allowed) }
         assertTrue(gone.candidates(emptyMap(), emptyMap(), allowed).releasedOverLink.isEmpty())

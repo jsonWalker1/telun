@@ -26,7 +26,7 @@ struct DeviceListSection: View {
                     .frame(width: 22)
                 VStack(alignment: .leading, spacing: 1) {
                     Text(item.name).font(.callout).lineLimit(1)
-                    Text([item.detail, item.isConnected ? "Connected" : "Offline"].filter { !$0.isEmpty }.joined(separator: " · "))
+                    Text([item.detail, item.bluetoothOnly ? "Bluetooth only" : item.isConnected ? "Connected" : "Offline"].filter { !$0.isEmpty }.joined(separator: " · "))
                         .font(.caption2)
                         .foregroundStyle(.secondary)
                 }
