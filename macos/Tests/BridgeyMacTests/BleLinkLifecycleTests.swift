@@ -65,6 +65,32 @@ final class BleLinkLifecycleTests: XCTestCase {
         XCTAssertEqual(clock.live.last?.delay, reconnectDelay(attempt: 1), "no second backoff policy")
     }
 
+    func testAServicesChangedCloseIsLookedForAgainWithTheNormalReconnect() {
+        // BleCentral closes the link with `gatt_services_changed`, which reports linkLost() like any
+        // other close: the same 1 s first retry, no special policy.
+        let (a, _) = linked()
+        missing = 1
+        a.linkLost()
+        XCTAssertEqual(a.state, .backoff(failures: 1))
+        XCTAssertEqual(clock.live.last?.delay, reconnectDelay(attempt: 0))
+        clock.fireNext()
+        XCTAssertEqual(attempts.count, 2, "one new attempt")
+        missing = 0
+        XCTAssertTrue(a.attemptSucceeded(generation: attempts.last!))
+        XCTAssertEqual(a.state, .idle)
+    }
+
+    func testAServicesChangedDuringSetupFailsOnlyThatAttempt() {
+        missing = 1
+        let a = make()
+        a.bluetoothAvailable(true)
+        a.start()
+        let g = attempts.last!
+        XCTAssertTrue(a.attemptFailed(generation: g, reason: BleServiceChange.reason))
+        XCTAssertEqual(clock.live.last?.delay, reconnectDelay(attempt: 0), "the existing retry, unchanged")
+        XCTAssertFalse(a.attemptFailed(generation: g, reason: BleServiceChange.reason), "a late second report changes nothing")
+    }
+
     func testSeveralPhonesAreLinkedOneAttemptAtATime() {
         missing = 2
         let a = make()

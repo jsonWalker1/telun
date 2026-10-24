@@ -495,6 +495,22 @@ final class BleCentral: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate
         return links.values.first { $0.peripheral === peripheral }
     }
 
+    /// The phone's GATT database changed ("Service Changed"). If Bridgey's service is among the
+    /// invalidated ones, its characteristics are dead: end the link now instead of waiting for the
+    /// silence limit (see `BleServiceChange`). Unrelated services changing leave the link alone.
+    func peripheral(_ peripheral: CBPeripheral, didModifyServices invalidatedServices: [CBService]) {
+        guard let link = link(for: peripheral) else { return }
+        let decision = BleServiceChange.decide(invalidatedServiceUUIDs: invalidatedServices.map(\.uuid.uuidString),
+                                               isAttempt: attempt === link)
+        record("services_changed", decision == .ignore ? "unrelated" : "bridgey_service", peer: link.deviceID,
+               session: link.session, data: ["invalidated": invalidatedServices.count])
+        switch decision {
+        case .ignore: return
+        case .closeLink: close(link, reason: BleServiceChange.reason)
+        case .failAttempt: failAttempt(link, reason: BleServiceChange.reason)
+        }
+    }
+
     func peripheral(_ peripheral: CBPeripheral, didDiscoverServices error: Error?) {
         guard let link = attempt, link.peripheral === peripheral else { return }
         guard let service = peripheral.services?.first(where: { $0.uuid == CBUUID(string: BleWire.serviceUUID) }) else {

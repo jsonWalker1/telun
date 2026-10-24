@@ -303,3 +303,29 @@ final class BleLinkBook<Handle: AnyObject> {
 
     var retainedCount: Int { handles.count }
 }
+
+/// What a GATT database change on the phone means for one of its links. Android tells every
+/// connected central "Service Changed" whenever ANY app adds or removes a GATT service (measured:
+/// Spotify adding one when earbuds connect, Bridgey re-opening its own server); macOS then
+/// invalidates the affected services, and from then on drops writes to them and delivers no more
+/// notifications - the link looks alive but carries nothing until the silence limit (15-20 s).
+/// Only a change that touches Bridgey's own service ends the link; the existing acquisition then
+/// looks for it again (its normal reconnect). Any other service changing is ignored.
+enum BleServiceChange: Equatable {
+    /// An established link: close it now (`close(reason:)`); the existing reconnect follows.
+    case closeLink
+    /// The link is still being set up: end the attempt; the existing retry follows.
+    case failAttempt
+    case ignore
+
+    static let reason = "gatt_services_changed"
+
+    /// `invalidatedServiceUUIDs`: the UUIDs CoreBluetooth reports invalidated (any case or form).
+    static func decide(invalidatedServiceUUIDs: [String], isAttempt: Bool,
+                       bridgeyServiceUUID: String = BleWire.serviceUUID) -> BleServiceChange {
+        guard invalidatedServiceUUIDs.contains(where: { $0.caseInsensitiveCompare(bridgeyServiceUUID) == .orderedSame }) else {
+            return .ignore
+        }
+        return isAttempt ? .failAttempt : .closeLink
+    }
+}
