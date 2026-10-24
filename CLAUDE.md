@@ -15,8 +15,11 @@ Available specialist agents (project-local, `.claude/agents/`):
   scenarios, regression risks, concrete test suggestions)
 - **code-reviewer** — technical review (correctness, concurrency,
   lifecycle, networking, reconnect behavior, security)
+- **security-reviewer** — security review against an explicit attacker
+  model (handshake/crypto, pairing/trust, transport authorization,
+  permissions/input capture, privacy of exports/logs)
 
-All four are read-only (Read/Grep/Glob only — no Edit/Write/Bash): they
+All five are read-only (Read/Grep/Glob only — no Edit/Write/Bash): they
 analyze and advise, they do not implement or modify files.
 
 ### When to use them
@@ -28,6 +31,13 @@ hand — not for every task. For substantial feature work:
 - consult **ux-designer** when the feature changes user interaction
 - consult **qa-engineer** before considering significant work complete
 - consult **code-reviewer** after significant implementation changes
+- consult **security-reviewer** only when a change touches: the handshake,
+  cryptography or keys; pairing, trust or forget; a new transport or a
+  message kind allowed outside the TCP session; new OS permissions or
+  input capture; or data leaving the device (exports, sync, logs). It
+  complements code-reviewer, it does not replace it. It is not an audit:
+  security-critical protocol work (e.g. the P3 SIGMA-I handshake) still
+  needs human cryptographic review before wider use.
 
 Do **not** call every agent for every task. A trivial bug fix should
 probably use none of them. The technical lead (you) decides when
@@ -53,8 +63,10 @@ For "add Call Continuity"-scale feature work, a reasonable breakdown:
 For a trivial fix, skip straight to implementation.
 
 This is a small, useful engineering team — not an autonomous swarm. Do
-not add agents beyond these four without deliberate reconsideration of
-this document.
+not add agents beyond these five without deliberate reconsideration of
+this document. (security-reviewer was added deliberately on 2026-10-23,
+at the user's request, because of Bridgey's custom crypto, BLE transport
+and input-capture surface.)
 
 ---
 
@@ -115,6 +127,6 @@ first move for research/mapping, not an afterthought.
 
 - No automatic model routing between local AI models.
 - No Mac-local AI integration.
-- No additional specialist agents beyond the four listed above.
+- No additional specialist agents beyond the five listed above.
 - No autonomous multi-agent orchestration framework — keep delegation
   explicit and judgment-driven.
