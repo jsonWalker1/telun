@@ -2053,6 +2053,7 @@ class PairingCoordinator(
             return
         }
         peers.addPending(current, initiatedLocally, expectedDeviceId)
+        val deadlineWatchdog = watchHandshakeDeadlines(current)
         if (initiatedLocally) {
             current.peerName = peerHint ?: "Bridgey device"
             current.keyPair = Crypto.generateKeyPair()
@@ -2090,18 +2091,9 @@ class PairingCoordinator(
                 } catch (_: SocketTimeoutException) {
                     if (!peers.contains(current)) break
                     val sinceLastReceivedMs = SystemClock.elapsedRealtime() - current.lastReceivedAtMillis
-                    // A socket that never finishes its handshake must not linger as a pending session
-                    // now that sessions no longer replace each other (verification waits for the user).
-                    // Measured from socket creation, so traffic can never hold off the deadline.
+                    // Handshake and verification deadlines run on watchHandshakeDeadlines, not here:
+                    // this branch only runs after 10 s of silence, which a peer can always prevent.
                     val phase = peers.phase(current)
-                    if (phase == null || phase == PeerSessionPhase.CONNECTING) {
-                        if (SystemClock.elapsedRealtime() - current.createdAtMillis > HANDSHAKE_TIMEOUT_MILLIS) {
-                            android.util.Log.w("Bridgey", "TRANSPORT handshake timed out")
-                            diagnostics.record("session", "handshake_timeout", peer = peers.deviceId(current), attempt = current.shadowAttempt)
-                            current.closeReason = LinkReason.HANDSHAKE_TIMEOUT
-                            break
-                        }
-                    }
                     // Per-session heartbeat: a timeout ends only this device's session.
                     if (phase == PeerSessionPhase.CONNECTED) {
                         if (heartbeatExpired(
@@ -2137,21 +2129,64 @@ class PairingCoordinator(
                 }
             }
         }
+        deadlineWatchdog.cancel()
         result.exceptionOrNull()?.let {
             android.util.Log.w("Bridgey", "CONNECTION read loop ended with exception: ${it.javaClass.simpleName}: ${it.message}")
         }
         if (!peers.contains(current)) return // already ended (duplicate, displaced, forgotten, paused)
         if (current.closeReason == null) current.closeReason = classifyReadLoopEnd(result.exceptionOrNull())
         if (peers.phase(current) == PeerSessionPhase.CONNECTED) {
+            if (current.closeReason == LinkReason.PROTOCOL_ERROR) {
+                // A rejected handshake message on a connected session: reconnect with backoff, so a
+                // peer that keeps violating the protocol cannot drive a tight reconnect loop.
+                android.util.Log.w("Bridgey", "CONNECTION closed after protocol violation peer=${current.deviceIdForLog()}")
+                diagnostics.record("protocol", "handshake_rejected", "reconnecting", peer = peers.deviceId(current))
+                endSession(current, Reconnect.BACKOFF)
+                return
+            }
             current.deviceIdForLog().let { android.util.Log.i("Bridgey", "CONNECTION lost: clean disconnect after being connected peer=$it") }
             diagnostics.record("transport", "disconnected", "reconnecting")
             peers.deviceId(current)?.let(reconnectAttempts::remove)
             endSession(current, Reconnect.IMMEDIATE)
+        } else if (current.verificationExpired) {
+            failSession(current, "Verification code expired. Try pairing again.", LinkReason.HANDSHAKE_TIMEOUT)
         } else {
             val reason = result.exceptionOrNull()?.let { "disconnected before confirmation: ${it.message}" }
                 ?: "disconnected before confirmation"
             android.util.Log.w("Bridgey", "CONNECTION lost: $reason")
             failSession(current, "Pairing connection lost")
+        }
+    }
+
+    /**
+     * F15: closes a session that misses its handshake or verification deadline. Runs on its own
+     * timer because the read loop's timeout only fires after 10 s of silence, which a peer can
+     * prevent by sending anything.
+     */
+    private fun watchHandshakeDeadlines(current: Session): Job = scope.launch {
+        while (true) {
+            delay(HANDSHAKE_WATCHDOG_TICK_MILLIS)
+            if (!peers.contains(current)) return@launch
+            val phase = peers.phase(current)
+            if (phase == PeerSessionPhase.CONNECTED) return@launch
+            val expired = HandshakeGate.expiredDeadline(
+                phase, current.createdAtMillis, current.verifyingSinceMillis, SystemClock.elapsedRealtime(),
+                HANDSHAKE_TIMEOUT_MILLIS, VERIFICATION_TIMEOUT_MILLIS,
+            ) ?: continue
+            when (expired) {
+                HandshakeGate.Deadline.HANDSHAKE -> {
+                    android.util.Log.w("Bridgey", "TRANSPORT handshake timed out")
+                    diagnostics.record("session", "handshake_timeout", peer = peers.deviceId(current), attempt = current.shadowAttempt)
+                }
+                HandshakeGate.Deadline.VERIFICATION -> {
+                    android.util.Log.w("Bridgey", "PAIRING verification timed out peer=${current.deviceIdForLog()}")
+                    current.verificationExpired = true
+                    current.send(Message(kind = "pairing.cancel", sessionId = current.id))
+                }
+            }
+            if (current.closeReason == null) current.closeReason = LinkReason.HANDSHAKE_TIMEOUT
+            current.close() // ends the read loop, which ends the session
+            return@launch
         }
     }
 
@@ -2408,6 +2443,8 @@ class PairingCoordinator(
                 }
             }
             "pairing.offer" -> {
+                // F12: never on a session that is already identified (no re-keying after authentication).
+                if (handshakeVerdict(current, message) != HandshakeGate.Verdict.ACCEPT) return rejectHandshake(current, message)
                 current.id = message.sessionId
                 current.peerName = message.deviceName ?: "Bridgey device"
                 val remoteId = message.deviceId ?: return
@@ -2431,19 +2468,25 @@ class PairingCoordinator(
                 authenticateOrPrompt(current)
             }
             "pairing.answer" -> {
-                if (message.sessionId != current.id) return
+                if (handshakeVerdict(current, message) != HandshakeGate.Verdict.ACCEPT) return rejectHandshake(current, message)
                 val remoteId = message.deviceId ?: return
                 if (!identify(current, remoteId)) return
                 current.peerName = message.deviceName ?: current.peerName
                 current.remoteDeviceId = remoteId
                 current.remoteEphemeralKey = message.publicKey ?: return
-                val material = Crypto.pairingMaterial(current.keyPair!!, current.remoteEphemeralKey, current.id)
+                val keyPair = current.keyPair ?: return rejectHandshake(current, message)
+                val material = Crypto.pairingMaterial(keyPair, current.remoteEphemeralKey, current.id)
                 current.code = material.code
                 current.pairingKey = material.key
                 authenticateOrPrompt(current)
             }
             "pairing.confirm" -> {
-                if (message.sessionId != current.id) return
+                when (handshakeVerdict(current, message)) {
+                    HandshakeGate.Verdict.ACCEPT -> Unit
+                    HandshakeGate.Verdict.IGNORE -> return
+                    HandshakeGate.Verdict.REJECT -> return rejectHandshake(current, message)
+                }
+                val pairingKey = current.pairingKey ?: return rejectHandshake(current, message)
                 val remoteId = message.deviceId ?: return failSession(current, "Invalid pairing confirmation")
                 val identityKey = message.identityKey ?: return failSession(current, "Invalid pairing confirmation")
                 val proof = message.proof ?: return failSession(current, "Invalid pairing confirmation")
@@ -2454,7 +2497,7 @@ class PairingCoordinator(
                 }
                 if (
                     remoteId != current.remoteDeviceId || !Crypto.verifyConfirmationProof(
-                        current.pairingKey!!,
+                        pairingKey,
                         current.id,
                         remoteId,
                         identityKey,
@@ -2462,10 +2505,11 @@ class PairingCoordinator(
                     ) || !Crypto.verifySignature(identityKey, authTranscript(current), signature)
                 ) return failSession(current, "Pairing authentication failed", LinkReason.AUTH_ERROR)
                 current.remoteIdentityKey = identityKey
-                current.remoteConfirmed = true
+                synchronized(current) { current.remoteConfirmed = true }
                 completeIfConfirmed(current)
             }
-            "pairing.cancel" -> endSession(current, Reconnect.NONE)
+            // F14: a cancel ends only a handshake in progress, never a connected session.
+            "pairing.cancel" -> if (handshakeVerdict(current, message) == HandshakeGate.Verdict.ACCEPT) endSession(current, Reconnect.NONE)
             "features.update" -> receiveFeatureState(current, message)
             "clipboard.update" -> receiveClipboard(current, message, rich = false)
             "clipboard.rich" -> receiveClipboard(current, message, rich = true)
@@ -3049,6 +3093,21 @@ class PairingCoordinator(
         mutableFileTransferStatus.value = activeTransfers.firstOrNull()?.status ?: fallback
     }
 
+    private fun handshakeVerdict(current: Session, message: Message): HandshakeGate.Verdict = HandshakeGate.verdict(
+        kind = message.kind,
+        phase = peers.phase(current),
+        initiatedLocally = current.initiatedLocally,
+        hasPairingKey = current.pairingKey != null,
+        remoteConfirmed = current.remoteConfirmed,
+        sessionMatches = message.sessionId == current.id,
+    )
+
+    /** A pairing message out of order is a protocol violation: the read loop ends and closes the session. */
+    private fun rejectHandshake(current: Session, message: Message): Nothing {
+        if (current.closeReason == null) current.closeReason = LinkReason.PROTOCOL_ERROR
+        throw IllegalStateException("${message.kind} not allowed in this session state")
+    }
+
     private fun authenticateOrPrompt(current: Session) {
         if (registry.identityKey(current.remoteDeviceId) != null) {
             confirm(current)
@@ -3062,12 +3121,17 @@ class PairingCoordinator(
             endSession(current, Reconnect.NONE)
             return
         }
+        current.verifyingSinceMillis = SystemClock.elapsedRealtime()
         peers.setPhase(PeerSessionPhase.VERIFYING, current)
         refreshState()
     }
 
     private fun confirm(current: Session) {
-        current.localConfirmed = true
+        // The user's confirm runs on an IO coroutine, the peer's on the read loop: claim it once.
+        synchronized(current) {
+            if (current.localConfirmed) return
+            current.localConfirmed = true
+        }
         val identityKey = identity.publicKey()
         val sent = current.send(
             Message(
@@ -3100,7 +3164,13 @@ class PairingCoordinator(
     }
 
     private fun completeIfConfirmed(current: Session) {
-        if (current.localConfirmed && current.remoteConfirmed) {
+        // Both confirms can arrive at once (user tap on IO, peer's confirm on the read loop):
+        // only one caller completes the session.
+        val complete = synchronized(current) {
+            if (current.completed || !(current.localConfirmed && current.remoteConfirmed)) false
+            else { current.completed = true; true }
+        }
+        if (complete) {
             // ZOMBIE-SESSION GUARD (2026-10-01): only a session still owning its deviceId may become
             // connected. A session replaced or failed meanwhile is closed instead.
             val id = current.remoteDeviceId
@@ -3110,6 +3180,8 @@ class PairingCoordinator(
                 return
             }
             registry.remember(id, current.peerName, current.remoteIdentityKey!!)
+            // F12: the ephemeral private key is not needed once the session key exists.
+            current.keyPair = null
             peers.markConnected(current)
             registry.recordConnection(id, current.peerName, System.currentTimeMillis())
             reconnectJobs.remove(id)?.cancel()
@@ -3467,6 +3539,9 @@ class PairingCoordinator(
         const val MAX_NOTIFICATION_ICON_BASE64_LENGTH = 28 * 1024
         const val HEARTBEAT_INTERVAL_MILLIS = 10_000L
         const val HANDSHAKE_TIMEOUT_MILLIS = 30_000L
+        /** F15: how long a verification code stays on screen (docs/protocol.md: two minutes). */
+        const val VERIFICATION_TIMEOUT_MILLIS = 120_000L
+        const val HANDSHAKE_WATCHDOG_TICK_MILLIS = 1_000L
         const val MAX_PENDING_SESSIONS = 16
         const val TELEMETRY_SAMPLING_INTERVAL_MILLIS = 3_000L
         const val STORAGE_CHANGE_THRESHOLD_BYTES = 100L * 1024 * 1024
@@ -3489,8 +3564,10 @@ class PairingCoordinator(
         var keyPair: KeyPair? = null
         var code: String? = null
         var pairingKey: ByteArray? = null
+        // Guarded by the session's monitor (confirm / completeIfConfirmed run on two threads).
         var localConfirmed = false
         var remoteConfirmed = false
+        var completed = false
         @Volatile var lastReceivedAtMillis = SystemClock.elapsedRealtime()
         @Volatile var heartbeatSupported = false
         /** CONNECTIVITY DIAGNOSTICS V1: why this session ended, set where the cause is known. */
@@ -3503,6 +3580,8 @@ class PairingCoordinator(
         /** The device an outgoing dial targets (discovery hint) until the peer identifies itself. */
         var expectedDeviceId: String? = null
         val createdAtMillis = SystemClock.elapsedRealtime()
+        @Volatile var verifyingSinceMillis = 0L
+        @Volatile var verificationExpired = false
         var unconsumedFeatureMessages = 0
         private val seenMessageIds = LinkedHashSet<String>()
 

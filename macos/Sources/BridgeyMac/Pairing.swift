@@ -734,6 +734,7 @@ final class PairingCoordinator: ObservableObject {
     }
 
     private func confirm(_ current: Session) {
+        guard !current.localConfirmed else { return }
         // R1: without a readable identity nothing is presented - never a substitute key.
         guard identity.reloadIfUnavailable(), let identityKey = identity.publicKey,
               let signature = identity.sign(authTranscript(current)) else {
@@ -2591,6 +2592,9 @@ final class PairingCoordinator: ObservableObject {
         if state != next { state = next }
     }
 
+    /// F15: how long a verification code stays on screen before the pairing attempt is dropped.
+    static let verificationTimeout: TimeInterval = 120
+
     /// Protocol messages owned by the Core; everything else belongs to a feature.
     private static let coreMessageKinds: Set<String> = [
         "pairing.offer", "pairing.answer", "pairing.confirm", "pairing.cancel",
@@ -2643,7 +2647,9 @@ final class PairingCoordinator: ObservableObject {
                 guard message.sessionId == current.id, peers.phase(of: current) == .connected else { return }
                 current.heartbeatSupported = true
             case "pairing.offer":
-                guard let publicKey = message.publicKey else { throw PairingError.invalidMessage }
+                // F12: never on a session that is already identified (no re-keying after authentication).
+                guard handshakeVerdict(message, in: current) == .accept,
+                      let publicKey = message.publicKey else { throw PairingError.invalidMessage }
                 current.id = message.sessionId
                 current.peerName = message.deviceName ?? "Bridgey device"
                 guard let remoteDeviceID = message.deviceId else { throw PairingError.invalidMessage }
@@ -2665,7 +2671,7 @@ final class PairingCoordinator: ObservableObject {
                 ))
                 authenticateOrPrompt(current)
             case "pairing.answer":
-                guard message.sessionId == current.id,
+                guard handshakeVerdict(message, in: current) == .accept,
                       let key = current.privateKey,
                       let publicKey = message.publicKey,
                       let remoteDeviceID = message.deviceId else { throw PairingError.invalidMessage }
@@ -2678,7 +2684,12 @@ final class PairingCoordinator: ObservableObject {
                 current.pairingKey = material.key
                 authenticateOrPrompt(current)
             case "pairing.confirm":
-                guard message.sessionId == current.id,
+                switch handshakeVerdict(message, in: current) {
+                case .accept: break
+                case .ignore: return
+                case .reject: throw PairingError.invalidMessage
+                }
+                guard let pairingKey = current.pairingKey,
                       let remoteID = message.deviceId,
                       remoteID == current.remoteDeviceID,
                       let identityKey = message.identityKey,
@@ -2687,7 +2698,7 @@ final class PairingCoordinator: ObservableObject {
                       registry.evaluate(deviceID: remoteID, identityKey: identityKey) != .identityMismatch,
                       verifyConfirmationProof(
                         proof,
-                        key: current.pairingKey!,
+                        key: pairingKey,
                         sessionID: current.id,
                         deviceID: remoteID,
                         identityKey: identityKey
@@ -2706,6 +2717,8 @@ final class PairingCoordinator: ObservableObject {
                 current.remoteConfirmed = true
                 completeIfConfirmed(current)
             case "pairing.cancel":
+                // F14: a cancel ends only a handshake in progress, never a connected session.
+                guard handshakeVerdict(message, in: current) == .accept else { return }
                 endSession(current, scheduleReconnect: false)
                 refreshState()
             case "features.update":
@@ -3293,6 +3306,8 @@ final class PairingCoordinator: ObservableObject {
             let id = current.remoteDeviceID
             guard peers.deviceID(of: current) == id else { return }
             current.timeoutWork?.cancel()
+            // F12: the ephemeral private key is not needed once the session key exists.
+            current.privateKey = nil
             saveTrust(current)
             peers.markConnected(current)
             failureMessage = nil
@@ -3472,6 +3487,17 @@ final class PairingCoordinator: ObservableObject {
         fileTransfers = Dictionary(uniqueKeysWithValues: (active + Array(history)).map { ($0.id, $0) })
     }
 
+    private func handshakeVerdict(_ message: PairingMessage, in current: Session) -> HandshakeGate.Verdict {
+        HandshakeGate.verdict(
+            kind: message.kind,
+            phase: peers.phase(of: current),
+            initiatedLocally: current.initiatedLocally,
+            hasPairingKey: current.pairingKey != nil,
+            remoteConfirmed: current.remoteConfirmed,
+            sessionMatches: message.sessionId == current.id
+        )
+    }
+
     private func authenticateOrPrompt(_ current: Session) {
         if registry.identityKey(for: current.remoteDeviceID) != nil {
             confirm(current)
@@ -3485,6 +3511,7 @@ final class PairingCoordinator: ObservableObject {
             return
         }
         peers.setPhase(.verifying, for: current)
+        scheduleVerificationTimeout(for: current)
         refreshState()
     }
 
@@ -3645,6 +3672,24 @@ final class PairingCoordinator: ObservableObject {
         }
         current.timeoutWork = timeout
         DispatchQueue.main.asyncAfter(deadline: .now() + 8, execute: timeout)
+    }
+
+    /// F15: a verification code left on screen expires (docs/protocol.md: two minutes), so a stray or
+    /// hostile offer cannot hold the single verification slot forever.
+    private func scheduleVerificationTimeout(for current: Session) {
+        current.timeoutWork?.cancel()
+        let timeout = DispatchWorkItem { [weak self, weak current] in
+            guard let self, let current, self.peers.contains(current),
+                  self.peers.phase(of: current) == .verifying else { return }
+            NSLog("PAIRING verification timed out peer=%@", String(current.remoteDeviceID.prefix(8)))
+            if current.closeReason == nil { current.closeReason = .handshakeTimeout }
+            current.send(PairingMessage(kind: "pairing.cancel", sessionId: current.id))
+            self.endSession(current, scheduleReconnect: false)
+            self.failureMessage = "Verification code expired. Try pairing again."
+            self.refreshState()
+        }
+        current.timeoutWork = timeout
+        DispatchQueue.main.asyncAfter(deadline: .now() + Self.verificationTimeout, execute: timeout)
     }
 
     // MARK: - NOTIFICATION CLICK ACTIONS (see NotificationActionRouting.swift)
@@ -4298,6 +4343,8 @@ private final class Session {
                         let message = try decodeProtocolMessage(Data(line))
                         self.lastReceivedAt = Date()
                         self.onMessage?(message)
+                        // A rejected message closes the session: drop whatever else was buffered.
+                        if self.isClosed { return }
                     } catch {
                         NSLog("TRANSPORT invalid message error=%@", String(describing: error))
                         if self.closeReason == nil { self.closeReason = .protocolError }
@@ -4319,7 +4366,13 @@ private final class Session {
         }
     }
 
-    func close() { connection.cancel() }
+    /// Set once the session is closed; the receive loop stops handing it buffered lines.
+    private(set) var isClosed = false
+
+    func close() {
+        isClosed = true
+        connection.cancel()
+    }
 
     func acceptMessageID(_ id: String) -> Bool {
         guard seenMessageIDs.insert(id).inserted else { return false }
