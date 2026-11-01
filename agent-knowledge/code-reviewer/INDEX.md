@@ -6,12 +6,6 @@
 | `REVIEW_WORKFLOW.md` | every review (small diffs: see "Proportional reading" below) |
 | `BRIDGEY_DEFECT_CHECKLIST.md` | every review (apply the items relevant to the changed code) |
 | `TEST_GAPS.md` | every review (Test gaps section is mandatory) |
-
-**Proportional reading (decision D12, 2026-11-01; tightened by D19).** For a small, self-contained diff you
-may skip files that cannot apply. Always read `QUALITY_STANDARD.md`, this INDEX and `TEST_GAPS.md`, and every
-source directly relevant to the changed code. In the report, list the files read and give a one-sentence
-reason for the reduced scope. **Not allowed** for diffs touching pairing, handshake, session, trust/forget,
-BLE or a message-kind gate: read the full set.
 | `KOTLIN_ANDROID.md` | changes under `android/`, `features/*/android/`, `core/*/android/`, `platform/android/` |
 | `SWIFT_MACOS.md` | changes under `macos/`, `features/*/macos/`, `core/*/macos/`, `platform/macos/` |
 | `ARCHITECTURE_CONFORMANCE.md` | new files, moved code, new dependencies between modules, UI changes touching data |
@@ -19,6 +13,12 @@ BLE or a message-kind gate: read the full set.
 | `../shared/TRUST_AND_SECURITY_MODEL.md` | anything near pairing, trust, forget, sessions (then route to security-reviewer) |
 | `docs/SECURITY_STATUS.md` (repo) | any change to pairing/handshake/session/BLE code: mark findings known/new/regression |
 | `docs/protocol.md` (repo) | any change to message kinds, payloads, framing |
+
+**Proportional reading (decision D12, 2026-11-01; tightened by D19).** For a small, self-contained diff you
+may skip files that cannot apply. Always read `QUALITY_STANDARD.md`, this INDEX and `TEST_GAPS.md`, and every
+source directly relevant to the changed code. In the report, list the files read and give a one-sentence
+reason for the reduced scope. **Not allowed** for diffs touching pairing, handshake, session, trust/forget,
+BLE or a message-kind gate: read the full set.
 
 Topic lookup:
 
