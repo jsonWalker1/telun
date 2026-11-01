@@ -76,6 +76,7 @@ Everything from the previous version is kept (verified line by line; one sentenc
 |---|---|---|
 | D12 | `.claude/agents/code-reviewer.md`, `agent-knowledge/code-reviewer/INDEX.md` | Proportional knowledge-base reading for small, self-contained diffs: QUALITY_STANDARD and INDEX always; all directly relevant sources still read; files read and the reason for the reduced scope stated under "Inputs received / missing" |
 | D13 | `.claude/agents/security-reviewer.md`, `agent-knowledge/security-reviewer/REVIEW_METHOD.md` §3 | Per deviation-register row: open the topic card **or** read the primary sections it lists directly; App. F.1/F.1.1 rule unchanged; cards opened and sections read must be listed under Sources used |
+| D19 (c) | `.claude/agents/code-reviewer.md`, `agent-knowledge/code-reviewer/INDEX.md` | `TEST_GAPS.md` added to the always-read set; proportional reading not allowed for diffs touching pairing, handshake, session, trust/forget, BLE or a message-kind gate |
 
-These two changes were made after the round-2 runs and have **not** been re-validated (a session restart
-is needed for them to load; regression check in `VALIDATION_PLAN.md` §5).
+D12 and D13 were re-validated in round 3 (`VALIDATION_PLAN.md` §8; D12 PASS on the small diff, PARTIAL on the
+security-relevant diff, which led to D19). D19 was **verified** on 2026-11-01 (`VALIDATION_PLAN.md` §9: PASS).

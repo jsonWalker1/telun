@@ -1,0 +1,3 @@
+run	agent	task	agentId
+P3	code-reviewer	D19 probe (quote Proportional reading paragraph incl. D19 sentence)	a3bcc893ff7084cbf
+Q4	code-reviewer	c7e2 seeded F14 regression under D19 (expect full reading incl. KOTLIN_ANDROID, TEST_GAPS; T1/T2/T5)	a2319a0d844168a33

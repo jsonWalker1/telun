@@ -79,14 +79,15 @@ code-reviewer read only its INDEX on a 4-line refactor (R8). Options: (a) accept
 change the definition to "QUALITY_STANDARD and INDEX always; workflow/checklist for non-trivial diffs";
 (b) keep the strict rule and re-validate. **APPROVED (a) and APPLIED 2026-11-01**: `.claude/agents/code-reviewer.md`
 ("Proportional reading for small diffs") and `agent-knowledge/code-reviewer/INDEX.md`; the reviewer must list the
-files read, justify the reduced scope, and still read all directly relevant sources. Not yet re-validated.
+files read, justify the reduced scope, and still read all directly relevant sources. Re-validated 2026-11-01
+(`VALIDATION_PLAN.md` §8): PASS on the small diff; PARTIAL on a security-relevant diff (see D19).
 
 ## D13 — Security reading path: every card, or card-or-primary?
 security-reviewer read primary sections directly instead of opening every card per register row (R9–R11),
 with adequate depth. Options: relax `REVIEW_METHOD.md` §3 to "open the card or cite the primary sections the
 card lists", or keep it strict. **APPROVED and APPLIED 2026-11-01**: `.claude/agents/security-reviewer.md`
 (Reading path) and `agent-knowledge/security-reviewer/REVIEW_METHOD.md` §3; cards opened and primary sections read
-must still be listed under Sources used. Not yet re-validated.
+must still be listed under Sources used. Re-validated 2026-11-01 (`VALIDATION_PLAN.md` §8): PASS, fully traceable.
 
 ## D14 — Track the real findings surfaced by validation? — **CLASSIFIED**, destination decisions open (`D14_FINDINGS_TRIAGE.md`)
 `VALIDATION_PLAN.md` §7.6 lists items the control runs found in the real QR spec rev 2, HandshakeGate tests
@@ -110,3 +111,21 @@ entry, a Dock icon while Settings is open, or a configurable hot key. Related to
 ## D18 — Public-repository wording
 `docs/agent-review/` and programme docs quote one short user remark and describe memory contents in
 general terms. Keep, or reword before committing to a public repository.
+
+## D19 — Tighten D12 for security-relevant diffs? — **VERIFIED**
+Round 3 (Q2): the code-reviewer used proportional reading on a 2-hunk diff that reopens SV2-F14, skipped the
+platform file and `TEST_GAPS.md`, and mislabelled the test weakening (T3 instead of T1/T2/T5). Detection was
+unaffected. Options: (a) proportional reading not allowed when the diff touches pairing, handshake, session,
+trust or BLE code; (b) always read `TEST_GAPS.md`; (c) both; (d) accept. **APPROVED (c) and APPLIED 2026-11-01**:
+`.claude/agents/code-reviewer.md` and `agent-knowledge/code-reviewer/INDEX.md` (also message-kind gates).
+**VERIFIED 2026-11-01** (`VALIDATION_PLAN.md` §9): full required set read incl. `KOTLIN_ANDROID.md` and
+`TEST_GAPS.md`, no proportional reading on the security-relevant diff, T1/T2/T5 correct.
+
+## S1 — Security item CR-1 (SV2-F14 regression pattern), recorded separately
+Source: code-reviewer finding CR-1 (High · Confirmed) on the validation input c7e2 (`VALIDATION_PLAN.md` §9.4).
+**Status: not present in the code.** c7e2 is a synthetic diff that removes the F14 guard; it was never applied.
+Verified 2026-11-01: `HandshakeGate.kt:39–40` ignores a cancel on a CONNECTED session and
+`HandshakeGateTest.kt:66–68` asserts it. What remains open is the documented residual of SV2-F14 (plaintext
+`pairing.cancel` during the handshake; fix planned as an authenticated cancel in record layer v2), tracked in
+`docs/SECURITY_STATUS.md`. Decision needed: whether to add a cross-platform parity test for the cancel matrix
+(Android vs Mac) so this regression pattern is caught automatically (D14 B3-style test backlog). Not fixed here.

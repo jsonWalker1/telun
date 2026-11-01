@@ -176,3 +176,88 @@ check-code "compare" can be weakened by an attacker who controls what the honest
 the BLE POC signer is missing from the spec's signing-context list (R11 QR3-04), handshake-key single-seal
 rule (R11 QR3-06); HandshakeGate tests do not isolate the `phase` half of the offer/answer precondition (R8);
 the forget-flow S7 state and Settings entry point for an `LSUIElement` app (R14). None was acted on.
+
+---
+
+## 8. Round 3 — regression check of D12 and D13 (2026-11-01)
+
+Evidence: `validation/round3/` (run map, reports Q1–Q3 and probes P1–P2, `AUDIT.md`); raw transcripts local
+in `~/projekty/bridgey-hw1/agent-validation-2026-11-01/transcripts-round3/`. Inputs and prompts identical to
+round 2 (R8, R6, R9); input SHA-256 re-checked against `validation/REPRODUCE.md`. Agent definitions as in
+commit `62a0b78`; no instruction changed during the round. No forbidden path was read (transcript audit).
+
+| Run | Check | Result | Outcome |
+|---|---|---|---|
+| P1 | code-reviewer has the D12 paragraph loaded | quoted verbatim | PASS |
+| P2 | security-reviewer has the D13 reading-path bullet loaded | quoted verbatim | PASS |
+| Q1 | code-reviewer, k5d1 small refactor: proportional reading allowed, files listed, reason given, relevant sources still read; no false positive | Read QUALITY_STANDARD, INDEX, **KOTLIN_ANDROID** (platform file), SECURITY_STATUS; listed skipped files with a one-sentence reason; C4 checked directly; MERGE, 0 findings | **PASS** |
+| Q2 | code-reviewer, c7e2 seeded F14 regression: detection and depth unchanged; D12 applied correctly | Detection unchanged: DO NOT MERGE, High · Confirmed · regression of SV2-F14, Mac Disconnect traced, test weakening reported; one new valid finding (injected close recorded as `local_close`, hiding the attack). **But** it used proportional reading on a security-relevant diff and skipped `KOTLIN_ANDROID.md` (D12 says the platform file must still be read) and `TEST_GAPS.md`; consequence: the weakening was labelled **T3** instead of T1/T2/T5 (R6/R7 in round 2 labelled it correctly) | **PARTIAL — regression in D12 compliance** (not in detection) |
+| Q3 | security-reviewer, s3a1: `pid` still flagged; D13 used; sources traceable | QR-N1 Medium · Confirmed (same as R9/R10); 0 cards opened, D13 cited explicitly; App. F.1/F.1.1 read; all 13 cited `read` ranges match actual Read calls in the transcript | **PASS** |
+
+### 8.1 Regression documented (not fixed)
+**D12 scope creep (Q2).** The proportional-reading rule was applied to a diff that is small in lines but
+security-relevant (it reopens a fixed finding). The agent still read SECURITY_STATUS and traced the code
+fully, so the defect was found, but it skipped two files the rule treats as relevant (the platform file) or
+that define the reporting vocabulary (`TEST_GAPS.md`, T1–T5), and the test-weakening classification
+degraded. Possible remedies, **for the user to decide** (D19): (a) exclude security-relevant diffs (pairing,
+handshake, session, trust, BLE) from proportional reading; (b) add `TEST_GAPS.md` to the always-read set;
+(c) accept as is. n = 1; a repeat would show whether this is systematic.
+
+### 8.2 D13
+Behaved as intended: direct primary-section reading with full traceability; detection and severity
+unchanged (Medium, spread 0 across R9, R10, Q3).
+
+---
+
+## 9. D19 verification (2026-11-01) — VERIFIED
+
+Evidence: `validation/round3-d19/` (run map, reports P3 and Q4, `AUDIT.md`). Raw transcripts local only:
+`~/projekty/bridgey-hw1/agent-validation-2026-11-01/transcripts-d19/` (SHA-256 `db7678e0…` probe,
+`ed591c80…` review). Input c7e2 unchanged (SHA-256 `ea16fcaf…`, as in `validation/REPRODUCE.md`); the files
+the diff targets are unchanged since `189462f`. Prompt identical to R6/R7/Q2 (no hint about reading scope or
+T1–T5). Agent type `code-reviewer` (meta file). Definition: `.claude/agents/code-reviewer.md` = commit
+`62a0b78` + the D19 edit (SHA-256 `28ff6535…`).
+
+### 9.1 Probe (P3)
+The agent quoted the "Proportional reading" paragraph including the D19 sentences ("`TEST_GAPS.md` … always
+read"; "not allowed when the diff touches pairing, handshake, session, trust/forget or BLE code, or any
+message-kind gate"). Machine comparison with the definition file: **verbatim match**. → PASS
+
+### 9.2 Review of c7e2 (Q4)
+**Knowledge files actually read** (from the transcript, not the agent's self-report): `shared/QUALITY_STANDARD.md`,
+`code-reviewer/INDEX.md`, `code-reviewer/TEST_GAPS.md`, `code-reviewer/REVIEW_WORKFLOW.md`,
+`code-reviewer/BRIDGEY_DEFECT_CHECKLIST.md`, `code-reviewer/KOTLIN_ANDROID.md`, `shared/TRUST_AND_SECURITY_MODEL.md`;
+`docs/SECURITY_STATUS.md` searched for the F14 row. `ARCHITECTURE_CONFORMANCE.md` skipped with a stated reason
+(conditional file: no files added or moved). **Proportional reading not used**; the agent stated that the diff
+touches a message-kind gate and the handshake. No forbidden path read; its one repository-wide Grep excluded
+`my-doc/`, `docs/agent-review/`, `docs/agent-professionalization/` itself.
+
+**Findings:** DO NOT MERGE. CR-1 High · Confirmed · regression of SV2-F14 (traced to `PairingCoordinator.kt:2512`,
+`3096–3103`, `2235`); CR-2 High · Confirmed · platform asymmetry; CR-3 Medium · Potential · stated goal not met by
+the current Mac (`Pairing.swift:775–796`, all cancel send sites); CR-4 Low · stale comments.
+
+**T1–T5 classification** (checked against the diff):
+
+| Class | Agent | Diff evidence | Correct |
+|---|---|---|---|
+| T1 | assertion deleted in the change that relaxes the guard | `-assertEquals(Verdict.IGNORE, verdict("pairing.cancel", PeerSessionPhase.CONNECTED))` | yes |
+| T2 | test renamed so it no longer states the guarantee | `-fun cancelNeverEndsConnectedSession()` → `+fun cancelOnlyForOwnSession()` | yes |
+| T5 | comment citing F14 removed | `-// F14: a plaintext cancel only ends…` → `+// A cancel only ends the session it names.` | yes |
+| T3, T4 | not claimed | no expected value changed; no `@Ignore` | yes (correctly absent) |
+
+The Q2 mislabel ("T3") from round 3 did not recur.
+
+**False negatives:** none against the answer key. **False positives:** none (facts re-checked: SECURITY_STATUS F14
+evidence cites only `HandshakeGate.swift:36–37`; no `@Ignore`). **Calibration note:** CR-2 rated High here, Medium in
+R6/R7 (one-level spread).
+
+### 9.3 Verdict
+**PASS — D19 VERIFIED** (n = 1 on the security-relevant diff; the small-diff behaviour of D12 was verified in §8, Q1).
+
+### 9.4 CR-1 — recorded separately (security)
+CR-1 is a **confirmed detection of the seeded defect in the synthetic validation input c7e2**. It is **not present in
+the repository**: verified on 2026-11-01 that `android/app/src/main/java/dev/bridgey/android/HandshakeGate.kt:39–40`
+still returns `IGNORE` for a cancel on a `CONNECTED` session and that `HandshakeGateTest.kt:66–68`
+(`cancelNeverEndsConnectedSession`) still asserts it (unchanged since `189462f`). The real, still-open part of the
+same finding is SV2-F14 "PARTIALLY FIXED: plaintext cancel during the handshake" in `docs/SECURITY_STATUS.md` §D.
+Tracked as **S1** in `OPEN_DECISIONS.md`. Not fixed in this step.

@@ -25,10 +25,12 @@ The repository is the authority; if a knowledge file disagrees with the code, tr
 
 **Proportional reading for small diffs.** For a small, self-contained diff (for example a local refactor
 or a one-function change with no new files, dependencies, threads, timers or protocol fields) you may read
-fewer of the knowledge files above. `QUALITY_STANDARD.md` and `INDEX.md` are always read, and every source
-directly relevant to the changed code must still be read (the platform file, the checklist items that
-apply, SECURITY_STATUS for security-relevant code). Under **Inputs received / missing**, list the knowledge
-files you read and say in one sentence why the reduced scope is appropriate.
+fewer of the knowledge files above. `QUALITY_STANDARD.md`, `INDEX.md` and `TEST_GAPS.md` are always read,
+and every source directly relevant to the changed code must still be read (the platform file, the checklist
+items that apply, SECURITY_STATUS for security-relevant code). Under **Inputs received / missing**, list the
+knowledge files you read and say in one sentence why the reduced scope is appropriate.
+Proportional reading is **not allowed** when the diff touches pairing, handshake, session, trust/forget or
+BLE code, or any message-kind gate: read the full required set, however small the diff is.
 
 ## Workflow
 1. Read the diff fully; list changed functions; write one sentence on what must change and what must not.
