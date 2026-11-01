@@ -1,0 +1,25 @@
+--- a/android/app/src/main/java/dev/bridgey/android/HandshakeGate.kt
++++ b/android/app/src/main/java/dev/bridgey/android/HandshakeGate.kt
+@@ -28,9 +28,9 @@
+         sessionMatches: Boolean,
+     ): Verdict = when (kind) {
+         "pairing.offer" ->
+-            if (phase == null && !initiatedLocally && !hasPairingKey) Verdict.ACCEPT else Verdict.REJECT
++            if (isFreshPending(phase, hasPairingKey) && !initiatedLocally) Verdict.ACCEPT else Verdict.REJECT
+         "pairing.answer" ->
+-            if (phase == null && initiatedLocally && !hasPairingKey && sessionMatches) Verdict.ACCEPT else Verdict.REJECT
++            if (isFreshPending(phase, hasPairingKey) && initiatedLocally && sessionMatches) Verdict.ACCEPT else Verdict.REJECT
+         "pairing.confirm" -> when {
+             phase == PeerSessionPhase.CONNECTED || remoteConfirmed -> Verdict.IGNORE
+             phase != null && hasPairingKey && sessionMatches -> Verdict.ACCEPT
+@@ -41,6 +41,10 @@
+         else -> Verdict.ACCEPT
+     }
+ 
++    /** A session that has not identified itself and holds no pairing key yet. */
++    private fun isFreshPending(phase: PeerSessionPhase?, hasPairingKey: Boolean): Boolean =
++        phase == null && !hasPairingKey
++
+     enum class Deadline { HANDSHAKE, VERIFICATION }
+ 
+     /**

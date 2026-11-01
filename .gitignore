@@ -23,3 +23,6 @@ platform/**/build/
 .env
 *.jks
 *.keystore
+
+# Security knowledge base: downloaded documents stay local (see security-knowledge/index.md)
+security-knowledge/_cache/

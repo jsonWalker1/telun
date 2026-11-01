@@ -1,0 +1,933 @@
+# Bridgey security-knowledge — source registry
+# Generated 2026-10-31. Every local file is pinned by SHA-256; tools/verify.py checks them.
+# status: current | draft | obsoleted | superseded | errata_available | unverified
+#   errata_available = current, but verified or held-for-update errata exist
+#   unverified       = metadata only; content not reviewed for this registry
+# authority: A1 IETF/NIST, A2 Apple/Android, A3 OWASP, A4 peer-reviewed,
+#            A5 independent audit, A6 expert specification/book, A9 supplementary
+sources:
+- id: rfc9846
+  title: The Transport Layer Security (TLS) Protocol Version 1.3
+  organization: IETF / RFC Editor (E. Rescorla)
+  canonical_url: https://www.rfc-editor.org/rfc/rfc9846
+  version: RFC 9846 (Proposed Standard)
+  publication_date: 2026-07
+  last_checked: '2026-10-31'
+  authority: A1
+  status: errata_available
+  errata: https://www.rfc-editor.org/errata/rfc9846 — 1 verified, 4 reported (5 total) on 2026-10-31
+  license: 'IETF Trust Legal Provisions (TLP 5.0): unmodified copies may be redistributed with the copyright
+    notice kept (https://trustee.ietf.org/documents/trust-legal-provisions/tlp-5)'
+  local_path: standards/rfc9846.txt
+  sha256: b1bee06a814f92ca4677c85b97519be53869b2bf8edc79ade955fb51c0402b17
+  section_map: standards/rfc9846.sections.md
+  relevant_sections:
+  - §4.1 Transcript Hash
+  - §4.3.8.2 ECDHE Parameters (public-key validation)
+  - §4.3.11 Pre-Shared Key Extension
+  - §4.3.11.2 PSK Binder
+  - §4.3.11.3 Processing Order
+  - §4.5 Authentication Messages (Base Key table)
+  - §4.5.2 Certificate Verify
+  - §4.5.3 Finished
+  - §5.3 Per-Record Nonce
+  - §7.1 Key Schedule
+  - §7.3 Traffic Key Calculation
+  - §7.4.2 Elliptic Curve Diffie-Hellman
+  - §8 0-RTT and Anti-Replay
+  - App. C.3 Implementation Pitfalls
+  - App. F.1 Handshake (security properties)
+  - App. F.1.1 Key Derivation and HKDF
+  - App. F.4 Side Channel Attacks
+  - App. F.8 External PSKs and Rerouting
+  - App. F.9 Misbinding with raw public keys
+  bridgey_topics:
+  - qr-pairing binder
+  - key schedule
+  - transcript
+  - Finished
+  - signature context
+  - nonce
+  - replay
+  - point validation
+  notes: 'Current TLS 1.3 specification; obsoletes RFC 8446. Sections are RENUMBERED vs RFC 8446: 8446
+    §4.2.x → 9846 §4.3.x (extensions), 8446 §4.4.x → 9846 §4.5.x (authentication messages), 8446 App.
+    E → 9846 App. F. Always cite by heading + number + the RFC you read. docs/QR_PAIRING_V1.md rev 2 still
+    cites RFC 8446 numbering.'
+- id: rfc8446
+  title: The Transport Layer Security (TLS) Protocol Version 1.3
+  organization: IETF / RFC Editor (E. Rescorla)
+  canonical_url: https://www.rfc-editor.org/rfc/rfc8446
+  version: RFC 8446 (Proposed Standard)
+  publication_date: 2018-08
+  last_checked: '2026-10-31'
+  authority: A1
+  status: obsoleted
+  errata: https://www.rfc-editor.org/errata/rfc8446 — 16 verified, 19 held for document update, 14 rejected
+    on 2026-10-31
+  license: 'IETF Trust Legal Provisions (TLP 5.0): unmodified copies may be redistributed with the copyright
+    notice kept (https://trustee.ietf.org/documents/trust-legal-provisions/tlp-5)'
+  local_path: standards/rfc8446.txt
+  sha256: 47871bc8820a2c3b6ea89f061055577058862cf543686b82d10131239702b3bd
+  section_map: standards/rfc8446.sections.md
+  relevant_sections:
+  - §4.2.11.2 PSK Binder
+  - §4.4.1 Transcript Hash
+  - §4.4.3 Certificate Verify
+  - §4.4.4 Finished
+  - §7.1 Key Schedule
+  - §7.3 Traffic Key Calculation
+  - §7.4.2 ECDH
+  - App. E.1 Handshake
+  bridgey_topics:
+  - historical reference
+  - qr-pairing citations
+  notes: Obsoleted by RFC 9846 (July 2026). Kept because existing Bridgey documents cite its section numbers;
+    for new claims cite RFC 9846 and give the 8446 equivalent only when mapping an old citation.
+  superseded_by: rfc9846
+- id: rfc5869
+  title: HMAC-based Extract-and-Expand Key Derivation Function (HKDF)
+  organization: IETF / RFC Editor (H. Krawczyk, P. Eronen)
+  canonical_url: https://www.rfc-editor.org/rfc/rfc5869
+  version: RFC 5869 (Informational)
+  publication_date: 2010-05
+  last_checked: '2026-10-31'
+  authority: A1
+  status: current
+  errata: https://www.rfc-editor.org/errata/rfc5869 — 1 reported (editorial), none verified, on 2026-10-31
+  license: 'IETF Trust Legal Provisions (TLP 5.0): unmodified copies may be redistributed with the copyright
+    notice kept (https://trustee.ietf.org/documents/trust-legal-provisions/tlp-5)'
+  local_path: standards/rfc5869.txt
+  sha256: 7a40eb3835b35fc947eb12a2ed614db079d43b26e50dbc537c31fba16397089c
+  section_map: standards/rfc5869.sections.md
+  relevant_sections:
+  - §2.2 Extract
+  - §2.3 Expand
+  - §3.1 To Salt or not to Salt
+  - §3.2 The info input
+  - §3.3 To Skip or not to Skip
+  bridgey_topics:
+  - key schedule
+  - key separation
+  notes: HKDF definition used by the QR key schedule.
+- id: rfc2104
+  title: 'HMAC: Keyed-Hashing for Message Authentication'
+  organization: IETF / RFC Editor (H. Krawczyk, M. Bellare, R. Canetti)
+  canonical_url: https://www.rfc-editor.org/rfc/rfc2104
+  version: RFC 2104 (Informational)
+  publication_date: 1997-02
+  last_checked: '2026-10-31'
+  authority: A1
+  status: errata_available
+  errata: https://www.rfc-editor.org/errata/rfc2104 — 1 verified, 3 held for document update, 3 rejected
+    on 2026-10-31
+  license: 'IETF Trust Legal Provisions (TLP 5.0): unmodified copies may be redistributed with the copyright
+    notice kept (https://trustee.ietf.org/documents/trust-legal-provisions/tlp-5)'
+  local_path: standards/rfc2104.txt
+  sha256: 64d5245a9101929025336e470e3737f118704001249d503c85a86e19fe9fbb01
+  section_map: standards/rfc2104.sections.md
+  relevant_sections:
+  - §2 Definition of HMAC
+  - §5 Truncated output
+  - §6 Security
+  bridgey_topics:
+  - binder
+  - Finished
+  - MAC
+  notes: Updated by RFC 6151 (MD5 / HMAC-MD5 security considerations; not stored).
+- id: rfc5116
+  title: An Interface and Algorithms for Authenticated Encryption
+  organization: IETF / RFC Editor (D. McGrew)
+  canonical_url: https://www.rfc-editor.org/rfc/rfc5116
+  version: RFC 5116 (Proposed Standard)
+  publication_date: 2008-02
+  last_checked: '2026-10-31'
+  authority: A1
+  status: errata_available
+  errata: https://www.rfc-editor.org/errata/rfc5116 — 2 verified, 4 reported on 2026-10-31
+  license: 'IETF Trust Legal Provisions (TLP 5.0): unmodified copies may be redistributed with the copyright
+    notice kept (https://trustee.ietf.org/documents/trust-legal-provisions/tlp-5)'
+  local_path: standards/rfc5116.txt
+  sha256: 8762fee7c85e682fce609c75e0f5040ee7efa8fca96969ffd85df37585e0eda1
+  section_map: standards/rfc5116.sections.md
+  relevant_sections:
+  - §3.1 Requirements on Nonce Generation
+  - §3.2 Recommended Nonce Formation
+  - §5.1.1 Nonce Reuse (AES-GCM)
+  - §8 Security Considerations
+  bridgey_topics:
+  - AEAD
+  - nonce
+  - AES-GCM
+  notes: AEAD interface; AES-GCM nonce-reuse consequences in §5.1.1.
+- id: rfc9973
+  title: TLS 1.3 Extension for Using Certificates with an External Pre-Shared Key
+  organization: IETF / RFC Editor (R. Housley)
+  canonical_url: https://www.rfc-editor.org/rfc/rfc9973
+  version: RFC 9973 (Proposed Standard)
+  publication_date: 2026-07
+  last_checked: '2026-10-31'
+  authority: A1
+  status: current
+  errata: none listed on 2026-10-31
+  license: 'IETF Trust Legal Provisions (TLP 5.0): unmodified copies may be redistributed with the copyright
+    notice kept (https://trustee.ietf.org/documents/trust-legal-provisions/tlp-5)'
+  local_path: standards/rfc9973.txt
+  sha256: ee3268e5974e323d4cbb67d017e03e684fb6f0f39c530b9ec9211b982dbd79fa
+  section_map: standards/rfc9973.sections.md
+  relevant_sections:
+  - §3 Motivation and Design Rationale
+  - §5 Certificate with External PSK Extension
+  - §5.2 Authentication
+  - §5.3 Keying Material
+  - §7 Security Considerations
+  - App. A Changes Since RFC 8773
+  bridgey_topics:
+  - PSK + signature composition
+  - OQ-1
+  notes: 'Obsoletes RFC 8773 ("8773bis"). Motivation (§3) is confidentiality against a future CRQC and
+    factory-provisioned enrollment; authentication remains certificate/signature based (§5.2) — it is
+    NOT a precedent for using the PSK as the client''s only authenticator. Caution: its cross-references
+    to RFC 9846 (e.g. "Section 4.1.2", "Sections 4.4.2 and 4.4.3" of RFC 9846 in §5 and §5.2) use RFC
+    8446 numbering; in RFC 9846 those numbers are other sections (4.1 = Transcript Hash, 4.4.2 = Certificate
+    Request). Verify by heading.'
+- id: rfc8773
+  title: TLS 1.3 Extension for Certificate-Based Authentication with an External Pre-Shared Key
+  organization: IETF / RFC Editor (R. Housley)
+  canonical_url: https://www.rfc-editor.org/rfc/rfc8773
+  version: RFC 8773 (Experimental)
+  publication_date: 2020-03
+  last_checked: '2026-10-31'
+  authority: A1
+  status: obsoleted
+  errata: https://www.rfc-editor.org/errata/rfc8773 — 2 verified on 2026-10-31
+  license: 'IETF Trust Legal Provisions (TLP 5.0): unmodified copies may be redistributed with the copyright
+    notice kept (https://trustee.ietf.org/documents/trust-legal-provisions/tlp-5)'
+  local_path: standards/rfc8773.txt
+  sha256: d55990207ca89fbbc6b82646af906b4900c76c55007227eb0b5bf15edf20a2a7
+  section_map: standards/rfc8773.sections.md
+  relevant_sections:
+  - §5
+  - §7 Security Considerations
+  bridgey_topics:
+  - historical reference
+  notes: Obsoleted by RFC 9973 (July 2026). QR_PAIRING_V1.md rev 2 cites "RFC 8773 / 8773bis (from memory)".
+  superseded_by: rfc9973
+- id: rfc9257
+  title: Guidance for External Pre-Shared Key (PSK) Usage in TLS
+  organization: IETF / RFC Editor (R. Housley, J. Hoyland, M. Sethi, C. A. Wood)
+  canonical_url: https://www.rfc-editor.org/rfc/rfc9257
+  version: RFC 9257 (Informational)
+  publication_date: 2022-07
+  last_checked: '2026-10-31'
+  authority: A1
+  status: errata_available
+  errata: https://www.rfc-editor.org/errata/rfc9257 — 1 verified (technical) on 2026-10-31
+  license: 'IETF Trust Legal Provisions (TLP 5.0): unmodified copies may be redistributed with the copyright
+    notice kept (https://trustee.ietf.org/documents/trust-legal-provisions/tlp-5)'
+  local_path: standards/rfc9257.txt
+  sha256: de6e69654cdbc21c115db159d5aef3b7ba60176d8e8443041ad50aaa7a7a88ed
+  section_map: standards/rfc9257.sections.md
+  relevant_sections:
+  - §4 PSK Security Properties (one client, one server, never switch roles)
+  - §4.1 Shared PSKs (rerouting, Selfie)
+  - §4.2 PSK Entropy
+  - §6 Recommendations
+  - §6.1.1 PSK Identity Encoding and Comparison
+  - §8 Security Considerations
+  bridgey_topics:
+  - reflection
+  - Selfie
+  - PSK identity
+  - QR secret
+  notes: Core guidance for the QR secret ps as an external PSK.
+- id: rfc9258
+  title: Importing External Pre-Shared Keys (PSKs) for TLS 1.3
+  organization: IETF / RFC Editor (D. Benjamin, C. A. Wood)
+  canonical_url: https://www.rfc-editor.org/rfc/rfc9258
+  version: RFC 9258 (Proposed Standard)
+  publication_date: 2022-07
+  last_checked: '2026-10-31'
+  authority: A1
+  status: current
+  errata: none listed on 2026-10-31
+  license: 'IETF Trust Legal Provisions (TLP 5.0): unmodified copies may be redistributed with the copyright
+    notice kept (https://trustee.ietf.org/documents/trust-legal-provisions/tlp-5)'
+  local_path: standards/rfc9258.txt
+  sha256: 38664f5a729711082fa8f486da73a2d40da6b2fe0371381b85aa0fa7b19ff5d0
+  section_map: standards/rfc9258.sections.md
+  relevant_sections:
+  - §5.1 External PSK Diversification
+  - §5.2 Binder Key Derivation
+  bridgey_topics:
+  - PSK diversification
+  - role binding
+  notes: Importer binds PSK to target protocol/KDF; reference for context binding of ps.
+- id: rfc9325
+  title: Recommendations for Secure Use of Transport Layer Security (TLS) and Datagram Transport Layer
+    Security (DTLS)
+  organization: IETF / RFC Editor (Y. Sheffer, P. Saint-Andre, T. Fossati)
+  canonical_url: https://www.rfc-editor.org/rfc/rfc9325
+  version: RFC 9325 (BCP 195)
+  publication_date: 2022-11
+  last_checked: '2026-10-31'
+  authority: A1
+  status: current
+  errata: none listed on 2026-10-31
+  license: 'IETF Trust Legal Provisions (TLP 5.0): unmodified copies may be redistributed with the copyright
+    notice kept (https://trustee.ietf.org/documents/trust-legal-provisions/tlp-5)'
+  local_path: standards/rfc9325.txt
+  sha256: e3475381d056bde1eed65252954cce68250168454387f6799b38660806f215bc
+  section_map: standards/rfc9325.sections.md
+  relevant_sections:
+  - §3 General Recommendations
+  - '§4 Recommendations: Cipher Suites'
+  - §7 Security Considerations
+  bridgey_topics:
+  - general TLS hygiene
+  notes: Updated by RFC 9852 and RFC 10015 (both July 2026, stored).
+- id: rfc9852
+  title: New Protocols Using TLS Must Require TLS 1.3
+  organization: IETF / RFC Editor (R. Salz, N. Aviram)
+  canonical_url: https://www.rfc-editor.org/rfc/rfc9852
+  version: RFC 9852 (BCP)
+  publication_date: 2026-07
+  last_checked: '2026-10-31'
+  authority: A1
+  status: current
+  errata: none listed on 2026-10-31
+  license: 'IETF Trust Legal Provisions (TLP 5.0): unmodified copies may be redistributed with the copyright
+    notice kept (https://trustee.ietf.org/documents/trust-legal-provisions/tlp-5)'
+  local_path: standards/rfc9852.txt
+  sha256: 79059256740e9453965a1c922e2f4b95c67063fa79e002997eb6da6b4617a34d
+  section_map: standards/rfc9852.sections.md
+  relevant_sections:
+  - all (short)
+  bridgey_topics:
+  - new transports
+  notes: Updates RFC 9325.
+- id: rfc10015
+  title: Deprecating Obsolete Key Exchange Methods in TLS 1.2 and DTLS 1.2
+  organization: IETF / RFC Editor (N. Aviram)
+  canonical_url: https://www.rfc-editor.org/rfc/rfc10015
+  version: RFC 10015 (Proposed Standard)
+  publication_date: 2026-07
+  last_checked: '2026-10-31'
+  authority: A1
+  status: current
+  errata: none listed on 2026-10-31
+  license: 'IETF Trust Legal Provisions (TLP 5.0): unmodified copies may be redistributed with the copyright
+    notice kept (https://trustee.ietf.org/documents/trust-legal-provisions/tlp-5)'
+  local_path: standards/rfc10015.txt
+  sha256: 1cc53f068b7c02e7c49c77816d16d6453b6f094762fb16e361d358da96ac1086
+  section_map: standards/rfc10015.sections.md
+  relevant_sections:
+  - all
+  bridgey_topics:
+  - downgrade
+  - legacy
+  notes: Updates RFC 9325 and others. Low relevance (TLS 1.2).
+- id: rfc7748
+  title: Elliptic Curves for Security
+  organization: IETF / RFC Editor (A. Langley, M. Hamburg, S. Turner)
+  canonical_url: https://www.rfc-editor.org/rfc/rfc7748
+  version: RFC 7748 (Informational)
+  publication_date: 2016-01
+  last_checked: '2026-10-31'
+  authority: A1
+  status: errata_available
+  errata: https://www.rfc-editor.org/errata/rfc7748 — 4 verified, 1 held, 4 rejected on 2026-10-31
+  license: 'IETF Trust Legal Provisions (TLP 5.0): unmodified copies may be redistributed with the copyright
+    notice kept (https://trustee.ietf.org/documents/trust-legal-provisions/tlp-5)'
+  local_path: standards/rfc7748.txt
+  sha256: 279ca0ecc5e92e2962e27b846986aeb74729d9dd34bd4a04a362f80dcb596ad3
+  section_map: standards/rfc7748.sections.md
+  relevant_sections:
+  - §5 X25519/X448 functions
+  - §6 Diffie-Hellman (all-zero check)
+  - §7 Test vectors
+  bridgey_topics:
+  - reference only
+  notes: 'Reference only: Bridgey uses P-256, not X25519. Relevant if a future record layer or Noise pattern
+    is considered.'
+- id: rfc8844
+  title: Unknown Key-Share Attacks on Uses of TLS with the Session Description Protocol (SDP)
+  organization: IETF / RFC Editor (M. Thomson, E. Rescorla)
+  canonical_url: https://www.rfc-editor.org/rfc/rfc8844
+  version: RFC 8844 (Proposed Standard)
+  publication_date: 2021-01
+  last_checked: '2026-10-31'
+  authority: A1
+  status: current
+  errata: none listed on 2026-10-31
+  license: 'IETF Trust Legal Provisions (TLP 5.0): unmodified copies may be redistributed with the copyright
+    notice kept (https://trustee.ietf.org/documents/trust-legal-provisions/tlp-5)'
+  local_path: standards/rfc8844.txt
+  sha256: 415790c0d11e44578bde913f33da68f7d9a7ab3768b6ef04da847e93d9898c43
+  section_map: standards/rfc8844.sections.md
+  relevant_sections:
+  - §2 Unknown Key-Share Attack
+  - §3 UKS with Identity Bindings
+  - §4 UKS with Fingerprints
+  bridgey_topics:
+  - unknown key-share
+  - identity binding
+  - pinned keys
+  notes: Concise IETF definition of UKS; fingerprint scenario is analogous to Bridgey pinning raw identity
+    keys.
+- id: nist-sp800-38d
+  title: 'Recommendation for Block Cipher Modes of Operation: Galois/Counter Mode (GCM) and GMAC'
+  organization: NIST (M. Dworkin)
+  canonical_url: https://csrc.nist.gov/pubs/sp/800/38/d/final
+  download_url: https://nvlpubs.nist.gov/nistpubs/Legacy/SP/nistspecialpublication800-38d.pdf
+  version: SP 800-38D (final)
+  publication_date: 2007-11
+  last_checked: '2026-10-31'
+  authority: A1
+  status: current
+  license: Work of the U.S. Government, not subject to copyright in the United States (stated in the publication);
+    attribution appreciated
+  local_path: _cache/nist/nistspecialpublication800-38d.pdf
+  sha256: d99f3921ccebca049e7522426553aba071dae14ec3d5b6041e8c111a6cb57bba
+  text_path: _cache/nist/nistspecialpublication800-38d.txt
+  text_sha256: 8bff248a194eb6db224ad60338e021df5cfa3f215234d0889ad9d3ac7f24c98a
+  section_map: standards/nist-sp800-38d.sections.md
+  relevant_sections:
+  - §8 Uniqueness Requirement on IVs and Keys
+  - §8.2.1 Deterministic Construction
+  - §8.2.2 RBG-based Construction
+  - §8.3 Constraints on the Number of Invocations
+  - App. A Importance of the uniqueness requirement
+  - App. C Short tags
+  - App. D Protection against replay
+  bridgey_topics:
+  - AES-GCM
+  - nonce
+  - v1 record layer
+  notes: 'CSRC planning note 2024-03-06: "NIST has decided to revise this publication." No revised final
+    as of 2026-10-31.'
+- id: nist-sp800-56ar3
+  title: Recommendation for Pair-Wise Key-Establishment Schemes Using Discrete Logarithm Cryptography
+  organization: NIST (E. Barker, L. Chen, A. Roginsky, A. Vassilev, R. Davis)
+  canonical_url: https://csrc.nist.gov/pubs/sp/800/56/a/r3/final
+  download_url: https://nvlpubs.nist.gov/nistpubs/SpecialPublications/NIST.SP.800-56Ar3.pdf
+  version: SP 800-56A Rev. 3
+  publication_date: 2018-04
+  last_checked: '2026-10-31'
+  authority: A1
+  status: current
+  license: Work of the U.S. Government, not subject to copyright in the United States (stated in the publication);
+    attribution appreciated
+  local_path: _cache/nist/NIST.SP.800-56Ar3.pdf
+  sha256: 6b315e3a91012981f9a88ad62c97ea7d4b170a7746e713f34dd29538ee46f403
+  text_path: _cache/nist/NIST.SP.800-56Ar3.txt
+  text_sha256: 48b324f139daa744ff33955e4986bc73d444480787ee93789b00d8ff3e97ddcf
+  section_map: standards/nist-sp800-56ar3.sections.md
+  relevant_sections:
+  - §5.6.2.3.3 ECC Full Public-Key Validation Routine
+  - §5.6.2.3.4 ECC Partial Public-Key Validation Routine (ephemeral keys only)
+  - §5.7.1.2 ECC CDH Primitive
+  bridgey_topics:
+  - point validation
+  - ECDH
+  notes: 'Supersedes Rev. 2. CSRC planning note 2026-01-06: "NIST has decided to update this publication."'
+- id: nist-sp800-56cr2
+  title: Recommendation for Key-Derivation Methods in Key-Establishment Schemes
+  organization: NIST (E. Barker, L. Chen, R. Davis)
+  canonical_url: https://csrc.nist.gov/pubs/sp/800/56/c/r2/final
+  download_url: https://nvlpubs.nist.gov/nistpubs/SpecialPublications/NIST.SP.800-56Cr2.pdf
+  version: SP 800-56C Rev. 2
+  publication_date: 2020-08
+  last_checked: '2026-10-31'
+  authority: A1
+  status: current
+  license: Work of the U.S. Government, not subject to copyright in the United States (stated in the publication);
+    attribution appreciated
+  local_path: _cache/nist/NIST.SP.800-56Cr2.pdf
+  sha256: 668a8ad181a299afe1d8becc0062b1e00e8f9db402ecb291456f6fa3aa4cf85e
+  text_path: _cache/nist/NIST.SP.800-56Cr2.txt
+  text_sha256: 59b3d4a1d1053410bd37c5c6a1d8f0daa91fa84377db452342bd511a4c624843
+  section_map: standards/nist-sp800-56cr2.sections.md
+  relevant_sections:
+  - §4.1 One-step KDF
+  - §5 Two-step (extraction-then-expansion) KDF
+  - §8.2 The Choice of a Salt Value
+  - §8.3 MAC Algorithms used for Extraction and Expansion
+  bridgey_topics:
+  - key derivation
+  - HKDF
+  notes: 'Supersedes Rev. 1. CSRC planning note 2026-01-06: "NIST has decided to revise this publication."'
+- id: nist-sp800-57pt1r5
+  title: 'Recommendation for Key Management: Part 1 – General'
+  organization: NIST (E. Barker)
+  canonical_url: https://csrc.nist.gov/pubs/sp/800/57/pt1/r5/final
+  download_url: https://nvlpubs.nist.gov/nistpubs/SpecialPublications/NIST.SP.800-57pt1r5.pdf
+  version: SP 800-57 Part 1 Rev. 5
+  publication_date: 2020-05
+  last_checked: '2026-10-31'
+  authority: A1
+  status: current
+  license: Work of the U.S. Government, not subject to copyright in the United States (stated in the publication);
+    attribution appreciated
+  local_path: _cache/nist/NIST.SP.800-57pt1r5.pdf
+  sha256: cc32391022c1382ac7c91490f6bcc8838e0f889925270da23ef4e800e2ecb7ad
+  text_path: _cache/nist/NIST.SP.800-57pt1r5.txt
+  text_sha256: 504a42272fec30624e02003b55300798076adc153c4aac06fe7a6c0eeed4bcb7
+  section_map: standards/nist-sp800-57pt1r5.sections.md
+  relevant_sections:
+  - §5.2 Key Usage ("a single key shall be used for only one purpose")
+  - §5.3 Cryptoperiods
+  bridgey_topics:
+  - key separation
+  - identity-key reuse across protocols
+  notes: Supersedes Rev. 4. No planning note on 2026-10-31.
+- id: nist-fips186-5
+  title: Digital Signature Standard (DSS)
+  organization: NIST (NIST)
+  canonical_url: https://csrc.nist.gov/pubs/fips/186-5/final
+  download_url: https://nvlpubs.nist.gov/nistpubs/FIPS/NIST.FIPS.186-5.pdf
+  version: FIPS 186-5
+  publication_date: '2023-02-03'
+  last_checked: '2026-10-31'
+  authority: A1
+  status: errata_available
+  license: Work of the U.S. Government, not subject to copyright in the United States (stated in the publication);
+    attribution appreciated
+  local_path: _cache/nist/NIST.FIPS.186-5.pdf
+  sha256: fbb9c7c2ba442f03c57b63b43c888311903c9d0f29f89b06efdebd9b619140c5
+  text_path: _cache/nist/NIST.FIPS.186-5.txt
+  text_sha256: eaaebb883ffc0591b6b7dad1f7f53b3581e69eb7b2644fdd695641ffd591f78b
+  section_map: standards/nist-fips186-5.sections.md
+  relevant_sections:
+  - §6.4.1 ECDSA Signature Generation
+  - §6.4.2 ECDSA Signature Verification (r, s in [1, n-1])
+  bridgey_topics:
+  - ECDSA
+  - identity signatures
+  notes: 'Supersedes FIPS 186-4. Planning note 2025-05-12: issues to be corrected in a future update;
+    see the "errata (potential updates)" spreadsheet on the CSRC page (not downloaded).'
+- id: nist-sp800-90ar1
+  title: Recommendation for Random Number Generation Using Deterministic Random Bit Generators
+  organization: NIST (E. Barker, J. Kelsey)
+  canonical_url: https://csrc.nist.gov/pubs/sp/800/90/a/r1/final
+  download_url: https://nvlpubs.nist.gov/nistpubs/SpecialPublications/NIST.SP.800-90Ar1.pdf
+  version: SP 800-90A Rev. 1
+  publication_date: 2015-06
+  last_checked: '2026-10-31'
+  authority: A1
+  status: current
+  license: Work of the U.S. Government, not subject to copyright in the United States (stated in the publication);
+    attribution appreciated
+  local_path: _cache/nist/NIST.SP.800-90Ar1.pdf
+  sha256: d58e3dac4aaa5971c9a6a20a9bd5c13e2f1930cd1a199c0c00f768e7327355e2
+  text_path: _cache/nist/NIST.SP.800-90Ar1.txt
+  text_sha256: 4f93231efa7446c9376647d62ac8f1e472d62eb244d7fd575a1a8b2f3550dcef
+  section_map: standards/nist-sp800-90ar1.sections.md
+  relevant_sections:
+  - §8 DRBG Mechanism Concepts
+  - §9 DRBG Functions
+  bridgey_topics:
+  - RNG
+  - QR secret generation
+  notes: Supersedes SP 800-90A. CSRC lists a draft "SP 800-90A Rev. 2" in the document history (not reviewed).
+- id: noise-r34
+  title: The Noise Protocol Framework
+  organization: Trevor Perrin
+  canonical_url: https://noiseprotocol.org/noise.html
+  version: Revision 34 (official/unstable)
+  publication_date: '2018-07-11'
+  last_checked: '2026-10-31'
+  authority: A6
+  status: current
+  license: Public domain ("The Noise specification (this document) is hereby placed in the public domain.",
+    §16 IPR of the document)
+  local_path: protocols/noise.md
+  sha256: 44f249557aa2a21f819ba3dde54a677476d585660036e4a52f83a8a781eddcf6
+  relevant_sections:
+  - §5 Processing rules
+  - §7 Handshake patterns
+  - §7.7 Payload security properties
+  - §9 Pre-shared symmetric keys (psk modifiers)
+  - §14 Security considerations
+  bridgey_topics:
+  - alternative design
+  - PSK patterns
+  - identity hiding
+  notes: 'Stored as Markdown from https://github.com/noiseprotocol/noise_spec (noise.md). Not an IETF/NIST
+    standard: authority A6 (expert specification). QR spec rejected Noise XXpsk/IKpsk because Noise DH
+    is 25519/448 only.'
+  section_map: protocols/noise.sections.md
+- id: signal-x3dh
+  title: The X3DH Key Agreement Protocol
+  organization: Signal (Marlinspike, Perrin, Schmidt, Kret — per document)
+  canonical_url: https://signal.org/docs/specifications/x3dh/
+  version: Revision 1
+  publication_date: '2016-11-04'
+  last_checked: '2026-10-31'
+  authority: A6
+  status: current
+  license: Public domain ("This document is hereby placed in the public domain.", IPR section of the document)
+  local_path: protocols/signal-x3dh.txt
+  sha256: c09aa33aa9f624e784b74d858b8895268ccb0a738699436047ea6fd51392cf88
+  relevant_sections:
+  - §2.3 Roles
+  - §4.1 Authentication
+  - §4.2 Protocol replay
+  - §4.3 Replay and key reuse
+  - §4.6 Key compromise
+  - §4.8 Identity binding
+  bridgey_topics:
+  - identity binding
+  - replay
+  - key compromise
+  notes: Converted from HTML to plain text by tools/html_to_text.py (wording unchanged). Signal also publishes
+    ML-KEM Braid, Sesame and XEdDSA specs (not stored; P1).
+  section_map: protocols/signal-x3dh.sections.md
+- id: signal-doubleratchet
+  title: The Double Ratchet Algorithm
+  organization: Signal (Marlinspike, Perrin, Schmidt, Kret — per document)
+  canonical_url: https://signal.org/docs/specifications/doubleratchet/
+  version: Revision 4
+  publication_date: '2025-11-04'
+  last_checked: '2026-10-31'
+  authority: A6
+  status: current
+  license: Public domain ("This document is hereby placed in the public domain.", IPR section of the document)
+  local_path: protocols/signal-doubleratchet.txt
+  sha256: f781254c9a0ea0f33961bfae88dcf2961406cf5f4e52c14893e863c1892776fc
+  relevant_sections:
+  - §2 Overview (KDF chains)
+  - §8 Security considerations
+  bridgey_topics:
+  - identity binding
+  - replay
+  - key compromise
+  notes: Converted from HTML to plain text by tools/html_to_text.py (wording unchanged). Signal also publishes
+    ML-KEM Braid, Sesame and XEdDSA specs (not stored; P1).
+  section_map: protocols/signal-doubleratchet.sections.md
+- id: signal-pqxdh
+  title: The PQXDH Key Agreement Protocol
+  organization: Signal (Marlinspike, Perrin, Schmidt, Kret — per document)
+  canonical_url: https://signal.org/docs/specifications/pqxdh/
+  version: Revision 3 (last updated 2024-01-23)
+  publication_date: '2023-05-24'
+  last_checked: '2026-10-31'
+  authority: A6
+  status: current
+  license: Public domain ("This document is hereby placed in the public domain.", IPR section of the document)
+  local_path: protocols/signal-pqxdh.txt
+  sha256: 1aac97adeefa4af275e27fe38a12025c75b33b8dab9021004176bf1b82390b29
+  relevant_sections:
+  - §4 Security considerations
+  bridgey_topics:
+  - identity binding
+  - replay
+  - key compromise
+  notes: Converted from HTML to plain text by tools/html_to_text.py (wording unchanged). Signal also publishes
+    ML-KEM Braid, Sesame and XEdDSA specs (not stored; P1).
+  section_map: protocols/signal-pqxdh.sections.md
+- id: apple-cryptokit
+  title: Apple CryptoKit documentation
+  organization: Apple Inc.
+  canonical_url: https://developer.apple.com/documentation/cryptokit
+  version: unversioned web documentation
+  publication_date: null
+  last_checked: '2026-10-31'
+  authority: A2
+  status: unverified
+  license: Apple Inc. copyright; no redistribution licence — metadata and own notes only
+  local_path: null
+  sha256: null
+  relevant_sections:
+  - P256.KeyAgreement
+  - P256.Signing
+  - SecureEnclave.P256
+  - AES.GCM
+  - HKDF
+  bridgey_topics:
+  - macOS keys
+  - CryptoKit
+  notes: URL reachable (HTTP 200) on 2026-10-31. Content NOT reviewed for this registry; no local copy.
+    A reviewer cannot read it offline — any claim about its content must be marked "no local source".
+- id: apple-cryptokit-p256-x963-init
+  title: P256.KeyAgreement.PublicKey init(x963Representation:)
+  organization: Apple Inc.
+  canonical_url: https://developer.apple.com/documentation/cryptokit/p256/keyagreement/publickey/init(x963representation:)
+  version: unversioned web documentation
+  publication_date: null
+  last_checked: '2026-10-31'
+  authority: A2
+  status: unverified
+  license: Apple Inc. copyright; no redistribution licence — metadata and own notes only
+  local_path: null
+  sha256: null
+  relevant_sections:
+  - 'validation behaviour of the initializer (QR spec OQ: not verified from the repository)'
+  bridgey_topics:
+  - macOS keys
+  - CryptoKit
+  notes: URL reachable (HTTP 200) on 2026-10-31. Content NOT reviewed for this registry; no local copy.
+    A reviewer cannot read it offline — any claim about its content must be marked "no local source".
+- id: apple-keychain-services
+  title: Keychain Services
+  organization: Apple Inc.
+  canonical_url: https://developer.apple.com/documentation/security/keychain-services
+  version: unversioned web documentation
+  publication_date: null
+  last_checked: '2026-10-31'
+  authority: A2
+  status: unverified
+  license: Apple Inc. copyright; no redistribution licence — metadata and own notes only
+  local_path: null
+  sha256: null
+  relevant_sections:
+  - access control
+  - accessibility classes
+  bridgey_topics:
+  - macOS keys
+  - CryptoKit
+  notes: URL reachable (HTTP 200) on 2026-10-31. Content NOT reviewed for this registry; no local copy.
+    A reviewer cannot read it offline — any claim about its content must be marked "no local source".
+- id: apple-secure-enclave
+  title: Protecting keys with the Secure Enclave
+  organization: Apple Inc.
+  canonical_url: https://developer.apple.com/documentation/security/protecting-keys-with-the-secure-enclave
+  version: unversioned web documentation
+  publication_date: null
+  last_checked: '2026-10-31'
+  authority: A2
+  status: unverified
+  license: Apple Inc. copyright; no redistribution licence — metadata and own notes only
+  local_path: null
+  sha256: null
+  relevant_sections:
+  - SE key generation
+  - P-256 only
+  bridgey_topics:
+  - macOS keys
+  - CryptoKit
+  notes: URL reachable (HTTP 200) on 2026-10-31. Content NOT reviewed for this registry; no local copy.
+    A reviewer cannot read it offline — any claim about its content must be marked "no local source".
+- id: apple-platform-security
+  title: Apple Platform Security guide
+  organization: Apple Inc.
+  canonical_url: https://support.apple.com/guide/security/welcome/web
+  version: unversioned web documentation
+  publication_date: null
+  last_checked: '2026-10-31'
+  authority: A2
+  status: unverified
+  license: Apple Inc. copyright; no redistribution licence — metadata and own notes only
+  local_path: null
+  sha256: null
+  relevant_sections:
+  - Secure Enclave
+  - Keychain data protection
+  bridgey_topics:
+  - macOS keys
+  - CryptoKit
+  notes: URL reachable (HTTP 200) on 2026-10-31. Content NOT reviewed for this registry; no local copy.
+    A reviewer cannot read it offline — any claim about its content must be marked "no local source".
+- id: android-keystore
+  title: Android Keystore system
+  organization: Google / Android Open Source Project
+  canonical_url: https://developer.android.com/privacy-and-security/keystore
+  version: web page ("Last updated 2026-10-23 UTC" seen on the Keystore page)
+  publication_date: null
+  last_checked: '2026-10-31'
+  authority: A2
+  status: unverified
+  license: Google; page content stated as CC BY 4.0 / code samples Apache 2.0 on developer.android.com
+    (licence text not re-verified in this pass) — metadata only
+  local_path: null
+  sha256: null
+  relevant_sections:
+  - key attestation
+  - StrongBox
+  - key use authorizations
+  bridgey_topics:
+  - Android keys
+  - JCA
+  notes: 'URL reachable on 2026-10-31. Content NOT reviewed; no local copy (P1: decide whether to store
+    CC BY pages).'
+- id: android-keyagreement
+  title: javax.crypto.KeyAgreement (API reference)
+  organization: Google / Android Open Source Project
+  canonical_url: https://developer.android.com/reference/javax/crypto/KeyAgreement
+  version: web page ("Last updated 2026-10-23 UTC" seen on the Keystore page)
+  publication_date: null
+  last_checked: '2026-10-31'
+  authority: A2
+  status: unverified
+  license: Google; page content stated as CC BY 4.0 / code samples Apache 2.0 on developer.android.com
+    (licence text not re-verified in this pass) — metadata only
+  local_path: null
+  sha256: null
+  relevant_sections:
+  - ECDH
+  bridgey_topics:
+  - Android keys
+  - JCA
+  notes: 'URL reachable on 2026-10-31. Content NOT reviewed; no local copy (P1: decide whether to store
+    CC BY pages).'
+- id: android-cryptography
+  title: Cryptography (Android developer guidance)
+  organization: Google / Android Open Source Project
+  canonical_url: https://developer.android.com/privacy-and-security/cryptography
+  version: web page ("Last updated 2026-10-23 UTC" seen on the Keystore page)
+  publication_date: null
+  last_checked: '2026-10-31'
+  authority: A2
+  status: unverified
+  license: Google; page content stated as CC BY 4.0 / code samples Apache 2.0 on developer.android.com
+    (licence text not re-verified in this pass) — metadata only
+  local_path: null
+  sha256: null
+  relevant_sections:
+  - recommended algorithms
+  - deprecated APIs
+  bridgey_topics:
+  - Android keys
+  - JCA
+  notes: 'URL reachable on 2026-10-31. Content NOT reviewed; no local copy (P1: decide whether to store
+    CC BY pages).'
+- id: owasp-masvs-v2.1.0-crypto
+  title: OWASP MASVS v2.1.0 — MASVS-CRYPTO (category text + controls CRYPTO-1, CRYPTO-2)
+  organization: OWASP MAS project
+  canonical_url: https://mas.owasp.org/MASVS/06-MASVS-CRYPTO/
+  version: v2.1.0
+  publication_date: '2024-01-18'
+  last_checked: '2026-10-31'
+  authority: A3
+  status: current
+  license: CC BY-SA 4.0 (attribution and share-alike; header kept in the file)
+  local_path: mobile-security/owasp-masvs-v2.1.0-crypto.md
+  sha256: 98e78cb900e20d28f730a4f9b2914fd5c35379268b6878b3f1c83e7f33bfa3ec
+  relevant_sections:
+  - MASVS-CRYPTO-1
+  - MASVS-CRYPTO-2
+  bridgey_topics:
+  - mobile crypto baseline
+  notes: Latest MASVS release on GitHub is v2.1.0 (checked 2026-10-31). Controls are high level; useful
+    as a checklist frame, not for protocol analysis.
+- id: owasp-mastg
+  title: OWASP Mobile Application Security Testing Guide (MASTG)
+  organization: OWASP MAS project
+  canonical_url: https://mas.owasp.org/MASTG/
+  version: v2.0.0
+  publication_date: '2026-06-30'
+  last_checked: '2026-10-31'
+  authority: A3
+  status: unverified
+  license: CC BY-SA 4.0
+  local_path: null
+  sha256: null
+  relevant_sections:
+  - knowledge/android and knowledge/ios crypto chapters
+  bridgey_topics:
+  - mobile crypto testing
+  notes: Release v2.0.0 (GitHub, 2026-06-30). Not stored; crypto chapters not reviewed (P1).
+- id: krawczyk-sigma-2003
+  title: 'SIGMA: the "SIGn-and-MAc" Approach to Authenticated Diffie-Hellman and its Use in the IKE Protocols'
+  organization: H. Krawczyk
+  canonical_url: https://doi.org/10.1007/978-3-540-45146-4_24
+  version: CRYPTO 2003, LNCS 2729
+  publication_date: '2003'
+  last_checked: '2026-10-31'
+  authority: A4
+  status: unverified
+  license: Publisher/author copyright — metadata only
+  local_path: null
+  sha256: null
+  relevant_sections:
+  - SIGMA-I
+  bridgey_topics:
+  - attacks
+  notes: Not read for this registry; no local copy. RFC 9846 App. F.1 cites [SIGMA] for the signature-based
+    modes.
+- id: drucker-gueron-selfie-2019
+  title: 'Selfie: reflections on TLS 1.3 with PSK'
+  organization: N. Drucker, S. Gueron
+  canonical_url: https://eprint.iacr.org/2019/347
+  version: IACR ePrint 2019/347
+  publication_date: '2019'
+  last_checked: '2026-10-31'
+  authority: A4
+  status: unverified
+  license: Publisher/author copyright — metadata only
+  local_path: null
+  sha256: null
+  relevant_sections:
+  - whole paper
+  bridgey_topics:
+  - attacks
+  notes: Title verified on ePrint 2026-10-31; paper not read. Summarised by RFC 9257 §4.1 and RFC 9846
+    App. F.8 (stored).
+- id: joux-gcm-2006
+  title: Authentication Failures in NIST version of GCM (comments to NIST)
+  organization: A. Joux
+  canonical_url: https://csrc.nist.gov/csrc/media/projects/block-cipher-techniques/documents/bcm/comments/800-38-series-drafts/gcm/joux_comments.pdf
+  version: public comment
+  publication_date: '2006'
+  last_checked: '2026-10-31'
+  authority: A4
+  status: unverified
+  license: Publisher/author copyright — metadata only
+  local_path: null
+  sha256: null
+  relevant_sections:
+  - forbidden attack
+  bridgey_topics:
+  - attacks
+  notes: Not read. SP 800-38D §8 and App. A summarise the consequence of IV reuse (stored).
+- id: boeck-nonce-disrespecting-2016
+  title: 'Nonce-Disrespecting Adversaries: Practical Forgery Attacks on GCM in TLS'
+  organization: H. Böck, A. Zauner, S. Devlin, J. Somorovsky, P. Jovanovic
+  canonical_url: https://eprint.iacr.org/2016/475
+  version: IACR ePrint 2016/475 (USENIX WOOT 2016)
+  publication_date: '2016'
+  last_checked: '2026-10-31'
+  authority: A4
+  status: unverified
+  license: Publisher/author copyright — metadata only
+  local_path: null
+  sha256: null
+  relevant_sections:
+  - whole paper
+  bridgey_topics:
+  - attacks
+  notes: Title verified on ePrint; paper not read.
+- id: dfgs-tls13-2020
+  title: A Cryptographic Analysis of the TLS 1.3 Handshake Protocol
+  organization: B. Dowling, M. Fischlin, F. Günther, D. Stebila
+  canonical_url: https://eprint.iacr.org/2020/1044
+  version: IACR ePrint 2020/1044 (J. Cryptology)
+  publication_date: '2020'
+  last_checked: '2026-10-31'
+  authority: A4
+  status: unverified
+  license: Publisher/author copyright — metadata only
+  local_path: null
+  sha256: null
+  relevant_sections:
+  - modes covered by the proof
+  bridgey_topics:
+  - attacks
+  notes: Title verified on ePrint; paper not read. Do not claim what it covers without reading it.
+- id: hlauschek-kci-2015
+  title: 'Prying Open Pandora''s Box: KCI Attacks against TLS'
+  organization: C. Hlauschek, M. Gruber, F. Fankhauser, C. Schanes
+  canonical_url: https://www.usenix.org/conference/woot15/workshop-program/presentation/hlauschek
+  version: USENIX WOOT 2015
+  publication_date: '2015'
+  last_checked: '2026-10-31'
+  authority: A4
+  status: unverified
+  license: Publisher/author copyright — metadata only
+  local_path: null
+  sha256: null
+  relevant_sections:
+  - whole paper
+  bridgey_topics:
+  - attacks
+  notes: Not read. Cited as [HGFS15] in RFC 9846 App. F.1 KCI definition (stored).

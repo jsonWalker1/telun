@@ -1,0 +1,48 @@
+# Section map: nist-sp800-38d
+
+- Text file: `_cache/nist/nistspecialpublication800-38d.txt` (local cache, not in Git; fetch with `tools/fetch_cache.sh`)
+- Text SHA-256: `8bff248a194eb6db224ad60338e021df5cfa3f215234d0889ad9d3ac7f24c98a` (extracted with pypdf; `=== PDF page N ===` markers)
+- PDF SHA-256: `d99f3921ccebca049e7522426553aba071dae14ec3d5b6041e8c111a6cb57bba`
+- Line numbers are valid only for this text SHA-256. PDF page = physical page in the PDF (not the printed page number).
+- Only headings listed in the table of contents are mapped; unmatched TOC entries are listed at the end.
+
+| § | Title | Lines | PDF pages |
+|---|---|---|---|
+| 1 | PURPOSE | 254–257 | 9–9 |
+| 2 | AUTHORITY | 258–285 | 9–9 |
+| 3 | INTRODUCTION | 286–340 | 9–10 |
+| 4 | DEFINITIONS, ABBREVIATIONS, AND SYMBOLS | 341–341 | 10–10 |
+| 4.1 | DEFINITIONS AND ABBREVIATIONS | 342–515 | 10–13 |
+| 4.2 | SYMBOLS | 516–517 | 13–13 |
+| 4.2.1 | Variables | 518–542 | 13–14 |
+| 4.2.2 | Operations and Functions | 543–588 | 14–15 |
+| 5 | ELEMENTS OF GCM | 589–595 | 15–15 |
+| 5.1 | BLOCK CIPHER | 596–613 | 15–15 |
+| 5.2 | TWO GCM FUNCTIONS | 614–632 | 15–16 |
+| 5.2.1 | Authenticated Encryption Function | 633–695 | 16–17 |
+| 5.2.2 | Authenticated Decryption Function | 696–711 | 17–17 |
+| 5.3 | PRIMITIVES FOR CONFIDENTIALITY AND AUTHENTICATION | 712–741 | 17–18 |
+| 6 | MATHEMATICAL COMPONENTS OF GCM | 742–753 | 18–18 |
+| 6.1 | EXAMPLES OF BASIC OPERATIONS AND FUNCTIONS ON STRINGS | 754–790 | 18–19 |
+| 6.2 | INCREMENTING FUNCTION | 791–797 | 19–19 |
+| 6.3 | MULTIPLICATION OPERATION ON BLOCKS | 798–839 | 19–20 |
+| 6.4 | GHASH FUNCTION | 840–870 | 20–21 |
+| 6.5 | GCTR FUNCTION | 871–947 | 21–22 |
+| 7 | GCM SPECIFICATION | 948–960 | 22–22 |
+| 7.1 | ALGORITHM FOR THE AUTHENTICATED ENCRYPTION FUNCTION | 961–1040 | 22–24 |
+| 7.2 | ALGORITHM FOR THE AUTHENTICATED DECRYPTION FUNCTION | 1041–1127 | 24–26 |
+| 8 | UNIQUENESS REQUIREMENT ON IVS AND KEYS | 1128–1147 | 26–27 |
+| 8.1 | KEY ESTABLISHMENT | 1148–1173 | 27–27 |
+| 8.2 | IV CONSTRUCTIONS | 1174–1195 | 27–28 |
+| 8.2.1 | Deterministic Construction | 1196–1226 | 28–28 |
+| 8.2.2 | RBG-based Construction | 1227–1253 | 28–29 |
+| 8.3 | CONSTRAINTS ON THE NUMBER OF INVOCATIONS | 1254–1289 | 29–30 |
+| 9 | PRACTICAL CONSIDERATIONS FOR VALIDATING IMPLEMENTATIONS | 1290–1303 | 30–30 |
+| 9.1 | DESIGN CONSIDERATIONS | 1304–1356 | 30–31 |
+| 9.2 | OPERATIONAL CONSIDERATIONS | 1357–1406 | 31–32 |
+| 10 | CONFORMANCE | 1407–1421 | 32–33 |
+| App. A | IMPORTANCE OF THE UNIQUENESS REQUIREMENT ON IVS | 1422–1467 | 33–34 |
+| App. B | AUTHENTICATION ASSURANCE | 1468–1524 | 34–36 |
+| App. C | REQUIREMENTS AND GUIDELINES FOR USING SHORT TAGS | 1525–1614 | 36–38 |
+| App. D | PROTECTION AGAINST REPLAY OF MESSAGES | 1615–1635 | 38–39 |
+| App. E | BIBLIOGRAPHY | 1636–1672 | 39–39 |
