@@ -41,6 +41,15 @@ internal object HandshakeGate {
         else -> Verdict.ACCEPT
     }
 
+    /**
+     * An offer or answer must name a device and carry an ephemeral key; anything else is a protocol
+     * violation that closes the socket before any session state is touched (one offer per socket).
+     */
+    fun hasRequiredFields(kind: String, deviceId: String?, publicKey: String?): Boolean = when (kind) {
+        "pairing.offer", "pairing.answer" -> !deviceId.isNullOrEmpty() && !publicKey.isNullOrEmpty()
+        else -> true
+    }
+
     enum class Deadline { HANDSHAKE, VERIFICATION }
 
     /**

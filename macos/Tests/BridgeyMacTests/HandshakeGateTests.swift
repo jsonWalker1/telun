@@ -69,6 +69,19 @@ final class HandshakeGateTests: XCTestCase {
         XCTAssertEqual(verdict("pairing.cancel", phase: .connecting), .accept)
     }
 
+    func testMalformedOfferOrAnswerIsAViolation() {
+        // A pending socket must not get a second offer after a malformed first one, and an empty
+        // deviceId must never reach identify().
+        for kind in ["pairing.offer", "pairing.answer"] {
+            XCTAssertTrue(HandshakeGate.hasRequiredFields(kind: kind, deviceId: "peer", publicKey: "key"))
+            XCTAssertFalse(HandshakeGate.hasRequiredFields(kind: kind, deviceId: nil, publicKey: "key"))
+            XCTAssertFalse(HandshakeGate.hasRequiredFields(kind: kind, deviceId: "", publicKey: "key"))
+            XCTAssertFalse(HandshakeGate.hasRequiredFields(kind: kind, deviceId: "peer", publicKey: nil))
+            XCTAssertFalse(HandshakeGate.hasRequiredFields(kind: kind, deviceId: "peer", publicKey: ""))
+        }
+        XCTAssertTrue(HandshakeGate.hasRequiredFields(kind: "pairing.confirm", deviceId: nil, publicKey: nil))
+    }
+
     func testOtherKindsAreNotGated() {
         XCTAssertEqual(verdict("clipboard.update", phase: .connected), .accept)
     }

@@ -2101,7 +2101,7 @@ final class PairingCoordinator: ObservableObject {
                                              durationMs: durationMs, session: session, data: data)
                 }
             },
-            acceptedMessageKinds: ["media.remote.state", "media.remote.action.ack"], // P5: media only
+            acceptedMessageKinds: BleWire.macAcceptedMessageKinds, // P5: media only
             onMessage: { [weak self] deviceID, kind, plaintext, session in
                 DispatchQueue.main.async { self?.receiveBleMessage(deviceID: deviceID, kind: kind, plaintext: plaintext, linkSession: session) }
             },
@@ -2649,10 +2649,11 @@ final class PairingCoordinator: ObservableObject {
             case "pairing.offer":
                 // F12: never on a session that is already identified (no re-keying after authentication).
                 guard handshakeVerdict(message, in: current) == .accept,
-                      let publicKey = message.publicKey else { throw PairingError.invalidMessage }
+                      HandshakeGate.hasRequiredFields(kind: message.kind, deviceId: message.deviceId, publicKey: message.publicKey),
+                      let publicKey = message.publicKey,
+                      let remoteDeviceID = message.deviceId else { throw PairingError.invalidMessage }
                 current.id = message.sessionId
                 current.peerName = message.deviceName ?? "Bridgey device"
-                guard let remoteDeviceID = message.deviceId else { throw PairingError.invalidMessage }
                 guard identify(current, as: remoteDeviceID) else { return }
                 current.remoteDeviceID = remoteDeviceID
                 current.remoteEphemeralKey = publicKey
@@ -2672,6 +2673,7 @@ final class PairingCoordinator: ObservableObject {
                 authenticateOrPrompt(current)
             case "pairing.answer":
                 guard handshakeVerdict(message, in: current) == .accept,
+                      HandshakeGate.hasRequiredFields(kind: message.kind, deviceId: message.deviceId, publicKey: message.publicKey),
                       let key = current.privateKey,
                       let publicKey = message.publicKey,
                       let remoteDeviceID = message.deviceId else { throw PairingError.invalidMessage }

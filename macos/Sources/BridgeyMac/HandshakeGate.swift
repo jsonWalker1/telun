@@ -39,4 +39,15 @@ enum HandshakeGate {
             return .accept
         }
     }
+
+    /// An offer or answer must name a device and carry an ephemeral key; anything else is a protocol
+    /// violation that closes the socket before any session state is touched (one offer per socket).
+    static func hasRequiredFields(kind: String, deviceId: String?, publicKey: String?) -> Bool {
+        switch kind {
+        case "pairing.offer", "pairing.answer":
+            return !(deviceId ?? "").isEmpty && !(publicKey ?? "").isEmpty
+        default:
+            return true
+        }
+    }
 }

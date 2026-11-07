@@ -155,6 +155,16 @@ class BleTransportTest {
     }
 
     /** The same values are asserted in macOS BleTransportTests (independent HKDF/AES-GCM computation). */
+    @Test fun theLinkAllowlistStaysMediaOnly() {
+        // Security v2: no security upgrade may widen what travels over BLE (no KVM, files or video).
+        assertEquals(setOf("media.remote.action"), BleWire.PHONE_ACCEPTED_MESSAGE_KINDS)
+        assertNotNull(BleWire.parseAppMessage(JSONObject().put("t", "msg").put("kind", "media.remote.action").put("p", "{}"), BleWire.PHONE_ACCEPTED_MESSAGE_KINDS))
+        for (kind in listOf("input.offer", "video.offer", "files.offer", "files.chunk", "clipboard.update", "ping.request")) {
+            val message = JSONObject().put("t", "msg").put("kind", kind).put("p", "{}")
+            assertNull(kind, BleWire.parseAppMessage(message, BleWire.PHONE_ACCEPTED_MESSAGE_KINDS))
+        }
+    }
+
     @Test fun crossPlatformVectors() {
         val key = ByteArray(32) { (it + 1).toByte() }
         val link = "11111111-2222-4333-8444-555555555555"

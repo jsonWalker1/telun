@@ -2,7 +2,9 @@ package dev.bridgey.android
 
 import dev.bridgey.android.HandshakeGate.Verdict
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /**
@@ -100,6 +102,20 @@ class HandshakeGateTest {
     @Test
     fun connectedSessionHasNoHandshakeDeadline() {
         assertNull(deadline(PeerSessionPhase.CONNECTED, now = 10_000_000))
+    }
+
+    @Test
+    fun malformedOfferOrAnswerIsAViolation() {
+        // A pending socket must not get a second offer after a malformed first one, and an empty
+        // deviceId must never reach identify().
+        for (kind in listOf("pairing.offer", "pairing.answer")) {
+            assertTrue(HandshakeGate.hasRequiredFields(kind, "peer", "key"))
+            assertFalse(HandshakeGate.hasRequiredFields(kind, null, "key"))
+            assertFalse(HandshakeGate.hasRequiredFields(kind, "", "key"))
+            assertFalse(HandshakeGate.hasRequiredFields(kind, "peer", null))
+            assertFalse(HandshakeGate.hasRequiredFields(kind, "peer", ""))
+        }
+        assertTrue(HandshakeGate.hasRequiredFields("pairing.confirm", null, null))
     }
 
     @Test

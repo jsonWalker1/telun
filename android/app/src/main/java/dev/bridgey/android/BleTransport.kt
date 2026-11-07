@@ -35,6 +35,12 @@ internal object BleWire {
     val TX_UUID: UUID = UUID.fromString("8f700003-bbf7-48b7-b961-96ea99d3934c")
     val CCCD_UUID: UUID = UUID.fromString("00002902-0000-1000-8000-00805f9b34fb")
 
+    /**
+     * P5: the only application kinds the phone accepts over a link (media only). Security work must
+     * not widen this; KVM, files and video never travel over BLE (BleTransportTest pins the set).
+     */
+    val PHONE_ACCEPTED_MESSAGE_KINDS: Set<String> = setOf("media.remote.action")
+
     const val TYPE_HANDSHAKE: Byte = 0
     const val TYPE_SEALED: Byte = 1
     /** Small messages only (BLE carries ~14 KB/s, measured). */

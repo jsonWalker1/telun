@@ -552,7 +552,7 @@ class PairingCoordinator(
             ),
             trustedKey = { deviceId -> registry.identityKey(deviceId)?.takeIf { deviceId in registry.trustedDeviceIds() } },
             diagnostics = diagnostics,
-            acceptedMessageKinds = setOf("media.remote.action"), // P5: media only
+            acceptedMessageKinds = BleWire.PHONE_ACCEPTED_MESSAGE_KINDS, // P5: media only
             onMessage = { deviceId, kind, plaintext, _ ->
                 // One at a time, in arrival order (as on the TCP reader): pause/play never swap.
                 if (kind == "media.remote.action") scope.launch(bleMediaActions) { receiveBleMediaAction(deviceId, plaintext) }
@@ -2445,12 +2445,13 @@ class PairingCoordinator(
             "pairing.offer" -> {
                 // F12: never on a session that is already identified (no re-keying after authentication).
                 if (handshakeVerdict(current, message) != HandshakeGate.Verdict.ACCEPT) return rejectHandshake(current, message)
+                if (!HandshakeGate.hasRequiredFields(message.kind, message.deviceId, message.publicKey)) return rejectHandshake(current, message)
+                val remoteId = message.deviceId!!
                 current.id = message.sessionId
                 current.peerName = message.deviceName ?: "Bridgey device"
-                val remoteId = message.deviceId ?: return
                 if (!identify(current, remoteId)) return
                 current.remoteDeviceId = remoteId
-                current.remoteEphemeralKey = message.publicKey ?: return
+                current.remoteEphemeralKey = message.publicKey!!
                 current.keyPair = Crypto.generateKeyPair()
                 current.localEphemeralKey = Crypto.encodePublicKey(current.keyPair!!)
                 val material = Crypto.pairingMaterial(current.keyPair!!, current.remoteEphemeralKey, current.id)
@@ -2469,11 +2470,12 @@ class PairingCoordinator(
             }
             "pairing.answer" -> {
                 if (handshakeVerdict(current, message) != HandshakeGate.Verdict.ACCEPT) return rejectHandshake(current, message)
-                val remoteId = message.deviceId ?: return
+                if (!HandshakeGate.hasRequiredFields(message.kind, message.deviceId, message.publicKey)) return rejectHandshake(current, message)
+                val remoteId = message.deviceId!!
                 if (!identify(current, remoteId)) return
                 current.peerName = message.deviceName ?: current.peerName
                 current.remoteDeviceId = remoteId
-                current.remoteEphemeralKey = message.publicKey ?: return
+                current.remoteEphemeralKey = message.publicKey!!
                 val keyPair = current.keyPair ?: return rejectHandshake(current, message)
                 val material = Crypto.pairingMaterial(keyPair, current.remoteEphemeralKey, current.id)
                 current.code = material.code

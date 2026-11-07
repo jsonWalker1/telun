@@ -31,6 +31,10 @@ enum BleWire {
     /// Peripheral (phone) notifies its byte stream here.
     static let txUUID = "8f700003-bbf7-48b7-b961-96ea99d3934c"
 
+    /// P5: the only application kinds a Mac accepts over a link (media only). Security work must not
+    /// widen this; KVM, files and video never travel over BLE (BleTransportTests pins the set).
+    static let macAcceptedMessageKinds: Set<String> = ["media.remote.state", "media.remote.action.ack"]
+
     static let typeHandshake: UInt8 = 0
     static let typeSealed: UInt8 = 1
     /// Small messages only (BLE carries ~14 KB/s, measured).
