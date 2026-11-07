@@ -52,7 +52,7 @@ Tests were **not re-run** for this document; test results below are as recorded 
 
 | Area | State | Status | Evidence |
 |---|---|---|---|
-| Device identity (Mac) | P-256 signing key, generated in software and stored in Keychain (`kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly`), **not** Secure Enclave | IMPLEMENTED | `macos/Sources/BridgeyMac/Pairing.swift:4693–4731`; MD-11 `docs/md11/09-identity-trust-policy.md` F7 |
+| Device identity (Mac) | P-256 signing key. A **new** first identity on a Mac with a Secure Enclave is generated in the Secure Enclave (non-exportable; the Keychain holds only a reference this Mac can unwrap). Every existing identity, and every Mac without a Secure Enclave, keeps a software key stored in Keychain (`kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly`); no automatic migration, because that would change the pinned public key. Reported as `MacIdentity.protection`. Same wire format for both | IMPLEMENTED (Secure Enclave part uncommitted, HW-tested on M4 only) | `macos/Sources/BridgeyMac/IdentityKey.swift`; `Pairing.swift` `MacIdentity`; MD-11 `docs/md11/09-identity-trust-policy.md` F7 |
 | Device identity (Android) | P-256 key in AndroidKeyStore (`PURPOSE_SIGN/VERIFY`), no StrongBox; `allowBackup="false"` | IMPLEMENTED | `android/.../PairingCoordinator.kt:3880–3888`; `AndroidManifest.xml:73`; MD-11/09 F7 |
 | deviceId | Random UUID string. Pins are keyed by the exact string; the Mac validates UUID syntax | IMPLEMENTED | `MacTrustRegistry.swift:43–46`; `DeviceCore.kt:172–201` |
 | Trust registry (Mac) | Keychain-backed map deviceId → identity key; write result checked and rolled back on failure | IMPLEMENTED | `MacTrustRegistry.swift:16–60`; 1 unit test (`MacTrustRegistryTests.swift`) |
@@ -166,7 +166,7 @@ confirmed by the source, re-checked here only where an evidence column cites cod
 | SV2-F1 | First-pairing MITM by grinding the six-digit code | High | **OPEN**: confirmed by design, not measured | Security v2 F1 + corrections; `ProtocolCrypto.swift:23–26` | QR Pairing v1 (rev 3, review, implement) or commitment step |
 | SV2-F3 | Replay inside a TCP session (`messageId` outside AEAD, 256-entry cache) | Medium | **OPEN**: accepted residual risk for QR v1 | `Pairing.swift:4377–4381`; QR §13 | Record layer v2 |
 | SV2-F5 | Unauthenticated metadata and plaintext control messages | Medium | **OPEN** | MD11-F5; `docs/protocol.md:19–21` | Record layer v2 |
-| SV2-F11 | No identity rotation or revocation; Mac key in software | Medium | **OPEN**: confirmed gap | `Pairing.swift:4719–4731`; `SECURITY.md:68–78` (target only) | Secure Enclave/StrongBox experiment; rotation design |
+| SV2-F11 | No identity rotation or revocation; Mac key in software | Medium | **OPEN**, partly addressed: new Mac identities use the Secure Enclave; existing Mac identities stay software; Android Keystore level is reported (`IdentityKey.kt`), not enforced; no rotation or revocation | `Pairing.swift:4719–4731`; `SECURITY.md:68–78` (target only) | Secure Enclave/StrongBox experiment; rotation design |
 | SV2-F6 | Input-event replay on the dedicated channel (sequence header unauthenticated) | Medium (experimental feature) | **OPEN** | Security v2 F6; `TCPInputTransport.swift:102, 168–175` | Record layer v2 before KVM ships |
 | SV2-F4 | Reflection between directions (one key both ways) | Medium-low | **OPEN** | `ProtocolCrypto.swift:51–57` | Record layer v2 |
 | SV2-F7 | BLE: phone reveals its identity before the Mac authenticates | Low–Medium | **OPEN** (BLE off by default) | Security v2 F7; QR §13 | BLE handshake v2 (P3, SIGMA-I) |
@@ -359,7 +359,7 @@ confirmed by the source, re-checked here only where an evidence column cites cod
 | # | Document says | Code or other source says | Evidence |
 |---|---|---|---|
 | 1 | `docs/protocol.md:112–118`: offer/answer carry nonces; HKDF binds ordered keys, nonces, deviceIds and version into `info`; separate verification and session keys | HKDF salt = SHA-256(sessionId), info = constant `bridgey-pairing-v1`; no nonces; the code is taken from the session key | `ProtocolCrypto.swift:8–27` |
-| 2 | `SECURITY.md:44–46`: identity in Keychain/Secure Enclave, non-exportable | Mac: software P-256 key stored as Keychain data | `Pairing.swift:4719–4731` |
+| 2 | `SECURITY.md:44–46`: identity in Keychain/Secure Enclave, non-exportable | Mac: Secure Enclave only for identities created after hardware-backed keys; existing identities remain software P-256 keys stored as Keychain data | `Pairing.swift:4719–4731` |
 | 3 | `SECURITY.md:50–52`, `docs/protocol.md:37, 48`: TLS 1.3 / TLS WebSocket | Plain TCP with application-layer AES-GCM (both docs label this as target design) | `docs/protocol.md:3–22` |
 | 4 | `docs/protocol.md:62–66`: persistent per-peer replay window | 256-entry, session-local set (acknowledged at `protocol.md:21`) | `Pairing.swift:4377–4381` |
 | 5 | `SECURITY.md:74–76`: authenticated key rotation | No rotation protocol exists (SV2-F11) | Security v2 F11 |

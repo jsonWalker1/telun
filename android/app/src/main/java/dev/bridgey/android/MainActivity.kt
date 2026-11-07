@@ -492,6 +492,9 @@ private fun BridgeyApp(
     val telemetry by pairing.telemetry.collectAsStateWithLifecycle()
     val pingStatus by pairing.pingStatus.collectAsStateWithLifecycle()
     val trustedDevices by pairing.trustedDevices.collectAsStateWithLifecycle()
+    val identityVerifications by pairing.identityVerifications.collectAsStateWithLifecycle()
+    // Recomputed whenever a device is refused, verified or put aside (identityVerifications changes).
+    val verifiableIds = identityVerifications.let { trustedDevices.map { it.id }.filter(pairing::canVerifyIdentity).toSet() }
     val remoteFeatures by pairing.remoteFeatures.collectAsStateWithLifecycle()
     // MD-3: Ping/Find targets are explicit connected devices (display names from the directory).
     // Reading the directory revision recomposes on any device's session, capability or grant change.
@@ -499,7 +502,8 @@ private fun BridgeyApp(
     val pingTargets = directoryRevision.let { pairing.targets(FeatureApplicability.Feature.PING).map { it.deviceId to it.name } }
     val findTargets = directoryRevision.let { pairing.targets(FeatureApplicability.Feature.FIND_DEVICE).map { it.deviceId to it.name } }
     // MD-4: every connected device, and the user's selection (UI state only, never routing).
-    val deviceItems = directoryRevision.let { DeviceList.items(pairing.deviceDirectory()) }
+    val deviceVerifications by pairing.deviceVerifications.collectAsStateWithLifecycle()
+    val deviceItems = directoryRevision.let { DeviceList.items(pairing.deviceDirectory(), verification = deviceVerifications) }
     var selectedDeviceId by rememberSaveable { mutableStateOf<String?>(null) }
     val selection = DeviceList.reconcile(selectedDeviceId, deviceItems)
     LaunchedEffect(selection) { selectedDeviceId = selection }
@@ -538,6 +542,7 @@ private fun BridgeyApp(
             SettingsScreen(
                 state = settingsState,
                 trustedDevices = trustedDevices,
+                verifiableIds = verifiableIds,
                 connectedDeviceId = (pairingState as? PairingState.Connected)?.deviceId,
                 remoteFeatures = remoteFeatures,
                 onDeviceNameChanged = onDeviceNameChanged,
@@ -578,6 +583,7 @@ private fun BridgeyApp(
                 onOpenKvmAccessibilitySettings = onOpenKvmAccessibilitySettings,
                 kvmAccessibilityEnabled = kvmAccessibilityEnabled,
                 onForget = pairing::forget,
+                onVerifyAgain = pairing::verifyAgain,
                 onExportDiagnostics = onExportDiagnostics,
                 modifier = Modifier.padding(padding),
             )
@@ -642,12 +648,25 @@ private fun BridgeyApp(
 
     when (val state = pairingState) {
         is PairingState.Verification -> AlertDialog(
-            onDismissRequest = pairing::cancel,
-            title = { Text("Verify this device") },
+            // A re-verification is ended only with Cancel, never by a stray tap outside.
+            onDismissRequest = { if (!state.identityChanged) pairing.cancel() },
+            title = { Text(if (state.identityChanged) "Verify ${state.peerName} again" else "Verify this device") },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Text("Check that this code also appears on ${state.peerName}.")
-                    Text(state.code, style = MaterialTheme.typography.displayMedium, fontWeight = FontWeight.Bold)
+                    Text(
+                        state.code,
+                        style = MaterialTheme.typography.displayMedium,
+                        fontWeight = FontWeight.Bold,
+                        modifier = Modifier.semantics { contentDescription = "Verification code " + state.code.toList().joinToString(" ") },
+                    )
+                    Text(
+                        if (state.identityChanged) {
+                            "Bridgey on ${state.peerName} should show this same code. Confirm only if the codes match. " +
+                                "If ${state.peerName} shows no code or a different one, cancel."
+                        } else {
+                            "Check that this code also appears on ${state.peerName}."
+                        },
+                    )
                 }
             },
             confirmButton = { Button(onClick = pairing::confirm) { Text("Codes match") } },
@@ -780,6 +799,7 @@ private fun BridgeyApp(
 private fun SettingsScreen(
     state: BridgeySettingsState,
     trustedDevices: List<TrustedDevice>,
+    verifiableIds: Set<String>,
     connectedDeviceId: String?,
     remoteFeatures: Map<BridgeyFeature, Boolean>,
     onDeviceNameChanged: (String) -> Unit,
@@ -793,6 +813,7 @@ private fun SettingsScreen(
     onOpenKvmAccessibilitySettings: () -> Unit,
     kvmAccessibilityEnabled: Boolean,
     onForget: (String) -> Unit,
+    onVerifyAgain: (String) -> Unit,
     onExportDiagnostics: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -1039,6 +1060,9 @@ private fun SettingsScreen(
                             )
                         }
                     }
+                    if (device.id in verifiableIds) {
+                        TextButton(onClick = { onVerifyAgain(device.id) }) { Text("Verify with code") }
+                    }
                     TextButton(onClick = { onForget(device.id) }) { Text("Forget device", color = MaterialTheme.colorScheme.error) }
                 }
             }
@@ -1079,6 +1103,37 @@ private fun FeatureToggle(title: String, enabled: Boolean, onChanged: (Boolean) 
                 }
             }
             Switch(checked = enabled, onCheckedChange = onChanged)
+        }
+    }
+}
+
+/** A paired device whose changed security key this phone refused: verify it with the code here. */
+@Composable
+private fun IdentityVerificationCard(item: IdentityVerificationItem, pairing: PairingCoordinator) {
+    Card(shape = RoundedCornerShape(20.dp), modifier = Modifier.fillMaxWidth()) {
+        Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            if (item.waiting) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    androidx.compose.material3.CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
+                    Column {
+                        Text("Waiting for ${item.name}…", fontWeight = FontWeight.Medium)
+                        Text("Open Bridgey on ${item.name}.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                }
+                TextButton(onClick = { pairing.cancelVerification(item.id) }) { Text("Cancel") }
+            } else {
+                Text("⚠ ${item.name} needs to be verified again", fontWeight = FontWeight.Medium, color = MaterialTheme.colorScheme.tertiary)
+                Text(
+                    "Its security key changed, so Bridgey stopped connecting to it. If you reset or reinstalled Bridgey on ${item.name}, verify it with a code.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                item.note?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error) }
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Button(onClick = { pairing.verifyAgain(item.id) }) { Text("Verify with code") }
+                    TextButton(onClick = { pairing.postponeVerification(item.id) }) { Text("Not now") }
+                }
+            }
         }
     }
 }
@@ -1125,6 +1180,7 @@ private fun DeviceScreen(
     }
     val screenSharing by pairing.screenCapture.isActive.collectAsStateWithLifecycle()
     val receivedLinks by pairing.quickActions.receivedLinks.collectAsStateWithLifecycle()
+    val identityVerifications by pairing.identityVerifications.collectAsStateWithLifecycle()
     LazyColumn(
         modifier = modifier.fillMaxSize(),
         contentPadding = PaddingValues(horizontal = 18.dp, vertical = 12.dp),
@@ -1140,6 +1196,8 @@ private fun DeviceScreen(
             preferredDeviceId,
         )
         val legacy = context.legacyFeaturesApply
+        // A refused device is not in the device list: it gets its own card with the action.
+        identityVerifications.forEach { verification -> item(key = "verify-${verification.id}") { IdentityVerificationCard(verification, pairing) } }
         // MD-7: links from every Mac, each naming its sender (also after it disconnected).
         if (receivedLinks.isNotEmpty()) item { ReceivedLinksCard(pairing.quickActions) }
         if (deviceItems.isNotEmpty()) {
@@ -1594,17 +1652,18 @@ private fun DeviceListSection(items: List<DeviceListItem>, selectedDeviceId: Str
                 onClick = { onSelect(item.deviceId) },
                 shape = RoundedCornerShape(14.dp),
                 color = if (selected) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = .6f),
-                modifier = Modifier.fillMaxWidth().semantics { contentDescription = "${item.name}, ${item.detail}" },
+                modifier = Modifier.fillMaxWidth().semantics { contentDescription = "${item.name}, ${item.detail}, ${item.statusText}" },
             ) {
                 Row(Modifier.padding(horizontal = 14.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
                     Column(Modifier.weight(1f)) {
                         Text(item.name, fontWeight = FontWeight.SemiBold, style = MaterialTheme.typography.bodyMedium)
                         Text(
-                            listOf(item.detail, if (item.isConnected) "Connected" else "Offline").filter { it.isNotEmpty() }.joinToString(" · "),
+                            listOf(item.detail, item.statusText).filter { it.isNotEmpty() }.joinToString(" · "),
                             style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            color = if (item.verification == null) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.tertiary,
                         )
                     }
+                    if (item.verification != null) Text("⚠", color = MaterialTheme.colorScheme.tertiary)
                     if (selected) Text("✓", color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Bold)
                 }
             }

@@ -76,7 +76,8 @@ private struct BridgeyPanel: View {
     private var deviceItems: [DeviceListItem] {
         // P5: a phone without a TCP session stays listed (marked Bluetooth-only) while its BLE link is
         // up or its held player waits, unreachable, for the grace.
-        DeviceList.items(pairing.deviceDirectory, bluetoothLinked: pairing.devicesKeptWithoutSession)
+        DeviceList.items(pairing.deviceDirectory, bluetoothLinked: pairing.devicesKeptWithoutSession,
+                         verification: pairing.deviceVerifications)
     }
 
     /// MD-4b: the selected peer, kept apart from the peer legacy features are routed through.
@@ -149,8 +150,11 @@ private struct BridgeyPanel: View {
             if !settings.hasCompletedOnboarding {
                 welcomeCard
             } else {
-                if case let .verification(name, code) = pairing.state {
-                    verificationCard(name: name, code: code)
+                if case let .verification(name, code, identityChanged) = pairing.state {
+                    verificationCard(name: name, code: code, identityChanged: identityChanged)
+                } else {
+                    // Shown next to connected devices too: a refused device is otherwise invisible.
+                    ForEach(pairing.identityVerifications) { identityVerificationCard($0) }
                 }
                 if !deviceItems.isEmpty {
                     deviceShell
@@ -645,14 +649,51 @@ private struct BridgeyPanel: View {
         .background(.quaternary.opacity(0.55), in: RoundedRectangle(cornerRadius: 14))
     }
 
-    private func verificationCard(name: String, code: String) -> some View {
+    private func verificationCard(name: String, code: String, identityChanged: Bool) -> some View {
         VStack(alignment: .leading, spacing: 10) {
-            Text("Verify \(name)").font(.headline)
-            Text(code).font(.system(size: 32, weight: .semibold, design: .monospaced))
-            Text("Confirm only if the same code appears on both devices.").font(.caption).foregroundStyle(.secondary)
-            HStack { Button("Codes Match") { pairing.confirm() }.buttonStyle(.borderedProminent); Button("Cancel") { pairing.cancel() } }
+            Text(identityChanged ? "Verify \(name) again" : "Verify \(name)").font(.headline)
+            Text(code).font(.system(.largeTitle, design: .monospaced).weight(.semibold))
+                .accessibilityLabel("Verification code \(code.map(String.init).joined(separator: " "))")
+            Text(identityChanged
+                 ? "Bridgey on \(name) should show this same code. Confirm only if the codes match. If \(name) shows no code or a different one, cancel."
+                 : "Confirm only if the same code appears on both devices.")
+                .font(.caption).foregroundStyle(.secondary)
+            HStack {
+                Button("Codes Match") { pairing.confirm() }.buttonStyle(.borderedProminent)
+                Button("Cancel") { pairing.cancel() }.keyboardShortcut(.cancelAction)
+            }
         }
         .padding(14).background(.quaternary.opacity(0.55), in: RoundedRectangle(cornerRadius: 14))
+        .onAppear { NSAccessibility.post(element: NSApp as Any, notification: .announcementRequested,
+                                         userInfo: [.announcement: "Verification code shown for \(name)"]) }
+    }
+
+    /// A paired device whose changed security key this Mac refused: verify it with the code here.
+    private func identityVerificationCard(_ item: IdentityVerificationItem) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            if item.waiting {
+                HStack(spacing: 10) {
+                    ProgressView().controlSize(.small)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("Waiting for \(item.name)…").fontWeight(.medium)
+                        Text("Open Bridgey on \(item.name).").font(.caption).foregroundStyle(.secondary)
+                    }
+                }
+                Button("Cancel") { pairing.cancelVerification(deviceID: item.id) }
+            } else {
+                Label("\(item.name) needs to be verified again", systemImage: "exclamationmark.triangle.fill")
+                    .fontWeight(.medium).foregroundStyle(.orange)
+                Text("Its security key changed, so Bridgey stopped connecting to it. If you reset or reinstalled Bridgey on \(item.name), verify it with a code.")
+                    .font(.caption).foregroundStyle(.secondary)
+                if let note = item.note { Text(note).font(.caption).foregroundStyle(.red) }
+                HStack {
+                    Button("Verify with Code…") { pairing.verifyAgain(deviceID: item.id) }.buttonStyle(.borderedProminent)
+                    Button("Not Now") { pairing.postponeVerification(deviceID: item.id) }
+                }
+            }
+        }
+        .padding(14).frame(maxWidth: .infinity, alignment: .leading)
+        .background(.quaternary.opacity(0.55), in: RoundedRectangle(cornerRadius: 14))
     }
 
     private func failureCard(_ message: String) -> some View {
@@ -851,6 +892,10 @@ private struct SettingsView: View {
                                 }
                             }
                             .disabled(settings.globalFeatures[feature] == false)
+                        }
+                        if pairing.canVerifyIdentity(deviceID: device.id) {
+                            Button("Verify with Code…") { pairing.verifyAgain(deviceID: device.id) }
+                                .help("Its security key changed. Shows a code on both devices; confirming it accepts the new key.")
                         }
                         Button("Forget device", role: .destructive) { pairing.forget(deviceID: device.id) }
                     }

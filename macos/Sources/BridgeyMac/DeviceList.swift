@@ -15,6 +15,17 @@ struct DeviceListItem: Equatable, Identifiable {
     let isConnected: Bool
     /// P5: no TCP session, listed because an authenticated BLE link to it exists.
     var bluetoothOnly: Bool = false
+    /// A security key check failed between this device and it: listed even while not connected.
+    var verification: DeviceVerification? = nil
+
+    /// The status shown under the name.
+    var statusText: String {
+        switch verification {
+        case .verifyHere: return "Security key changed · Verify with Code in Bridgey"
+        case .verifyOnPeer: return "Not connected · Verify with Code in Bridgey on \(name)"
+        case nil: return bluetoothOnly ? "Bluetooth only" : isConnected ? "Connected" : "Offline"
+        }
+    }
 
     var id: String { deviceID }
 
@@ -50,6 +61,14 @@ struct DeviceListItem: Equatable, Identifiable {
     }
 }
 
+/// Why a paired device does not connect although it is reachable: its security key changed.
+enum DeviceVerification: Equatable {
+    /// This device refused the other one's changed key; it is verified with the code here.
+    case verifyHere
+    /// The other device refused this one's key; it is verified with the code there.
+    case verifyOnPeer
+}
+
 /// Which device a feature action targets. Always an explicit device, never "the routed one".
 enum DeviceTarget: Equatable {
     case device(String)
@@ -62,15 +81,18 @@ enum DeviceList {
     /// Connected devices first, then the directory's stable order (name, then deviceId).
     /// `bluetoothLinked`: devices with an authenticated BLE link (P5) - listed even without a TCP
     /// session, marked `bluetoothOnly`. One entry per device, never a duplicate.
+    /// `verification`: devices whose security key check failed stay listed (with their status)
+    /// instead of disappearing like an offline device.
     static func items(_ entries: [DeviceDirectoryEntry], connectedOnly: Bool = true,
-                      bluetoothLinked: Set<String> = []) -> [DeviceListItem] {
+                      bluetoothLinked: Set<String> = [], verification: [String: DeviceVerification] = [:]) -> [DeviceListItem] {
         let items = entries.map { entry -> DeviceListItem in
             let tcp = entry.connection == .connected
             let ble = !tcp && bluetoothLinked.contains(entry.deviceID)
+            let failed = tcp ? nil : verification[entry.deviceID]
             return DeviceListItem(deviceID: entry.deviceID, name: entry.name, platform: entry.platform, kind: entry.kind,
-                                  isConnected: tcp || ble, bluetoothOnly: ble)
+                                  isConnected: tcp || ble, bluetoothOnly: ble, verification: failed)
         }
-        let filtered = connectedOnly ? items.filter(\.isConnected) : items
+        let filtered = connectedOnly ? items.filter { $0.isConnected || $0.verification != nil } : items
         return filtered.enumerated()
             .sorted { ($0.element.isConnected ? 0 : 1, $0.offset) < ($1.element.isConnected ? 0 : 1, $1.offset) }
             .map(\.element)

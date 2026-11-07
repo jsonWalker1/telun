@@ -26,11 +26,13 @@ struct DeviceListSection: View {
                     .frame(width: 22)
                 VStack(alignment: .leading, spacing: 1) {
                     Text(item.name).font(.callout).lineLimit(1)
-                    Text([item.detail, item.bluetoothOnly ? "Bluetooth only" : item.isConnected ? "Connected" : "Offline"].filter { !$0.isEmpty }.joined(separator: " · "))
+                    Text([item.detail, item.statusText].filter { !$0.isEmpty }.joined(separator: " · "))
                         .font(.caption2)
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(item.verification == nil ? .secondary : Color.orange)
+                        .fixedSize(horizontal: false, vertical: true)
                 }
                 Spacer()
+                if item.verification != nil { Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.orange) }
                 if selected { Image(systemName: "checkmark").foregroundStyle(Color.accentColor) }
             }
             .padding(.vertical, 6)
@@ -42,7 +44,7 @@ struct DeviceListSection: View {
             selected ? Color.accentColor.opacity(0.14) : Color.secondary.opacity(0.06),
             in: RoundedRectangle(cornerRadius: 9, style: .continuous)
         )
-        .accessibilityLabel("\(item.name), \(item.detail)")
+        .accessibilityLabel("\(item.name), \(item.detail), \(item.statusText)")
         .accessibilityAddTraits(selected ? .isSelected : [])
     }
 }

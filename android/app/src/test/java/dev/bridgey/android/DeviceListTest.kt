@@ -182,4 +182,21 @@ class DeviceListTest {
     }
 
     // endregion
+
+    @Test
+    fun aDeviceWithAFailedKeyCheckStaysListedWithWhatToDo() {
+        val entries = listOf(entry(mac, "Air", DevicePlatform.MACOS, DeviceKind.COMPUTER, connected = false))
+        assertEquals("an offline device is not listed", emptyList<DeviceListItem>(), DeviceList.items(entries))
+        val here = DeviceList.items(entries, verification = mapOf(mac to DeviceVerification.VERIFY_HERE))
+        assertEquals(listOf(mac), here.map { it.deviceId })
+        assertEquals(false, here[0].isConnected)
+        assertEquals("Security key changed · Verify with code in Bridgey", here[0].statusText)
+        val there = DeviceList.items(entries, verification = mapOf(mac to DeviceVerification.VERIFY_ON_PEER))
+        assertEquals("Not connected · Verify with code in Bridgey on Air", there[0].statusText)
+        val connected = DeviceList.items(
+            listOf(entry(mac, "Air", DevicePlatform.MACOS, DeviceKind.COMPUTER)),
+            verification = mapOf(mac to DeviceVerification.VERIFY_ON_PEER),
+        )
+        assertEquals("a connected device shows no failed check", null, connected[0].verification)
+    }
 }

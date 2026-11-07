@@ -141,9 +141,116 @@ final class DeviceRegistry {
 
     func forget(_ deviceID: String) { trust.remove(deviceID: deviceID) }
 
+    /// Rebinds a pinned deviceId to a new identity key. Only for an identity change the user just
+    /// verified with the code on both devices (IdentityReverification); never on any other path.
+    @discardableResult
+    func replaceIdentity(deviceID: String, name: String, identityKey: String) -> Bool {
+        trust.remember(deviceID: deviceID, name: name, identityKey: identityKey)
+    }
+
     func updatePresence(_ presence: [String: PeerPresence]) { self.presence = presence }
 
     func endpoints(for deviceID: String) -> [PeerEndpoint] { presence[deviceID]?.endpoints ?? [] }
+}
+
+// MARK: - Identity re-verification
+
+/// A paired device whose security key changed is verified again with the six-digit code instead of
+/// failing for good. Only the device that REFUSED the changed key can start it, because only there
+/// can confirming the code change anything (the pin is replaced there and nowhere else). It then
+/// sends `reverify` in its offer or answer so the other device shows the code too, and a peer that
+/// confirms faster than a person can compare showed no code and is refused. The handshake is
+/// otherwise unchanged; a key mismatch alone never replaces a pin.
+final class IdentityReverification {
+    /// Paired devices that presented a changed key and were refused here.
+    private(set) var refused: Set<String> = []
+    /// Of those, the ones the user chose to verify with the code (waiting for the next handshake).
+    private(set) var requested: Set<String> = []
+    /// Refused devices the user put aside ("Not Now") until they are refused again later.
+    private(set) var hidden: Set<String> = []
+    /// Paired devices that told this device they refused ITS key (`pairing.cancel`, status
+    /// `identity_changed`): only a hint for the UI, verified on that device. Cleared once the
+    /// device accepts this one again (it sends its feature state) or is forgotten.
+    private(set) var refusedBy: Set<String> = []
+
+    /// Whether this device shows the code to `deviceID` and accepts its changed key once confirmed.
+    func requiresCode(_ deviceID: String) -> Bool { requested.contains(deviceID) }
+
+    func canVerify(_ deviceID: String) -> Bool { refused.contains(deviceID) }
+
+    /// What to do with a `pairing.confirm` once its proof and signature are valid.
+    func decide(_ evaluation: TrustEvaluation, deviceID: String) -> IdentityDecision {
+        switch evaluation {
+        case .unknown, .trusted: return .accept
+        case .identityMismatch: return requested.contains(deviceID) ? .replaceAfterCode : .reject
+        }
+    }
+
+    func keyRefused(_ deviceID: String) {
+        if refused.insert(deviceID).inserted { hidden.remove(deviceID) }
+    }
+
+    /// The user chose "Verify with Code". Only for a device whose changed key was refused here.
+    @discardableResult
+    func requestVerification(_ deviceID: String) -> Bool {
+        guard refused.contains(deviceID) else { return false }
+        requested.insert(deviceID)
+        hidden.remove(deviceID)
+        return true
+    }
+
+    /// The user cancelled the prompt or the wait (or it expired); the device stays refused.
+    func cancelRequest(_ deviceID: String) { requested.remove(deviceID) }
+
+    func notNow(_ deviceID: String) {
+        guard refused.contains(deviceID) else { return }
+        requested.remove(deviceID)
+        hidden.insert(deviceID)
+    }
+
+    /// The device connected with a key that is pinned here now: nothing is left to verify.
+    func verified(_ deviceID: String) {
+        refused.remove(deviceID)
+        requested.remove(deviceID)
+        hidden.remove(deviceID)
+    }
+
+    func forget(_ deviceID: String) {
+        verified(deviceID)
+        refusedBy.remove(deviceID)
+    }
+
+    func refusedByPeer(_ deviceID: String) { refusedBy.insert(deviceID) }
+
+    func acceptedByPeer(_ deviceID: String) { refusedBy.remove(deviceID) }
+
+    /// What the device list says about `deviceID`, if anything.
+    func status(_ deviceID: String) -> DeviceVerification? {
+        if refused.contains(deviceID) { return .verifyHere }
+        if refusedBy.contains(deviceID) { return .verifyOnPeer }
+        return nil
+    }
+
+    /// Refused devices to show on the main screen, and whether each is waiting for the code.
+    var pending: [(deviceID: String, waiting: Bool)] {
+        refused.subtracting(hidden).sorted().map { ($0, requested.contains($0)) }
+    }
+
+    /// A person needs longer than this to read and compare a six-digit code. A peer whose confirm
+    /// arrives sooner after the code appeared here confirmed automatically: it showed no code, so
+    /// the code shown here proves nothing and the attempt is refused.
+    static let minimumHumanConfirmation: TimeInterval = 1.5
+
+    static func confirmedWithoutComparing(codeShownAt: Date, peerConfirmedAt: Date) -> Bool {
+        peerConfirmedAt.timeIntervalSince(codeShownAt) < minimumHumanConfirmation
+    }
+}
+
+enum IdentityDecision: Equatable {
+    case accept
+    /// The pin may be replaced, but only once the local user confirmed the code.
+    case replaceAfterCode
+    case reject
 }
 
 // MARK: - Sessions

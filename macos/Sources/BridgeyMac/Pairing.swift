@@ -11,7 +11,8 @@ import UniformTypeIdentifiers
 enum PairingState: Equatable {
     case idle
     case connecting(String)
-    case verification(peerName: String, code: String)
+    /// `identityChanged`: re-verification of a paired device; confirming may replace its pinned key.
+    case verification(peerName: String, code: String, identityChanged: Bool)
     case connected(deviceID: String, peerName: String)
     case failed(String)
 }
@@ -39,6 +40,16 @@ enum RemoteCpuStatus: Equatable {
 enum RemoteTemperatureStatus: Equatable {
     case known(thermalState: String, celsius: Int?)
     case unavailable
+}
+
+/// A paired device whose changed security key this Mac refused; `waiting` once the user chose to
+/// verify it with the code and the code has not appeared yet.
+struct IdentityVerificationItem: Identifiable, Equatable {
+    let id: String
+    let name: String
+    let waiting: Bool
+    /// Why the last attempt failed, if it did.
+    var note: String? = nil
 }
 
 // RemoteCallAction / RemoteCallStatus / CallRequestPayload live in Calls.swift.
@@ -247,6 +258,11 @@ private final class NotificationPresenter: NSObject, UNUserNotificationCenterDel
 final class PairingCoordinator: ObservableObject {
     @Published private(set) var state: PairingState = .idle
     @Published private(set) var trustedDeviceIDs: Set<String>
+    /// Paired devices whose changed security key this Mac refused (main panel cards).
+    @Published private(set) var identityVerifications: [IdentityVerificationItem] = []
+    /// The device list status of every device whose security key check failed.
+    @Published private(set) var deviceVerifications: [String: DeviceVerification] = [:]
+    private var identityVerificationNotes: [String: String] = [:]
     @Published private(set) var clipboardStatus: String? = nil
     /// MD-4c: the latest telemetry of each peer, keyed by deviceId (never by routing).
     @Published private(set) var telemetry = DeviceTelemetryStore()
@@ -303,6 +319,7 @@ final class PairingCoordinator: ObservableObject {
     // MULTI-DEVICE CORE (DeviceCore.swift): trust + presence per deviceId and one independent
     // PeerSession per device. Nothing below the routing seam is limited to a single peer.
     private let registry: DeviceRegistry
+    private let reverification = IdentityReverification()
     private let peers: PeerSessionManager<Session>
     private var listener: NWListener?
     /// COMPATIBILITY SEAM. Today's features are single-peer, so they use `activeSession`: the session
@@ -723,7 +740,8 @@ final class PairingCoordinator: ObservableObject {
                 sessionId: current.id,
                 deviceId: self.deviceID,
                 deviceName: self.deviceName,
-                publicKey: current.localEphemeralKey
+                publicKey: current.localEphemeralKey,
+                reverify: current.expectedDeviceID.map(self.reverification.requiresCode) == true ? true : nil
             ))
         }
     }
@@ -744,6 +762,9 @@ final class PairingCoordinator: ObservableObject {
             return
         }
         current.localConfirmed = true
+        // The peer may be showing the code (identity re-verification): give its user the
+        // verification time, not the 8 s handshake time, to confirm.
+        if !current.remoteConfirmed { scheduleAwaitingPeerConfirmation(for: current) }
         current.send(PairingMessage(
             kind: "pairing.confirm",
             sessionId: current.id,
@@ -765,6 +786,8 @@ final class PairingCoordinator: ObservableObject {
     func cancel() {
         failureMessage = nil
         if let verifying = peers.verifyingSession {
+            reverification.cancelRequest(verifying.remoteDeviceID)
+            publishIdentityVerifications()
             verifying.send(PairingMessage(kind: "pairing.cancel", sessionId: verifying.id))
             endSession(verifying, scheduleReconnect: false)
         }
@@ -804,6 +827,51 @@ final class PairingCoordinator: ObservableObject {
         bleMediaEvidence[deviceID] = nil
     }
 
+    /// "Verify with Code", for a paired device whose changed key this Mac refused: the next handshake
+    /// shows the code here and asks the device to show it too, and the changed key is pinned once
+    /// the user confirms the code.
+    func verifyAgain(deviceID: String) {
+        guard registry.identityKey(for: deviceID) != nil, reverification.requestVerification(deviceID) else { return }
+        identityVerificationNotes[deviceID] = nil
+        publishIdentityVerifications()
+        NSLog("IDENTITY verification with a code requested for peer=%@", String(deviceID.prefix(8)))
+        failureMessage = nil
+        reconnectAttempts[deviceID] = 0
+        if let current = peers.session(for: deviceID) {
+            endSession(current, scheduleReconnect: true)
+        } else {
+            scheduleReconnect(deviceID)
+        }
+        refreshState()
+    }
+
+    /// Whether this Mac refused the device's changed key (then it can be verified with the code).
+    func canVerifyIdentity(deviceID: String) -> Bool { reverification.canVerify(deviceID) }
+
+    /// Stops waiting for the code; the device stays refused and can be verified later.
+    func cancelVerification(deviceID: String) {
+        reverification.cancelRequest(deviceID)
+        publishIdentityVerifications()
+    }
+
+    /// "Not Now": hides the card until the device is refused again.
+    func postponeVerification(deviceID: String) {
+        reverification.notNow(deviceID)
+        publishIdentityVerifications()
+    }
+
+    private func publishIdentityVerifications() {
+        let next = reverification.pending.map {
+            IdentityVerificationItem(id: $0.deviceID, name: registry.device($0.deviceID)?.name ?? "Paired device", waiting: $0.waiting,
+                                     note: identityVerificationNotes[$0.deviceID])
+        }
+        if identityVerifications != next { identityVerifications = next }
+        let statuses = Dictionary(uniqueKeysWithValues: registry.trustedDeviceIDs.compactMap { id in
+            reverification.status(id).map { (id, $0) }
+        })
+        if deviceVerifications != statuses { deviceVerifications = statuses }
+    }
+
     func forget(deviceID: String) {
         // P5: nothing of this phone is held over BLE once it is forgotten (before its session ends).
         releaseMediaPlayer(of: deviceID)
@@ -818,6 +886,9 @@ final class PairingCoordinator: ObservableObject {
         reconnectWork.removeValue(forKey: deviceID)?.cancel()
         reconnectAttempts[deviceID] = nil
         lastEndpoints[deviceID] = nil
+        reverification.forget(deviceID)
+        identityVerificationNotes[deviceID] = nil
+        publishIdentityVerifications()
         if let current = peers.session(for: deviceID) { endSession(current, scheduleReconnect: false) }
         NSLog("PAIRING revoked peerId=%@", String(deviceID.prefix(8)))
     }
@@ -2579,7 +2650,8 @@ final class PairingCoordinator: ObservableObject {
     private func refreshState() {
         let next: PairingState
         if let verifying = peers.verifyingSession, let code = verifying.code {
-            next = .verification(peerName: verifying.peerName, code: code)
+            next = .verification(peerName: verifying.peerName, code: code,
+                                 identityChanged: verifying.reverificationCodeShownAt != nil)
         } else if let current = activeSession, peers.phase(of: current) == .connected {
             next = .connected(deviceID: current.remoteDeviceID, peerName: current.peerName)
         } else if let failureMessage {
@@ -2594,6 +2666,8 @@ final class PairingCoordinator: ObservableObject {
 
     /// F15: how long a verification code stays on screen before the pairing attempt is dropped.
     static let verificationTimeout: TimeInterval = 120
+    /// `pairing.cancel` status: the sender refused this device's changed security key.
+    static let identityChangedStatus = "identity_changed"
 
     /// Protocol messages owned by the Core; everything else belongs to a feature.
     private static let coreMessageKinds: Set<String> = [
@@ -2656,6 +2730,7 @@ final class PairingCoordinator: ObservableObject {
                 current.peerName = message.deviceName ?? "Bridgey device"
                 guard identify(current, as: remoteDeviceID) else { return }
                 current.remoteDeviceID = remoteDeviceID
+                current.peerShowsCode = message.reverify == true
                 current.remoteEphemeralKey = publicKey
                 let key = P256.KeyAgreement.PrivateKey()
                 current.privateKey = key
@@ -2668,7 +2743,8 @@ final class PairingCoordinator: ObservableObject {
                     sessionId: current.id,
                     deviceId: deviceID,
                     deviceName: deviceName,
-                    publicKey: current.localEphemeralKey
+                    publicKey: current.localEphemeralKey,
+                    reverify: reverification.requiresCode(remoteDeviceID) ? true : nil
                 ))
                 authenticateOrPrompt(current)
             case "pairing.answer":
@@ -2680,6 +2756,7 @@ final class PairingCoordinator: ObservableObject {
                 guard identify(current, as: remoteDeviceID) else { return }
                 current.peerName = message.deviceName ?? current.peerName
                 current.remoteDeviceID = remoteDeviceID
+                current.peerShowsCode = message.reverify == true
                 current.remoteEphemeralKey = publicKey
                 let material = try pairingMaterial(privateKey: key, remoteKey: publicKey, sessionID: current.id)
                 current.code = material.code
@@ -2697,7 +2774,7 @@ final class PairingCoordinator: ObservableObject {
                       let identityKey = message.identityKey,
                       let proof = message.proof,
                       let signature = message.signature,
-                      registry.evaluate(deviceID: remoteID, identityKey: identityKey) != .identityMismatch,
+                      reverification.decide(registry.evaluate(deviceID: remoteID, identityKey: identityKey), deviceID: remoteID) != .reject,
                       verifyConfirmationProof(
                         proof,
                         key: pairingKey,
@@ -2712,13 +2789,42 @@ final class PairingCoordinator: ObservableObject {
                     if let remoteID = message.deviceId, let identityKey = message.identityKey,
                        registry.evaluate(deviceID: remoteID, identityKey: identityKey) == .identityMismatch {
                         current.shadowIdentityMismatch = true
+                        // Never rebound here: the user can verify it with the code (main panel card).
+                        NSLog("IDENTITY peer=%@ presented another key; rejected", String(remoteID.prefix(8)))
+                        if !reverification.canVerify(remoteID) {
+                            reverification.keyRefused(remoteID)
+                            publishIdentityVerifications()
+                        }
+                        // Tells the device why (older builds ignore the status): it lists this Mac as
+                        // "verify on <Mac>" instead of a device that just went offline.
+                        current.send(PairingMessage(kind: "pairing.cancel", sessionId: current.id, status: Self.identityChangedStatus))
                     }
                     throw PairingError.invalidMessage
                 }
+                if let codeShownAt = current.reverificationCodeShownAt,
+                   IdentityReverification.confirmedWithoutComparing(codeShownAt: codeShownAt, peerConfirmedAt: Date()) {
+                    // The peer confirmed automatically: it showed no code, so nothing here is verified.
+                    NSLog("IDENTITY peer=%@ confirmed without showing the code; refused", String(remoteID.prefix(8)))
+                    reverification.cancelRequest(remoteID)
+                    identityVerificationNotes[remoteID] = "\(current.peerName) didn't show the code, so nothing was changed. Update Bridgey on \(current.peerName), then try again."
+                    publishIdentityVerifications()
+                    current.closeReason = .authError
+                    throw PairingError.invalidMessage
+                }
+                let evaluation = registry.evaluate(deviceID: remoteID, identityKey: identityKey)
+                current.replacesPinnedIdentity = evaluation == .identityMismatch
                 current.remoteIdentityKey = identityKey
                 current.remoteConfirmed = true
                 completeIfConfirmed(current)
             case "pairing.cancel":
+                // The device refused this Mac's key: only a hint for the device list (its session
+                // ends anyway), never a change of trust. Recorded only after this Mac presented its key.
+                if message.status == Self.identityChangedStatus, message.sessionId == current.id, current.localConfirmed,
+                   registry.identityKey(for: current.remoteDeviceID) != nil, reverification.status(current.remoteDeviceID) == nil {
+                    NSLog("IDENTITY peer=%@ refused this Mac's key", String(current.remoteDeviceID.prefix(8)))
+                    reverification.refusedByPeer(current.remoteDeviceID)
+                    publishIdentityVerifications()
+                }
                 // F14: a cancel ends only a handshake in progress, never a connected session.
                 guard handshakeVerdict(message, in: current) == .accept else { return }
                 endSession(current, scheduleReconnect: false)
@@ -2737,6 +2843,11 @@ final class PairingCoordinator: ObservableObject {
                     throw PairingError.invalidMessage
                 }
                 // Core: every session keeps its own real negotiated capabilities.
+                // The device sent its feature state, so it accepted this Mac's key.
+                if reverification.refusedBy.contains(current.remoteDeviceID) {
+                    reverification.acceptedByPeer(current.remoteDeviceID)
+                    publishIdentityVerifications()
+                }
                 let capabilities = Dictionary(uniqueKeysWithValues: BridgeyFeature.allCases.map {
                     ($0.rawValue, payload.features[$0.rawValue] ?? false)
                 })
@@ -3501,7 +3612,10 @@ final class PairingCoordinator: ObservableObject {
     }
 
     private func authenticateOrPrompt(_ current: Session) {
-        if registry.identityKey(for: current.remoteDeviceID) != nil {
+        let pinned = registry.identityKey(for: current.remoteDeviceID) != nil
+        // Shown here when this Mac asked for it, or when the device asked (it shows the code too).
+        let reverifying = pinned && (reverification.requiresCode(current.remoteDeviceID) || current.peerShowsCode)
+        if pinned, !reverifying {
             confirm(current)
             return
         }
@@ -3513,6 +3627,7 @@ final class PairingCoordinator: ObservableObject {
             return
         }
         peers.setPhase(.verifying, for: current)
+        if reverifying { current.reverificationCodeShownAt = Date() }
         scheduleVerificationTimeout(for: current)
         refreshState()
     }
@@ -3676,6 +3791,21 @@ final class PairingCoordinator: ObservableObject {
         DispatchQueue.main.asyncAfter(deadline: .now() + 8, execute: timeout)
     }
 
+    /// This Mac confirmed and waits for the peer's confirm, which may need its user to compare a
+    /// code: the session ends after the verification time instead of the 8 s handshake timer.
+    private func scheduleAwaitingPeerConfirmation(for current: Session) {
+        current.timeoutWork?.cancel()
+        let timeout = DispatchWorkItem { [weak self, weak current] in
+            guard let self, let current, self.peers.contains(current),
+                  self.peers.phase(of: current) != .connected, !current.remoteConfirmed else { return }
+            NSLog("PAIRING peer confirmation timed out peer=%@", String(current.remoteDeviceID.prefix(8)))
+            if current.closeReason == nil { current.closeReason = .handshakeTimeout }
+            self.endSession(current, scheduleReconnect: true)
+        }
+        current.timeoutWork = timeout
+        DispatchQueue.main.asyncAfter(deadline: .now() + Self.verificationTimeout, execute: timeout)
+    }
+
     /// F15: a verification code left on screen expires (docs/protocol.md: two minutes), so a stray or
     /// hostile offer cannot hold the single verification slot forever.
     private func scheduleVerificationTimeout(for current: Session) {
@@ -3684,6 +3814,8 @@ final class PairingCoordinator: ObservableObject {
             guard let self, let current, self.peers.contains(current),
                   self.peers.phase(of: current) == .verifying else { return }
             NSLog("PAIRING verification timed out peer=%@", String(current.remoteDeviceID.prefix(8)))
+            self.reverification.cancelRequest(current.remoteDeviceID)
+            self.publishIdentityVerifications()
             if current.closeReason == nil { current.closeReason = .handshakeTimeout }
             current.send(PairingMessage(kind: "pairing.cancel", sessionId: current.id))
             self.endSession(current, scheduleReconnect: false)
@@ -4256,7 +4388,16 @@ final class PairingCoordinator: ObservableObject {
 
     private func saveTrust(_ current: Session) {
         guard let identityKey = current.remoteIdentityKey else { return }
-        registry.remember(deviceID: current.remoteDeviceID, name: current.peerName, identityKey: identityKey)
+        if current.replacesPinnedIdentity {
+            // Reached only with the user's confirm of the code (IdentityReverification).
+            registry.replaceIdentity(deviceID: current.remoteDeviceID, name: current.peerName, identityKey: identityKey)
+            NSLog("IDENTITY peer=%@ new identity key pinned after code verification", String(current.remoteDeviceID.prefix(8)))
+        } else {
+            registry.remember(deviceID: current.remoteDeviceID, name: current.peerName, identityKey: identityKey)
+        }
+        reverification.verified(current.remoteDeviceID)
+        identityVerificationNotes[current.remoteDeviceID] = nil
+        publishIdentityVerifications()
         trustedDeviceIDs = registry.trustedDeviceIDs
         bleCentral?.peersChanged()
     }
@@ -4290,6 +4431,12 @@ private final class Session {
     /// R3a shadow policy: the first post-authentication message was seen / the pinned key differed.
     var shadowActiveReported = false
     var shadowIdentityMismatch = false
+    /// The peer's confirmed key differs from its pin; set only when re-verification allowed it.
+    var replacesPinnedIdentity = false
+    /// The peer asked in its offer or answer to verify with the code (it shows the code too).
+    var peerShowsCode = false
+    /// When this Mac showed the code for a pinned peer (re-verification); nil otherwise.
+    var reverificationCodeShownAt: Date?
     /// R3a attempt journal: the outgoing attempt that opened this session (nil for inbound).
     var shadowAttempt: Int?
     /// PERSISTENT DIAGNOSTICS V1: session age and the features already verified as resynced.
@@ -4398,6 +4545,9 @@ struct PairingMessage: Codable {
     var transferId: String? = nil
     var sequence: Int64? = nil
     var status: String? = nil
+    /// `pairing.offer`/`pairing.answer`: the sender shows the verification code for this pinned
+    /// peer and asks it to show the code too (identity re-verification). Older builds ignore it.
+    var reverify: Bool? = nil
 }
 
 enum PairingError: Error { case invalidMessage, cancelled }
@@ -4689,9 +4839,18 @@ private final class IncomingFileTransfer {
 }
 
 /// This Mac's long-term identity key. R1: the identity must never silently change because of a
-/// Keychain error - only a confirmed "nothing stored yet" (errSecItemNotFound) creates a key. Any
-/// other failure leaves the identity unavailable (nothing is signed or presented) until a later
-/// reload succeeds, so peers never see a new key for this deviceId.
+/// Keychain error - only a confirmed "nothing stored yet" (errSecItemNotFound for BOTH stores)
+/// creates a key. Any other failure leaves the identity unavailable (nothing is signed or presented)
+/// until a later reload succeeds, so peers never see a new key for this deviceId.
+///
+/// Two stores, never migrated into each other (an existing identity keeps its public key, so every
+/// pin stays valid):
+/// - `p256-signing-v1`: the software key every identity before hardware-backed keys has.
+/// - `p256-secure-enclave-v1`: a Secure Enclave reference (SecureEnclaveIdentityKey), created for a
+///   first identity on a Mac that has a Secure Enclave.
+/// A Mac without a Secure Enclave creates a software key and reports `protection == .software`.
+/// A Mac that has one but fails to create a key stays unavailable: it never falls back silently.
+/// Both stores present is a conflict: neither key is used and neither is deleted.
 final class MacIdentity {
     enum Status: Equatable {
         case available
@@ -4699,16 +4858,19 @@ final class MacIdentity {
         case unavailable(OSStatus)
         /// A key is stored but cannot be decoded. Never overwritten automatically.
         case unreadable
+        /// Both a software key and a Secure Enclave reference are stored (e.g. an older build created
+        /// a software key after the enclave one). Which one peers pin is unknown, so neither is used.
+        case conflict
     }
 
-    /// The two Keychain operations identity needs, injectable for tests.
+    /// The Keychain operations identity needs, injectable for tests.
     struct KeychainAccess {
-        let copy: () -> (OSStatus, Data?)
-        let add: (Data) -> OSStatus
+        let copy: (_ account: String) -> (OSStatus, Data?)
+        let add: (_ account: String, Data) -> OSStatus
 
-        static func system(service: String, account: String) -> KeychainAccess {
+        static func system(service: String) -> KeychainAccess {
             KeychainAccess(
-                copy: {
+                copy: { account in
                     var query = baseQuery(service: service, account: account)
                     query[kSecReturnData as String] = true
                     query[kSecMatchLimit as String] = kSecMatchLimitOne
@@ -4716,7 +4878,7 @@ final class MacIdentity {
                     let status = SecItemCopyMatching(query as CFDictionary, &item)
                     return (status, item as? Data)
                 },
-                add: { data in
+                add: { account, data in
                     var item = baseQuery(service: service, account: account)
                     item[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
                     item[kSecValueData as String] = data
@@ -4726,31 +4888,50 @@ final class MacIdentity {
         }
     }
 
-    static let defaultService = "dev.bridgey.identity"
-    static let defaultAccount = "p256-signing-v1"
+    /// The Secure Enclave operations identity needs, injectable for tests.
+    struct EnclaveAccess {
+        let isAvailable: () -> Bool
+        let generate: () throws -> SecureEnclaveIdentityKey
+        let load: (Data) throws -> SecureEnclaveIdentityKey
 
-    private let keychain: KeychainAccess
-    private var key: P256.Signing.PrivateKey?
-    private(set) var status: Status = .unavailable(errSecNotAvailable)
-
-    convenience init(service: String = MacIdentity.defaultService, account: String = MacIdentity.defaultAccount) {
-        self.init(keychain: .system(service: service, account: account))
+        static let system = EnclaveAccess(
+            isAvailable: { SecureEnclaveIdentityKey.isAvailable },
+            generate: { try SecureEnclaveIdentityKey.generate() },
+            load: { try SecureEnclaveIdentityKey(storedRepresentation: $0) }
+        )
     }
 
-    init(keychain: KeychainAccess) {
+    static let defaultService = "dev.bridgey.identity"
+    static let defaultAccount = "p256-signing-v1"
+    static let enclaveAccount = "p256-secure-enclave-v1"
+
+    private let keychain: KeychainAccess
+    private let enclave: EnclaveAccess
+    private var key: TelunIdentityKey?
+    private(set) var status: Status = .unavailable(errSecNotAvailable)
+
+    convenience init(service: String = MacIdentity.defaultService) {
+        self.init(keychain: .system(service: service))
+    }
+
+    init(keychain: KeychainAccess, enclave: EnclaveAccess = .system) {
         self.keychain = keychain
+        self.enclave = enclave
         load()
     }
 
     var isAvailable: Bool { status == .available }
 
+    /// How the loaded key is protected, or nil while the identity is unavailable.
+    var protection: IdentityProtection? { key?.protection }
+
     /// Base64 X9.63 public key, or nil while the identity is unavailable.
-    var publicKey: String? { key?.publicKey.x963Representation.base64EncodedString() }
+    var publicKey: String? { key?.publicKey.base64EncodedString() }
 
     /// DER ECDSA signature, or nil while the identity is unavailable.
     func sign(_ data: Data) -> String? {
         guard let key else { return nil }
-        return try? key.signature(for: data).derRepresentation.base64EncodedString()
+        return try? key.signature(for: data).base64EncodedString()
     }
 
     /// Retries a failed load (e.g. Keychain locked at launch). Never replaces an existing key.
@@ -4761,34 +4942,82 @@ final class MacIdentity {
     }
 
     private func load() {
-        let (copyStatus, data) = keychain.copy()
+        let (copyStatus, data) = keychain.copy(Self.defaultAccount)
         switch copyStatus {
         case errSecSuccess:
-            guard let data, let stored = try? P256.Signing.PrivateKey(rawRepresentation: data) else {
-                key = nil
-                status = .unreadable
-                NSLog("IDENTITY stored key is unreadable; not replacing it")
+            guard let data, let stored = try? SoftwareIdentityKey(rawRepresentation: data) else {
+                fail(.unreadable, "IDENTITY stored key is unreadable; not replacing it")
                 return
             }
-            key = stored
-            status = .available
+            let enclaveStatus = keychain.copy(Self.enclaveAccount).0
+            switch enclaveStatus {
+            case errSecItemNotFound:
+                use(stored)
+            case errSecSuccess:
+                fail(.conflict, "IDENTITY both a software and a Secure Enclave key are stored; using neither")
+            default:
+                fail(.unavailable(enclaveStatus), "IDENTITY Keychain unavailable (status=\(enclaveStatus)); identity kept, will retry")
+            }
         case errSecItemNotFound:
-            // First launch: the only case in which a new identity may be created.
-            let generated = P256.Signing.PrivateKey()
-            let addStatus = keychain.add(generated.rawRepresentation)
-            guard addStatus == errSecSuccess else {
-                key = nil
-                status = .unavailable(addStatus)
-                NSLog("IDENTITY could not persist a new identity (status=%d)", addStatus)
+            loadEnclaveIdentity()
+        default:
+            fail(.unavailable(copyStatus), "IDENTITY Keychain unavailable (status=\(copyStatus)); identity kept, will retry")
+        }
+    }
+
+    private func loadEnclaveIdentity() {
+        let (copyStatus, data) = keychain.copy(Self.enclaveAccount)
+        switch copyStatus {
+        case errSecSuccess:
+            do {
+                use(try enclave.load(data ?? Data()))
+            } catch IdentityKeyError.malformed {
+                fail(.unreadable, "IDENTITY stored Secure Enclave reference is unreadable; not replacing it")
+            } catch {
+                // Not replaced either: the same reference may work on a later attempt.
+                fail(.unavailable(errSecNotAvailable), "IDENTITY Secure Enclave refused the stored key; identity kept, will retry")
+            }
+        case errSecItemNotFound:
+            createFirstIdentity()
+        default:
+            fail(.unavailable(copyStatus), "IDENTITY Keychain unavailable (status=\(copyStatus)); identity kept, will retry")
+        }
+    }
+
+    /// First launch: the only case in which a new identity may be created.
+    private func createFirstIdentity() {
+        if enclave.isAvailable() {
+            guard let generated = try? enclave.generate() else {
+                fail(.unavailable(errSecNotAvailable), "IDENTITY Secure Enclave could not create a key; no software fallback, will retry")
                 return
             }
-            key = generated
-            status = .available
-        default:
-            key = nil
-            status = .unavailable(copyStatus)
-            NSLog("IDENTITY Keychain unavailable (status=%d); identity kept, will retry", copyStatus)
+            persist(generated, account: Self.enclaveAccount, data: generated.storedRepresentation)
+        } else {
+            let generated = SoftwareIdentityKey(P256.Signing.PrivateKey())
+            NSLog("IDENTITY this Mac has no Secure Enclave; creating a software identity key")
+            persist(generated, account: Self.defaultAccount, data: generated.rawRepresentation)
         }
+    }
+
+    private func persist(_ generated: TelunIdentityKey, account: String, data: Data) {
+        let addStatus = keychain.add(account, data)
+        guard addStatus == errSecSuccess else {
+            fail(.unavailable(addStatus), "IDENTITY could not persist a new identity (status=\(addStatus))")
+            return
+        }
+        use(generated)
+    }
+
+    private func use(_ loaded: TelunIdentityKey) {
+        key = loaded
+        status = .available
+        NSLog("IDENTITY loaded protection=%@", loaded.protection.rawValue)
+    }
+
+    private func fail(_ newStatus: Status, _ message: String) {
+        key = nil
+        status = newStatus
+        NSLog("%@", message)
     }
 
     private static func baseQuery(service: String, account: String) -> [String: Any] {
@@ -4799,8 +5028,15 @@ final class MacIdentity {
         ]
     }
 
-    static func deleteForTesting(service: String, account: String = MacIdentity.defaultAccount) {
-        SecItemDelete(baseQuery(service: service, account: account) as CFDictionary)
+    static func deleteForTesting(service: String) {
+        for account in [defaultAccount, enclaveAccount] {
+            SecItemDelete(baseQuery(service: service, account: account) as CFDictionary)
+        }
+    }
+
+    /// Test-only: stores a legacy software identity the way builds before hardware-backed keys did.
+    static func storeSoftwareKeyForTesting(_ key: P256.Signing.PrivateKey, service: String) -> OSStatus {
+        KeychainAccess.system(service: service).add(defaultAccount, key.rawRepresentation)
     }
 }
 

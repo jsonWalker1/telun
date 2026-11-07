@@ -1,0 +1,129 @@
+package dev.bridgey.android
+
+import android.os.Build
+import android.security.keystore.KeyGenParameterSpec
+import android.security.keystore.KeyInfo
+import android.security.keystore.KeyProperties
+import android.util.Base64
+import java.math.BigInteger
+import java.security.KeyFactory
+import java.security.KeyPairGenerator
+import java.security.KeyStore
+import java.security.PrivateKey
+import java.security.Signature
+import java.security.interfaces.ECPublicKey
+import java.security.spec.ECGenParameterSpec
+
+// IDENTITY KEY BACKEND - how the private half of this phone's long-term identity is held. The
+// handshake never sees the backend: it uses publicKey() (base64 X9.63 P-256) and sign() (DER
+// SHA256withECDSA), unchanged, so the wire format, the pinned identity keys and every transcript
+// stay exactly as they are. The Mac mirror is macos/.../IdentityKey.swift.
+
+/** Where the private key lives, as Android Keystore reports it. Reported, never assumed. */
+enum class IdentitySecurityLevel(val hardwareBacked: Boolean) {
+    STRONGBOX(true),
+    TRUSTED_ENVIRONMENT(true),
+    /** Secure hardware of a kind Android does not name (API 31+ `SECURITY_LEVEL_UNKNOWN_SECURE`). */
+    UNKNOWN_SECURE(true),
+    SOFTWARE(false),
+    /** Keystore could not say (not a claim of hardware). */
+    UNKNOWN(false),
+    ;
+
+    companion object {
+        /**
+         * API 31+ reports [KeyInfo.getSecurityLevel] (`apiLevel`); older releases only
+         * `isInsideSecureHardware`, which cannot tell StrongBox from the TEE.
+         */
+        fun of(apiLevel: Int?, insideSecureHardware: Boolean): IdentitySecurityLevel = when (apiLevel) {
+            null -> if (insideSecureHardware) TRUSTED_ENVIRONMENT else SOFTWARE
+            KeyProperties.SECURITY_LEVEL_STRONGBOX -> STRONGBOX
+            KeyProperties.SECURITY_LEVEL_TRUSTED_ENVIRONMENT -> TRUSTED_ENVIRONMENT
+            KeyProperties.SECURITY_LEVEL_UNKNOWN_SECURE -> UNKNOWN_SECURE
+            KeyProperties.SECURITY_LEVEL_SOFTWARE -> SOFTWARE
+            else -> UNKNOWN
+        }
+    }
+}
+
+/** The long-term identity key: a P-256 public key and ECDSA-SHA256 signing. */
+interface TelunIdentityKey {
+    /** Base64 X9.63 uncompressed public key (65 bytes). */
+    fun publicKey(): String
+
+    /** Base64 DER ECDSA-SHA256 signature. */
+    fun sign(data: ByteArray): String
+
+    fun securityLevel(): IdentitySecurityLevel
+}
+
+/**
+ * The identity in Android Keystore. The private key is generated inside Keystore and never
+ * leaves it (Keystore offers no export). On a device with a TEE, Keystore holds it there;
+ * [securityLevel] says where it actually is. Keystore keys are never backed up, and
+ * `allowBackup="false"` keeps the deviceId from being restored without its key.
+ *
+ * Generation is unchanged from the first release (same alias and parameters): an existing identity
+ * keeps its key and its pins. StrongBox is deliberately not requested: an existing key cannot
+ * move into it, and for a key that must sign on every reconnect while the phone is locked the TEE
+ * is the more reliable home (see the hardware-backed identity review).
+ */
+class AndroidKeystoreIdentityKey : TelunIdentityKey {
+    private val alias = "bridgey.identity.p256.v1"
+    private val store = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
+
+    /** True when this instance generated the key instead of loading an existing one. */
+    val created: Boolean = !store.containsAlias(alias)
+
+    init {
+        if (created) {
+            KeyPairGenerator.getInstance(KeyProperties.KEY_ALGORITHM_EC, "AndroidKeyStore").apply {
+                initialize(
+                    KeyGenParameterSpec.Builder(
+                        alias,
+                        KeyProperties.PURPOSE_SIGN or KeyProperties.PURPOSE_VERIFY,
+                    )
+                        .setAlgorithmParameterSpec(ECGenParameterSpec("secp256r1"))
+                        .setDigests(KeyProperties.DIGEST_SHA256)
+                        .build(),
+                )
+            }.generateKeyPair()
+        }
+    }
+
+    override fun publicKey(): String =
+        Base64.encodeToString(x963(store.getCertificate(alias).publicKey as ECPublicKey), Base64.NO_WRAP)
+
+    override fun sign(data: ByteArray): String {
+        val privateKey = store.getKey(alias, null) as PrivateKey
+        val signature = Signature.getInstance("SHA256withECDSA").apply {
+            initSign(privateKey)
+            update(data)
+        }.sign()
+        return Base64.encodeToString(signature, Base64.NO_WRAP)
+    }
+
+    override fun securityLevel(): IdentitySecurityLevel = runCatching {
+        val key = store.getKey(alias, null) as PrivateKey
+        val info = KeyFactory.getInstance(key.algorithm, "AndroidKeyStore").getKeySpec(key, KeyInfo::class.java)
+        @Suppress("DEPRECATION")
+        IdentitySecurityLevel.of(
+            apiLevel = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) info.securityLevel else null,
+            insideSecureHardware = info.isInsideSecureHardware,
+        )
+    }.getOrDefault(IdentitySecurityLevel.UNKNOWN)
+
+    companion object {
+        /** X9.63 uncompressed encoding: 0x04 ‖ X ‖ Y, each coordinate exactly 32 bytes. */
+        fun x963(key: ECPublicKey): ByteArray = byteArrayOf(4) + fixed(key.w.affineX) + fixed(key.w.affineY)
+
+        private fun fixed(value: BigInteger): ByteArray {
+            val raw = value.toByteArray()
+            return when {
+                raw.size == 32 -> raw
+                raw.size > 32 -> raw.copyOfRange(raw.size - 32, raw.size)
+                else -> ByteArray(32 - raw.size) + raw
+            }
+        }
+    }
+}

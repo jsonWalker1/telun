@@ -12,7 +12,17 @@ internal data class DeviceListItem(
     val platform: DevicePlatform,
     val kind: DeviceKind,
     val isConnected: Boolean,
+    /** A security key check failed between this phone and it: listed even while not connected. */
+    val verification: DeviceVerification? = null,
 ) {
+    /** The status shown under the name. */
+    val statusText: String
+        get() = when (verification) {
+            DeviceVerification.VERIFY_HERE -> "Security key changed · Verify with code in Bridgey"
+            DeviceVerification.VERIFY_ON_PEER -> "Not connected · Verify with code in Bridgey on $name"
+            null -> if (isConnected) "Connected" else "Offline"
+        }
+
     /** "Android · Phone", "macOS · Computer"; empty when nothing is known. */
     val detail: String
         get() = listOfNotNull(
@@ -84,11 +94,30 @@ internal sealed interface DeviceTarget {
     data object None : DeviceTarget
 }
 
+/** Why a paired device does not connect although it is reachable: its security key changed. */
+internal enum class DeviceVerification {
+    /** This phone refused the other device's changed key; it is verified with the code here. */
+    VERIFY_HERE,
+    /** The other device refused this phone's key; it is verified with the code there. */
+    VERIFY_ON_PEER,
+}
+
 internal object DeviceList {
-    /** Connected devices first, then the directory's stable order (name, then deviceId). */
-    fun items(entries: List<DeviceDirectoryEntry>, connectedOnly: Boolean = true): List<DeviceListItem> = entries
-        .map { DeviceListItem(it.deviceId, it.name, it.platform, it.kind, it.connection == PeerConnectionState.CONNECTED) }
-        .filter { !connectedOnly || it.isConnected }
+    /**
+     * Connected devices first, then the directory's stable order (name, then deviceId). Devices whose
+     * security key check failed ([verification]) stay listed with their status instead of
+     * disappearing like an offline device.
+     */
+    fun items(
+        entries: List<DeviceDirectoryEntry>,
+        connectedOnly: Boolean = true,
+        verification: Map<String, DeviceVerification> = emptyMap(),
+    ): List<DeviceListItem> = entries
+        .map {
+            val connected = it.connection == PeerConnectionState.CONNECTED
+            DeviceListItem(it.deviceId, it.name, it.platform, it.kind, connected, if (connected) null else verification[it.deviceId])
+        }
+        .filter { !connectedOnly || it.isConnected || it.verification != null }
         .sortedBy { if (it.isConnected) 0 else 1 } // stable: keeps the directory order within each group
 
     /**

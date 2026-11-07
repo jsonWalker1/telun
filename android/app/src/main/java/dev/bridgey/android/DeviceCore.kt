@@ -192,6 +192,14 @@ internal class DeviceRegistry(private val trust: AndroidTrustRegistry) {
         return true
     }
 
+    /**
+     * Rebinds a pinned deviceId to a new identity key. Only for an identity change the user just
+     * verified with the code on both devices ([IdentityReverification]); never on any other path.
+     */
+    fun replaceIdentity(deviceId: String, name: String, identityKey: String) {
+        trust.save(deviceId, name, identityKey)
+    }
+
     /** lastSeen plus the discovery hints for this deviceId; hints never change the identity. */
     fun recordConnection(deviceId: String, name: String, atMillis: Long): Boolean {
         val hints = presenceByDevice[deviceId]
@@ -687,3 +695,106 @@ internal object PeerFeatureState {
 }
 
 // endregion
+
+/**
+ * A paired device whose security key changed is verified again with the six-digit code instead of
+ * failing for good. Only the device that REFUSED the changed key can start it, because only there can
+ * confirming the code change anything (the pin is replaced there and nowhere else). It then sends
+ * `reverify` in its offer or answer so the other device shows the code too, and a peer that confirms
+ * faster than a person can compare showed no code and is refused. The handshake is otherwise
+ * unchanged; a key mismatch alone never replaces a pin. Mirror of the Mac's IdentityReverification.
+ */
+internal class IdentityReverification {
+    /** Paired devices that presented a changed key and were refused here. */
+    private val refused = mutableSetOf<String>()
+    /** Of those, the ones the user chose to verify with the code (waiting for the next handshake). */
+    private val requested = mutableSetOf<String>()
+    /** Refused devices the user put aside ("Not now") until they are refused again later. */
+    private val hidden = mutableSetOf<String>()
+    /**
+     * Paired devices that told this phone they refused ITS key (`pairing.cancel`, status
+     * `identity_changed`): only a hint for the UI, verified on that device. Cleared once the device
+     * accepts this one again (it sends its feature state) or is forgotten.
+     */
+    private val refusedBy = mutableSetOf<String>()
+
+    /** Whether this phone shows the code to [deviceId] and accepts its changed key once confirmed. */
+    @Synchronized fun requiresCode(deviceId: String): Boolean = deviceId in requested
+
+    @Synchronized fun canVerify(deviceId: String): Boolean = deviceId in refused
+
+    /** What to do with a `pairing.confirm` once its proof and signature are valid. */
+    @Synchronized fun decide(evaluation: TrustEvaluation, deviceId: String): IdentityDecision = when (evaluation) {
+        TrustEvaluation.UNKNOWN, TrustEvaluation.TRUSTED -> IdentityDecision.ACCEPT
+        TrustEvaluation.IDENTITY_MISMATCH -> if (deviceId in requested) IdentityDecision.REPLACE_AFTER_CODE else IdentityDecision.REJECT
+    }
+
+    @Synchronized fun keyRefused(deviceId: String) {
+        if (refused.add(deviceId)) hidden -= deviceId
+    }
+
+    /** The user chose "Verify with code". Only for a device whose changed key was refused here. */
+    @Synchronized fun requestVerification(deviceId: String): Boolean {
+        if (deviceId !in refused) return false
+        requested += deviceId
+        hidden -= deviceId
+        return true
+    }
+
+    /** The user cancelled the prompt or the wait (or it expired); the device stays refused. */
+    @Synchronized fun cancelRequest(deviceId: String) { requested -= deviceId }
+
+    @Synchronized fun notNow(deviceId: String) {
+        if (deviceId !in refused) return
+        requested -= deviceId
+        hidden += deviceId
+    }
+
+    /** The device connected with a key that is pinned here now: nothing is left to verify. */
+    @Synchronized fun verified(deviceId: String) {
+        refused -= deviceId
+        requested -= deviceId
+        hidden -= deviceId
+    }
+
+    @Synchronized fun forget(deviceId: String) {
+        verified(deviceId)
+        refusedBy -= deviceId
+    }
+
+    @Synchronized fun refusedByPeer(deviceId: String) { refusedBy += deviceId }
+
+    @Synchronized fun isRefusedByPeer(deviceId: String): Boolean = deviceId in refusedBy
+
+    @Synchronized fun acceptedByPeer(deviceId: String) { refusedBy -= deviceId }
+
+    /** What the device list says about [deviceId], if anything. */
+    @Synchronized fun status(deviceId: String): DeviceVerification? = when (deviceId) {
+        in refused -> DeviceVerification.VERIFY_HERE
+        in refusedBy -> DeviceVerification.VERIFY_ON_PEER
+        else -> null
+    }
+
+    /** Refused devices to show on the main screen, and whether each is waiting for the code. */
+    @Synchronized fun pending(): List<Pair<String, Boolean>> =
+        (refused - hidden).sorted().map { it to (it in requested) }
+
+    companion object {
+        /**
+         * A person needs longer than this to read and compare a six-digit code. A peer whose confirm
+         * arrives sooner after the code appeared here confirmed automatically: it showed no code, so
+         * the code shown here proves nothing and the attempt is refused.
+         */
+        const val MINIMUM_HUMAN_CONFIRMATION_MILLIS = 1_500L
+
+        fun confirmedWithoutComparing(codeShownAtMillis: Long, peerConfirmedAtMillis: Long): Boolean =
+            peerConfirmedAtMillis - codeShownAtMillis < MINIMUM_HUMAN_CONFIRMATION_MILLIS
+    }
+}
+
+internal enum class IdentityDecision {
+    ACCEPT,
+    /** The pin may be replaced, but only once the local user confirmed the code. */
+    REPLACE_AFTER_CODE,
+    REJECT,
+}
