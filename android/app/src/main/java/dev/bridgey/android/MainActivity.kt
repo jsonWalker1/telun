@@ -219,7 +219,13 @@ class MainActivity : ComponentActivity() {
 
     override fun onResume() {
         super.onResume()
+        QrPairingNotifications.appVisible = true
         refreshPermissionState()
+    }
+
+    override fun onPause() {
+        QrPairingNotifications.appVisible = false
+        super.onPause()
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -515,6 +521,7 @@ private fun BridgeyApp(
     val selection = DeviceList.reconcile(selectedDeviceId, deviceItems)
     LaunchedEffect(selection) { selectedDeviceId = selection }
     val settingsState by settings.state.collectAsStateWithLifecycle()
+    val qrState by pairing.qrState.collectAsStateWithLifecycle()
     var permissionPrompt by remember { mutableStateOf<PermissionPrompt?>(null) }
     var showingSettings by remember { mutableStateOf(false) }
 
@@ -545,7 +552,11 @@ private fun BridgeyApp(
             )
         },
     ) { padding ->
-        if (showingSettings) {
+        if (qrState !is QrPhoneState.Idle) {
+            // QR Pairing v1: the scanner and its states replace the screen until Cancel / Done.
+            androidx.activity.compose.BackHandler { pairing.closeQr() }
+            QrPairingScreen(pairing, qrState, Modifier.padding(padding))
+        } else if (showingSettings) {
             SettingsScreen(
                 state = settingsState,
                 trustedDevices = trustedDevices,
@@ -590,6 +601,9 @@ private fun BridgeyApp(
                 kvmAccessibilityEnabled = kvmAccessibilityEnabled,
                 onForget = pairing::forget,
                 onForgetAndPairAgain = pairing::forgetAndPairAgain,
+                canRepair = pairing::canRepair,
+                onRepair = { pairing.startQrScan(it) },
+                onScanPairingCode = { pairing.startQrScan() },
                 forgottenThere = forgottenThere,
                 onExportDiagnostics = onExportDiagnostics,
                 modifier = Modifier.padding(padding),
@@ -813,6 +827,9 @@ private fun SettingsScreen(
     kvmAccessibilityEnabled: Boolean,
     onForget: (String) -> Unit,
     onForgetAndPairAgain: (String) -> Unit,
+    canRepair: (String) -> Boolean,
+    onRepair: (String) -> Unit,
+    onScanPairingCode: () -> Unit,
     forgottenThere: Set<String>,
     onExportDiagnostics: () -> Unit,
     modifier: Modifier = Modifier,
@@ -1061,6 +1078,10 @@ private fun SettingsScreen(
                                 onCheckedChange = { onDeviceFeatureChanged(device.id, feature, it) },
                             )
                         }
+                    }
+                    // QR Pairing v1 R1: "Re-pair <Mac>" on that Mac's row, a local choice only.
+                    if (canRepair(device.id)) {
+                        TextButton(onClick = { onRepair(device.id) }) { Text("Re-pair ${device.name}") }
                     }
                     if (device.id in forgottenThere) {
                         TextButton(onClick = { settingsForgetAndPair = device.id to device.name }) { Text("Pair again") }
@@ -1339,10 +1360,20 @@ private fun DeviceScreen(
         } else if (attentionItems.isEmpty() && stillPairedThere.isEmpty() && !identityLost) {
             item { DiscoveryHeader(pairingState, peers.isEmpty()) }
         }
+        // QR Pairing v1 (§10.3): the entry for a new pairing.
+        if (!identityLost) {
+            item {
+                OutlinedButton(onClick = { pairing.startQrScan() }, modifier = Modifier.fillMaxWidth()) { Text("Scan pairing code") }
+            }
+        }
         if (attentionItems.isNotEmpty()) {
             item { SectionTitle("Needs attention") }
             items(attentionItems, key = { "attention-${it.deviceId}" }) { item ->
-                AttentionCard(item, onForgetAndPairAgain = { forgetAndPairTarget = item })
+                AttentionCard(
+                    item,
+                    onForgetAndPairAgain = { forgetAndPairTarget = item },
+                    onRepair = if (pairing.canRepair(item.deviceId)) ({ pairing.startQrScan(item.deviceId) }) else null,
+                )
             }
         }
 
@@ -1446,7 +1477,7 @@ private fun NoticeCard(title: String, detail: String, action: Pair<String, () ->
 
 /** A Mac that is not connected and needs the user: never shown as connected, never hidden. */
 @Composable
-private fun AttentionCard(item: DeviceListItem, onForgetAndPairAgain: () -> Unit) {
+private fun AttentionCard(item: DeviceListItem, onForgetAndPairAgain: () -> Unit, onRepair: (() -> Unit)? = null) {
     Card(shape = RoundedCornerShape(20.dp), modifier = Modifier.fillMaxWidth()) {
         Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
             Column(Modifier.semantics(mergeDescendants = true) {}) {
@@ -1465,7 +1496,10 @@ private fun AttentionCard(item: DeviceListItem, onForgetAndPairAgain: () -> Unit
                 )
             }
             // A blocked device is never offered Forget here: anyone on the network can cause that mark.
-            if (!item.blocked && item.forgottenThere) {
+            // QR R2: a hint may show the local "Re-pair <Mac>" entry of a pinned Mac, never open it itself.
+            if (onRepair != null) {
+                Button(onClick = onRepair) { Text("Re-pair ${item.name}") }
+            } else if (!item.blocked && item.forgottenThere) {
                 Button(onClick = onForgetAndPairAgain) { Text("Pair again") }
             }
         }

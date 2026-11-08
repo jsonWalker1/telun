@@ -16,6 +16,8 @@ class ManifestPermissionsTest {
         assertEquals(
             setOf(
                 "android.permission.INTERNET",
+                // QR Pairing v1: the in-app pairing-code scanner only (docs/QR_PAIRING_V1.md §10.2).
+                "android.permission.CAMERA",
                 "android.permission.ACCESS_NETWORK_STATE",
                 "android.permission.WAKE_LOCK",
                 // Asked once after pairing: keeps Samsung's Freecess from freezing the connection.

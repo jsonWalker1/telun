@@ -136,6 +136,38 @@ internal class AndroidTrustRegistry(private val preferences: SharedPreferences) 
 
     fun identityKey(deviceId: String): String? = preferences.getString("peer.$deviceId.identityKey", null)
 
+    /** QR path only (§4.3, E3): the stored deviceId with the same UUID value, whatever its spelling. */
+    fun storedIdMatchingUuid(deviceId: String): String? = loadIds().firstOrNull { QrPairingInitiator.sameUuid(it, deviceId) }
+
+    /**
+     * The only writer of QR pins (§6.4): compare-and-set against [expectedKey] (null = absent), found by
+     * UUID value and written under the stored spelling, with commit() and its result checked. A refresh
+     * and a replacement keep the stored name (R5, D10); a replacement drops the old metadata.
+     */
+    @Synchronized
+    fun replacePin(deviceId: String, expectedKey: String?, identityKey: String, name: String, lastSeenMillis: Long): PinWriteResult {
+        val existing = storedIdMatchingUuid(deviceId)
+        val current = existing?.let(::identityKey)
+        if (current != expectedKey || (existing == null && name.isBlank())) return PinWriteResult.Failed
+        val id = existing ?: deviceId
+        val storedName = existing?.let { preferences.getString("peer.$it.name", null) } ?: name
+        val result = when {
+            current == null -> PinWriteResult.Created(id)
+            current == identityKey -> PinWriteResult.Refreshed(id)
+            else -> PinWriteResult.Replaced(id)
+        }
+        val editor = preferences.edit()
+        // SharedPreferences applies removals before puts in one commit.
+        if (result is PinWriteResult.Replaced) METADATA_SUFFIXES.forEach { editor.remove("peer.$id.$it") }
+        val stored = editor
+            .putString("peer.$id.name", storedName)
+            .putString("peer.$id.identityKey", identityKey)
+            .putLong("peer.$id.lastSeen", lastSeenMillis)
+            .commit()
+        publish()
+        return if (stored) result else PinWriteResult.Failed
+    }
+
     fun record(deviceId: String): TrustRecord? {
         val identityKey = identityKey(deviceId) ?: return null
         return TrustRecord(
@@ -169,6 +201,14 @@ internal class AndroidTrustRegistry(private val preferences: SharedPreferences) 
     }
 }
 
+/** The result of a QR pin write (§6.4). */
+internal sealed interface PinWriteResult {
+    data class Created(val deviceId: String) : PinWriteResult
+    data class Refreshed(val deviceId: String) : PinWriteResult
+    data class Replaced(val deviceId: String) : PinWriteResult
+    data object Failed : PinWriteResult
+}
+
 internal class DeviceRegistry(private val trust: AndroidTrustRegistry) {
     @Volatile private var presenceByDevice: Map<String, PeerPresence> = emptyMap()
 
@@ -199,6 +239,12 @@ internal class DeviceRegistry(private val trust: AndroidTrustRegistry) {
     }
 
     fun forget(deviceId: String) = trust.remove(deviceId)
+
+    /** QR Pairing v1 (§6.4): the pin with the same UUID value, and the compare-and-set write. */
+    fun pinnedMatchingUuid(deviceId: String): TrustRecord? = trust.storedIdMatchingUuid(deviceId)?.let(trust::record)
+
+    fun replacePin(deviceId: String, expectedKey: String?, identityKey: String, name: String, nowMillis: Long): PinWriteResult =
+        trust.replacePin(deviceId, expectedKey, identityKey, name, nowMillis)
 
     fun updatePresence(presence: Map<String, PeerPresence>) {
         presenceByDevice = presence

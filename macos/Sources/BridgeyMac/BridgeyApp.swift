@@ -200,6 +200,10 @@ private struct BridgeyPanel: View {
                 }
                 .buttonStyle(.plain)
                 .help("Settings")
+                // QR Pairing v1 (§10.3): the entry for a new pairing.
+                Button("Pair New Phone…") { pairing.showQrPairingWindow() }
+                    .buttonStyle(.plain)
+                    .disabled(pairing.identityRecovery != nil)
                 Spacer()
                 Button("Quit Bridgey") { NSApplication.shared.terminate(nil) }
                     .buttonStyle(.plain)
@@ -689,7 +693,11 @@ private struct BridgeyPanel: View {
                         .font(.caption).foregroundStyle(.secondary)
                         .fixedSize(horizontal: false, vertical: true)
                     // A blocked device is never offered Forget here: anyone on the network can cause that mark.
-                    if !item.blocked && item.forgottenThere {
+                    // QR R2: a hint may show the local Re-pair entry of a pinned phone, never open it itself.
+                    if pairing.canRepair(item.deviceID) {
+                        Button("Re-pair \(item.name)…") { pairing.showQrPairingWindow(repair: item.deviceID) }
+                            .buttonStyle(.borderedProminent)
+                    } else if !item.blocked && item.forgottenThere {
                         Button("Pair Again…") { forgetAndPairTarget = item }.buttonStyle(.borderedProminent)
                     }
                 }
@@ -864,8 +872,17 @@ private struct SettingsView: View {
             Text("Choose what this Mac may use with this device.")
                 .font(.caption).foregroundStyle(.secondary)
             ForEach(BridgeyFeature.allCases) { feature in featureToggle(feature, device: device) }
-            if pairing.forgottenThereDeviceIDs.contains(device.id) && !pairing.blockedDeviceIDs.contains(device.id) {
-                Button("Pair Again…") { forgetAndPairTarget = device }
+            // QR Pairing v1 R4a / E5: Re-pair only for a phone this Mac authenticated over QR.
+            if pairing.canRepair(device.id) {
+                Button("Re-pair \(device.name)…") { pairing.showQrPairingWindow(repair: device.id) }
+            } else {
+                Text(pairing.isMacPin(device.id)
+                     ? "\(device.name) can't be re-paired in this version."
+                     : "To pair \(device.name) again, forget it here, then pair it as a new phone.")
+                    .font(.caption).foregroundStyle(.secondary)
+                if pairing.forgottenThereDeviceIDs.contains(device.id) && !pairing.blockedDeviceIDs.contains(device.id) {
+                    Button("Pair Again…") { forgetAndPairTarget = device }
+                }
             }
             Button("Forget…", role: .destructive) { forgetTarget = device }
         }
@@ -894,6 +911,8 @@ private struct SettingsView: View {
     private var pairedDevicesSection: some View {
         Section("Paired devices") {
             if pairing.trustedDevices.isEmpty { Text("No paired devices").foregroundStyle(.secondary) }
+            Button("Pair New Phone…") { pairing.showQrPairingWindow() }
+                .disabled(pairing.identityRecovery != nil)
             ForEach(pairing.trustedDevices) { device in pairedDeviceRow(device) }
         }
         .alert("Forget “\(forgetTarget?.name ?? "")”?",

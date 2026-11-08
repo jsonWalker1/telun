@@ -11,6 +11,25 @@ struct MacTrustedDevice: Codable, Equatable {
     var deviceType: String? = nil
     var protocolVersion: Int? = nil
     var lastSeen: Date? = nil
+    /// QR Pairing v1 E5: the platform the device authenticated in a verified QR M4 (item 0x45), written
+    /// only together with a QR pin. Never written from discovery or a legacy reconnect; absent for
+    /// six-digit pins. Only a pin with "android" here can be a repair target (docs/QR_PAIRING_V1.md R4a).
+    var verifiedPlatform: String? = nil
+}
+
+/// What a QR pin write expects to find (compare-and-set, QR Pairing v1 §6.4 R3-2).
+enum PinExpectation: Equatable {
+    case absent
+    case key(String)
+}
+
+/// The result of a QR pin write (§6.4): `refreshed` = the same key (no reset), `replaced` = another
+/// key (the caller resets the device's state in the same step), `failed` = nothing written.
+enum PinWriteResult: Equatable {
+    case created(deviceID: String)
+    case refreshed(deviceID: String)
+    case replaced(deviceID: String)
+    case failed
 }
 
 final class MacTrustRegistry {
@@ -18,13 +37,18 @@ final class MacTrustRegistry {
     private let account: String
     private var devicesByID: [String: MacTrustedDevice]
 
+    /// Test seam: replaces the Keychain write (true = stored).
+    private let persist: ((Data) -> Bool)?
+
     init(
         service: String = "dev.bridgey.mac.trust",
         account: String = "trusted-devices-v1",
-        migrating defaultsStores: [UserDefaults] = [.standard]
+        migrating defaultsStores: [UserDefaults] = [.standard],
+        persist: ((Data) -> Bool)? = nil
     ) {
         self.service = service
         self.account = account
+        self.persist = persist
         devicesByID = Self.loadFromKeychain(service: service, account: account)
         defaultsStores.forEach(migrateDefaults)
     }
@@ -38,6 +62,49 @@ final class MacTrustRegistry {
     }
 
     func device(_ deviceID: String) -> MacTrustedDevice? { devicesByID[deviceID] }
+
+    /// QR path only (§4.3, E3): the record whose deviceId has the same UUID value, whatever its spelling.
+    func device(matchingUUIDOf deviceID: String) -> MacTrustedDevice? {
+        guard let uuid = UUID(uuidString: deviceID) else { return nil }
+        return devicesByID.values.first { UUID(uuidString: $0.id) == uuid }
+    }
+
+    /// The only writer of QR pins (§6.4): compare-and-set against `expected`, looked up by UUID value,
+    /// written under the stored spelling if one exists. The in-memory state is rolled back when the
+    /// Keychain write fails. A replacement keeps the stored name (D10).
+    func replacePin(deviceID: String, expected: PinExpectation, identityKey: String, name: String,
+                    verifiedPlatform: String, at date: Date) -> PinWriteResult {
+        guard UUID(uuidString: deviceID) != nil, Data(base64Encoded: identityKey) != nil else { return .failed }
+        let existing = device(matchingUUIDOf: deviceID)
+        switch (expected, existing) {
+        case (.absent, nil): break
+        case let (.key(key), record?) where record.identityKey == key: break
+        default: return .failed
+        }
+        let storedID = existing?.id ?? deviceID
+        let result: PinWriteResult
+        var record: MacTrustedDevice
+        if var current = existing {
+            result = current.identityKey == identityKey ? .refreshed(deviceID: storedID) : .replaced(deviceID: storedID)
+            if current.identityKey != identityKey {
+                current = MacTrustedDevice(id: storedID, name: current.name, identityKey: identityKey)
+            }
+            record = current
+        } else {
+            guard !name.isEmpty else { return .failed }
+            result = .created(deviceID: storedID)
+            record = MacTrustedDevice(id: storedID, name: name, identityKey: identityKey)
+        }
+        record.verifiedPlatform = verifiedPlatform
+        record.lastSeen = date
+        let previous = devicesByID[storedID]
+        devicesByID[storedID] = record
+        guard save() else {
+            devicesByID[storedID] = previous
+            return .failed
+        }
+        return result
+    }
 
     @discardableResult
     func remember(deviceID: String, name: String, identityKey: String) -> Bool {
@@ -122,6 +189,7 @@ final class MacTrustRegistry {
 
     private func save() -> Bool {
         guard let data = try? JSONEncoder().encode(devicesByID) else { return false }
+        if let persist { return persist(data) }
         let status = SecItemUpdate(
             baseQuery as CFDictionary,
             [kSecValueData as String: data] as CFDictionary

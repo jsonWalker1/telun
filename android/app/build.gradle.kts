@@ -89,6 +89,12 @@ dependencies {
     implementation("androidx.activity:activity-compose:1.13.0")
     implementation("androidx.compose.material3:material3:1.3.1")
     implementation("androidx.lifecycle:lifecycle-runtime-compose:2.8.7")
+    // QR Pairing v1 (docs/QR_PAIRING_V1.md §10.1, §10.2; owner decision 2026-11-08): the in-app scanner.
+    // ZXing Java core only (no zxing-android-embedded, no ML Kit); CameraX for the preview and frames.
+    implementation("androidx.camera:camera-camera2:1.4.1")
+    implementation("androidx.camera:camera-lifecycle:1.4.1")
+    implementation("androidx.camera:camera-view:1.4.1")
+    implementation("com.google.zxing:core:3.5.3")
     // BRIDGEY SMB POC (feasibility spike only - see SmbPocServer.kt/SmbPocActivity.kt/SmbPocService.kt).
     // DELETE this whole block, the JitPack repo in settings.gradle.kts, and the three Smb*.kt files
     // to fully remove the POC. org.filesys/jfileserver's only Android-friendly build is this fork.

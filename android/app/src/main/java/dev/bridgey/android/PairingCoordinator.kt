@@ -793,6 +793,7 @@ class PairingCoordinator(
      */
     fun resetIdentity() {
         if (!resetting.compareAndSet(false, true)) return
+        cancelQr(QrPhoneState.Idle)
         scope.launch {
             try {
                 if (identity != null) return@launch
@@ -838,23 +839,36 @@ class PairingCoordinator(
     }
 
     fun forget(deviceId: String) {
+        // QR R6: Forget of a repair target ends that scan.
+        if ((qrMode as? QrScanMode.Repair)?.target?.let { QrPairingInitiator.sameUuid(it, deviceId) } == true) {
+            cancelQr(QrPhoneState.Failed(QrPhoneOutcome.CANCELLED))
+        }
+        // Under the trust lock: a reconnect completing at this moment cannot pin the device again.
+        synchronized(trustLock) { registry.forget(deviceId) }
+        resetDeviceState(deviceId)
+        peers.session(deviceId)?.let { endSession(it, Reconnect.NONE) }
+        android.util.Log.i("Bridgey", "PAIRING revoked peerId=${deviceId.take(8)}")
+    }
+
+    /**
+     * Everything this phone keeps per device besides its pin, back to safe defaults: Forget, and a QR
+     * replacement right after the new pin (§6.4, D6).
+     */
+    private fun resetDeviceState(deviceId: String) {
         mutableBlockedDeviceIds.update { it - deviceId }
         mutableForgottenThere.update { it - deviceId }
         mutablePeerIdentityLost.update { it - deviceId }
+        mutableStillPairedThere.update { it - deviceId }
         // P5: nothing of this Mac stays a media candidate over BLE (before its session ends).
         mediaContinuityBle.forget(deviceId)
         bleMediaStates.forget(deviceId)
         synchronized(bleLock) { blePeripheral?.closeDevice(deviceId) }
-        // Under the trust lock: a reconnect completing at this moment cannot pin the device again.
-        synchronized(trustLock) { registry.forget(deviceId) }
         linkOutages.forget(deviceId)
         retryShadow.forget(deviceId)
         settings.removeDevice(deviceId)
         if (settings.state.value.preferredDeviceId == deviceId) settings.setPreferredDevice(null)
         reconnectJobs.remove(deviceId)?.cancel()
         reconnectAttempts.remove(deviceId)
-        peers.session(deviceId)?.let { endSession(it, Reconnect.NONE) }
-        android.util.Log.i("Bridgey", "PAIRING revoked peerId=${deviceId.take(8)}")
     }
 
     fun updateDeviceName(value: String) {
@@ -2130,7 +2144,15 @@ class PairingCoordinator(
         refreshState()
     }
 
-    private fun handle(socket: Socket, initiatedLocally: Boolean, peerHint: String?, expectedDeviceId: String?, dialKey: String?, shadowAttempt: Int? = null) {
+    private fun handle(
+        socket: Socket,
+        initiatedLocally: Boolean,
+        peerHint: String?,
+        expectedDeviceId: String?,
+        dialKey: String?,
+        shadowAttempt: Int? = null,
+        qr: QrHandOver? = null,
+    ) {
         // A socket is pending until it says which device it is; duplicate protection is then applied
         // per deviceId (identify), so it can never displace another device's session.
         socket.keepAlive = true
@@ -2142,15 +2164,23 @@ class PairingCoordinator(
         current.expectedDeviceId = expectedDeviceId
         dialKey?.let(outgoingDials::remove)
         if (!initiatedLocally) diagnostics.record("connect", "incoming_accepted")
-        if (!running || peers.pendingSessions().size >= MAX_PENDING_SESSIONS) {
+        // §7.3 (N4): incoming sessions that have not identified are capped (16, 4 per address) by evicting
+        // the oldest; outgoing dials have their own cap (8) and are never displaced; the QR dial always has a slot.
+        val outgoingFull = initiatedLocally && qr == null &&
+            peers.pendingSessions().count { it.initiatedLocally } >= MAX_PENDING_OUTGOING
+        if (!running || outgoingFull) {
             android.util.Log.w("Bridgey", "CONNECT refusing connection (running=$running)")
             diagnostics.record("session", "refused", if (!running) "not_running" else "too_many_pending", attempt = shadowAttempt)
+            if (qr != null) mutableQrState.update { if (it is QrPhoneState.Finishing) QrPhoneState.Failed(QrPhoneOutcome.DIDNT_FINISH, it.macName) else it }
             current.close()
             return
         }
+        if (!initiatedLocally) admitIncoming(current.remoteHost)
         peers.addPending(current, initiatedLocally, expectedDeviceId)
         val deadlineWatchdog = watchHandshakeDeadlines(current)
-        if (initiatedLocally) {
+        if (qr != null) {
+            if (!continueQrSession(current, qr)) return
+        } else if (initiatedLocally) {
             current.peerName = peerHint ?: "Bridgey device"
             current.keyPair = Crypto.generateKeyPair()
             current.localEphemeralKey = Crypto.encodePublicKey(current.keyPair!!)
@@ -2301,6 +2331,9 @@ class PairingCoordinator(
      * reset only when this was the routed (active) session.
      */
     private fun endSession(current: Session, reconnect: Reconnect) {
+        if (current.qrPaired && peers.phase(current) != PeerSessionPhase.CONNECTED) {
+            mutableQrState.update { if (it is QrPhoneState.Finishing) QrPhoneState.Failed(QrPhoneOutcome.DIDNT_FINISH, it.macName) else it }
+        }
         // Lifecycle is bound to this session object: only the session that was started ends its
         // device (a failed pending dial or an older session never ends a newer one).
         val identifiedDeviceId = peers.deviceId(current)
@@ -2532,6 +2565,14 @@ class PairingCoordinator(
     )
 
     private fun receive(current: Session, message: Message) {
+        // QR Pairing v1 §7.1: a phone accepts qrpair.* only on its own QR dial (QrPairingInitiator),
+        // never on a session of the v1 protocol.
+        if (message.kind.startsWith("qrpair.")) {
+            android.util.Log.w("Bridgey", "PAIRING qrpair message on a v1 session; closing")
+            current.closeReason = LinkReason.PROTOCOL_ERROR
+            current.close()
+            return
+        }
         // COMPATIBILITY SEAM: features consume only the routed session. An inactive session stays
         // connected; its feature messages are received by the Core but not consumed yet.
         if (message.kind !in coreMessageKinds && message.kind !in deviceAddressedMessageKinds && current !== activeSession) {
@@ -3350,8 +3391,10 @@ class PairingCoordinator(
         if (step == CompletionGate.Step.HOLD) {
             // F12: the ephemeral private key is not needed once the session key exists.
             current.keyPair = null
-            sendFeatureState(current)
-            scope.launch {
+            // QR FINISHING (§6.5, §7.2 step 5): the Mac's features.update comes first and no grace applies;
+            // the phone sends its own once connected.
+            if (!current.qrPaired) sendFeatureState(current)
+            if (!current.qrPaired) scope.launch {
                 delay(FEATURE_STATE_GRACE_MILLIS)
                 if (peers.contains(current) && current.completion.graceExpired()) {
                     android.util.Log.i("Bridgey", "PAIRING peer=${current.deviceIdForLog()} sent no feature state; connected without it")
@@ -3366,10 +3409,12 @@ class PairingCoordinator(
             val key = current.remoteIdentityKey!!
             // The check and the write are one step under the trust lock, against a Forget in between: a
             // session confirmed as paired only refreshes a pin that still exists (QR review 2 N1).
+            // A QR session's pin was written by replacePin before M6: it only checks that the pin is still
+            // there (a Forget during FINISHING wins), it never writes one (N1).
             val pinned = synchronized(trustLock) {
                 peers.deviceId(current) == id &&
-                    (!current.confirmedAsPaired || registry.evaluate(id, key) == TrustEvaluation.TRUSTED) &&
-                    registry.remember(id, current.peerName, key)
+                    (!(current.confirmedAsPaired || current.qrPaired) || registry.evaluate(id, key) == TrustEvaluation.TRUSTED) &&
+                    (current.qrPaired || registry.remember(id, current.peerName, key))
             }
             if (!pinned) {
                 android.util.Log.w("Bridgey", "PAIRING verification ignored: session is no longer active or no longer paired")
@@ -3379,6 +3424,9 @@ class PairingCoordinator(
             mutableBlockedDeviceIds.update { it - id }
             mutableForgottenThere.update { it - id }
             mutablePeerIdentityLost.update { it - id }
+            // R5 / Q-4: a completed connection clears every status mark of this device, also the
+            // "still paired there" card (left over when this device was forgotten and paired again).
+            mutableStillPairedThere.update { it - id }
             mutableForgotWithoutReaching.value = null
             mutableDevicesToPairAgain.update { names -> names - current.peerName }
             // F12: the ephemeral private key is not needed once the session key exists.
@@ -3398,9 +3446,314 @@ class PairingCoordinator(
             if (settings.state.value.preferredDeviceId == null) settings.setPreferredDevice(id)
             recomputeActivePeer()
             peerLifecycle.sessionStarted(id, current) { peers.connectedSession(id) === current }
+            if (current.qrPaired) {
+                sendFeatureState(current)
+                mutableQrState.update { if (it is QrPhoneState.Finishing) QrPhoneState.Paired(current.peerName) else it }
+            }
             android.util.Log.i("Bridgey", "PAIRING verified peer=${current.peerName}")
         }
     }
+
+    // region QR PAIRING V1 PHASE 2 (docs/QR_PAIRING_V1.md §6.0, §6.4, §6.5; QrPairingInitiator.kt)
+
+    private val mutableQrState = MutableStateFlow<QrPhoneState>(QrPhoneState.Idle)
+    internal val qrState: StateFlow<QrPhoneState> = mutableQrState.asStateFlow()
+    @Volatile private var qrMode: QrScanMode? = null
+    @Volatile private var qrRepairTarget: String? = null
+    @Volatile private var qrJob: Job? = null
+    @Volatile private var qrSocket: Socket? = null
+    @Volatile private var qrReplaceDecision: CompletableDeferred<Boolean>? = null
+    private val qrGeneration = java.util.concurrent.atomic.AtomicInteger()
+    private val qrScanClaimed = java.util.concurrent.atomic.AtomicBoolean(false)
+
+    init {
+        // Heads-up while Bridgey is in the background and pairing needs the user or finished (§10.3).
+        scope.launch { mutableQrState.collect { QrPairingNotifications.update(appContext, it) } }
+    }
+
+    /** A Mac pin can be re-paired from this phone (its row's "Re-pair <Mac>", R1). */
+    internal fun canRepair(deviceId: String): Boolean = identity != null && registry.device(deviceId) != null
+
+    /**
+     * "Scan pairing code" (null) or "Re-pair <Mac>" for a locally chosen pin: the only way a scan and its
+     * mode start (R1, R2). Nothing a peer sends calls this.
+     */
+    internal fun startQrScan(repairDeviceId: String? = null): Boolean {
+        cancelQr(QrPhoneState.Idle)
+        if (identity == null) {
+            mutableQrState.value = QrPhoneState.Failed(QrPhoneOutcome.IDENTITY_UNAVAILABLE)
+            return false
+        }
+        val mode = if (repairDeviceId == null) QrScanMode.New else {
+            val pin = registry.device(repairDeviceId) ?: return false
+            QrScanMode.Repair(pin.id, pin.name, pin.identityKey)
+        }
+        qrMode = mode
+        qrRepairTarget = repairDeviceId
+        qrScanClaimed.set(false)
+        mutableQrState.value = QrPhoneState.Scanning((mode as? QrScanMode.Repair)?.storedName)
+        diagnostics.record("qr", "scan_started", if (repairDeviceId == null) "new" else "repair")
+        return true
+    }
+
+    /** "Scan again": the same mode and target as before. */
+    internal fun restartQrScan() { startQrScan(qrRepairTarget) }
+
+    /** A string from the in-app camera scanner (the only source, N7). Called for every decoded frame. */
+    internal fun onQrScanned(raw: String) {
+        val generation = qrGeneration.get()
+        val mode = qrMode ?: return
+        if (mutableQrState.value !is QrPhoneState.Scanning || !qrScanClaimed.compareAndSet(false, true)) return
+        val repairName = (mode as? QrScanMode.Repair)?.storedName
+        val payload = when (val result = QrPairingV1.scan(raw)) {
+            is QrPairingV1.ScanResult.Code -> result.payload
+            QrPairingV1.ScanResult.NotBridgey -> return qrRescan(repairName, QrScanHint.NOT_BRIDGEY, generation)
+            QrPairingV1.ScanResult.NewerVersion -> return qrRescan(repairName, QrScanHint.NEWER_VERSION, generation)
+        }
+        val key = identity
+        val publicKey = key?.let { runCatching { java.util.Base64.getDecoder().decode(it.publicKey()) }.getOrNull() }
+        if (key == null || publicKey == null) return qrFail(QrPhoneOutcome.IDENTITY_UNAVAILABLE, null, generation)
+        val initiator = QrPairingInitiator(
+            payload, mode, localDeviceId, localDeviceName, publicKey,
+            sign = { data -> runCatching { java.util.Base64.getDecoder().decode(key.sign(data)) }.getOrNull() },
+            pinned = { id -> registry.pinnedMatchingUuid(id)?.let { QrPinned(it.id, it.name, it.identityKey) } },
+        )
+        when (val precheck = initiator.precheck()) {
+            is QrPairingInitiator.Precheck.AlreadyPaired -> return qrFail(QrPhoneOutcome.ALREADY_PAIRED, precheck.storedName, generation)
+            QrPairingInitiator.Precheck.OtherMac -> return qrRescan(repairName, QrScanHint.OTHER_MAC, generation)
+            QrPairingInitiator.Precheck.Ok -> Unit
+        }
+        if (!qrSetState(generation, QrPhoneState.Connecting(repairName))) return
+        qrJob = scope.launch { runQrHandshake(initiator, repairName, generation) }
+    }
+
+    /** CONFIRM_REPLACE: "Codes match · replace". */
+    internal fun confirmQrReplace() { qrReplaceDecision?.complete(true) }
+
+    /** Cancel / Close / Done: closes the QR connection (no unauthenticated cancel message, L12). */
+    internal fun closeQr() = cancelQr(QrPhoneState.Idle)
+
+    private fun cancelQr(next: QrPhoneState) {
+        synchronized(qrGeneration) { qrGeneration.incrementAndGet() }
+        qrReplaceDecision?.complete(false)
+        qrReplaceDecision = null
+        qrSocket?.let { runCatching { it.close() } }
+        qrSocket = null
+        qrJob?.cancel()
+        qrJob = null
+        qrMode = null
+        mutableQrState.value = next
+    }
+
+    /** Sets [state] only while the scan [generation] is still the current one (Cancel wins). */
+    private fun qrSetState(generation: Int, state: QrPhoneState): Boolean = synchronized(qrGeneration) {
+        if (qrGeneration.get() != generation) return false
+        mutableQrState.value = state
+        true
+    }
+
+    private fun qrRescan(repairName: String?, hint: QrScanHint, generation: Int) {
+        if (!qrSetState(generation, QrPhoneState.Scanning(repairName, hint))) return
+        // Let the same code leave the frame before the next attempt.
+        scope.launch {
+            delay(QR_RESCAN_DELAY_MILLIS)
+            if (qrGeneration.get() == generation) qrScanClaimed.set(false)
+        }
+    }
+
+    private fun qrFail(outcome: QrPhoneOutcome, macName: String?, generation: Int) {
+        if (!qrSetState(generation, QrPhoneState.Failed(outcome, macName))) return
+        diagnostics.record("qr", "failed", outcome.name.lowercase())
+        qrMode = null
+    }
+
+    /** RESOLVING → CONNECTING → AWAIT_RESP → AWAIT_MAC_AUTH → AWAIT_DONE → (CONFIRM_REPLACE) → FINISHING (§6.5). */
+    private suspend fun runQrHandshake(initiator: QrPairingInitiator, repairName: String?, generation: Int) {
+        // N4: eP and the binder exist before the connection does, so M1 follows the connect at once.
+        val m1 = initiator.m1()
+        val endpoint = resolveQrEndpoint(initiator.macDeviceId) ?: return qrFail(QrPhoneOutcome.CANT_FIND, repairName, generation)
+        val socket = runCatching { connectWithTimeout(endpoint.host, endpoint.port) }.getOrNull()
+            ?: return qrFail(QrPhoneOutcome.CANT_FIND, repairName, generation)
+        if (qrGeneration.get() != generation) return run { runCatching { socket.close() }; Unit }
+        qrSocket = socket
+        var handedOver = false
+        var macName = repairName
+        try {
+            socket.tcpNoDelay = true
+            socket.soTimeout = QR_STEP_MILLIS
+            val input = socket.getInputStream()
+            val output = socket.getOutputStream()
+            fun send(message: QrPairingMessage) {
+                output.write((message.encoded() + "\n").toByteArray(Charsets.US_ASCII))
+                output.flush()
+            }
+            send(m1)
+            var received = false
+            var code = 0
+            // Every step has an absolute deadline on the elapsed-realtime clock (counts deep sleep, N9);
+            // a peer that drips bytes cannot stretch it (each read gets only the time that is left).
+            var deadline = SystemClock.elapsedRealtime() + QR_STEP_MILLIS
+            while (true) {
+                if (qrGeneration.get() != generation) return
+                val line = readQrLine(socket, input, deadline)
+                    ?: return qrFail(if (received) QrPhoneOutcome.STOPPED else QrPhoneOutcome.NO_REPLY, macName, generation)
+                received = true
+                val message = QrPairingMessage.decode(line) ?: return qrFail(QrPhoneOutcome.STOPPED, macName, generation)
+                when (val step = initiator.receive(message)) {
+                    null -> Unit
+                    is QrPairingInitiator.Step.Send -> {
+                        if (qrGeneration.get() != generation) return
+                        send(step.message)
+                    }
+                    is QrPairingInitiator.Step.ShowCode -> {
+                        if (!qrSetState(generation, QrPhoneState.CheckCode(step.checkCode, step.macName, repair = repairName != null))) return
+                        send(step.message)
+                        macName = step.macName
+                        code = step.checkCode
+                        deadline = SystemClock.elapsedRealtime() + QR_AWAIT_DONE_MILLIS
+                    }
+                    is QrPairingInitiator.Step.Write -> {
+                        if (step.confirm) {
+                            val decision = CompletableDeferred<Boolean>()
+                            qrReplaceDecision = decision
+                            if (!qrSetState(generation, QrPhoneState.ConfirmReplace(code, step.write.name))) return
+                            // §6.5: while the user decides, anything from the Mac (a reject, a close) ends it.
+                            val macSpoke = java.util.concurrent.atomic.AtomicBoolean(false)
+                            val stop = java.util.concurrent.atomic.AtomicBoolean(false)
+                            val watcher = scope.launch {
+                                socket.soTimeout = QR_WATCH_POLL_MILLIS
+                                while (!stop.get()) {
+                                    val byte = try { input.read() } catch (_: SocketTimeoutException) { continue } catch (_: Exception) { -1 }
+                                    macSpoke.set(true)
+                                    decision.complete(false)
+                                    android.util.Log.i("Bridgey", "PAIRING qr: the Mac ended the pairing while waiting (${if (byte < 0) "closed" else "message"})")
+                                    break
+                                }
+                            }
+                            val confirmed = withTimeoutOrNull(QR_CONFIRM_MILLIS) { decision.await() } == true
+                            stop.set(true)
+                            watcher.join()
+                            qrReplaceDecision = null
+                            if (macSpoke.get()) return qrFail(QrPhoneOutcome.STOPPED, macName, generation)
+                            if (!confirmed) return qrFail(QrPhoneOutcome.CANCELLED, macName, generation)
+                        }
+                        if (qrGeneration.get() != generation) return
+                        if (!writeQrPin(step.write)) return qrFail(QrPhoneOutcome.SAVE_FAILED, macName, generation)
+                        send(initiator.m6())
+                        mutableQrState.value = QrPhoneState.Finishing(step.write.name)
+                        handedOver = true
+                        qrSocket = null
+                        qrMode = null
+                        handle(socket, initiatedLocally = true, peerHint = step.write.name, expectedDeviceId = step.write.deviceId,
+                            dialKey = null, qr = initiator.handOver())
+                        return
+                    }
+                    is QrPairingInitiator.Step.Fail -> return qrFail(
+                        when (step.reason) {
+                            QrPairingInitiator.Failure.WRONG_MAC -> QrPhoneOutcome.WRONG_MAC
+                            QrPairingInitiator.Failure.DECLINED -> QrPhoneOutcome.DECLINED
+                            QrPairingInitiator.Failure.EXPIRED -> QrPhoneOutcome.EXPIRED
+                            QrPairingInitiator.Failure.BUSY -> QrPhoneOutcome.BUSY
+                            QrPairingInitiator.Failure.UNSUPPORTED -> QrPhoneOutcome.NO_REPLY
+                            QrPairingInitiator.Failure.REJECTED, QrPairingInitiator.Failure.PROTOCOL -> QrPhoneOutcome.STOPPED
+                        },
+                        macName, generation,
+                    )
+                }
+            }
+        } catch (_: CancellationException) {
+            return
+        } catch (_: Exception) {
+            if (!handedOver) qrFail(QrPhoneOutcome.STOPPED, macName, generation)
+        } finally {
+            if (!handedOver) {
+                runCatching { socket.close() }
+                if (qrSocket === socket) qrSocket = null
+            }
+        }
+    }
+
+    /** The Mac's endpoint from discovery, by the UUID value of `mid` (RESOLVING, 15 s). */
+    private suspend fun resolveQrEndpoint(macId: String): PeerEndpoint? = withTimeoutOrNull(QR_STEP_MILLIS.toLong()) {
+        var found: PeerEndpoint? = null
+        while (found == null) {
+            found = registry.presence().entries.firstOrNull { QrPairingInitiator.sameUuid(it.key, macId) }?.value?.endpoints?.firstOrNull()
+            if (found == null) delay(QR_RESOLVE_POLL_MILLIS)
+        }
+        found
+    }
+
+    /** One raw line before [deadline] (elapsed-realtime), exactly as received: no CR stripping (N5). */
+    private fun readQrLine(socket: Socket, input: java.io.InputStream, deadline: Long): String? =
+        readQrLine(input, deadline, SystemClock::elapsedRealtime) { remaining -> socket.soTimeout = remaining }
+
+
+    /** §7.3 (N4): evicts the oldest idle incoming session of the busiest address when a new one would exceed the caps. */
+    private fun admitIncoming(host: String?) {
+        val idle = peers.pendingSessions().filter { !it.initiatedLocally && it.remoteDeviceId.isEmpty() && it.pairingKey == null && !it.qrPaired }
+        val victim = QrIncomingAdmission.victim(idle.map { it.remoteHost }, host, MAX_PENDING_SESSIONS, MAX_PENDING_PER_ADDRESS)
+            ?.let { idle[it] } ?: return
+        diagnostics.record("connect", "incoming_evicted")
+        victim.closeReason = LinkReason.PROTOCOL_ERROR
+        endSession(victim, Reconnect.NONE)
+    }
+
+    /** The phone's compare-and-set pin write under the trust lock (§6.4), then the reset of a replacement (D6). */
+    private fun writeQrPin(write: QrPhonePinWrite): Boolean {
+        val result = synchronized(trustLock) {
+            registry.replacePin(write.deviceId, write.expectedKey, write.identityKey, write.name, System.currentTimeMillis())
+        }
+        diagnostics.record("qr", "pin_written", result.javaClass.simpleName.lowercase())
+        val id = when (result) {
+            is PinWriteResult.Created -> result.deviceId
+            is PinWriteResult.Refreshed -> result.deviceId
+            is PinWriteResult.Replaced -> result.deviceId
+            PinWriteResult.Failed -> return false
+        }
+        // §7.2 in the same step, before M6: no older session of this Mac continues against the new pin.
+        peers.session(id)?.let { endSession(it, Reconnect.NONE) }
+        peers.pendingSessions().filter { it.expectedDeviceId?.let { e -> QrPairingInitiator.sameUuid(e, id) } == true }
+            .forEach { endSession(it, Reconnect.NONE) }
+        if (result is PinWriteResult.Replaced) resetDeviceState(id)
+        return true
+    }
+
+    /**
+     * The hand-over after M6 (§7.2): every other session of this Mac ends, the QR socket becomes the v1
+     * session (session_id, session_key) and waits in CompletionGate for the Mac's features.update
+     * (FINISHING, 15 s). False when it could not be identified (closed).
+     */
+    private fun continueQrSession(current: Session, qr: QrHandOver): Boolean {
+        peers.session(qr.macDeviceId)?.takeIf { it !== current }?.let { endSession(it, Reconnect.NONE) }
+        peers.pendingSessions().filter { it !== current && it.expectedDeviceId?.let { id -> QrPairingInitiator.sameUuid(id, qr.macDeviceId) } == true }
+            .forEach { endSession(it, Reconnect.NONE) }
+        current.id = qr.sessionId
+        current.pairingKey = qr.sessionKey
+        current.peerName = qr.macName
+        current.remoteIdentityKey = qr.identityKey
+        current.qrPaired = true
+        if (!identify(current, qr.macDeviceId)) {
+            mutableQrState.update { if (it is QrPhoneState.Finishing) QrPhoneState.Failed(QrPhoneOutcome.DIDNT_FINISH, qr.macName) else it }
+            return false
+        }
+        current.remoteDeviceId = qr.macDeviceId
+        synchronized(current) {
+            current.localConfirmed = true
+            current.remoteConfirmed = true
+        }
+        completeIfConfirmed(current)
+        scope.launch {
+            delay(QR_FINISHING_MILLIS)
+            if (peers.contains(current) && peers.phase(current) != PeerSessionPhase.CONNECTED) {
+                android.util.Log.w("Bridgey", "PAIRING qr: the Mac sent no feature state; closing")
+                current.closeReason = LinkReason.HANDSHAKE_TIMEOUT
+                current.close()
+            }
+        }
+        return true
+    }
+
+    // endregion
 
     // region MD-1 routing foundation (see core/messaging/README.md)
 
@@ -3744,6 +4097,16 @@ class PairingCoordinator(
         const val MAX_NOTIFICATION_ICON_BASE64_LENGTH = 28 * 1024
         const val HEARTBEAT_INTERVAL_MILLIS = 10_000L
         const val HANDSHAKE_TIMEOUT_MILLIS = 30_000L
+        // QR Pairing v1 timers (§6.5), on socket timeouts and coroutine delays.
+        const val QR_STEP_MILLIS = 15_000
+        const val QR_AWAIT_DONE_MILLIS = 130_000
+        const val QR_CONFIRM_MILLIS = 120_000L
+        const val QR_FINISHING_MILLIS = 15_000L
+        const val QR_RESCAN_DELAY_MILLIS = 1_500L
+        const val QR_RESOLVE_POLL_MILLIS = 250L
+        const val QR_WATCH_POLL_MILLIS = 250
+        const val MAX_PENDING_PER_ADDRESS = 4
+        const val MAX_PENDING_OUTGOING = 8
         /** UX only (CompletionGate): how long a verified device gets to send its feature state. */
         const val FEATURE_STATE_GRACE_MILLIS = 3_000L
         /** `pairing.cancel` status: the sender lost its own security key (in recovery). A hint only. */
@@ -3799,6 +4162,8 @@ class PairingCoordinator(
         @Volatile var verifyingSinceMillis = 0L
         @Volatile var verificationExpired = false
         var unconsumedFeatureMessages = 0
+        /** QR Pairing v1: handed over after M6 with the pin already written; FINISHING until the Mac's features.update. */
+        @Volatile var qrPaired = false
         private val seenMessageIds = LinkedHashSet<String>()
 
         fun deviceIdForLog(): String = remoteDeviceId.ifEmpty { expectedDeviceId ?: "unknown" }.take(8)

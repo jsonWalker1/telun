@@ -2,6 +2,9 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:tools="http://schemas.android.com/tools">
     <uses-permission android:name="android.permission.INTERNET" />
+    <!-- QR Pairing v1: the in-app scanner only (camera off outside the scanner screen). -->
+    <uses-permission android:name="android.permission.CAMERA" />
+    <uses-feature android:name="android.hardware.camera.any" android:required="false" />
     <!-- Lets DiscoveryController register a ConnectivityManager network callback so it can restart
          mDNS discovery immediately when Wi-Fi reconnects, instead of waiting on the plain reconnect
          backoff. Without this, registerNetworkCallback throws SecurityException, is caught and only

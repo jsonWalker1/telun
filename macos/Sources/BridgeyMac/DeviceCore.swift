@@ -145,6 +145,18 @@ final class DeviceRegistry {
 
     func forget(_ deviceID: String) { trust.remove(deviceID: deviceID) }
 
+    /// QR Pairing v1 (§6.4): the record with the same UUID value, and the compare-and-set pin write.
+    func device(matchingUUIDOf deviceID: String) -> MacTrustedDevice? { trust.device(matchingUUIDOf: deviceID) }
+
+    func replacePin(deviceID: String, expected: PinExpectation, identityKey: String, name: String,
+                    verifiedPlatform: String, at date: Date = Date()) -> PinWriteResult {
+        trust.replacePin(deviceID: deviceID, expected: expected, identityKey: identityKey, name: name,
+                         verifiedPlatform: verifiedPlatform, at: date)
+    }
+
+    /// R4a / E5: only a pin that authenticated as a phone over QR can be a repair target.
+    func isRepairablePhone(_ deviceID: String) -> Bool { trust.device(deviceID)?.verifiedPlatform == "android" }
+
     func updatePresence(_ presence: [String: PeerPresence]) { self.presence = presence }
 
     func endpoints(for deviceID: String) -> [PeerEndpoint] { presence[deviceID]?.endpoints ?? [] }
