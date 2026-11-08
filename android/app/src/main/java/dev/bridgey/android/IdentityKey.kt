@@ -57,6 +57,22 @@ interface TelunIdentityKey {
     fun securityLevel(): IdentitySecurityLevel
 }
 
+/** How this phone's identity starts, decided only from local state (never from anything a peer sends). */
+internal enum class IdentityStart { LOAD, CREATE, LOST }
+
+internal object IdentityLifecycle {
+    /**
+     * [keyPresent]: the Keystore alias exists. [hadIdentity]: this installation created or loaded an
+     * identity before. A missing key on an installation that had one is a lost identity: no new key is
+     * created silently under the old deviceId; that is the user's explicit Reset identity.
+     */
+    fun start(keyPresent: Boolean, hadIdentity: Boolean): IdentityStart = when {
+        keyPresent -> IdentityStart.LOAD
+        hadIdentity -> IdentityStart.LOST
+        else -> IdentityStart.CREATE
+    }
+}
+
 /**
  * The identity in Android Keystore. The private key is generated inside Keystore and never
  * leaves it (Keystore offers no export). On a device with a TEE, Keystore holds it there;
@@ -68,28 +84,12 @@ interface TelunIdentityKey {
  * move into it, and for a key that must sign on every reconnect while the phone is locked the TEE
  * is the more reliable home (see the hardware-backed identity review).
  */
-class AndroidKeystoreIdentityKey : TelunIdentityKey {
-    private val alias = "bridgey.identity.p256.v1"
-    private val store = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
-
+class AndroidKeystoreIdentityKey private constructor(
+    private val store: KeyStore,
     /** True when this instance generated the key instead of loading an existing one. */
-    val created: Boolean = !store.containsAlias(alias)
-
-    init {
-        if (created) {
-            KeyPairGenerator.getInstance(KeyProperties.KEY_ALGORITHM_EC, "AndroidKeyStore").apply {
-                initialize(
-                    KeyGenParameterSpec.Builder(
-                        alias,
-                        KeyProperties.PURPOSE_SIGN or KeyProperties.PURPOSE_VERIFY,
-                    )
-                        .setAlgorithmParameterSpec(ECGenParameterSpec("secp256r1"))
-                        .setDigests(KeyProperties.DIGEST_SHA256)
-                        .build(),
-                )
-            }.generateKeyPair()
-        }
-    }
+    val created: Boolean,
+) : TelunIdentityKey {
+    private val alias = ALIAS
 
     override fun publicKey(): String =
         Base64.encodeToString(x963(store.getCertificate(alias).publicKey as ECPublicKey), Base64.NO_WRAP)
@@ -114,6 +114,42 @@ class AndroidKeystoreIdentityKey : TelunIdentityKey {
     }.getOrDefault(IdentitySecurityLevel.UNKNOWN)
 
     companion object {
+        private const val ALIAS = "bridgey.identity.p256.v1"
+
+        /** The identity, or null when it is lost ([IdentityLifecycle]). */
+        fun open(hadIdentity: Boolean): AndroidKeystoreIdentityKey? {
+            val store = keyStore()
+            return when (IdentityLifecycle.start(store.containsAlias(ALIAS), hadIdentity)) {
+                IdentityStart.LOAD -> AndroidKeystoreIdentityKey(store, created = false)
+                IdentityStart.CREATE -> generate(store)
+                IdentityStart.LOST -> null
+            }
+        }
+
+        /** Reset identity: the user's explicit choice after the key was lost. A new key in Keystore. */
+        fun reset(): AndroidKeystoreIdentityKey {
+            val store = keyStore()
+            if (store.containsAlias(ALIAS)) store.deleteEntry(ALIAS)
+            return generate(store)
+        }
+
+        private fun keyStore(): KeyStore = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
+
+        private fun generate(store: KeyStore): AndroidKeystoreIdentityKey {
+            KeyPairGenerator.getInstance(KeyProperties.KEY_ALGORITHM_EC, "AndroidKeyStore").apply {
+                initialize(
+                    KeyGenParameterSpec.Builder(
+                        ALIAS,
+                        KeyProperties.PURPOSE_SIGN or KeyProperties.PURPOSE_VERIFY,
+                    )
+                        .setAlgorithmParameterSpec(ECGenParameterSpec("secp256r1"))
+                        .setDigests(KeyProperties.DIGEST_SHA256)
+                        .build(),
+                )
+            }.generateKeyPair()
+            return AndroidKeystoreIdentityKey(store, created = true)
+        }
+
         /** X9.63 uncompressed encoding: 0x04 ‖ X ‖ Y, each coordinate exactly 32 bytes. */
         fun x963(key: ECPublicKey): ByteArray = byteArrayOf(4) + fixed(key.w.affineX) + fixed(key.w.affineY)
 

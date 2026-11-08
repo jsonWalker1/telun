@@ -68,6 +68,8 @@ private struct BridgeyPanel: View {
     @ObservedObject var deviceSelection: DeviceSelection
     let onOpenSettings: () -> Void
     @State private var showingDeviceDetails = false
+    @State private var confirmingIdentityReset = false
+    @State private var forgetAndPairTarget: DeviceListItem?
     /// MD-4c: telemetry is subscribed only while the panel is actually visible. A MenuBarExtra
     /// window's view can outlive its window, so onChange alone must not resubscribe a closed panel.
     @State private var panelVisible = false
@@ -77,13 +79,18 @@ private struct BridgeyPanel: View {
         // P5: a phone without a TCP session stays listed (marked Bluetooth-only) while its BLE link is
         // up or its held player waits, unreachable, for the grace.
         DeviceList.items(pairing.deviceDirectory, bluetoothLinked: pairing.devicesKeptWithoutSession,
-                         verification: pairing.deviceVerifications)
+                         blocked: pairing.blockedDeviceIDs, forgottenThere: pairing.forgottenThereDeviceIDs,
+                         identityLostThere: pairing.peerIdentityLostDeviceIDs)
     }
+
+    /// Connected devices, and devices that only need attention (never shown as connected).
+    private var connectedItems: [DeviceListItem] { DeviceList.partition(deviceItems).connected }
+    private var attentionItems: [DeviceListItem] { DeviceList.partition(deviceItems).attention }
 
     /// MD-4b: the selected peer, kept apart from the peer legacy features are routed through.
     private var context: SelectedDeviceContext {
         SelectedDeviceContext.make(
-            items: deviceItems,
+            items: connectedItems,
             selectedDeviceID: deviceSelection.selectedDeviceID,
             routedDeviceID: pairing.deviceDirectory.first(where: \.isRouted)?.deviceID
         )
@@ -150,22 +157,30 @@ private struct BridgeyPanel: View {
             if !settings.hasCompletedOnboarding {
                 welcomeCard
             } else {
-                if case let .verification(name, code, identityChanged) = pairing.state {
-                    verificationCard(name: name, code: code, identityChanged: identityChanged)
-                } else {
-                    // Shown next to connected devices too: a refused device is otherwise invisible.
-                    ForEach(pairing.identityVerifications) { identityVerificationCard($0) }
+                if let reason = pairing.identityRecovery {
+                    identityRecoveryCard(reason)
                 }
-                if !deviceItems.isEmpty {
-                    deviceShell
-                } else {
-                    switch pairing.state {
-                    case .connected, .verification: EmptyView()
-                    case let .connecting(name): statusCard(title: "Connecting to \(name)", detail: "Establishing a secure session…", progress: true)
-                    case let .failed(message): failureCard(message)
-                    case .idle: nearbyDevices
-                    }
+                if !pairing.devicesToPairAgain.isEmpty {
+                    pairAgainCard(pairing.devicesToPairAgain)
                 }
+                ForEach(pairing.stillPairedThere.sorted(by: { $0.key < $1.key }), id: \.key) { id, name in
+                    stillPairedCard(deviceID: id, name: name)
+                }
+                if let name = pairing.forgotWithoutReaching {
+                    statusCard(title: "Almost done",
+                               detail: "On \(name), tap Pair next to this Mac. Both screens will show a code.",
+                               progress: false)
+                }
+                switch pairing.state {
+                case let .verification(name, code): verificationCard(name: name, code: code)
+                case let .connecting(name): statusCard(title: "Connecting to \(name)", detail: "Establishing a secure session…", progress: true)
+                case let .failed(message): failureCard(message)
+                case .connected, .idle: EmptyView()
+                }
+                if !connectedItems.isEmpty { deviceShell }
+                if !attentionItems.isEmpty { attentionSection }
+                // Nearby never disappears: always while nothing is connected, else when it lists anyone.
+                if connectedItems.isEmpty || !nearbyPeers.isEmpty { nearbyDevices }
                 // MD-7: handoff cards from every peer, each naming its sender - also after the
                 // sender disconnected (opening a link or a book needs no connection).
                 QuickActionsPanel(actions: pairing.quickActions)
@@ -195,19 +210,26 @@ private struct BridgeyPanel: View {
         .padding(16)
     }
 
-    /// Any peer connected (peer-centric: no single "connected device").
-    private var isConnected: Bool { !deviceItems.isEmpty }
+    /// Any peer connected (peer-centric: no single "connected device"); attention items are not.
+    private var isConnected: Bool { !connectedItems.isEmpty }
 
     private var headerSubtitle: String {
-        switch deviceItems.count {
-        case 0: "Ready on your local network"
-        case 1:
-            if pairing.mediaUnreachable == deviceItems[0].deviceID && !pairing.bleLinkedDeviceIDs.contains(deviceItems[0].deviceID) {
-                "Phone unreachable"
-            } else {
-                deviceItems[0].bluetoothOnly ? "Connected over Bluetooth" : "Connected securely"
+        if pairing.identityRecovery != nil { return "Not connected · action needed on this Mac" }
+        let connected = connectedItems
+        switch connected.count {
+        case 0:
+            switch attentionItems.count {
+            case 0: return "Ready on your local network"
+            case 1: return "Not connected · 1 device needs attention"
+            default: return "Not connected · \(attentionItems.count) devices need attention"
             }
-        default: "\(deviceItems.count) devices connected"
+        case 1:
+            if pairing.mediaUnreachable == connected[0].deviceID && !pairing.bleLinkedDeviceIDs.contains(connected[0].deviceID) {
+                return "Phone unreachable"
+            }
+            return connected[0].bluetoothOnly ? "Connected over Bluetooth" : "Connected securely"
+        default:
+            return "\(connected.count) devices connected"
         }
     }
 
@@ -215,8 +237,8 @@ private struct BridgeyPanel: View {
     /// single-peer features currently go. The selected peer never shows another peer's state.
     @ViewBuilder
     private var deviceShell: some View {
-        if deviceItems.count > 1 && !showingDeviceDetails {
-            DeviceListSection(items: deviceItems, selection: deviceSelection)
+        if connectedItems.count > 1 && !showingDeviceDetails {
+            DeviceListSection(items: connectedItems, selection: deviceSelection)
         }
 
         if let selected = context.selected {
@@ -598,10 +620,16 @@ private struct BridgeyPanel: View {
     }
 
     @ViewBuilder
+    /// Discovered devices that are neither connected nor listed under Needs attention.
+    private var nearbyPeers: [DiscoveredPeer] {
+        let shown = Set(deviceItems.map(\.deviceID))
+        return discovery.peers.filter { peer in peer.deviceIDHint.map { !shown.contains($0) } ?? true }
+    }
+
     private var nearbyDevices: some View {
         VStack(alignment: .leading, spacing: 9) {
             Text("Nearby devices").font(.subheadline.weight(.semibold))
-            if discovery.peers.isEmpty {
+            if nearbyPeers.isEmpty {
                 HStack(spacing: 10) {
                     ProgressView().controlSize(.small)
                     VStack(alignment: .leading, spacing: 2) {
@@ -612,7 +640,7 @@ private struct BridgeyPanel: View {
                 }
                 .padding(.vertical, 8)
             } else {
-                ForEach(discovery.peers) { peer in
+                ForEach(nearbyPeers) { peer in
                     Button {
                         if let host = peer.host, let port = peer.port {
                             pairing.pair(host: host, port: port, peerName: peer.deviceNameHint, deviceID: peer.deviceIDHint)
@@ -632,9 +660,79 @@ private struct BridgeyPanel: View {
                     }
                     .buttonStyle(.plain)
                     .padding(.vertical, 4)
+                    // Without its own key this Mac cannot pair or reconnect (the recovery card explains).
+                    .disabled(pairing.identityRecovery != nil)
+                    .help(pairing.identityRecovery != nil ? "Reset this Mac's identity first." : "")
                 }
             }
         }
+    }
+
+    /// Devices that are not connected and need the user (never shown as connected, never hidden).
+    private var attentionSection: some View {
+        VStack(alignment: .leading, spacing: 9) {
+            Text("Needs attention").font(.subheadline.weight(.semibold)).accessibilityAddTraits(.isHeader)
+            ForEach(attentionItems) { item in
+                VStack(alignment: .leading, spacing: 6) {
+                    HStack(spacing: 10) {
+                        Image(systemName: item.systemImage).frame(width: 24)
+                        VStack(alignment: .leading, spacing: 1) {
+                            Text(item.name).lineLimit(1)
+                            Label(item.statusText, systemImage: "exclamationmark.triangle.fill")
+                                .font(.caption).foregroundStyle(.orange)
+                        }
+                    }
+                    Text(item.blocked
+                         ? "Bridgey stopped a connection from a device using this name because it couldn't confirm it's the \(item.name) you paired. Nothing was shared and your settings are unchanged."
+                         : item.forgottenThere ? "\(item.name) no longer recognises this Mac, so they can't connect. Pair them again to keep using Bridgey."
+                         : "Open Bridgey on \(item.name) and follow the steps there. Nothing to do on this Mac yet.")
+                        .font(.caption).foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                    // A blocked device is never offered Forget here: anyone on the network can cause that mark.
+                    if !item.blocked && item.forgottenThere {
+                        Button("Pair Again…") { forgetAndPairTarget = item }.buttonStyle(.borderedProminent)
+                    }
+                }
+                .accessibilityElement(children: .contain)
+                .padding(10)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(.quaternary.opacity(0.55), in: RoundedRectangle(cornerRadius: 12))
+            }
+        }
+        .alert("Pair “\(forgetAndPairTarget?.name ?? "")” again?",
+               isPresented: Binding(get: { forgetAndPairTarget != nil }, set: { if !$0 { forgetAndPairTarget = nil } }),
+               presenting: forgetAndPairTarget) { item in
+            Button("Pair Again", role: .destructive) { pairing.forgetAndPairAgain(deviceID: item.deviceID) }
+            Button("Cancel", role: .cancel) {}
+        } message: { item in
+            Text("This Mac forgets \(item.name) and pairs with it again. Continue only if Bridgey on \(item.name) is asking you to pair this Mac.")
+        }
+    }
+
+    /// The device still has an old pairing with this Mac: nothing happens here until it is forgotten there.
+    private func stillPairedCard(deviceID: String, name: String) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text("Waiting for \(name)").fontWeight(.medium)
+            Text("On \(name), tap Pair again. Both screens will then show a code.")
+                .font(.caption).foregroundStyle(.secondary)
+            if let peer = discovery.peers.first(where: { $0.deviceIDHint == deviceID }), let host = peer.host, let port = peer.port {
+                Button("Try Again") { pairing.pair(host: host, port: port, peerName: name, deviceID: deviceID) }
+            }
+        }
+        .padding(14).frame(maxWidth: .infinity, alignment: .leading)
+        .background(.quaternary.opacity(0.55), in: RoundedRectangle(cornerRadius: 14))
+    }
+
+    /// After Reset Identity: which devices to pair again (names only, kept in memory).
+    private func pairAgainCard(_ names: [String]) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text("Pair your devices again").fontWeight(.medium)
+            Text("Open Bridgey on \(names.joined(separator: ", ")). Each one will ask to pair this Mac again.")
+                .font(.caption).foregroundStyle(.secondary)
+            Button("Done") { pairing.dismissDevicesToPairAgain() }
+        }
+        .padding(14).frame(maxWidth: .infinity, alignment: .leading)
+        .background(.quaternary.opacity(0.55), in: RoundedRectangle(cornerRadius: 14))
     }
 
     private func statusCard(title: String, detail: String, progress: Bool) -> some View {
@@ -649,51 +747,45 @@ private struct BridgeyPanel: View {
         .background(.quaternary.opacity(0.55), in: RoundedRectangle(cornerRadius: 14))
     }
 
-    private func verificationCard(name: String, code: String, identityChanged: Bool) -> some View {
-        VStack(alignment: .leading, spacing: 10) {
-            Text(identityChanged ? "Verify \(name) again" : "Verify \(name)").font(.headline)
-            Text(code).font(.system(.largeTitle, design: .monospaced).weight(.semibold))
-                .accessibilityLabel("Verification code \(code.map(String.init).joined(separator: " "))")
-            Text(identityChanged
-                 ? "Bridgey on \(name) should show this same code. Confirm only if the codes match. If \(name) shows no code or a different one, cancel."
-                 : "Confirm only if the same code appears on both devices.")
-                .font(.caption).foregroundStyle(.secondary)
-            HStack {
-                Button("Codes Match") { pairing.confirm() }.buttonStyle(.borderedProminent)
-                Button("Cancel") { pairing.cancel() }.keyboardShortcut(.cancelAction)
-            }
-        }
-        .padding(14).background(.quaternary.opacity(0.55), in: RoundedRectangle(cornerRadius: 14))
-        .onAppear { NSAccessibility.post(element: NSApp as Any, notification: .announcementRequested,
-                                         userInfo: [.announcement: "Verification code shown for \(name)"]) }
-    }
-
-    /// A paired device whose changed security key this Mac refused: verify it with the code here.
-    private func identityVerificationCard(_ item: IdentityVerificationItem) -> some View {
+    /// Shown only while this Mac's own key is lost or unusable (never because of a peer).
+    private func identityRecoveryCard(_ reason: MacIdentity.Status) -> some View {
         VStack(alignment: .leading, spacing: 8) {
-            if item.waiting {
-                HStack(spacing: 10) {
-                    ProgressView().controlSize(.small)
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text("Waiting for \(item.name)…").fontWeight(.medium)
-                        Text("Open Bridgey on \(item.name).").font(.caption).foregroundStyle(.secondary)
-                    }
-                }
-                Button("Cancel") { pairing.cancelVerification(deviceID: item.id) }
-            } else {
-                Label("\(item.name) needs to be verified again", systemImage: "exclamationmark.triangle.fill")
-                    .fontWeight(.medium).foregroundStyle(.orange)
-                Text("Its security key changed, so Bridgey stopped connecting to it. If you reset or reinstalled Bridgey on \(item.name), verify it with a code.")
-                    .font(.caption).foregroundStyle(.secondary)
-                if let note = item.note { Text(note).font(.caption).foregroundStyle(.red) }
-                HStack {
-                    Button("Verify with Code…") { pairing.verifyAgain(deviceID: item.id) }.buttonStyle(.borderedProminent)
-                    Button("Not Now") { pairing.postponeVerification(deviceID: item.id) }
-                }
-            }
+            Label("Pair your devices again", systemImage: "exclamationmark.triangle.fill")
+                .fontWeight(.medium).foregroundStyle(.orange)
+                .accessibilityAddTraits(.isHeader)
+            Text("Bridgey on this Mac can no longer recognise your devices. To keep them safe, each one needs to be paired again with a code.")
+                .font(.caption).foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+            Button("Start Over…") { confirmingIdentityReset = true }.buttonStyle(.borderedProminent)
         }
         .padding(14).frame(maxWidth: .infinity, alignment: .leading)
         .background(.quaternary.opacity(0.55), in: RoundedRectangle(cornerRadius: 14))
+        .alert("Forget all devices on this Mac?", isPresented: $confirmingIdentityReset) {
+            Button("Forget All Devices", role: .destructive) { pairing.resetIdentity() }
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            Text("They can't connect to this Mac now anyway. Next, you pair each one again with a code.")
+        }
+    }
+
+    /// "482913" → "482 913": easier to compare across two screens.
+    private func groupedCode(_ code: String) -> String {
+        code.count == 6 ? "\(code.prefix(3)) \(code.suffix(3))" : code
+    }
+
+    private func verificationCard(name: String, code: String) -> some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text("Check the Code").font(.headline).accessibilityAddTraits(.isHeader)
+            Text("Make sure \(name) shows the same code:").font(.caption)
+            Text(groupedCode(code)).font(.system(size: 32, weight: .semibold, design: .monospaced))
+                .accessibilityLabel("Code \(code.map(String.init).joined(separator: " "))")
+            Text("This makes sure you're pairing with your own device.").font(.caption).foregroundStyle(.secondary)
+            HStack {
+                Button("Codes Match") { pairing.confirm() }.buttonStyle(.borderedProminent)
+                Button("They're Different") { pairing.cancel() }.keyboardShortcut(.cancelAction)
+            }
+        }
+        .padding(14).background(.quaternary.opacity(0.55), in: RoundedRectangle(cornerRadius: 14))
     }
 
     private func failureCard(_ message: String) -> some View {
@@ -763,7 +855,64 @@ private struct SettingsView: View {
     @ObservedObject var pairing: PairingCoordinator
     @ObservedObject var settings: BridgeySettings
     @State private var editedName = ""
+    @State private var forgetTarget: TrustedDeviceInfo?
+    @State private var forgetAndPairTarget: TrustedDeviceInfo?
     @State private var phoneLinkStatus: String?
+
+    private func pairedDeviceRow(_ device: TrustedDeviceInfo) -> some View {
+        DisclosureGroup(device.name) {
+            Text("Choose what this Mac may use with this device.")
+                .font(.caption).foregroundStyle(.secondary)
+            ForEach(BridgeyFeature.allCases) { feature in featureToggle(feature, device: device) }
+            if pairing.forgottenThereDeviceIDs.contains(device.id) && !pairing.blockedDeviceIDs.contains(device.id) {
+                Button("Pair Again…") { forgetAndPairTarget = device }
+            }
+            Button("Forget…", role: .destructive) { forgetTarget = device }
+        }
+    }
+
+    private func featureToggle(_ feature: BridgeyFeature, device: TrustedDeviceInfo) -> some View {
+        let binding = Binding<Bool>(
+            get: { settings.globalFeatures[feature] != false && settings.deviceFeatures[device.id]?[feature] != false },
+            set: {
+                settings.setForDevice(device.id, feature: feature, enabled: $0)
+                if feature == .findDevice && !$0 { pairing.stopFinding(device.id) }
+            }
+        )
+        let offRemotely = connectedDeviceID == device.id && pairing.remoteFeatures[feature] == false
+        return Toggle(isOn: binding) {
+            VStack(alignment: .leading, spacing: 1) {
+                Text(feature.title)
+                if offRemotely { Text("Off on \(device.name)").font(.caption2).foregroundStyle(.orange) }
+            }
+        }
+        .disabled(settings.globalFeatures[feature] == false)
+    }
+
+    /// Paired devices: each with its features, and Forget behind a confirmation (Forget and Pair Again
+    /// for a device that says it no longer has this pairing).
+    private var pairedDevicesSection: some View {
+        Section("Paired devices") {
+            if pairing.trustedDevices.isEmpty { Text("No paired devices").foregroundStyle(.secondary) }
+            ForEach(pairing.trustedDevices) { device in pairedDeviceRow(device) }
+        }
+        .alert("Forget “\(forgetTarget?.name ?? "")”?",
+               isPresented: Binding(get: { forgetTarget != nil }, set: { if !$0 { forgetTarget = nil } }),
+               presenting: forgetTarget) { device in
+            Button("Forget", role: .destructive) { pairing.forget(deviceID: device.id) }
+            Button("Cancel", role: .cancel) {}
+        } message: { device in
+            Text("This Mac stops connecting to \(device.name) and removes its settings. To use it again, pair both devices again. \(device.name) keeps listing this Mac until you forget it there too.")
+        }
+        .alert("Pair “\(forgetAndPairTarget?.name ?? "")” again?",
+               isPresented: Binding(get: { forgetAndPairTarget != nil }, set: { if !$0 { forgetAndPairTarget = nil } }),
+               presenting: forgetAndPairTarget) { device in
+            Button("Pair Again", role: .destructive) { pairing.forgetAndPairAgain(deviceID: device.id) }
+            Button("Cancel", role: .cancel) {}
+        } message: { device in
+            Text("This Mac forgets \(device.name) and pairs with it again. Continue only if Bridgey on \(device.name) is asking you to pair this Mac.")
+        }
+    }
 
     var body: some View {
         Form {
@@ -867,40 +1016,7 @@ private struct SettingsView: View {
                 }
             }
             NotificationActionSettingsView(actions: pairing.notificationActions)
-            Section("Paired devices") {
-                if pairing.trustedDevices.isEmpty { Text("No paired devices").foregroundStyle(.secondary) }
-                ForEach(pairing.trustedDevices) { device in
-                    DisclosureGroup(device.name) {
-                        Text("Choose what this Mac may use with this device.")
-                            .font(.caption).foregroundStyle(.secondary)
-                        ForEach(BridgeyFeature.allCases) { feature in
-                            Toggle(isOn: Binding(
-                                get: {
-                                    settings.globalFeatures[feature] != false &&
-                                        settings.deviceFeatures[device.id]?[feature] != false
-                                },
-                                set: {
-                                    settings.setForDevice(device.id, feature: feature, enabled: $0)
-                                    if feature == .findDevice && !$0 { pairing.stopFinding(device.id) }
-                                }
-                            )) {
-                                VStack(alignment: .leading, spacing: 1) {
-                                    Text(feature.title)
-                                    if connectedDeviceID == device.id && pairing.remoteFeatures[feature] == false {
-                                        Text("Off on \(device.name)").font(.caption2).foregroundStyle(.orange)
-                                    }
-                                }
-                            }
-                            .disabled(settings.globalFeatures[feature] == false)
-                        }
-                        if pairing.canVerifyIdentity(deviceID: device.id) {
-                            Button("Verify with Code…") { pairing.verifyAgain(deviceID: device.id) }
-                                .help("Its security key changed. Shows a code on both devices; confirming it accepts the new key.")
-                        }
-                        Button("Forget device", role: .destructive) { pairing.forget(deviceID: device.id) }
-                    }
-                }
-            }
+            pairedDevicesSection
             Section("Diagnostics") {
                 Text("Exports a bounded event log without clipboard text, notification content, file names, or addresses; devices appear only as short identifier prefixes.")
                     .font(.caption).foregroundStyle(.secondary)

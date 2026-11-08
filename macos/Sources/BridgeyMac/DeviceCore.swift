@@ -30,17 +30,21 @@ struct LocalDevice {
     var identityKey: String? { identity.publicKey }
 
     /// Loads this Mac's persistent identity from the same stores as before (UserDefaults
-    /// `deviceID`, Keychain `dev.bridgey.identity`). Identity generation is unchanged.
+    /// `deviceID`, Keychain `dev.bridgey.identity`). A key is created only on a first launch.
     static func load(name: String) -> LocalDevice {
         let defaults = UserDefaults.standard
         let deviceID: String
+        let firstInstall: Bool
         if let stored = defaults.string(forKey: "deviceID"), UUID(uuidString: stored) != nil {
             deviceID = stored
+            firstInstall = false
         } else {
             deviceID = UUID().uuidString.lowercased()
             defaults.set(deviceID, forKey: "deviceID")
+            firstInstall = true
         }
-        return LocalDevice(deviceID: deviceID, identity: MacIdentity(), name: name)
+        // An existing deviceId with no key stored is a lost identity, not a first launch.
+        return LocalDevice(deviceID: deviceID, identity: MacIdentity(firstInstall: firstInstall), name: name)
     }
 }
 
@@ -141,116 +145,102 @@ final class DeviceRegistry {
 
     func forget(_ deviceID: String) { trust.remove(deviceID: deviceID) }
 
-    /// Rebinds a pinned deviceId to a new identity key. Only for an identity change the user just
-    /// verified with the code on both devices (IdentityReverification); never on any other path.
-    @discardableResult
-    func replaceIdentity(deviceID: String, name: String, identityKey: String) -> Bool {
-        trust.remember(deviceID: deviceID, name: name, identityKey: identityKey)
-    }
-
     func updatePresence(_ presence: [String: PeerPresence]) { self.presence = presence }
 
     func endpoints(for deviceID: String) -> [PeerEndpoint] { presence[deviceID]?.endpoints ?? [] }
 }
 
-// MARK: - Identity re-verification
+// MARK: - Identity trust (a pin never changes over the network)
 
-/// A paired device whose security key changed is verified again with the six-digit code instead of
-/// failing for good. Only the device that REFUSED the changed key can start it, because only there
-/// can confirming the code change anything (the pin is replaced there and nowhere else). It then
-/// sends `reverify` in its offer or answer so the other device shows the code too, and a peer that
-/// confirms faster than a person can compare showed no code and is refused. The handshake is
-/// otherwise unchanged; a key mismatch alone never replaces a pin.
-final class IdentityReverification {
-    /// Paired devices that presented a changed key and were refused here.
-    private(set) var refused: Set<String> = []
-    /// Of those, the ones the user chose to verify with the code (waiting for the next handshake).
-    private(set) var requested: Set<String> = []
-    /// Refused devices the user put aside ("Not Now") until they are refused again later.
-    private(set) var hidden: Set<String> = []
-    /// Paired devices that told this device they refused ITS key (`pairing.cancel`, status
-    /// `identity_changed`): only a hint for the UI, verified on that device. Cleared once the
-    /// device accepts this one again (it sends its feature state) or is forgotten.
-    private(set) var refusedBy: Set<String> = []
+/// What a `pairing.confirm` may do to trust. A pin changes only by a local, explicit action: Forget
+/// here, or Reset Identity on the device whose own key was lost (docs/SECURITY_STATUS.md §C.3). A
+/// paired device proving another key is blocked, and nothing else happens: no prompt, no code, no
+/// replacement, whatever the peer sends.
+enum ConfirmOutcome: Equatable {
+    /// The pinned key again (reconnect), or an unknown device (first pairing, pinned on completion).
+    case accept
+    /// Not this session's device, or not authenticated: closed, nothing recorded.
+    case reject
+    /// This session's device proved a key other than its pin: closed and listed as blocked.
+    case blocked
+}
 
-    /// Whether this device shows the code to `deviceID` and accepts its changed key once confirmed.
-    func requiresCode(_ deviceID: String) -> Bool { requested.contains(deviceID) }
-
-    func canVerify(_ deviceID: String) -> Bool { refused.contains(deviceID) }
-
-    /// What to do with a `pairing.confirm` once its proof and signature are valid.
-    func decide(_ evaluation: TrustEvaluation, deviceID: String) -> IdentityDecision {
+enum ConfirmGate {
+    /// `sessionDeviceID` is the device the session identified (bound to the signed transcript);
+    /// `authenticated` means the proof and the signature verify with the presented key. A deviceId
+    /// that only appears in the confirm is never used to record anything (review N2).
+    /// `pinnedAtStart`: this device confirmed automatically because the device was paired. Such a
+    /// session never pins a key: if the pin was forgotten meanwhile, the user did not confirm a code
+    /// for this one (QR review 2 N1).
+    static func decide(sessionDeviceID: String, confirmDeviceID: String, evaluation: TrustEvaluation,
+                       authenticated: Bool, pinnedAtStart: Bool = false) -> ConfirmOutcome {
+        guard confirmDeviceID == sessionDeviceID, authenticated else { return .reject }
         switch evaluation {
-        case .unknown, .trusted: return .accept
-        case .identityMismatch: return requested.contains(deviceID) ? .replaceAfterCode : .reject
+        case .identityMismatch: return .blocked
+        case .unknown: return pinnedAtStart ? .reject : .accept
+        case .trusted: return .accept
         }
-    }
-
-    func keyRefused(_ deviceID: String) {
-        if refused.insert(deviceID).inserted { hidden.remove(deviceID) }
-    }
-
-    /// The user chose "Verify with Code". Only for a device whose changed key was refused here.
-    @discardableResult
-    func requestVerification(_ deviceID: String) -> Bool {
-        guard refused.contains(deviceID) else { return false }
-        requested.insert(deviceID)
-        hidden.remove(deviceID)
-        return true
-    }
-
-    /// The user cancelled the prompt or the wait (or it expired); the device stays refused.
-    func cancelRequest(_ deviceID: String) { requested.remove(deviceID) }
-
-    func notNow(_ deviceID: String) {
-        guard refused.contains(deviceID) else { return }
-        requested.remove(deviceID)
-        hidden.insert(deviceID)
-    }
-
-    /// The device connected with a key that is pinned here now: nothing is left to verify.
-    func verified(_ deviceID: String) {
-        refused.remove(deviceID)
-        requested.remove(deviceID)
-        hidden.remove(deviceID)
-    }
-
-    func forget(_ deviceID: String) {
-        verified(deviceID)
-        refusedBy.remove(deviceID)
-    }
-
-    func refusedByPeer(_ deviceID: String) { refusedBy.insert(deviceID) }
-
-    func acceptedByPeer(_ deviceID: String) { refusedBy.remove(deviceID) }
-
-    /// What the device list says about `deviceID`, if anything.
-    func status(_ deviceID: String) -> DeviceVerification? {
-        if refused.contains(deviceID) { return .verifyHere }
-        if refusedBy.contains(deviceID) { return .verifyOnPeer }
-        return nil
-    }
-
-    /// Refused devices to show on the main screen, and whether each is waiting for the code.
-    var pending: [(deviceID: String, waiting: Bool)] {
-        refused.subtracting(hidden).sorted().map { ($0, requested.contains($0)) }
-    }
-
-    /// A person needs longer than this to read and compare a six-digit code. A peer whose confirm
-    /// arrives sooner after the code appeared here confirmed automatically: it showed no code, so
-    /// the code shown here proves nothing and the attempt is refused.
-    static let minimumHumanConfirmation: TimeInterval = 1.5
-
-    static func confirmedWithoutComparing(codeShownAt: Date, peerConfirmedAt: Date) -> Bool {
-        peerConfirmedAt.timeIntervalSince(codeShownAt) < minimumHumanConfirmation
     }
 }
 
-enum IdentityDecision: Equatable {
-    case accept
-    /// The pin may be replaced, but only once the local user confirmed the code.
-    case replaceAfterCode
-    case reject
+/// Whether both devices treat a handshake the same way, from the `paired` each declares in its offer or
+/// answer ("I hold a pin for you"). A code is shown only for a pairing that is new on BOTH devices, so
+/// it always appears on both screens; a device confirms automatically only a device that still has the
+/// pairing too. The declaration is unauthenticated: it can only stop a handshake, never show a code,
+/// confirm anything or change trust. Absent (an older build): today's behaviour.
+enum PairingAgreement: Equatable {
+    case reconnect
+    case newPairing
+    /// Pinned here, but the device no longer has a pairing with this one (it forgot it or reset).
+    case forgottenThere
+    /// Unknown here, but the device still has an old pairing with this one: it would confirm without a code.
+    case stillPairedThere
+
+    static func decide(pinnedHere: Bool, peerSaysPaired: Bool?) -> PairingAgreement {
+        switch (pinnedHere, peerSaysPaired) {
+        case (true, false?): return .forgottenThere
+        case (false, true?): return .stillPairedThere
+        case (true, _): return .reconnect
+        case (false, _): return .newPairing
+        }
+    }
+}
+
+/// When a session whose confirms are both verified becomes connected: once the device's encrypted
+/// feature state arrives (a device that refuses this one's key never sends it, so it never shows up as
+/// connected), or after a short grace for a device that sends none. The grace is UX only: it decides
+/// nothing about trust, which is settled by the verified confirms before this gate is reached.
+struct CompletionGate: Equatable {
+    enum Step: Equatable { case none, hold, complete }
+
+    private(set) var completed = false
+    private(set) var holding = false
+    private(set) var peerAccepted = false
+
+    /// Both confirms are verified (called again on every later event).
+    mutating func bothConfirmed() -> Step {
+        if completed { return .none }
+        guard peerAccepted else {
+            if holding { return .none }
+            holding = true
+            return .hold
+        }
+        completed = true
+        return .complete
+    }
+
+    /// The device's feature state arrived. True when a held session is released (complete it now).
+    mutating func peerFeatureState() -> Bool {
+        peerAccepted = true
+        defer { holding = false }
+        return holding
+    }
+
+    /// The grace for the feature state passed. True when a held session is released.
+    mutating func graceExpired() -> Bool {
+        guard holding else { return false }
+        return peerFeatureState()
+    }
 }
 
 // MARK: - Sessions

@@ -122,17 +122,4 @@ class HandshakeGateTest {
     fun otherKindsAreNotGated() {
         assertEquals(Verdict.ACCEPT, verdict("clipboard.update", PeerSessionPhase.CONNECTED))
     }
-
-    @Test
-    fun aSideWaitingForThePeersConfirmGivesItTheVerificationTime() {
-        val created = 1_000L
-        val confirmedAt = 3_000L
-        fun expired(now: Long) = HandshakeGate.expiredDeadline(
-            PeerSessionPhase.CONNECTING, created, 0L, now, handshakeTimeoutMillis = 30_000,
-            verificationTimeoutMillis = 120_000, awaitingPeerSinceMillis = confirmedAt,
-        )
-        assertNull("not the 30 s handshake time", expired(created + 31_000))
-        assertNull(expired(confirmedAt + 120_000))
-        assertEquals(HandshakeGate.Deadline.HANDSHAKE, expired(confirmedAt + 120_001))
-    }
 }

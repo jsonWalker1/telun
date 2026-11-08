@@ -52,8 +52,8 @@ Tests were **not re-run** for this document; test results below are as recorded 
 
 | Area | State | Status | Evidence |
 |---|---|---|---|
-| Device identity (Mac) | P-256 signing key. A **new** first identity on a Mac with a Secure Enclave is generated in the Secure Enclave (non-exportable; the Keychain holds only a reference this Mac can unwrap). Every existing identity, and every Mac without a Secure Enclave, keeps a software key stored in Keychain (`kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly`); no automatic migration, because that would change the pinned public key. Reported as `MacIdentity.protection`. Same wire format for both | IMPLEMENTED (Secure Enclave part uncommitted, HW-tested on M4 only) | `macos/Sources/BridgeyMac/IdentityKey.swift`; `Pairing.swift` `MacIdentity`; MD-11 `docs/md11/09-identity-trust-policy.md` F7 |
-| Device identity (Android) | P-256 key in AndroidKeyStore (`PURPOSE_SIGN/VERIFY`), no StrongBox; `allowBackup="false"` | IMPLEMENTED | `android/.../PairingCoordinator.kt:3880–3888`; `AndroidManifest.xml:73`; MD-11/09 F7 |
+| Device identity (Mac) | P-256 signing key. A **new** first identity on a Mac with a Secure Enclave is generated in the Secure Enclave (non-exportable; the Keychain holds only a reference this Mac can unwrap). Every existing identity, and every Mac without a Secure Enclave, keeps a software key stored in Keychain (`kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly`); no automatic migration, because that would change the pinned public key. Reported as `MacIdentity.protection`. Same wire format for both. A Mac whose deviceId exists but whose key is gone (`.lost`), unreadable or conflicting is in a **recovery state**: no key is created silently; only the user's local Reset Identity creates a new one and removes every pairing (§C.3) | IMPLEMENTED (Secure Enclave HW-tested on M4 only; recovery state uncommitted) | `macos/Sources/BridgeyMac/IdentityKey.swift`; `Pairing.swift` `MacIdentity`; MD-11 `docs/md11/09-identity-trust-policy.md` F7 |
+| Device identity (Android) | P-256 key in AndroidKeyStore (`PURPOSE_SIGN/VERIFY`), no StrongBox; `allowBackup="false"`; security level reported. A missing alias on an installation that had an identity is a **recovery state** (`IdentityLifecycle`), not a new key; only the user's Reset identity creates one and removes every pairing | IMPLEMENTED (recovery state uncommitted) | `android/.../PairingCoordinator.kt:3880–3888`; `AndroidManifest.xml:73`; MD-11/09 F7 |
 | deviceId | Random UUID string. Pins are keyed by the exact string; the Mac validates UUID syntax | IMPLEMENTED | `MacTrustRegistry.swift:43–46`; `DeviceCore.kt:172–201` |
 | Trust registry (Mac) | Keychain-backed map deviceId → identity key; write result checked and rolled back on failure | IMPLEMENTED | `MacTrustRegistry.swift:16–60`; 1 unit test (`MacTrustRegistryTests.swift`) |
 | Trust registry (Android) | SharedPreferences, written with `apply()` (asynchronous, unchecked); mismatch check in `DeviceRegistry.remember`, whose result the legacy confirm path ignores | IMPLEMENTED | `DeviceCore.kt:86, 111, 124, 133, 172–201`; `PairingCoordinator.kt:3183` |
@@ -87,7 +87,16 @@ Tests were **not re-run** for this document; test results below are as recorded 
     doc, "Corrections to F1").
 - **Trusted reconnect:**
   - The peer must present the pinned identity key, and a mismatch is rejected (`registry.evaluate`,
-    `Pairing.swift:2695–2711`).
+    `ConfirmGate`).
+  - **A pin never changes over the network** (security milestone 2026-11-07). A paired device that proves
+    another key is blocked and listed as blocked; nothing it sends leads to a prompt, a code or a
+    replacement. A mark is recorded only for the deviceId the session itself claimed and only after a valid
+    proof and signature (`ConfirmGate`, review N2). That deviceId is still self-declared (mDNS `id` is
+    public): any LAN device can claim a paired deviceId while the real one is offline and get it listed as
+    "Blocked · presented a different security key". The mark means exactly that, not that the paired
+    device changed; it never changes trust and clears on the next good connection (milestone review NEW-1).
+    The earlier "Verify with code" re-verification was removed: any LAN device could provoke it and turn
+    a code ceremony into a pin replacement (review N1).
   - The signature covers sessionId, both deviceIds and both ephemerals, and is verified against the pinned
     key.
   - Status: IMPLEMENTED.
@@ -127,6 +136,13 @@ Tests were **not re-run** for this document; test results below are as recorded 
 | Legacy, one side already pinned | Pinned side auto-confirms; other side shows a code | IMPLEMENTED; weak ceremony (MD-11 F1, OPEN) |
 | QR first pairing | Out-of-band 256-bit secret plus key fingerprint, Mac Accept and check code | SPECIFIED |
 | Existing pins | Optional "verify this device" fingerprint comparison proposed | SPECIFIED as a proposal only (Security v2; QR §13) |
+| Paired device presents another key | Blocked and listed ("presented a different security key"); no prompt, no code, no replacement; Forget is not suggested (anyone can provoke the mark) | IMPLEMENTED (uncommitted) |
+| This device lost its own key | Local recovery state (Keychain/Keystore only, never a peer); Reset Identity creates a new key and removes every pairing; each peer then Forgets it first and pairs again, confirming only if the code shows on both screens | IMPLEMENTED (uncommitted); interim until QR recovery: inherits SV2-F1/MD11-F1 (milestone review NEW-3) |
+| QR recovery | A pin for an existing deviceId is replaced only inside a QR session the user started locally (QR §6.4, rev 3) | SPECIFIED (rev 3, not implemented) |
+
+**Trust-change rule.** A pin is created by a first pairing of an unknown device and removed by Forget.
+It is replaced only by a locally started QR recovery (not implemented yet). Nothing received over the
+network changes it: not a different key, not an unauthenticated status or flag, not a timeout.
 
 ### C.4 Trust pinning
 
@@ -166,13 +182,15 @@ confirmed by the source, re-checked here only where an evidence column cites cod
 | SV2-F1 | First-pairing MITM by grinding the six-digit code | High | **OPEN**: confirmed by design, not measured | Security v2 F1 + corrections; `ProtocolCrypto.swift:23–26` | QR Pairing v1 (rev 3, review, implement) or commitment step |
 | SV2-F3 | Replay inside a TCP session (`messageId` outside AEAD, 256-entry cache) | Medium | **OPEN**: accepted residual risk for QR v1 | `Pairing.swift:4377–4381`; QR §13 | Record layer v2 |
 | SV2-F5 | Unauthenticated metadata and plaintext control messages | Medium | **OPEN** | MD11-F5; `docs/protocol.md:19–21` | Record layer v2 |
-| SV2-F11 | No identity rotation or revocation; Mac key in software | Medium | **OPEN**, partly addressed: new Mac identities use the Secure Enclave; existing Mac identities stay software; Android Keystore level is reported (`IdentityKey.kt`), not enforced; no rotation or revocation | `Pairing.swift:4719–4731`; `SECURITY.md:68–78` (target only) | Secure Enclave/StrongBox experiment; rotation design |
+| SV2-F11 | No identity rotation or revocation; Mac key in software | Medium | **OPEN**, partly addressed: new Mac identities use the Secure Enclave; existing Mac identities stay software; Android Keystore level is reported (`IdentityKey.kt`), not enforced; a lost or unusable own key is an explicit local recovery (Reset Identity, pairings removed), never a silent new key; no signed rotation; revocation is Forget | `Pairing.swift:4719–4731`; `SECURITY.md:68–78` (target only) | Secure Enclave/StrongBox experiment; rotation design |
 | SV2-F6 | Input-event replay on the dedicated channel (sequence header unauthenticated) | Medium (experimental feature) | **OPEN** | Security v2 F6; `TCPInputTransport.swift:102, 168–175` | Record layer v2 before KVM ships |
 | SV2-F4 | Reflection between directions (one key both ways) | Medium-low | **OPEN** | `ProtocolCrypto.swift:51–57` | Record layer v2 |
 | SV2-F7 | BLE: phone reveals its identity before the Mac authenticates | Low–Medium | **OPEN** (BLE off by default) | Security v2 F7; QR §13 | BLE handshake v2 (P3, SIGMA-I) |
 | MD11-F1 | Unsolicited and one-sided pairing prompts train blind confirmation | (not rated) | **OPEN** | MD-11/09 §3 F1 | Pairing window / "Add device" UX; QR replaces the legacy code |
 | MD11-F8 | New device gets every globally enabled feature | (not rated) | **OPEN decision** | MD-11/09 §3 F8 | Product decision on default grants |
-| QR-REV2 | Review 2 conditions N1–N12 for the QR spec (e.g. legacy path may still create a pin, Android integration, `busy` before `pid`) | per item | **OPEN** (spec stage) | Not in repo; session memory only | Write revision 3 and record N1–N12 in §15 |
+| QR-REV2 | Review 2 conditions N1–N12 for the QR spec (e.g. legacy path may still create a pin, Android integration, `busy` before `pid`) | per item | **OPEN** (spec stage) | Recorded in `docs/QR_PAIRING_V1.md` §15 (rev 3) | Address in the QR implementation; security review 3 |
+| PAIRAGAIN-1 | Interim "Pair Again…" (forget + six-digit pairing) is offered from the unauthenticated `paired:false` hint: any LAN device claiming a paired deviceId while it is offline can make this device suggest forgetting a valid pairing and re-pairing under F1 (QR review 3, R3-4) | Medium | **OPEN, accepted until QR ships**: two clicks and a warning alert; the code must match on both screens | `Pairing.swift` `forgetAndPairAgain`, `PairingAgreement`; Android `PairingCoordinator.kt` | Remove with QR (spec §8.2); the hint may then only explain and point to a local "Re-pair <device>" (QR) |
+| REVERIFY-1 | Re-verification with the six-digit code (9d15faa) let any LAN device provoke a pin replacement (review N1, High); rejected state bound to an unauthenticated deviceId (N2); global request flag vs. session (N3); timing guard presented as security (N4); unauthenticated `reverify`/`identity_changed` (N5); 120 s waits (N7); no request expiry (N8); docs claimed pins never change (N9) | High | **FIXED (uncommitted)**: mechanism removed; `ConfirmGate` binds blocking to the authenticated session; no flags, statuses or long waits remain; docs updated. N6 (Android hold race) fixed by `CompletionGate` | `DeviceCore.swift/.kt` `ConfirmGate`, `CompletionGate`; `IdentityTrustTests` | Security review of the milestone diff |
 | LEG-PV | Legacy Android ECDH decodes the peer point with no explicit on-curve check; relies on the provider | (not rated) | **OPEN, potential**: provider behaviour UNKNOWN | `PairingCoordinator.kt:3797, 3859–3866`; QR §14 item 3 | Explicit validation plus negative test |
 | SV2-F2 | Pairing code taken from the session key (~20 bits disclosed) | Low | **OPEN** | `ProtocolCrypto.swift:23–26`; MD11-F6 | Separate labelled outputs (wire change) |
 | SV2-F8 | BLE admission exhaustion (4 slots × 10 s) | Low | **OPEN**: plausible | Security v2 F8; `docs/protocol.md:860–862` | Rate limiting with BLE P3 |

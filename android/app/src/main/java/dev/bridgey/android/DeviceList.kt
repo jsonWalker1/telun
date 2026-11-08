@@ -12,15 +12,23 @@ internal data class DeviceListItem(
     val platform: DevicePlatform,
     val kind: DeviceKind,
     val isConnected: Boolean,
-    /** A security key check failed between this phone and it: listed even while not connected. */
-    val verification: DeviceVerification? = null,
+    /** It proved a security key other than its pin: listed (not connected) so it does not just vanish. */
+    val blocked: Boolean = false,
+    /** It says it no longer has a pairing with this phone: listed (not connected) with what to do. */
+    val forgottenThere: Boolean = false,
+    /** It says it lost its own security key: listed (not connected); it shows its user what to do. */
+    val identityLostThere: Boolean = false,
 ) {
+    val needsAttention: Boolean get() = blocked || forgottenThere || identityLostThere
+
     /** The status shown under the name. */
     val statusText: String
-        get() = when (verification) {
-            DeviceVerification.VERIFY_HERE -> "Security key changed · Verify with code in Bridgey"
-            DeviceVerification.VERIFY_ON_PEER -> "Not connected · Verify with code in Bridgey on $name"
-            null -> if (isConnected) "Connected" else "Offline"
+        get() = when {
+            blocked -> "Not connected · couldn't confirm it's your Mac"
+            forgottenThere -> "Needs to be paired again"
+            identityLostThere -> "Waiting for $name"
+            isConnected -> "Connected"
+            else -> "Offline"
         }
 
     /** "Android · Phone", "macOS · Computer"; empty when nothing is known. */
@@ -94,30 +102,28 @@ internal sealed interface DeviceTarget {
     data object None : DeviceTarget
 }
 
-/** Why a paired device does not connect although it is reachable: its security key changed. */
-internal enum class DeviceVerification {
-    /** This phone refused the other device's changed key; it is verified with the code here. */
-    VERIFY_HERE,
-    /** The other device refused this phone's key; it is verified with the code there. */
-    VERIFY_ON_PEER,
-}
-
 internal object DeviceList {
     /**
-     * Connected devices first, then the directory's stable order (name, then deviceId). Devices whose
-     * security key check failed ([verification]) stay listed with their status instead of
-     * disappearing like an offline device.
+     * Connected devices first, then the directory's stable order (name, then deviceId). [blocked] devices
+     * (they proved a key other than their pin) stay listed, marked, never connected.
      */
     fun items(
         entries: List<DeviceDirectoryEntry>,
         connectedOnly: Boolean = true,
-        verification: Map<String, DeviceVerification> = emptyMap(),
+        blocked: Set<String> = emptySet(),
+        forgottenThere: Set<String> = emptySet(),
+        identityLostThere: Set<String> = emptySet(),
     ): List<DeviceListItem> = entries
         .map {
             val connected = it.connection == PeerConnectionState.CONNECTED
-            DeviceListItem(it.deviceId, it.name, it.platform, it.kind, connected, if (connected) null else verification[it.deviceId])
+            DeviceListItem(
+                it.deviceId, it.name, it.platform, it.kind, connected,
+                blocked = !connected && it.deviceId in blocked,
+                forgottenThere = !connected && it.deviceId in forgottenThere,
+                identityLostThere = !connected && it.deviceId in identityLostThere,
+            )
         }
-        .filter { !connectedOnly || it.isConnected || it.verification != null }
+        .filter { !connectedOnly || it.isConnected || it.needsAttention }
         .sortedBy { if (it.isConnected) 0 else 1 } // stable: keeps the directory order within each group
 
     /**

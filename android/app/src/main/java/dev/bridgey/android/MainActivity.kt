@@ -71,6 +71,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -492,9 +493,6 @@ private fun BridgeyApp(
     val telemetry by pairing.telemetry.collectAsStateWithLifecycle()
     val pingStatus by pairing.pingStatus.collectAsStateWithLifecycle()
     val trustedDevices by pairing.trustedDevices.collectAsStateWithLifecycle()
-    val identityVerifications by pairing.identityVerifications.collectAsStateWithLifecycle()
-    // Recomputed whenever a device is refused, verified or put aside (identityVerifications changes).
-    val verifiableIds = identityVerifications.let { trustedDevices.map { it.id }.filter(pairing::canVerifyIdentity).toSet() }
     val remoteFeatures by pairing.remoteFeatures.collectAsStateWithLifecycle()
     // MD-3: Ping/Find targets are explicit connected devices (display names from the directory).
     // Reading the directory revision recomposes on any device's session, capability or grant change.
@@ -502,8 +500,17 @@ private fun BridgeyApp(
     val pingTargets = directoryRevision.let { pairing.targets(FeatureApplicability.Feature.PING).map { it.deviceId to it.name } }
     val findTargets = directoryRevision.let { pairing.targets(FeatureApplicability.Feature.FIND_DEVICE).map { it.deviceId to it.name } }
     // MD-4: every connected device, and the user's selection (UI state only, never routing).
-    val deviceVerifications by pairing.deviceVerifications.collectAsStateWithLifecycle()
-    val deviceItems = directoryRevision.let { DeviceList.items(pairing.deviceDirectory(), verification = deviceVerifications) }
+    val blockedDeviceIds by pairing.blockedDeviceIds.collectAsStateWithLifecycle()
+    val forgottenThere by pairing.forgottenThereDeviceIds.collectAsStateWithLifecycle()
+    val peerIdentityLost by pairing.peerIdentityLostDeviceIds.collectAsStateWithLifecycle()
+    val deviceItems = directoryRevision.let {
+        DeviceList.items(
+            pairing.deviceDirectory(),
+            blocked = blockedDeviceIds,
+            forgottenThere = forgottenThere,
+            identityLostThere = peerIdentityLost,
+        )
+    }
     var selectedDeviceId by rememberSaveable { mutableStateOf<String?>(null) }
     val selection = DeviceList.reconcile(selectedDeviceId, deviceItems)
     LaunchedEffect(selection) { selectedDeviceId = selection }
@@ -542,7 +549,6 @@ private fun BridgeyApp(
             SettingsScreen(
                 state = settingsState,
                 trustedDevices = trustedDevices,
-                verifiableIds = verifiableIds,
                 connectedDeviceId = (pairingState as? PairingState.Connected)?.deviceId,
                 remoteFeatures = remoteFeatures,
                 onDeviceNameChanged = onDeviceNameChanged,
@@ -583,7 +589,8 @@ private fun BridgeyApp(
                 onOpenKvmAccessibilitySettings = onOpenKvmAccessibilitySettings,
                 kvmAccessibilityEnabled = kvmAccessibilityEnabled,
                 onForget = pairing::forget,
-                onVerifyAgain = pairing::verifyAgain,
+                onForgetAndPairAgain = pairing::forgetAndPairAgain,
+                forgottenThere = forgottenThere,
                 onExportDiagnostics = onExportDiagnostics,
                 modifier = Modifier.padding(padding),
             )
@@ -648,29 +655,22 @@ private fun BridgeyApp(
 
     when (val state = pairingState) {
         is PairingState.Verification -> AlertDialog(
-            // A re-verification is ended only with Cancel, never by a stray tap outside.
-            onDismissRequest = { if (!state.identityChanged) pairing.cancel() },
-            title = { Text(if (state.identityChanged) "Verify ${state.peerName} again" else "Verify this device") },
+            onDismissRequest = pairing::cancel,
+            title = { Text("Check the code") },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text("Make sure ${state.peerName} shows the same code:")
                     Text(
-                        state.code,
+                        if (state.code.length == 6) "${state.code.take(3)} ${state.code.takeLast(3)}" else state.code,
                         style = MaterialTheme.typography.displayMedium,
                         fontWeight = FontWeight.Bold,
-                        modifier = Modifier.semantics { contentDescription = "Verification code " + state.code.toList().joinToString(" ") },
+                        modifier = Modifier.semantics { contentDescription = "Code " + state.code.toList().joinToString(" ") },
                     )
-                    Text(
-                        if (state.identityChanged) {
-                            "Bridgey on ${state.peerName} should show this same code. Confirm only if the codes match. " +
-                                "If ${state.peerName} shows no code or a different one, cancel."
-                        } else {
-                            "Check that this code also appears on ${state.peerName}."
-                        },
-                    )
+                    Text("This makes sure you're pairing with your own Mac.", style = MaterialTheme.typography.bodySmall)
                 }
             },
             confirmButton = { Button(onClick = pairing::confirm) { Text("Codes match") } },
-            dismissButton = { TextButton(onClick = pairing::cancel) { Text("Cancel") } },
+            dismissButton = { TextButton(onClick = pairing::cancel) { Text("They're different") } },
         )
         is PairingState.Failed -> AlertDialog(
             onDismissRequest = pairing::cancel,
@@ -799,7 +799,6 @@ private fun BridgeyApp(
 private fun SettingsScreen(
     state: BridgeySettingsState,
     trustedDevices: List<TrustedDevice>,
-    verifiableIds: Set<String>,
     connectedDeviceId: String?,
     remoteFeatures: Map<BridgeyFeature, Boolean>,
     onDeviceNameChanged: (String) -> Unit,
@@ -813,11 +812,14 @@ private fun SettingsScreen(
     onOpenKvmAccessibilitySettings: () -> Unit,
     kvmAccessibilityEnabled: Boolean,
     onForget: (String) -> Unit,
-    onVerifyAgain: (String) -> Unit,
+    onForgetAndPairAgain: (String) -> Unit,
+    forgottenThere: Set<String>,
     onExportDiagnostics: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     var editedName by remember(state.deviceName) { mutableStateOf(state.deviceName) }
+    var settingsForget by remember { mutableStateOf<Pair<String, String>?>(null) }
+    var settingsForgetAndPair by remember { mutableStateOf<Pair<String, String>?>(null) }
     LazyColumn(
         modifier = modifier.fillMaxSize(),
         contentPadding = PaddingValues(horizontal = 18.dp, vertical = 12.dp),
@@ -1060,10 +1062,10 @@ private fun SettingsScreen(
                             )
                         }
                     }
-                    if (device.id in verifiableIds) {
-                        TextButton(onClick = { onVerifyAgain(device.id) }) { Text("Verify with code") }
+                    if (device.id in forgottenThere) {
+                        TextButton(onClick = { settingsForgetAndPair = device.id to device.name }) { Text("Pair again") }
                     }
-                    TextButton(onClick = { onForget(device.id) }) { Text("Forget device", color = MaterialTheme.colorScheme.error) }
+                    TextButton(onClick = { settingsForget = device.id to device.name }) { Text("Forget device", color = MaterialTheme.colorScheme.error) }
                 }
             }
         }
@@ -1077,6 +1079,12 @@ private fun SettingsScreen(
             }
         }
         item { Spacer(Modifier.height(12.dp)) }
+    }
+    settingsForgetAndPair?.let { (id, name) ->
+        ForgetAndPairAgainDialog(name, onConfirm = { onForgetAndPairAgain(id) }, onDismiss = { settingsForgetAndPair = null })
+    }
+    settingsForget?.let { (id, name) ->
+        ForgetDialog(name, onConfirm = { onForget(id) }, onDismiss = { settingsForget = null })
     }
 }
 
@@ -1107,34 +1115,33 @@ private fun FeatureToggle(title: String, enabled: Boolean, onChanged: (Boolean) 
     }
 }
 
-/** A paired device whose changed security key this phone refused: verify it with the code here. */
+/** Shown only while this phone's own security key is lost; Reset identity is the only recovery. */
 @Composable
-private fun IdentityVerificationCard(item: IdentityVerificationItem, pairing: PairingCoordinator) {
+private fun IdentityRecoveryCard(pairing: PairingCoordinator) {
+    var confirming by rememberSaveable { mutableStateOf(false) }
     Card(shape = RoundedCornerShape(20.dp), modifier = Modifier.fillMaxWidth()) {
         Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            if (item.waiting) {
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    androidx.compose.material3.CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
-                    Column {
-                        Text("Waiting for ${item.name}…", fontWeight = FontWeight.Medium)
-                        Text("Open Bridgey on ${item.name}.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    }
-                }
-                TextButton(onClick = { pairing.cancelVerification(item.id) }) { Text("Cancel") }
-            } else {
-                Text("⚠ ${item.name} needs to be verified again", fontWeight = FontWeight.Medium, color = MaterialTheme.colorScheme.tertiary)
-                Text(
-                    "Its security key changed, so Bridgey stopped connecting to it. If you reset or reinstalled Bridgey on ${item.name}, verify it with a code.",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-                item.note?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error) }
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Button(onClick = { pairing.verifyAgain(item.id) }) { Text("Verify with code") }
-                    TextButton(onClick = { pairing.postponeVerification(item.id) }) { Text("Not now") }
-                }
-            }
+            Text("Pair your Macs again", fontWeight = FontWeight.Medium, color = MaterialTheme.colorScheme.tertiary, modifier = Modifier.semantics { heading() })
+            Text(
+                "Bridgey on this phone can no longer recognise your Macs. To keep them safe, each Mac needs to be paired again with a code.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            Button(onClick = { confirming = true }) { Text("Start over") }
         }
+    }
+    if (confirming) {
+        AlertDialog(
+            onDismissRequest = { confirming = false },
+            title = { Text("Forget all Macs on this phone?") },
+            text = { Text("They can't connect to this phone now anyway. Next, you pair each one again with a code.") },
+            confirmButton = {
+                TextButton(onClick = { confirming = false; pairing.resetIdentity() }) {
+                    Text("Forget all", color = MaterialTheme.colorScheme.error)
+                }
+            },
+            dismissButton = { TextButton(onClick = { confirming = false }) { Text("Cancel") } },
+        )
     }
 }
 
@@ -1180,7 +1187,15 @@ private fun DeviceScreen(
     }
     val screenSharing by pairing.screenCapture.isActive.collectAsStateWithLifecycle()
     val receivedLinks by pairing.quickActions.receivedLinks.collectAsStateWithLifecycle()
-    val identityVerifications by pairing.identityVerifications.collectAsStateWithLifecycle()
+    val identityLost by pairing.identityLost.collectAsStateWithLifecycle()
+    val stillPairedThere by pairing.stillPairedThere.collectAsStateWithLifecycle()
+    val devicesToPairAgain by pairing.devicesToPairAgain.collectAsStateWithLifecycle()
+    val forgotWithoutReaching by pairing.forgotWithoutReaching.collectAsStateWithLifecycle()
+    var forgetAndPairTarget by remember { mutableStateOf<DeviceListItem?>(null) }
+    var forgetTarget by remember { mutableStateOf<Pair<String, String>?>(null) }
+    // Connected devices apart from devices that only need attention (never shown as connected or hidden).
+    val connectedItems = deviceItems.filter { it.isConnected }
+    val attentionItems = deviceItems.filter { !it.isConnected && it.needsAttention }
     LazyColumn(
         modifier = modifier.fillMaxSize(),
         contentPadding = PaddingValues(horizontal = 18.dp, vertical = 12.dp),
@@ -1196,12 +1211,38 @@ private fun DeviceScreen(
             preferredDeviceId,
         )
         val legacy = context.legacyFeaturesApply
-        // A refused device is not in the device list: it gets its own card with the action.
-        identityVerifications.forEach { verification -> item(key = "verify-${verification.id}") { IdentityVerificationCard(verification, pairing) } }
+        // Only while this phone's own key is lost (never because of a peer).
+        if (identityLost) item(key = "identity-recovery") { IdentityRecoveryCard(pairing) }
+        if (devicesToPairAgain.isNotEmpty()) item(key = "pair-again") {
+            NoticeCard(
+                title = "Pair your Macs again",
+                detail = "Open Bridgey on ${devicesToPairAgain.joinToString(", ")}. Each one will ask to pair this phone again.",
+                action = "Done" to pairing::dismissDevicesToPairAgain,
+            )
+        }
+        stillPairedThere.forEach { (id, name) ->
+            item(key = "still-paired-$id") {
+                val peer = peers.firstOrNull { it.deviceIdHint == id && it.host != null }
+                NoticeCard(
+                    title = "Waiting for $name",
+                    detail = "On $name, click Pair Again. Both screens will then show a code.",
+                    action = peer?.let { found -> "Try again" to { pairing.pair(found.host!!, found.port ?: 42_458, name, id) } },
+                )
+            }
+        }
+        forgotWithoutReaching?.let { name ->
+            item(key = "forgot-without-reaching") {
+                NoticeCard(
+                    title = "Almost done",
+                    detail = "On $name, click Pair next to this phone. Both screens will show a code.",
+                    action = null,
+                )
+            }
+        }
         // MD-7: links from every Mac, each naming its sender (also after it disconnected).
         if (receivedLinks.isNotEmpty()) item { ReceivedLinksCard(pairing.quickActions) }
-        if (deviceItems.isNotEmpty()) {
-            if (deviceItems.size > 1) item { DeviceListSection(deviceItems, selectedDeviceId, onSelectDevice) }
+        if (connectedItems.isNotEmpty()) {
+            if (connectedItems.size > 1) item { DeviceListSection(connectedItems, selectedDeviceId, onSelectDevice) }
             val selected = context.selected
             if (selected == null) {
                 item { Text("Select a device to see it and act on it.", style = MaterialTheme.typography.bodySmall) }
@@ -1295,8 +1336,14 @@ private fun DeviceScreen(
                     )
                 }
             }
-        } else {
+        } else if (attentionItems.isEmpty() && stillPairedThere.isEmpty() && !identityLost) {
             item { DiscoveryHeader(pairingState, peers.isEmpty()) }
+        }
+        if (attentionItems.isNotEmpty()) {
+            item { SectionTitle("Needs attention") }
+            items(attentionItems, key = { "attention-${it.deviceId}" }) { item ->
+                AttentionCard(item, onForgetAndPairAgain = { forgetAndPairTarget = item })
+            }
         }
 
         if (fileTransfers.isNotEmpty()) {
@@ -1323,7 +1370,7 @@ private fun DeviceScreen(
         if (visiblePeers.isNotEmpty()) {
             item { SectionTitle("Nearby") }
             items(visiblePeers, key = { it.key }) { peer ->
-                PeerCard(peer, peer.deviceIdHint in trustedIds, pairing)
+                PeerCard(peer, peer.deviceIdHint in trustedIds, pairing, enabled = !identityLost)
             }
         }
 
@@ -1363,7 +1410,7 @@ private fun DeviceScreen(
 
         context.selected?.takeIf { it.deviceId in trustedIds }?.let { selected ->
             item {
-                TextButton(onClick = { pairing.forget(selected.deviceId) }, modifier = Modifier.fillMaxWidth()) {
+                TextButton(onClick = { forgetTarget = selected.deviceId to selected.name }, modifier = Modifier.fillMaxWidth().padding(top = 8.dp)) {
                     Text("Forget ${selected.name}")
                 }
             }
@@ -1375,6 +1422,81 @@ private fun DeviceScreen(
         }
         item { Spacer(Modifier.height(12.dp)) }
     }
+    forgetAndPairTarget?.let { item ->
+        ForgetAndPairAgainDialog(item.name, onConfirm = { pairing.forgetAndPairAgain(item.deviceId) }, onDismiss = { forgetAndPairTarget = null })
+    }
+    forgetTarget?.let { (id, name) ->
+        ForgetDialog(name, onConfirm = { pairing.forget(id) }, onDismiss = { forgetTarget = null })
+    }
+}
+
+/** A short notice with an optional action (stale pairing on a Mac, after a reset, forgot without reaching). */
+@Composable
+private fun NoticeCard(title: String, detail: String, action: Pair<String, () -> Unit>?) {
+    Card(shape = RoundedCornerShape(20.dp), modifier = Modifier.fillMaxWidth()) {
+        Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Column(Modifier.semantics(mergeDescendants = true) {}) {
+                Text(title, fontWeight = FontWeight.Medium)
+                Text(detail, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+            action?.let { (label, onClick) -> TextButton(onClick = onClick) { Text(label) } }
+        }
+    }
+}
+
+/** A Mac that is not connected and needs the user: never shown as connected, never hidden. */
+@Composable
+private fun AttentionCard(item: DeviceListItem, onForgetAndPairAgain: () -> Unit) {
+    Card(shape = RoundedCornerShape(20.dp), modifier = Modifier.fillMaxWidth()) {
+        Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Column(Modifier.semantics(mergeDescendants = true) {}) {
+                Text(item.name, style = MaterialTheme.typography.titleMedium)
+                Text("⚠ ${item.statusText}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.tertiary)
+                Text(
+                    when {
+                        item.blocked ->
+                            "Bridgey stopped a connection from a device using this name because it couldn't confirm it's the ${item.name} you paired. " +
+                                "Nothing was shared and your settings are unchanged."
+                        item.forgottenThere -> "${item.name} no longer recognises this phone, so they can't connect. Pair them again to keep using Bridgey."
+                        else -> "Open Bridgey on ${item.name} and follow the steps there. Nothing to do on this phone yet."
+                    },
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            // A blocked device is never offered Forget here: anyone on the network can cause that mark.
+            if (!item.blocked && item.forgottenThere) {
+                Button(onClick = onForgetAndPairAgain) { Text("Pair again") }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ForgetAndPairAgainDialog(name: String, onConfirm: () -> Unit, onDismiss: () -> Unit) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Pair $name again?") },
+        text = { Text("This phone forgets $name and pairs with it again. Continue only if Bridgey on $name is asking you to pair this phone.") },
+        confirmButton = { TextButton(onClick = { onDismiss(); onConfirm() }) { Text("Pair again", color = MaterialTheme.colorScheme.error) } },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
+    )
+}
+
+@Composable
+private fun ForgetDialog(name: String, onConfirm: () -> Unit, onDismiss: () -> Unit) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Forget $name?") },
+        text = {
+            Text(
+                "This phone stops connecting to $name and removes its settings. To use it again, pair both devices again. " +
+                    "$name keeps listing this phone until you forget it there too.",
+            )
+        },
+        confirmButton = { TextButton(onClick = { onDismiss(); onConfirm() }) { Text("Forget", color = MaterialTheme.colorScheme.error) } },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
+    )
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -1660,10 +1782,10 @@ private fun DeviceListSection(items: List<DeviceListItem>, selectedDeviceId: Str
                         Text(
                             listOf(item.detail, item.statusText).filter { it.isNotEmpty() }.joinToString(" · "),
                             style = MaterialTheme.typography.labelSmall,
-                            color = if (item.verification == null) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.tertiary,
+                            color = if (item.needsAttention) MaterialTheme.colorScheme.tertiary else MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                     }
-                    if (item.verification != null) Text("⚠", color = MaterialTheme.colorScheme.tertiary)
+                    if (item.needsAttention) Text("⚠", color = MaterialTheme.colorScheme.tertiary)
                     if (selected) Text("✓", color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Bold)
                 }
             }
@@ -1697,12 +1819,25 @@ private fun DiscoveryHeader(state: PairingState, empty: Boolean) {
 }
 
 @Composable
-private fun PeerCard(peer: DiscoveredPeer, trusted: Boolean, pairing: PairingCoordinator) {
-    Card(onClick = { peer.host?.let { pairing.pair(it, peer.port ?: 42_458, peer.deviceNameHint, peer.deviceIdHint) } }, shape = RoundedCornerShape(20.dp), modifier = Modifier.fillMaxWidth()) {
+private fun PeerCard(peer: DiscoveredPeer, trusted: Boolean, pairing: PairingCoordinator, enabled: Boolean = true) {
+    Card(
+        onClick = { peer.host?.let { pairing.pair(it, peer.port ?: 42_458, peer.deviceNameHint, peer.deviceIdHint) } },
+        enabled = enabled,
+        shape = RoundedCornerShape(20.dp),
+        modifier = Modifier.fillMaxWidth(),
+    ) {
         Row(Modifier.padding(18.dp), verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
                 Text(peer.deviceNameHint, fontWeight = FontWeight.SemiBold)
-                Text(if (trusted) "Paired · tap to reconnect" else "New device · tap to pair", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text(
+                    when {
+                        !enabled -> "Reset this phone's identity first"
+                        trusted -> "Paired · tap to reconnect"
+                        else -> "New device · tap to pair"
+                    },
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
             }
             Text("›", style = MaterialTheme.typography.headlineSmall, color = MaterialTheme.colorScheme.primary)
         }

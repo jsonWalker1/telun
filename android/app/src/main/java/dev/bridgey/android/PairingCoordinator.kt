@@ -73,8 +73,7 @@ import org.json.JSONArray
 sealed interface PairingState {
     data object Idle : PairingState
     data class Connecting(val peerName: String) : PairingState
-    /** [identityChanged]: re-verification of a paired device; confirming may replace its pinned key. */
-    data class Verification(val peerName: String, val code: String, val identityChanged: Boolean = false) : PairingState
+    data class Verification(val peerName: String, val code: String) : PairingState
     data class Connected(val deviceId: String, val peerName: String) : PairingState
     data class Failed(val message: String) : PairingState
 }
@@ -106,12 +105,6 @@ data class FileTransferState(
 )
 
 data class TrustedDevice(val id: String, val name: String)
-
-/**
- * A paired device whose changed security key this phone refused; [waiting] once the user chose to verify
- * it with the code and the code has not appeared yet; [note] why the last attempt failed, if it did.
- */
-data class IdentityVerificationItem(val id: String, val name: String, val waiting: Boolean, val note: String? = null)
 
 data class RemoteBatteryStatus(val level: Int, val isCharging: Boolean)
 
@@ -184,22 +177,52 @@ class PairingCoordinator(
     internal val kvmInput = KvmInputInjector(appContext, videoChannel)
     private val mutableState = MutableStateFlow<PairingState>(PairingState.Idle)
     val state: StateFlow<PairingState> = mutableState.asStateFlow()
-    private val identity: TelunIdentityKey = AndroidKeystoreIdentityKey().also {
-        android.util.Log.i("Bridgey", "IDENTITY loaded securityLevel=${it.securityLevel()} created=${it.created}")
-    }
+    private val identityPrefs = context.applicationContext.getSharedPreferences("bridgey.identity", Context.MODE_PRIVATE)
+    /** Null while this phone's own key is lost ([IdentityLifecycle]); only Reset identity sets it again. */
+    @Volatile private var identity: TelunIdentityKey? =
+        AndroidKeystoreIdentityKey.open(hadIdentity = identityPrefs.getBoolean(KEY_IDENTITY_CREATED, false)).also { key ->
+            if (key == null) {
+                android.util.Log.w("Bridgey", "IDENTITY key missing for this installation's identity; recovery needed, not creating one")
+            } else {
+                identityPrefs.edit().putBoolean(KEY_IDENTITY_CREATED, true).commit()
+                android.util.Log.i("Bridgey", "IDENTITY loaded securityLevel=${key.securityLevel()} created=${key.created}")
+            }
+        }
+    private val mutableIdentityLost = MutableStateFlow(identity == null)
+    private val resetting = java.util.concurrent.atomic.AtomicBoolean(false)
+    /** Guards a pin's check-and-write at completion against Forget (see completeIfConfirmed). */
+    private val trustLock = Any()
+    /** Set when this phone's own key is lost: only then is Reset identity offered. Never set by a peer. */
+    val identityLost: StateFlow<Boolean> = mutableIdentityLost.asStateFlow()
+    private val mutableBlockedDeviceIds = MutableStateFlow<Set<String>>(emptySet())
+    /**
+     * Paired devices whose last authenticated confirm proved a key other than their pin. Shown in the
+     * device list; nothing is offered for them except Forget (a pin never changes over the network).
+     */
+    val blockedDeviceIds: StateFlow<Set<String>> = mutableBlockedDeviceIds.asStateFlow()
+    private val mutablePeerIdentityLost = MutableStateFlow<Set<String>>(emptySet())
+    /** Paired here, but the device says it lost its own security key (`identity_lost`): a hint only. */
+    val peerIdentityLostDeviceIds: StateFlow<Set<String>> = mutablePeerIdentityLost.asStateFlow()
+    private val mutableForgottenThere = MutableStateFlow<Set<String>>(emptySet())
+    /**
+     * Paired here, but the device says it no longer has the pairing ([PairingAgreement]): listed with
+     * "forget it here to pair again". Unauthenticated, so it only explains why nothing connects.
+     */
+    val forgottenThereDeviceIds: StateFlow<Set<String>> = mutableForgottenThere.asStateFlow()
+    private val mutableStillPairedThere = MutableStateFlow<Map<String, String>>(emptyMap())
+    /** Unknown here, but the device still has an old pairing with this phone (deviceId → name). */
+    val stillPairedThere: StateFlow<Map<String, String>> = mutableStillPairedThere.asStateFlow()
+    private val mutableDevicesToPairAgain = MutableStateFlow<List<String>>(emptyList())
+    /** Names of the Macs this phone was paired with before Reset identity (in memory only, no trust). */
+    val devicesToPairAgain: StateFlow<List<String>> = mutableDevicesToPairAgain.asStateFlow()
+    private val mutableForgotWithoutReaching = MutableStateFlow<String?>(null)
+    /** "Forget and pair again" forgot a Mac it could not reach (its name): pair from that Mac. */
+    val forgotWithoutReaching: StateFlow<String?> = mutableForgotWithoutReaching.asStateFlow()
     // MULTI-DEVICE CORE (DeviceCore.kt): trust + presence per deviceId and one independent
     // PeerSession per device. Nothing below the routing seam is limited to a single peer.
     private val registry = DeviceRegistry(
         AndroidTrustRegistry(context.applicationContext.getSharedPreferences("bridgey.trust", Context.MODE_PRIVATE)),
     )
-    private val reverification = IdentityReverification()
-    private val identityVerificationNotes = java.util.concurrent.ConcurrentHashMap<String, String>()
-    private val mutableIdentityVerifications = MutableStateFlow<List<IdentityVerificationItem>>(emptyList())
-    /** Paired devices whose changed security key this phone refused (main screen cards). */
-    val identityVerifications: StateFlow<List<IdentityVerificationItem>> = mutableIdentityVerifications.asStateFlow()
-    private val mutableDeviceVerifications = MutableStateFlow<Map<String, DeviceVerification>>(emptyMap())
-    /** The device list status of every device whose security key check failed. */
-    internal val deviceVerifications: StateFlow<Map<String, DeviceVerification>> = mutableDeviceVerifications.asStateFlow()
     private val peers = PeerSessionManager<Session>(localDeviceId)
     private val mediaActionIdempotency = MediaActionIdempotency(now = SystemClock::elapsedRealtime)
     private val mediaContinuityBle = MediaContinuityBle()
@@ -562,8 +585,8 @@ class PairingCoordinator(
             context = appContext,
             identity = BleIdentity(
                 deviceId = localDeviceId,
-                identityKey = { runCatching { identity.publicKey() }.getOrNull() },
-                sign = { data -> runCatching { identity.sign(data) }.getOrNull() },
+                identityKey = { runCatching { identity?.publicKey() }.getOrNull() },
+                sign = { data -> runCatching { identity?.sign(data) }.getOrNull() },
             ),
             trustedKey = { deviceId -> registry.identityKey(deviceId)?.takeIf { deviceId in registry.trustedDeviceIds() } },
             diagnostics = diagnostics,
@@ -665,6 +688,8 @@ class PairingCoordinator(
 
     /** Opens one outgoing session. Never touches any other device's session. */
     private fun dial(host: String, port: Int, peerName: String, expectedDeviceId: String?, trigger: RetryTrigger) {
+        // Without its own key this phone cannot connect to anyone (the recovery card explains).
+        if (identity == null) return
         expectedDeviceId?.let { reconnectJobs.remove(it)?.cancel() }
         val dialKey = expectedDeviceId ?: "$host:$port"
         if (outgoingDials.putIfAbsent(dialKey, peerName) != null) return
@@ -728,8 +753,6 @@ class PairingCoordinator(
         failureMessage = null
         val verifying = peers.verifyingSession()
         if (verifying != null) {
-            reverification.cancelRequest(verifying.remoteDeviceId)
-            publishIdentityVerifications()
             // send() does a blocking socket write - callers include a Compose UI click handler.
             scope.launch {
                 verifying.send(Message(kind = "pairing.cancel", sessionId = verifying.id))
@@ -763,57 +786,67 @@ class PairingCoordinator(
     }
 
     /**
-     * "Verify with code", for a paired device whose changed key this phone refused: the next handshake
-     * shows the code here and asks the device to show it too, and the changed key is pinned once the
-     * user confirms the code.
+     * Reset identity, offered only while this phone's own key is lost ([identityLost]). Creates a new key
+     * and removes every pairing: no peer can continue with the lost key, and a pin never changes over
+     * the network, so each Mac is paired again (until QR recovery exists: Forget this phone there, then
+     * pair again).
      */
-    fun verifyAgain(deviceId: String) {
-        if (registry.identityKey(deviceId) == null || !reverification.requestVerification(deviceId)) return
-        identityVerificationNotes.remove(deviceId)
-        publishIdentityVerifications()
-        android.util.Log.i("Bridgey", "IDENTITY verification with a code requested for peer=${deviceId.take(8)}")
-        failureMessage = null
-        reconnectJobs.remove(deviceId)?.cancel()
-        reconnectAttempts.remove(deviceId)
+    fun resetIdentity() {
+        if (!resetting.compareAndSet(false, true)) return
         scope.launch {
-            val current = peers.session(deviceId)
-            if (current != null) endSession(current, Reconnect.IMMEDIATE) else connectTrustedPeersIfNeeded(RetryTrigger.USER)
-            refreshState()
+            try {
+                if (identity != null) return@launch
+                val key = runCatching { AndroidKeystoreIdentityKey.reset() }.getOrElse {
+                    android.util.Log.w("Bridgey", "IDENTITY reset failed: ${it.javaClass.simpleName}")
+                    failureMessage = "Could not reset this phone's identity."
+                    refreshState()
+                    return@launch
+                }
+                identityPrefs.edit().putBoolean(KEY_IDENTITY_CREATED, true).commit()
+                // Pairings are removed before the new key can be presented to anyone.
+                val paired = registry.trustedDeviceIds()
+                mutableDevicesToPairAgain.value = trustedDevices.value.map { it.name }.sorted()
+                paired.forEach(::forget)
+                identity = key
+                mutableIdentityLost.value = false
+                android.util.Log.i("Bridgey", "IDENTITY reset by the user; ${paired.size} pairings removed")
+                refreshState()
+            } finally {
+                resetting.set(false)
+            }
         }
     }
 
-    /** Whether this phone refused the device's changed key (then it can be verified with the code). */
-    fun canVerifyIdentity(deviceId: String): Boolean = reverification.canVerify(deviceId)
+    fun dismissDevicesToPairAgain() { mutableDevicesToPairAgain.value = emptyList() }
 
-    /** Stops waiting for the code; the device stays refused and can be verified later. */
-    fun cancelVerification(deviceId: String) {
-        reverification.cancelRequest(deviceId)
-        publishIdentityVerifications()
-    }
-
-    /** "Not now": hides the card until the device is refused again. */
-    fun postponeVerification(deviceId: String) {
-        reverification.notNow(deviceId)
-        publishIdentityVerifications()
-    }
-
-    private fun publishIdentityVerifications() {
-        val names = trustedDevices.value.associate { it.id to it.name }
-        mutableIdentityVerifications.value = reverification.pending().map { (id, waiting) ->
-            IdentityVerificationItem(id, names[id] ?: "Paired device", waiting, identityVerificationNotes[id])
+    /**
+     * "Forget and pair again": the user's explicit choice for a Mac that says it no longer has this
+     * pairing (forgottenThere). Forgets it, then starts a new pairing with it right away: a pairing new on
+     * both devices, so the code appears on both screens. Only a local action; nothing a peer sends starts
+     * it. The endpoint is taken before Forget.
+     */
+    fun forgetAndPairAgain(deviceId: String) {
+        val name = trustedDevices.value.firstOrNull { it.id == deviceId }?.name ?: "this Mac"
+        val endpoint = registry.endpoints(deviceId).firstOrNull()
+        forget(deviceId)
+        if (endpoint == null) {
+            mutableForgotWithoutReaching.value = name
+            return
         }
-        mutableDeviceVerifications.value = names.keys.mapNotNull { id -> reverification.status(id)?.let { id to it } }.toMap()
+        android.util.Log.i("Bridgey", "PAIRING forget and pair again peer=${deviceId.take(8)}")
+        pair(endpoint.host, endpoint.port, name, deviceId)
     }
 
     fun forget(deviceId: String) {
+        mutableBlockedDeviceIds.update { it - deviceId }
+        mutableForgottenThere.update { it - deviceId }
+        mutablePeerIdentityLost.update { it - deviceId }
         // P5: nothing of this Mac stays a media candidate over BLE (before its session ends).
         mediaContinuityBle.forget(deviceId)
         bleMediaStates.forget(deviceId)
         synchronized(bleLock) { blePeripheral?.closeDevice(deviceId) }
-        registry.forget(deviceId)
-        reverification.forget(deviceId)
-        identityVerificationNotes.remove(deviceId)
-        publishIdentityVerifications()
+        // Under the trust lock: a reconnect completing at this moment cannot pin the device again.
+        synchronized(trustLock) { registry.forget(deviceId) }
         linkOutages.forget(deviceId)
         retryShadow.forget(deviceId)
         settings.removeDevice(deviceId)
@@ -2129,7 +2162,7 @@ class PairingCoordinator(
                     deviceId = localDeviceId,
                     deviceName = localDeviceName,
                     publicKey = current.localEphemeralKey,
-                    reverify = expectedDeviceId?.let(reverification::requiresCode)?.takeIf { it },
+                    paired = expectedDeviceId?.let { registry.identityKey(it) != null } ?: false,
                 ),
             )
         }
@@ -2214,11 +2247,18 @@ class PairingCoordinator(
             endSession(current, Reconnect.IMMEDIATE)
         } else if (current.verificationExpired) {
             failSession(current, "Verification code expired. Try pairing again.", LinkReason.HANDSHAKE_TIMEOUT)
+        } else if (current.closedWithExplanation) {
+            // Closed on purpose; the device list or a card already says why (not a dialog per attempt).
+            endSession(current, Reconnect.NONE)
         } else {
             val reason = result.exceptionOrNull()?.let { "disconnected before confirmation: ${it.message}" }
                 ?: "disconnected before confirmation"
             android.util.Log.w("Bridgey", "CONNECTION lost: $reason")
-            failSession(current, "Pairing connection lost")
+            // A paired device's automatic reconnect that drops is retried quietly; a dialog belongs to a
+            // pairing the user started (a code was shown).
+            val peer = current.remoteDeviceId.ifEmpty { current.expectedDeviceId.orEmpty() }
+            val pairedReconnect = peer.isNotEmpty() && registry.identityKey(peer) != null && peers.phase(current) != PeerSessionPhase.VERIFYING
+            failSession(current, "Pairing connection lost", showToUser = !pairedReconnect)
         }
     }
 
@@ -2235,7 +2275,7 @@ class PairingCoordinator(
             if (phase == PeerSessionPhase.CONNECTED) return@launch
             val expired = HandshakeGate.expiredDeadline(
                 phase, current.createdAtMillis, current.verifyingSinceMillis, SystemClock.elapsedRealtime(),
-                HANDSHAKE_TIMEOUT_MILLIS, VERIFICATION_TIMEOUT_MILLIS, current.awaitingPeerSinceMillis,
+                HANDSHAKE_TIMEOUT_MILLIS, VERIFICATION_TIMEOUT_MILLIS,
             ) ?: continue
             when (expired) {
                 HandshakeGate.Deadline.HANDSHAKE -> {
@@ -2244,8 +2284,6 @@ class PairingCoordinator(
                 }
                 HandshakeGate.Deadline.VERIFICATION -> {
                     android.util.Log.w("Bridgey", "PAIRING verification timed out peer=${current.deviceIdForLog()}")
-                    reverification.cancelRequest(current.remoteDeviceId)
-                    publishIdentityVerifications()
                     current.verificationExpired = true
                     current.send(Message(kind = "pairing.cancel", sessionId = current.id))
                 }
@@ -2305,7 +2343,12 @@ class PairingCoordinator(
     }
 
     /** Fails one session (handshake or protocol error) and backs off reconnecting to that device only. */
-    private fun failSession(current: Session, message: String, reason: LinkReason = LinkReason.PROTOCOL_ERROR, showToUser: Boolean = true) {
+    private fun failSession(
+        current: Session,
+        message: String,
+        reason: LinkReason = LinkReason.PROTOCOL_ERROR,
+        showToUser: Boolean = true,
+    ) {
         android.util.Log.w("Bridgey", "PAIRING failed: $message (peer=${current.deviceIdForLog()})")
         if (current.closeReason == null) current.closeReason = reason
         if (showToUser) failureMessage = message
@@ -2406,8 +2449,7 @@ class PairingCoordinator(
         val verifyingCode = verifying?.code
         val failure = failureMessage
         mutableState.value = when {
-            verifying != null && verifyingCode != null ->
-                PairingState.Verification(verifying.peerName, verifyingCode, verifying.reverificationCodeShownAtMillis > 0L)
+            verifying != null && verifyingCode != null -> PairingState.Verification(verifying.peerName, verifyingCode)
             active != null && peers.phase(active) == PeerSessionPhase.CONNECTED ->
                 PairingState.Connected(active.remoteDeviceId, active.peerName)
             failure != null -> PairingState.Failed(failure)
@@ -2421,6 +2463,8 @@ class PairingCoordinator(
 
     /** Dials every trusted, discovered device that has no session yet (lower deviceId dials). */
     private fun connectTrustedPeersIfNeeded(trigger: RetryTrigger) {
+        // Without its own key this phone cannot reconnect to anyone (the recovery card explains).
+        if (identity == null) return
         if (server == null) {
             recordReconnectDecisions(trigger, listening = false)
             return
@@ -2514,12 +2558,20 @@ class PairingCoordinator(
                 if (handshakeVerdict(current, message) != HandshakeGate.Verdict.ACCEPT) return rejectHandshake(current, message)
                 if (!HandshakeGate.hasRequiredFields(message.kind, message.deviceId, message.publicKey)) return rejectHandshake(current, message)
                 val remoteId = message.deviceId!!
+                // Without its own key this phone presents nothing; it only says why, so the device can tell
+                // its user instead of retrying in silence.
+                if (identity == null) {
+                    current.send(Message(kind = "pairing.cancel", sessionId = message.sessionId, status = IDENTITY_LOST_STATUS))
+                    current.closedWithExplanation = true
+                    current.close()
+                    return
+                }
                 current.id = message.sessionId
                 current.peerName = message.deviceName ?: "Bridgey device"
                 if (!identify(current, remoteId)) return
                 current.remoteDeviceId = remoteId
-                current.peerShowsCode = message.reverify == true
                 current.remoteEphemeralKey = message.publicKey!!
+                current.peerSaysPaired = message.paired
                 current.keyPair = Crypto.generateKeyPair()
                 current.localEphemeralKey = Crypto.encodePublicKey(current.keyPair!!)
                 val material = Crypto.pairingMaterial(current.keyPair!!, current.remoteEphemeralKey, current.id)
@@ -2532,7 +2584,7 @@ class PairingCoordinator(
                         deviceId = localDeviceId,
                         deviceName = localDeviceName,
                         publicKey = current.localEphemeralKey,
-                        reverify = reverification.requiresCode(remoteId).takeIf { it },
+                        paired = registry.identityKey(remoteId) != null,
                     ),
                 )
                 authenticateOrPrompt(current)
@@ -2544,8 +2596,8 @@ class PairingCoordinator(
                 if (!identify(current, remoteId)) return
                 current.peerName = message.deviceName ?: current.peerName
                 current.remoteDeviceId = remoteId
-                current.peerShowsCode = message.reverify == true
                 current.remoteEphemeralKey = message.publicKey!!
+                current.peerSaysPaired = message.paired
                 val keyPair = current.keyPair ?: return rejectHandshake(current, message)
                 val material = Crypto.pairingMaterial(keyPair, current.remoteEphemeralKey, current.id)
                 current.code = material.code
@@ -2563,60 +2615,42 @@ class PairingCoordinator(
                 val identityKey = message.identityKey ?: return failSession(current, "Invalid pairing confirmation")
                 val proof = message.proof ?: return failSession(current, "Invalid pairing confirmation")
                 val signature = message.signature ?: return failSession(current, "Invalid pairing confirmation")
-                val evaluation = registry.evaluate(remoteId, identityKey)
-                if (reverification.decide(evaluation, remoteId) == IdentityDecision.REJECT) {
-                    current.shadowIdentityMismatch = true
-                    // Never rebound here: the user can verify it with the code (main screen card). Not a
-                    // dialog: the reconnect loop would raise it again and again.
-                    android.util.Log.i("Bridgey", "IDENTITY peer=${remoteId.take(8)} presented another key; rejected")
-                    if (evaluation == TrustEvaluation.IDENTITY_MISMATCH && !reverification.canVerify(remoteId)) {
-                        reverification.keyRefused(remoteId)
-                        publishIdentityVerifications()
+                val authenticated = Crypto.verifyConfirmationProof(pairingKey, current.id, remoteId, identityKey, proof) &&
+                    Crypto.verifySignature(identityKey, authTranscript(current), signature)
+                when (ConfirmGate.decide(current.remoteDeviceId, remoteId, registry.evaluate(remoteId, identityKey), authenticated, current.confirmedAsPaired)) {
+                    ConfirmOutcome.ACCEPT -> Unit
+                    ConfirmOutcome.REJECT -> return failSession(current, "Pairing authentication failed", LinkReason.AUTH_ERROR)
+                    ConfirmOutcome.BLOCKED -> {
+                        // A pin never changes over the network: the device stays blocked until the user
+                        // forgets it here. Nothing it sends can lead to a prompt or a replacement. Shown
+                        // in the device list, not as a dialog (the reconnect loop would repeat it).
+                        current.shadowIdentityMismatch = true // R3a: a proven pinned-key mismatch
+                        android.util.Log.w("Bridgey", "IDENTITY peer=${remoteId.take(8)} proved a key other than its pin; blocked")
+                        mutableBlockedDeviceIds.update { it + remoteId }
+                        if (current.closeReason == null) current.closeReason = LinkReason.AUTH_ERROR
+                        current.closedWithExplanation = true
+                        current.close()
+                        return
                     }
-                    // Tells the device why (older builds ignore the status): it lists this phone as
-                    // "verify on <phone>" instead of a device that just went offline.
-                    current.send(Message(kind = "pairing.cancel", sessionId = current.id, status = IDENTITY_CHANGED_STATUS))
-                    return failSession(current, "Security key of a paired device changed", LinkReason.AUTH_ERROR, showToUser = false)
                 }
-                if (
-                    remoteId != current.remoteDeviceId || !Crypto.verifyConfirmationProof(
-                        pairingKey,
-                        current.id,
-                        remoteId,
-                        identityKey,
-                        proof,
-                    ) || !Crypto.verifySignature(identityKey, authTranscript(current), signature)
-                ) return failSession(current, "Pairing authentication failed", LinkReason.AUTH_ERROR)
-                val codeShownAt = current.reverificationCodeShownAtMillis
-                if (codeShownAt > 0L &&
-                    IdentityReverification.confirmedWithoutComparing(codeShownAt, SystemClock.elapsedRealtime())
-                ) {
-                    // The peer confirmed automatically: it showed no code, so nothing here is verified.
-                    android.util.Log.i("Bridgey", "IDENTITY peer=${remoteId.take(8)} confirmed without showing the code; refused")
-                    reverification.cancelRequest(remoteId)
-                    identityVerificationNotes[remoteId] =
-                        "${current.peerName} didn't show the code, so nothing was changed. Update Bridgey on ${current.peerName}, then try again."
-                    publishIdentityVerifications()
-                    return failSession(current, "Peer confirmed without showing the code", LinkReason.AUTH_ERROR, showToUser = false)
-                }
-                current.replacesPinnedIdentity = evaluation == TrustEvaluation.IDENTITY_MISMATCH
                 current.remoteIdentityKey = identityKey
                 synchronized(current) { current.remoteConfirmed = true }
                 completeIfConfirmed(current)
             }
             // F14: a cancel ends only a handshake in progress, never a connected session.
             "pairing.cancel" -> {
-                // The device refused this phone's key: only a hint for the device list (its session ends
-                // anyway), never a change of trust. Recorded only after this phone presented its key.
-                val peerId = current.remoteDeviceId
-                if (message.status == IDENTITY_CHANGED_STATUS && message.sessionId == current.id && current.localConfirmed &&
-                    registry.identityKey(peerId) != null && reverification.status(peerId) == null
+                // The paired device this phone dialled lost its own key: a hint for the list, no trust change.
+                val peer = current.expectedDeviceId
+                if (message.status == IDENTITY_LOST_STATUS && current.initiatedLocally && message.sessionId == current.id &&
+                    peer != null && registry.identityKey(peer) != null && peers.phase(current) != PeerSessionPhase.CONNECTED
                 ) {
-                    android.util.Log.i("Bridgey", "IDENTITY peer=${peerId.take(8)} refused this phone's key")
-                    reverification.refusedByPeer(peerId)
-                    publishIdentityVerifications()
+                    android.util.Log.i("Bridgey", "PAIRING peer=${peer.take(8)} says it lost its security key")
+                    mutablePeerIdentityLost.update { it + peer }
+                    current.closedWithExplanation = true
+                    endSession(current, Reconnect.BACKOFF)
+                } else if (handshakeVerdict(current, message) == HandshakeGate.Verdict.ACCEPT) {
+                    endSession(current, Reconnect.NONE)
                 }
-                if (handshakeVerdict(current, message) == HandshakeGate.Verdict.ACCEPT) endSession(current, Reconnect.NONE)
             }
             "features.update" -> receiveFeatureState(current, message)
             "clipboard.update" -> receiveClipboard(current, message, rich = false)
@@ -3217,11 +3251,34 @@ class PairingCoordinator(
     }
 
     private fun authenticateOrPrompt(current: Session) {
-        val pinned = registry.identityKey(current.remoteDeviceId) != null
-        val reverifying = pinned && (reverification.requiresCode(current.remoteDeviceId) || current.peerShowsCode)
-        if (pinned && !reverifying) {
-            confirm(current)
-            return
+        val id = current.remoteDeviceId
+        when (PairingAgreement.decide(registry.identityKey(id) != null, current.peerSaysPaired)) {
+            PairingAgreement.FORGOTTEN_THERE -> {
+                // Confirming automatically would show the device a code with nothing here to compare.
+                android.util.Log.i("Bridgey", "PAIRING peer=${id.take(8)} no longer has this pairing; not confirming")
+                mutablePeerIdentityLost.update { it - id }
+                mutableForgottenThere.update { it + id }
+                if (current.closeReason == null) current.closeReason = LinkReason.AUTH_ERROR
+                current.closedWithExplanation = true
+                current.close()
+                return
+            }
+            PairingAgreement.STILL_PAIRED_THERE -> {
+                // The device would confirm without a code: a code here would have nothing to compare with.
+                android.util.Log.i("Bridgey", "PAIRING peer=${id.take(8)} still has an old pairing with this phone; no code shown")
+                mutableStillPairedThere.update { it + (id to current.peerName) }
+                if (current.closeReason == null) current.closeReason = LinkReason.AUTH_ERROR
+                current.closedWithExplanation = true
+                current.close()
+                return
+            }
+            PairingAgreement.RECONNECT -> {
+                mutableStillPairedThere.update { it - id }
+                current.confirmedAsPaired = true
+                confirm(current)
+                return
+            }
+            PairingAgreement.NEW_PAIRING -> mutableStillPairedThere.update { it - id }
         }
         val other = peers.verifyingSession()
         if (other != null && other !== current) {
@@ -3232,7 +3289,6 @@ class PairingCoordinator(
             return
         }
         current.verifyingSinceMillis = SystemClock.elapsedRealtime()
-        if (reverifying) current.reverificationCodeShownAtMillis = current.verifyingSinceMillis
         peers.setPhase(PeerSessionPhase.VERIFYING, current)
         refreshState()
     }
@@ -3242,9 +3298,17 @@ class PairingCoordinator(
         synchronized(current) {
             if (current.localConfirmed) return
             current.localConfirmed = true
-            if (!current.remoteConfirmed) current.awaitingPeerSinceMillis = SystemClock.elapsedRealtime()
         }
-        val identityKey = identity.publicKey()
+        // Nothing is presented without this phone's own key (lost, or Keystore failing): never a substitute.
+        val key = identity
+        val identityKey = key?.let { runCatching { it.publicKey() }.getOrNull() }
+        val signature = key?.let { runCatching { it.sign(authTranscript(current)) }.getOrNull() }
+        if (identityKey == null || signature == null) {
+            android.util.Log.w("Bridgey", "IDENTITY unavailable; closing session instead of presenting an identity")
+            current.closedWithExplanation = true
+            current.close()
+            return
+        }
         val sent = current.send(
             Message(
                 kind = "pairing.confirm",
@@ -3252,7 +3316,7 @@ class PairingCoordinator(
                 deviceId = localDeviceId,
                 identityKey = identityKey,
                 proof = Crypto.confirmationProof(current.pairingKey!!, current.id, localDeviceId, identityKey),
-                signature = identity.sign(authTranscript(current)),
+                signature = signature,
             ),
         )
         // ZOMBIE-SESSION GUARD (2026-10-01): a confirmation that never reached the peer must not
@@ -3278,29 +3342,45 @@ class PairingCoordinator(
     private fun completeIfConfirmed(current: Session) {
         // Both confirms can arrive at once (user tap on IO, peer's confirm on the read loop):
         // only one caller completes the session.
-        val complete = synchronized(current) {
-            if (current.completed || !(current.localConfirmed && current.remoteConfirmed)) false
-            else { current.completed = true; true }
+        // Not connected until the device accepts this phone too (its encrypted feature state), so a device
+        // that refuses this phone's key never shows up as connected for a moment (CompletionGate).
+        val step = synchronized(current) {
+            if (!(current.localConfirmed && current.remoteConfirmed)) CompletionGate.Step.NONE else current.completion.bothConfirmed()
         }
-        if (complete) {
+        if (step == CompletionGate.Step.HOLD) {
+            // F12: the ephemeral private key is not needed once the session key exists.
+            current.keyPair = null
+            sendFeatureState(current)
+            scope.launch {
+                delay(FEATURE_STATE_GRACE_MILLIS)
+                if (peers.contains(current) && current.completion.graceExpired()) {
+                    android.util.Log.i("Bridgey", "PAIRING peer=${current.deviceIdForLog()} sent no feature state; connected without it")
+                    completeIfConfirmed(current)
+                }
+            }
+        }
+        if (step == CompletionGate.Step.COMPLETE) {
             // ZOMBIE-SESSION GUARD (2026-10-01): only a session still owning its deviceId may become
             // connected. A session replaced or failed meanwhile is closed instead.
             val id = current.remoteDeviceId
-            if (peers.deviceId(current) != id) {
-                android.util.Log.w("Bridgey", "PAIRING verification ignored: session is no longer active")
+            val key = current.remoteIdentityKey!!
+            // The check and the write are one step under the trust lock, against a Forget in between: a
+            // session confirmed as paired only refreshes a pin that still exists (QR review 2 N1).
+            val pinned = synchronized(trustLock) {
+                peers.deviceId(current) == id &&
+                    (!current.confirmedAsPaired || registry.evaluate(id, key) == TrustEvaluation.TRUSTED) &&
+                    registry.remember(id, current.peerName, key)
+            }
+            if (!pinned) {
+                android.util.Log.w("Bridgey", "PAIRING verification ignored: session is no longer active or no longer paired")
                 current.close()
                 return
             }
-            if (current.replacesPinnedIdentity) {
-                // Reached only with the user's confirm of the code (IdentityReverification).
-                registry.replaceIdentity(id, current.peerName, current.remoteIdentityKey!!)
-                android.util.Log.i("Bridgey", "IDENTITY peer=${id.take(8)} new identity key pinned after code verification")
-            } else {
-                registry.remember(id, current.peerName, current.remoteIdentityKey!!)
-            }
-            reverification.verified(id)
-            identityVerificationNotes.remove(id)
-            publishIdentityVerifications()
+            mutableBlockedDeviceIds.update { it - id }
+            mutableForgottenThere.update { it - id }
+            mutablePeerIdentityLost.update { it - id }
+            mutableForgotWithoutReaching.value = null
+            mutableDevicesToPairAgain.update { names -> names - current.peerName }
             // F12: the ephemeral private key is not needed once the session key exists.
             current.keyPair = null
             peers.markConnected(current)
@@ -3314,7 +3394,7 @@ class PairingCoordinator(
             )
             recordLink(linkOutages.connected(id))
             retryShadow.attemptAuthenticated(id, current.shadowAttempt, sessionPseudonym(current.id))
-            sendFeatureState(current)
+            // The feature state was already sent while waiting for the device's.
             if (settings.state.value.preferredDeviceId == null) settings.setPreferredDevice(id)
             recomputeActivePeer()
             peerLifecycle.sessionStarted(id, current) { peers.connectedSession(id) === current }
@@ -3433,7 +3513,7 @@ class PairingCoordinator(
     }
 
     private fun sendFeatureState(current: Session) {
-        if (peers.phase(current) != PeerSessionPhase.CONNECTED || current.pairingKey == null) return
+        if ((peers.phase(current) != PeerSessionPhase.CONNECTED && !current.completion.isHolding()) || current.pairingKey == null) return
         val featureValues = JSONObject()
         PeerFeatureState.payload(current.remoteDeviceId) { feature, id -> settings.isEnabled(feature, id) }
             .forEach { (key, enabled) -> featureValues.put(key, enabled) }
@@ -3455,7 +3535,10 @@ class PairingCoordinator(
     }
 
     private fun receiveFeatureState(current: Session, message: Message) {
-        if (peers.phase(current) != PeerSessionPhase.CONNECTED || message.sessionId != current.id) return
+        // Before CONNECTED only once both confirms are verified (CompletionGate): the device may send it
+        // between this phone's confirm and this phone's completion.
+        val bothConfirmed = synchronized(current) { current.localConfirmed && current.remoteConfirmed }
+        if ((peers.phase(current) != PeerSessionPhase.CONNECTED && !bothConfirmed) || message.sessionId != current.id) return
         val messageId = message.messageId ?: return
         if (!current.acceptMessageId(messageId)) return
         val plaintext = Crypto.decrypt(
@@ -3467,11 +3550,7 @@ class PairingCoordinator(
             ?: return failSession(current, "Invalid feature state")
         val values = payload.optJSONObject("features") ?: return failSession(current, "Invalid feature state")
         if (payload.optInt("version") != 1) return
-        // The device sent its feature state, so it accepted this phone's key.
-        if (reverification.isRefusedByPeer(current.remoteDeviceId)) {
-            reverification.acceptedByPeer(current.remoteDeviceId)
-            publishIdentityVerifications()
-        }
+        if (current.completion.peerFeatureState()) completeIfConfirmed(current)
         val received = BridgeyFeature.entries.associateWith { feature ->
             if (!values.has(feature.key)) {
                 if (!featureEnabledByLegacyPeer(feature)) return@associateWith false
@@ -3665,8 +3744,11 @@ class PairingCoordinator(
         const val MAX_NOTIFICATION_ICON_BASE64_LENGTH = 28 * 1024
         const val HEARTBEAT_INTERVAL_MILLIS = 10_000L
         const val HANDSHAKE_TIMEOUT_MILLIS = 30_000L
-        /** `pairing.cancel` status: the sender refused this device's changed security key. */
-        const val IDENTITY_CHANGED_STATUS = "identity_changed"
+        /** UX only (CompletionGate): how long a verified device gets to send its feature state. */
+        const val FEATURE_STATE_GRACE_MILLIS = 3_000L
+        /** `pairing.cancel` status: the sender lost its own security key (in recovery). A hint only. */
+        const val IDENTITY_LOST_STATUS = "identity_lost"
+        private const val KEY_IDENTITY_CREATED = "identity.keyCreated"
         /** F15: how long a verification code stays on screen (docs/protocol.md: two minutes). */
         const val VERIFICATION_TIMEOUT_MILLIS = 120_000L
         const val HANDSHAKE_WATCHDOG_TICK_MILLIS = 1_000L
@@ -3695,7 +3777,13 @@ class PairingCoordinator(
         // Guarded by the session's monitor (confirm / completeIfConfirmed run on two threads).
         var localConfirmed = false
         var remoteConfirmed = false
-        var completed = false
+        val completion = CompletionGate()
+        /** Confirmed without a code because the device was paired: it can never create a pin (ConfirmGate). */
+        @Volatile var confirmedAsPaired = false
+        /** What the device declared in its offer or answer (PairingAgreement); null from older builds. */
+        @Volatile var peerSaysPaired: Boolean? = null
+        /** Closed on purpose for a reason the UI shows elsewhere (blocked, not paired there, no identity). */
+        @Volatile var closedWithExplanation = false
         @Volatile var lastReceivedAtMillis = SystemClock.elapsedRealtime()
         @Volatile var heartbeatSupported = false
         /** CONNECTIVITY DIAGNOSTICS V1: why this session ended, set where the cause is known. */
@@ -3703,20 +3791,12 @@ class PairingCoordinator(
         /** R3a shadow policy: the first post-authentication message was seen / the pinned key differed. */
         @Volatile var shadowActiveReported = false
         @Volatile var shadowIdentityMismatch = false
-        /** The peer's confirmed key differs from its pin; set only when re-verification allowed it. */
-        @Volatile var replacesPinnedIdentity = false
-        /** The peer asked in its offer or answer to verify with the code (it shows the code too). */
-        @Volatile var peerShowsCode = false
-        /** When this phone showed the code for a pinned peer (re-verification); 0 otherwise. */
-        @Volatile var reverificationCodeShownAtMillis = 0L
         /** R3a attempt journal: the outgoing attempt that opened this session (null for inbound). */
         @Volatile var shadowAttempt: Int? = null
         /** The device an outgoing dial targets (discovery hint) until the peer identifies itself. */
         var expectedDeviceId: String? = null
         val createdAtMillis = SystemClock.elapsedRealtime()
         @Volatile var verifyingSinceMillis = 0L
-        /** Set when this side confirmed before the peer; the peer then gets the verification time. */
-        @Volatile var awaitingPeerSinceMillis = 0L
         @Volatile var verificationExpired = false
         var unconsumedFeatureMessages = 0
         private val seenMessageIds = LinkedHashSet<String>()
@@ -3873,11 +3953,8 @@ internal data class Message(
     val transferId: String? = null,
     val sequence: Long? = null,
     val status: String? = null,
-    /**
-     * `pairing.offer`/`pairing.answer`: the sender shows the verification code for this pinned peer
-     * and asks it to show the code too (identity re-verification). Older builds ignore it.
-     */
-    val reverify: Boolean? = null,
+    /** `pairing.offer`/`pairing.answer`: whether the sender holds a pin for the receiver (PairingAgreement). */
+    val paired: Boolean? = null,
 ) {
     fun encode(): String = JSONObject().apply {
         put("kind", kind)
@@ -3894,7 +3971,7 @@ internal data class Message(
         transferId?.let { put("transferId", it) }
         sequence?.let { put("sequence", it) }
         status?.let { put("status", it) }
-        reverify?.let { put("reverify", it) }
+        paired?.let { put("paired", it) }
     }.toString()
 
     companion object {
@@ -3914,7 +3991,7 @@ internal data class Message(
                 transferId = it.optString("transferId").takeIf(String::isNotEmpty),
                 sequence = if (it.has("sequence")) it.getLong("sequence") else null,
                 status = it.optString("status").takeIf(String::isNotEmpty),
-                reverify = if (it.optBoolean("reverify", false)) true else null,
+                paired = if (it.has("paired")) it.optBoolean("paired") else null,
             )
         }
     }

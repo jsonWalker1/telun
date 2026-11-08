@@ -28,11 +28,10 @@ struct DeviceListSection: View {
                     Text(item.name).font(.callout).lineLimit(1)
                     Text([item.detail, item.statusText].filter { !$0.isEmpty }.joined(separator: " · "))
                         .font(.caption2)
-                        .foregroundStyle(item.verification == nil ? .secondary : Color.orange)
-                        .fixedSize(horizontal: false, vertical: true)
+                        .foregroundStyle(item.needsAttention ? Color.orange : .secondary)
                 }
                 Spacer()
-                if item.verification != nil { Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.orange) }
+                if item.needsAttention { Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.orange) }
                 if selected { Image(systemName: "checkmark").foregroundStyle(Color.accentColor) }
             }
             .padding(.vertical, 6)

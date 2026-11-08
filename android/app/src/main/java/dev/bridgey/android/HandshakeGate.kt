@@ -63,15 +63,9 @@ internal object HandshakeGate {
         nowMillis: Long,
         handshakeTimeoutMillis: Long,
         verificationTimeoutMillis: Long,
-        /** When this side sent its confirm and waits for the peer's (0: not yet). */
-        awaitingPeerSinceMillis: Long = 0L,
     ): Deadline? = when (phase) {
-        // The peer may be showing the code (identity re-verification): it gets the verification time.
-        null, PeerSessionPhase.CONNECTING -> if (awaitingPeerSinceMillis > 0L) {
-            if (nowMillis - awaitingPeerSinceMillis > verificationTimeoutMillis) Deadline.HANDSHAKE else null
-        } else {
+        null, PeerSessionPhase.CONNECTING ->
             if (nowMillis - createdAtMillis > handshakeTimeoutMillis) Deadline.HANDSHAKE else null
-        }
         PeerSessionPhase.VERIFYING ->
             if (nowMillis - verifyingSinceMillis > verificationTimeoutMillis) Deadline.VERIFICATION else null
         PeerSessionPhase.CONNECTED -> null

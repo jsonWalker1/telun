@@ -194,7 +194,10 @@ Feature messages are deduplicated per session by `messageId` (last 256, `:3067โ€
 1. **Device identity** = device id + identity key, with the key as the root. The id is only a
    label; trust is never granted on id, name, IP, hostname or account.
 2. **Trust** is created only by a mutual, user-confirmed SAS with codes visible on both screens and
-   pairing started locally. It is never rebound to another key and is removed only by the user.
+   pairing started locally. It is never rebound to another key over the network and is removed
+   only by the user. A device that lost its own key is not re-keyed silently: its user resets it
+   locally (new key, all pairings removed) and each peer forgets it and pairs again; a locally
+   started QR recovery will replace that step (`docs/QR_PAIRING_V1.md` ยง6.4, rev 3).
 3. **Authorization** is separate from trust: per device, per feature; sensitive features need an
    explicit grant (decision pending, F8).
 4. **Revocation** is local and immediate. A forgotten device is never prompted for automatically

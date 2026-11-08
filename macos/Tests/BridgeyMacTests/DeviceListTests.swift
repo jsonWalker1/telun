@@ -267,17 +267,29 @@ final class DeviceListTests: XCTestCase {
         }
     }
 
-    func testADeviceWithAFailedKeyCheckStaysListedWithWhatToDo() {
+    func testABlockedDeviceStaysListedAndIsNeverSelected() {
         let entries = [entry(air, "Air", .macos, .computer, connected: false)]
         XCTAssertTrue(DeviceList.items(entries).isEmpty, "an offline device is not listed")
-        let here = DeviceList.items(entries, verification: [air: .verifyHere])
-        XCTAssertEqual(here.map(\.deviceID), [air])
-        XCTAssertFalse(here[0].isConnected)
-        XCTAssertEqual(here[0].statusText, "Security key changed · Verify with Code in Bridgey")
-        let there = DeviceList.items(entries, verification: [air: .verifyOnPeer])
-        XCTAssertEqual(there[0].statusText, "Not connected · Verify with Code in Bridgey on Air")
-        let connected = DeviceList.items([entry(air, "Air", .macos, .computer)], verification: [air: .verifyOnPeer])
-        XCTAssertNil(connected[0].verification, "a connected device shows no failed check")
-        XCTAssertNil(DeviceList.reconcile(selected: air, items: here), "never selected for features")
+        let items = DeviceList.items(entries, blocked: [air])
+        XCTAssertEqual(items.map(\.deviceID), [air])
+        XCTAssertFalse(items[0].isConnected)
+        XCTAssertEqual(items[0].statusText, "Not connected · couldn't confirm it's your device")
+        XCTAssertNil(DeviceList.reconcile(selected: air, items: items))
+        XCTAssertFalse(DeviceList.items([entry(air, "Air", .macos, .computer)], blocked: [air])[0].blocked,
+                       "a connected device is not shown as blocked")
+    }
+
+    func testADeviceThatForgotThisMacStaysListedWithWhatToDo() {
+        let items = DeviceList.items([entry(air, "Air", .macos, .computer, connected: false)], forgottenThere: [air])
+        XCTAssertEqual(items.map(\.deviceID), [air])
+        XCTAssertEqual(items[0].statusText, "Needs to be paired again")
+    }
+
+    func testADeviceThatLostItsOwnKeyStaysListedAndIsNeverConnected() {
+        let items = DeviceList.items([entry(air, "Air", .macos, .computer, connected: false)], identityLostThere: [air])
+        XCTAssertEqual(items.map(\.deviceID), [air])
+        XCTAssertFalse(items[0].isConnected)
+        XCTAssertEqual(items[0].statusText, "Waiting for Air")
+        XCTAssertEqual(DeviceList.partition(items).attention.map(\.deviceID), [air])
     }
 }

@@ -28,5 +28,14 @@
                 <action android:name="dev.bridgey.ble.DISABLE" />
             </intent-filter>
         </receiver>
+        <!-- Identity recovery HW test: deletes the identity key, as a lost Keystore alias would. Shell only (DUMP). -->
+        <receiver
+            android:name=".IdentityTestReceiver"
+            android:exported="true"
+            android:permission="android.permission.DUMP">
+            <intent-filter>
+                <action android:name="dev.bridgey.identity.TEST_DELETE_KEY" />
+            </intent-filter>
+        </receiver>
     </application>
 </manifest>

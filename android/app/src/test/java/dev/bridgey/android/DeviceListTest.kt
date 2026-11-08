@@ -184,19 +184,38 @@ class DeviceListTest {
     // endregion
 
     @Test
-    fun aDeviceWithAFailedKeyCheckStaysListedWithWhatToDo() {
+    fun aBlockedDeviceStaysListedAndIsNeverConnected() {
         val entries = listOf(entry(mac, "Air", DevicePlatform.MACOS, DeviceKind.COMPUTER, connected = false))
         assertEquals("an offline device is not listed", emptyList<DeviceListItem>(), DeviceList.items(entries))
-        val here = DeviceList.items(entries, verification = mapOf(mac to DeviceVerification.VERIFY_HERE))
-        assertEquals(listOf(mac), here.map { it.deviceId })
-        assertEquals(false, here[0].isConnected)
-        assertEquals("Security key changed · Verify with code in Bridgey", here[0].statusText)
-        val there = DeviceList.items(entries, verification = mapOf(mac to DeviceVerification.VERIFY_ON_PEER))
-        assertEquals("Not connected · Verify with code in Bridgey on Air", there[0].statusText)
-        val connected = DeviceList.items(
-            listOf(entry(mac, "Air", DevicePlatform.MACOS, DeviceKind.COMPUTER)),
-            verification = mapOf(mac to DeviceVerification.VERIFY_ON_PEER),
+        val items = DeviceList.items(entries, blocked = setOf(mac))
+        assertEquals(listOf(mac), items.map { it.deviceId })
+        assertEquals(false, items[0].isConnected)
+        assertEquals("Not connected · couldn't confirm it's your Mac", items[0].statusText)
+        assertEquals(
+            "a connected device is not shown as blocked",
+            false,
+            DeviceList.items(listOf(entry(mac, "Air", DevicePlatform.MACOS, DeviceKind.COMPUTER)), blocked = setOf(mac))[0].blocked,
         )
-        assertEquals("a connected device shows no failed check", null, connected[0].verification)
+    }
+
+    @Test
+    fun aDeviceThatForgotThisPhoneStaysListedWithWhatToDo() {
+        val items = DeviceList.items(
+            listOf(entry(mac, "Air", DevicePlatform.MACOS, DeviceKind.COMPUTER, connected = false)),
+            forgottenThere = setOf(mac),
+        )
+        assertEquals(listOf(mac), items.map { it.deviceId })
+        assertEquals("Needs to be paired again", items[0].statusText)
+    }
+
+    @Test
+    fun aDeviceThatLostItsOwnKeyStaysListedAndIsNeverConnected() {
+        val items = DeviceList.items(
+            listOf(entry(mac, "Air", DevicePlatform.MACOS, DeviceKind.COMPUTER, connected = false)),
+            identityLostThere = setOf(mac),
+        )
+        assertEquals(listOf(mac), items.map { it.deviceId })
+        assertEquals(false, items[0].isConnected)
+        assertEquals("Waiting for Air", items[0].statusText)
     }
 }

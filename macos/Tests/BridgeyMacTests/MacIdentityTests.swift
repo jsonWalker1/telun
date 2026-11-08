@@ -16,6 +16,7 @@ final class MacIdentityTests: XCTestCase {
         var addStatus: OSStatus = errSecSuccess
         private(set) var copies = 0
         private(set) var added: [(account: String, data: Data)] = []
+        private(set) var deleted: [String] = []
 
         init(_ results: [String: (OSStatus, Data?)] = [:]) { self.results = results }
 
@@ -30,6 +31,11 @@ final class MacIdentityTests: XCTestCase {
                     self.added.append((account, data))
                     if self.addStatus == errSecSuccess { self.results[account] = (errSecSuccess, data) }
                     return self.addStatus
+                },
+                delete: { account in
+                    self.deleted.append(account)
+                    let existed = self.results.removeValue(forKey: account) != nil
+                    return existed ? errSecSuccess : errSecItemNotFound
                 }
             )
         }
@@ -275,5 +281,80 @@ final class MacIdentityTests: XCTestCase {
         let second = MacIdentity(service: service)
         XCTAssertTrue(second.isAvailable)
         XCTAssertNotEqual(second.publicKey, first.publicKey)
+    }
+
+    // MARK: - Lost identity and Reset Identity (local recovery only)
+
+    func testAnExistingMacWithNoStoredKeyIsALostIdentityNotAFirstLaunch() {
+        let keychain = ScriptedKeychain()
+        let identity = MacIdentity(keychain: keychain.access, enclave: Self.noEnclave, firstInstall: false)
+        XCTAssertEqual(identity.status, .lost)
+        XCTAssertEqual(identity.recoveryReason, .lost)
+        XCTAssertNil(identity.publicKey, "nothing is presented")
+        XCTAssertTrue(keychain.added.isEmpty, "no key is created silently under the old deviceId")
+        XCTAssertFalse(identity.reloadIfUnavailable(), "a reload does not create one either")
+        XCTAssertTrue(keychain.added.isEmpty)
+    }
+
+    func testAFirstInstallStillCreatesItsIdentity() {
+        let keychain = ScriptedKeychain()
+        let identity = MacIdentity(keychain: keychain.access, enclave: Self.noEnclave, firstInstall: true)
+        XCTAssertEqual(identity.status, .available)
+        XCTAssertNil(identity.recoveryReason)
+    }
+
+    func testOnlyARecoveryStateAllowsReset() {
+        let stored = P256.Signing.PrivateKey()
+        let keychain = ScriptedKeychain([legacy: (errSecSuccess, stored.rawRepresentation)])
+        let identity = MacIdentity(keychain: keychain.access, enclave: Self.noEnclave, firstInstall: false)
+        XCTAssertNil(identity.recoveryReason)
+        XCTAssertFalse(identity.resetForRecovery(), "a working identity is never reset")
+        XCTAssertTrue(keychain.deleted.isEmpty)
+        XCTAssertEqual(identity.publicKey, stored.publicKey.x963Representation.base64EncodedString())
+        // A Keychain error is temporary, not a lost key.
+        let locked = MacIdentity(keychain: ScriptedKeychain([legacy: (errSecInteractionNotAllowed, nil)]).access,
+                                 enclave: Self.noEnclave, firstInstall: false)
+        XCTAssertNil(locked.recoveryReason)
+        XCTAssertFalse(locked.resetForRecovery())
+    }
+
+    func testResetAfterALostKeyCreatesANewIdentity() throws {
+        let keychain = ScriptedKeychain()
+        let identity = MacIdentity(keychain: keychain.access, enclave: Self.noEnclave, firstInstall: false)
+        XCTAssertTrue(identity.resetForRecovery())
+        XCTAssertEqual(identity.status, .available)
+        XCTAssertEqual(identity.protection, .software)
+        XCTAssertTrue(try verifies(identity, Data("transcript".utf8)))
+        XCTAssertEqual(keychain.added.map(\.account), [legacy])
+    }
+
+    func testResetReplacesAnUnreadableOrConflictingKeyOnlyWhenAsked() throws {
+        let unreadable = ScriptedKeychain([legacy: (errSecSuccess, Data([1, 2, 3]))])
+        let identity = MacIdentity(keychain: unreadable.access, enclave: Self.noEnclave, firstInstall: false)
+        XCTAssertEqual(identity.recoveryReason, .unreadable)
+        XCTAssertTrue(unreadable.deleted.isEmpty, "never removed without the user's reset")
+        XCTAssertTrue(identity.resetForRecovery())
+        XCTAssertEqual(Set(unreadable.deleted), [legacy, enclaveItem])
+        XCTAssertEqual(identity.status, .available)
+    }
+
+    func testAResetThatCannotRemoveTheOldKeyKeepsTheRecoveryState() {
+        let keychain = ScriptedKeychain([legacy: (errSecSuccess, Data([1, 2, 3]))])
+        let failing = MacIdentity.KeychainAccess(copy: keychain.access.copy, add: keychain.access.add,
+                                                 delete: { _ in errSecInteractionNotAllowed })
+        let identity = MacIdentity(keychain: failing, enclave: Self.noEnclave, firstInstall: false)
+        XCTAssertFalse(identity.resetForRecovery())
+        XCTAssertEqual(identity.recoveryReason, .unreadable)
+        XCTAssertTrue(keychain.added.isEmpty)
+    }
+
+    func testResetOnASecureEnclaveMacCreatesAnEnclaveIdentity() throws {
+        try requireEnclave()
+        let keychain = ScriptedKeychain()
+        let identity = MacIdentity(keychain: keychain.access, firstInstall: false)
+        XCTAssertEqual(identity.recoveryReason, .lost)
+        XCTAssertTrue(identity.resetForRecovery())
+        XCTAssertEqual(identity.protection, .secureEnclave)
+        XCTAssertTrue(try verifies(identity, Data("transcript".utf8)))
     }
 }

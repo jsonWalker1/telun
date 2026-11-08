@@ -192,14 +192,6 @@ internal class DeviceRegistry(private val trust: AndroidTrustRegistry) {
         return true
     }
 
-    /**
-     * Rebinds a pinned deviceId to a new identity key. Only for an identity change the user just
-     * verified with the code on both devices ([IdentityReverification]); never on any other path.
-     */
-    fun replaceIdentity(deviceId: String, name: String, identityKey: String) {
-        trust.save(deviceId, name, identityKey)
-    }
-
     /** lastSeen plus the discovery hints for this deviceId; hints never change the identity. */
     fun recordConnection(deviceId: String, name: String, atMillis: Long): Boolean {
         val hints = presenceByDevice[deviceId]
@@ -697,104 +689,98 @@ internal object PeerFeatureState {
 // endregion
 
 /**
- * A paired device whose security key changed is verified again with the six-digit code instead of
- * failing for good. Only the device that REFUSED the changed key can start it, because only there can
- * confirming the code change anything (the pin is replaced there and nowhere else). It then sends
- * `reverify` in its offer or answer so the other device shows the code too, and a peer that confirms
- * faster than a person can compare showed no code and is refused. The handshake is otherwise
- * unchanged; a key mismatch alone never replaces a pin. Mirror of the Mac's IdentityReverification.
+ * What a `pairing.confirm` may do to trust. A pin changes only by a local, explicit action: Forget here,
+ * or Reset identity on the device whose own key was lost (docs/SECURITY_STATUS.md §C.3). A paired device
+ * proving another key is blocked, and nothing else happens: no prompt, no code, no replacement, whatever
+ * the peer sends. Mirror of the Mac's ConfirmGate.
  */
-internal class IdentityReverification {
-    /** Paired devices that presented a changed key and were refused here. */
-    private val refused = mutableSetOf<String>()
-    /** Of those, the ones the user chose to verify with the code (waiting for the next handshake). */
-    private val requested = mutableSetOf<String>()
-    /** Refused devices the user put aside ("Not now") until they are refused again later. */
-    private val hidden = mutableSetOf<String>()
+internal enum class ConfirmOutcome {
+    /** The pinned key again (reconnect), or an unknown device (first pairing, pinned on completion). */
+    ACCEPT,
+    /** Not this session's device, or not authenticated: closed, nothing recorded. */
+    REJECT,
+    /** This session's device proved a key other than its pin: closed and listed as blocked. */
+    BLOCKED,
+}
+
+internal object ConfirmGate {
     /**
-     * Paired devices that told this phone they refused ITS key (`pairing.cancel`, status
-     * `identity_changed`): only a hint for the UI, verified on that device. Cleared once the device
-     * accepts this one again (it sends its feature state) or is forgotten.
+     * [sessionDeviceId] is the device the session identified (bound to the signed transcript);
+     * [authenticated] means the proof and the signature verify with the presented key. A deviceId that
+     * only appears in the confirm is never used to record anything (review N2). [pinnedAtStart]: this
+     * phone confirmed automatically because the device was paired.
      */
-    private val refusedBy = mutableSetOf<String>()
-
-    /** Whether this phone shows the code to [deviceId] and accepts its changed key once confirmed. */
-    @Synchronized fun requiresCode(deviceId: String): Boolean = deviceId in requested
-
-    @Synchronized fun canVerify(deviceId: String): Boolean = deviceId in refused
-
-    /** What to do with a `pairing.confirm` once its proof and signature are valid. */
-    @Synchronized fun decide(evaluation: TrustEvaluation, deviceId: String): IdentityDecision = when (evaluation) {
-        TrustEvaluation.UNKNOWN, TrustEvaluation.TRUSTED -> IdentityDecision.ACCEPT
-        TrustEvaluation.IDENTITY_MISMATCH -> if (deviceId in requested) IdentityDecision.REPLACE_AFTER_CODE else IdentityDecision.REJECT
-    }
-
-    @Synchronized fun keyRefused(deviceId: String) {
-        if (refused.add(deviceId)) hidden -= deviceId
-    }
-
-    /** The user chose "Verify with code". Only for a device whose changed key was refused here. */
-    @Synchronized fun requestVerification(deviceId: String): Boolean {
-        if (deviceId !in refused) return false
-        requested += deviceId
-        hidden -= deviceId
-        return true
-    }
-
-    /** The user cancelled the prompt or the wait (or it expired); the device stays refused. */
-    @Synchronized fun cancelRequest(deviceId: String) { requested -= deviceId }
-
-    @Synchronized fun notNow(deviceId: String) {
-        if (deviceId !in refused) return
-        requested -= deviceId
-        hidden += deviceId
-    }
-
-    /** The device connected with a key that is pinned here now: nothing is left to verify. */
-    @Synchronized fun verified(deviceId: String) {
-        refused -= deviceId
-        requested -= deviceId
-        hidden -= deviceId
-    }
-
-    @Synchronized fun forget(deviceId: String) {
-        verified(deviceId)
-        refusedBy -= deviceId
-    }
-
-    @Synchronized fun refusedByPeer(deviceId: String) { refusedBy += deviceId }
-
-    @Synchronized fun isRefusedByPeer(deviceId: String): Boolean = deviceId in refusedBy
-
-    @Synchronized fun acceptedByPeer(deviceId: String) { refusedBy -= deviceId }
-
-    /** What the device list says about [deviceId], if anything. */
-    @Synchronized fun status(deviceId: String): DeviceVerification? = when (deviceId) {
-        in refused -> DeviceVerification.VERIFY_HERE
-        in refusedBy -> DeviceVerification.VERIFY_ON_PEER
-        else -> null
-    }
-
-    /** Refused devices to show on the main screen, and whether each is waiting for the code. */
-    @Synchronized fun pending(): List<Pair<String, Boolean>> =
-        (refused - hidden).sorted().map { it to (it in requested) }
-
-    companion object {
-        /**
-         * A person needs longer than this to read and compare a six-digit code. A peer whose confirm
-         * arrives sooner after the code appeared here confirmed automatically: it showed no code, so
-         * the code shown here proves nothing and the attempt is refused.
-         */
-        const val MINIMUM_HUMAN_CONFIRMATION_MILLIS = 1_500L
-
-        fun confirmedWithoutComparing(codeShownAtMillis: Long, peerConfirmedAtMillis: Long): Boolean =
-            peerConfirmedAtMillis - codeShownAtMillis < MINIMUM_HUMAN_CONFIRMATION_MILLIS
+    fun decide(
+        sessionDeviceId: String,
+        confirmDeviceId: String,
+        evaluation: TrustEvaluation,
+        authenticated: Boolean,
+        pinnedAtStart: Boolean = false,
+    ): ConfirmOutcome = when {
+        confirmDeviceId != sessionDeviceId || !authenticated -> ConfirmOutcome.REJECT
+        evaluation == TrustEvaluation.IDENTITY_MISMATCH -> ConfirmOutcome.BLOCKED
+        // Confirmed automatically as a paired device: if its pin was forgotten meanwhile, no code was
+        // confirmed for this key, so it is never pinned (QR review 2 N1: Forget racing a reconnect).
+        evaluation == TrustEvaluation.UNKNOWN && pinnedAtStart -> ConfirmOutcome.REJECT
+        else -> ConfirmOutcome.ACCEPT
     }
 }
 
-internal enum class IdentityDecision {
-    ACCEPT,
-    /** The pin may be replaced, but only once the local user confirmed the code. */
-    REPLACE_AFTER_CODE,
-    REJECT,
+/**
+ * Whether both devices treat a handshake the same way, from the `paired` each declares in its offer or
+ * answer ("I hold a pin for you"). A code is shown only for a pairing that is new on BOTH devices, so it
+ * always appears on both screens; a device confirms automatically only a device that still has the
+ * pairing too. The declaration is unauthenticated: it can only stop a handshake, never show a code,
+ * confirm anything or change trust. Absent (an older build): today's behaviour. Mirror of the Mac's.
+ */
+internal enum class PairingAgreement {
+    RECONNECT,
+    NEW_PAIRING,
+    /** Pinned here, but the device no longer has a pairing with this one (it forgot it or reset). */
+    FORGOTTEN_THERE,
+    /** Unknown here, but the device still has an old pairing with this one: it would confirm without a code. */
+    STILL_PAIRED_THERE,
+    ;
+
+    companion object {
+        fun decide(pinnedHere: Boolean, peerSaysPaired: Boolean?): PairingAgreement = when {
+            pinnedHere && peerSaysPaired == false -> FORGOTTEN_THERE
+            !pinnedHere && peerSaysPaired == true -> STILL_PAIRED_THERE
+            pinnedHere -> RECONNECT
+            else -> NEW_PAIRING
+        }
+    }
+}
+
+/**
+ * When a session whose confirms are both verified becomes connected: once the device's encrypted feature
+ * state arrives (a device that refuses this one's key never sends it, so it never shows up as connected),
+ * or after a short grace for a device that sends none. The grace is UX only: it decides nothing about
+ * trust, which is settled by the verified confirms before this gate is reached. Every transition takes
+ * the gate's lock, so a feature state racing the user's confirm is never lost. Mirror of the Mac's.
+ */
+internal class CompletionGate {
+    enum class Step { NONE, HOLD, COMPLETE }
+
+    private var completed = false
+    private var holding = false
+    private var peerAccepted = false
+
+    @Synchronized fun isHolding(): Boolean = holding
+
+    /** Both confirms are verified (called again on every later event). */
+    @Synchronized fun bothConfirmed(): Step = when {
+        completed -> Step.NONE
+        !peerAccepted -> if (holding) Step.NONE else { holding = true; Step.HOLD }
+        else -> { completed = true; Step.COMPLETE }
+    }
+
+    /** The device's feature state arrived. True when a held session is released (complete it now). */
+    @Synchronized fun peerFeatureState(): Boolean {
+        peerAccepted = true
+        return holding.also { holding = false }
+    }
+
+    /** The grace for the feature state passed. True when a held session is released. */
+    @Synchronized fun graceExpired(): Boolean = if (holding) peerFeatureState() else false
 }
