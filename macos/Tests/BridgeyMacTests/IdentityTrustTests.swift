@@ -69,19 +69,21 @@ final class IdentityTrustTests: XCTestCase {
         let registry = makeRegistry()
         XCTAssertEqual(ConfirmGate.decide(sessionDeviceID: phone, confirmDeviceID: phone,
                                           evaluation: registry.evaluate(deviceID: phone, identityKey: key("any")),
-                                          authenticated: true, pinnedAtStart: true), .reject)
+                                          authenticated: true), .reject)
     }
 
-    func testAFirstPairingIsStillAccepted() {
-        XCTAssertEqual(decide(makeRegistry(), session: phone, confirm: phone, key: key("phone")), .accept)
+    func testALegacyConfirmNeverCreatesAPairing() {
+        // QR Pairing v1 §8.2: new pairings exist only over QR; an unknown device is always rejected.
+        XCTAssertEqual(decide(makeRegistry(), session: phone, confirm: phone, key: key("phone")), .reject)
     }
 
     func testForgetIsTheOnlyWayToPairADeviceWithAnotherKey() {
         let registry = makeRegistry()
         registry.remember(deviceID: phone, name: "Phone", identityKey: key("phone"))
         registry.forget(phone)
-        XCTAssertEqual(decide(registry, session: phone, confirm: phone, key: key("new")), .accept, "a new pairing after Forget")
-        XCTAssertTrue(registry.remember(deviceID: phone, name: "Phone", identityKey: key("new")))
+        XCTAssertEqual(decide(registry, session: phone, confirm: phone, key: key("new")), .reject,
+                       "after Forget the new key comes only over QR (§8.2)")
+        XCTAssertTrue(registry.remember(deviceID: phone, name: "Phone", identityKey: key("new")), "the QR write")
     }
 
     func testOlderReverificationFieldsAreIgnored() throws {

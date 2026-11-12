@@ -600,7 +600,6 @@ private fun BridgeyApp(
                 onOpenKvmAccessibilitySettings = onOpenKvmAccessibilitySettings,
                 kvmAccessibilityEnabled = kvmAccessibilityEnabled,
                 onForget = pairing::forget,
-                onForgetAndPairAgain = pairing::forgetAndPairAgain,
                 canRepair = pairing::canRepair,
                 onRepair = { pairing.startQrScan(it) },
                 onScanPairingCode = { pairing.startQrScan() },
@@ -826,7 +825,6 @@ private fun SettingsScreen(
     onOpenKvmAccessibilitySettings: () -> Unit,
     kvmAccessibilityEnabled: Boolean,
     onForget: (String) -> Unit,
-    onForgetAndPairAgain: (String) -> Unit,
     canRepair: (String) -> Boolean,
     onRepair: (String) -> Unit,
     onScanPairingCode: () -> Unit,
@@ -836,7 +834,6 @@ private fun SettingsScreen(
 ) {
     var editedName by remember(state.deviceName) { mutableStateOf(state.deviceName) }
     var settingsForget by remember { mutableStateOf<Pair<String, String>?>(null) }
-    var settingsForgetAndPair by remember { mutableStateOf<Pair<String, String>?>(null) }
     LazyColumn(
         modifier = modifier.fillMaxSize(),
         contentPadding = PaddingValues(horizontal = 18.dp, vertical = 12.dp),
@@ -1083,9 +1080,6 @@ private fun SettingsScreen(
                     if (canRepair(device.id)) {
                         TextButton(onClick = { onRepair(device.id) }) { Text("Re-pair ${device.name}") }
                     }
-                    if (device.id in forgottenThere) {
-                        TextButton(onClick = { settingsForgetAndPair = device.id to device.name }) { Text("Pair again") }
-                    }
                     TextButton(onClick = { settingsForget = device.id to device.name }) { Text("Forget device", color = MaterialTheme.colorScheme.error) }
                 }
             }
@@ -1100,9 +1094,6 @@ private fun SettingsScreen(
             }
         }
         item { Spacer(Modifier.height(12.dp)) }
-    }
-    settingsForgetAndPair?.let { (id, name) ->
-        ForgetAndPairAgainDialog(name, onConfirm = { onForgetAndPairAgain(id) }, onDismiss = { settingsForgetAndPair = null })
     }
     settingsForget?.let { (id, name) ->
         ForgetDialog(name, onConfirm = { onForget(id) }, onDismiss = { settingsForget = null })
@@ -1211,8 +1202,6 @@ private fun DeviceScreen(
     val identityLost by pairing.identityLost.collectAsStateWithLifecycle()
     val stillPairedThere by pairing.stillPairedThere.collectAsStateWithLifecycle()
     val devicesToPairAgain by pairing.devicesToPairAgain.collectAsStateWithLifecycle()
-    val forgotWithoutReaching by pairing.forgotWithoutReaching.collectAsStateWithLifecycle()
-    var forgetAndPairTarget by remember { mutableStateOf<DeviceListItem?>(null) }
     var forgetTarget by remember { mutableStateOf<Pair<String, String>?>(null) }
     // Connected devices apart from devices that only need attention (never shown as connected or hidden).
     val connectedItems = deviceItems.filter { it.isConnected }
@@ -1237,26 +1226,16 @@ private fun DeviceScreen(
         if (devicesToPairAgain.isNotEmpty()) item(key = "pair-again") {
             NoticeCard(
                 title = "Pair your Macs again",
-                detail = "Open Bridgey on ${devicesToPairAgain.joinToString(", ")}. Each one will ask to pair this phone again.",
+                detail = "Pair ${devicesToPairAgain.joinToString(", ")} again: on each Mac click Pair New Phone…, then tap Scan pairing code here.",
                 action = "Done" to pairing::dismissDevicesToPairAgain,
             )
         }
         stillPairedThere.forEach { (id, name) ->
             item(key = "still-paired-$id") {
-                val peer = peers.firstOrNull { it.deviceIdHint == id && it.host != null }
                 NoticeCard(
                     title = "Waiting for $name",
-                    detail = "On $name, click Pair Again. Both screens will then show a code.",
-                    action = peer?.let { found -> "Try again" to { pairing.pair(found.host!!, found.port ?: 42_458, name, id) } },
-                )
-            }
-        }
-        forgotWithoutReaching?.let { name ->
-            item(key = "forgot-without-reaching") {
-                NoticeCard(
-                    title = "Almost done",
-                    detail = "On $name, click Pair next to this phone. Both screens will show a code.",
-                    action = null,
+                    detail = "$name still lists this phone. To pair them, click Pair New Phone… on $name and scan the code here.",
+                    action = "Scan pairing code" to { pairing.startQrScan() },
                 )
             }
         }
@@ -1371,7 +1350,6 @@ private fun DeviceScreen(
             items(attentionItems, key = { "attention-${it.deviceId}" }) { item ->
                 AttentionCard(
                     item,
-                    onForgetAndPairAgain = { forgetAndPairTarget = item },
                     onRepair = if (pairing.canRepair(item.deviceId)) ({ pairing.startQrScan(item.deviceId) }) else null,
                 )
             }
@@ -1453,9 +1431,6 @@ private fun DeviceScreen(
         }
         item { Spacer(Modifier.height(12.dp)) }
     }
-    forgetAndPairTarget?.let { item ->
-        ForgetAndPairAgainDialog(item.name, onConfirm = { pairing.forgetAndPairAgain(item.deviceId) }, onDismiss = { forgetAndPairTarget = null })
-    }
     forgetTarget?.let { (id, name) ->
         ForgetDialog(name, onConfirm = { pairing.forget(id) }, onDismiss = { forgetTarget = null })
     }
@@ -1477,7 +1452,7 @@ private fun NoticeCard(title: String, detail: String, action: Pair<String, () ->
 
 /** A Mac that is not connected and needs the user: never shown as connected, never hidden. */
 @Composable
-private fun AttentionCard(item: DeviceListItem, onForgetAndPairAgain: () -> Unit, onRepair: (() -> Unit)? = null) {
+private fun AttentionCard(item: DeviceListItem, onRepair: (() -> Unit)? = null) {
     Card(shape = RoundedCornerShape(20.dp), modifier = Modifier.fillMaxWidth()) {
         Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
             Column(Modifier.semantics(mergeDescendants = true) {}) {
@@ -1488,7 +1463,7 @@ private fun AttentionCard(item: DeviceListItem, onForgetAndPairAgain: () -> Unit
                         item.blocked ->
                             "Bridgey stopped a connection from a device using this name because it couldn't confirm it's the ${item.name} you paired. " +
                                 "Nothing was shared and your settings are unchanged."
-                        item.forgottenThere -> "${item.name} no longer recognises this phone, so they can't connect. Pair them again to keep using Bridgey."
+                        item.forgottenThere -> "${item.name} may no longer be paired with this phone. If so, tap Re-pair ${item.name}, then scan the code it shows."
                         else -> "Open Bridgey on ${item.name} and follow the steps there. Nothing to do on this phone yet."
                     },
                     style = MaterialTheme.typography.bodySmall,
@@ -1499,22 +1474,9 @@ private fun AttentionCard(item: DeviceListItem, onForgetAndPairAgain: () -> Unit
             // QR R2: a hint may show the local "Re-pair <Mac>" entry of a pinned Mac, never open it itself.
             if (onRepair != null) {
                 Button(onClick = onRepair) { Text("Re-pair ${item.name}") }
-            } else if (!item.blocked && item.forgottenThere) {
-                Button(onClick = onForgetAndPairAgain) { Text("Pair again") }
             }
         }
     }
-}
-
-@Composable
-private fun ForgetAndPairAgainDialog(name: String, onConfirm: () -> Unit, onDismiss: () -> Unit) {
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text("Pair $name again?") },
-        text = { Text("This phone forgets $name and pairs with it again. Continue only if Bridgey on $name is asking you to pair this phone.") },
-        confirmButton = { TextButton(onClick = { onDismiss(); onConfirm() }) { Text("Pair again", color = MaterialTheme.colorScheme.error) } },
-        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
-    )
 }
 
 @Composable

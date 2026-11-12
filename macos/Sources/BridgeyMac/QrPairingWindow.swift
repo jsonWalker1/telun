@@ -41,7 +41,15 @@ struct QrPairingCopy: Equatable {
     var primary: String?
     var secondary: String?
 
-    static func make(_ phase: QrPairingResponder.Phase, target: String?) -> QrPairingCopy {
+    /// `compareCode` (review 7, R7-1): an earlier locked attempt in this window ended without pairing,
+    /// so a phone may still show an old "Click Accept" screen; this prompt asks to compare the code.
+    static func make(_ phase: QrPairingResponder.Phase, target: String?, compareCode: Bool = false) -> QrPairingCopy {
+        if compareCode, case let .confirm(prompt) = phase {
+            var copy = make(phase, target: target)
+            copy.detail = "An earlier attempt in this window stopped, so check carefully: accept only if your phone shows check code \(shownCode(prompt.checkCode)). "
+                + (copy.detail ?? "")
+            return copy
+        }
         switch phase {
         case .idle, .showing:
             return QrPairingCopy(title: target.map { "Scan this code with \($0)" } ?? "Scan this code with your phone",
@@ -138,7 +146,7 @@ private struct QrPairingView: View {
     @ObservedObject var pairing: PairingCoordinator
 
     var body: some View {
-        let copy = QrPairingCopy.make(pairing.qrPhase, target: pairing.qrRepairTargetName)
+        let copy = QrPairingCopy.make(pairing.qrPhase, target: pairing.qrRepairTargetName, compareCode: pairing.qrCompareCode)
         VStack(spacing: 18) {
             if case let .showing(uri, expiresAt) = pairing.qrPhase {
                 QrCodeImage(text: uri)
@@ -163,8 +171,10 @@ private struct QrPairingView: View {
             // Variant B (review 7): the phone's own screen is the check; the code stays as a small label
             // for anyone who wants to compare it.
             if case let .confirm(prompt) = pairing.qrPhase {
+                // R7-1: after a stopped attempt the code is the check again, shown large.
                 Text("Check code \(QrPairingCopy.shownCode(prompt.checkCode))")
-                    .font(.caption.monospacedDigit()).foregroundStyle(.secondary)
+                    .font(pairing.qrCompareCode ? .system(size: 32, weight: .semibold, design: .monospaced) : .caption.monospacedDigit())
+                    .foregroundStyle(pairing.qrCompareCode ? .primary : .secondary)
                     .accessibilityLabel(QrPairingCopy.spokenCode(prompt.checkCode))
             }
             Spacer(minLength: 0)

@@ -753,21 +753,19 @@ internal object ConfirmGate {
     /**
      * [sessionDeviceId] is the device the session identified (bound to the signed transcript);
      * [authenticated] means the proof and the signature verify with the presented key. A deviceId that
-     * only appears in the confirm is never used to record anything (review N2). [pinnedAtStart]: this
-     * phone confirmed automatically because the device was paired.
+     * only appears in the confirm is never used to record anything (review N2). QR Pairing v1 §8.2
+     * item 6: an unknown device is rejected in every legacy confirm (a pin forgotten meanwhile included,
+     * QR review 2 N1); new pairings exist only over QR.
      */
     fun decide(
         sessionDeviceId: String,
         confirmDeviceId: String,
         evaluation: TrustEvaluation,
         authenticated: Boolean,
-        pinnedAtStart: Boolean = false,
     ): ConfirmOutcome = when {
         confirmDeviceId != sessionDeviceId || !authenticated -> ConfirmOutcome.REJECT
         evaluation == TrustEvaluation.IDENTITY_MISMATCH -> ConfirmOutcome.BLOCKED
-        // Confirmed automatically as a paired device: if its pin was forgotten meanwhile, no code was
-        // confirmed for this key, so it is never pinned (QR review 2 N1: Forget racing a reconnect).
-        evaluation == TrustEvaluation.UNKNOWN && pinnedAtStart -> ConfirmOutcome.REJECT
+        evaluation == TrustEvaluation.UNKNOWN -> ConfirmOutcome.REJECT
         else -> ConfirmOutcome.ACCEPT
     }
 }

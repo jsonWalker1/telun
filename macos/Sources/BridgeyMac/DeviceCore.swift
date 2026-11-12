@@ -169,7 +169,8 @@ final class DeviceRegistry {
 /// paired device proving another key is blocked, and nothing else happens: no prompt, no code, no
 /// replacement, whatever the peer sends.
 enum ConfirmOutcome: Equatable {
-    /// The pinned key again (reconnect), or an unknown device (first pairing, pinned on completion).
+    /// The pinned key again (reconnect). QR builds pair new devices only over QR (§8.2), so an unknown
+    /// device is never accepted here.
     case accept
     /// Not this session's device, or not authenticated: closed, nothing recorded.
     case reject
@@ -181,15 +182,14 @@ enum ConfirmGate {
     /// `sessionDeviceID` is the device the session identified (bound to the signed transcript);
     /// `authenticated` means the proof and the signature verify with the presented key. A deviceId
     /// that only appears in the confirm is never used to record anything (review N2).
-    /// `pinnedAtStart`: this device confirmed automatically because the device was paired. Such a
-    /// session never pins a key: if the pin was forgotten meanwhile, the user did not confirm a code
-    /// for this one (QR review 2 N1).
+    /// QR Pairing v1 §8.2 item 6: an `unknown` device is rejected in every legacy confirm (a pin
+    /// forgotten meanwhile included, QR review 2 N1); new pairings exist only over QR.
     static func decide(sessionDeviceID: String, confirmDeviceID: String, evaluation: TrustEvaluation,
-                       authenticated: Bool, pinnedAtStart: Bool = false) -> ConfirmOutcome {
+                       authenticated: Bool) -> ConfirmOutcome {
         guard confirmDeviceID == sessionDeviceID, authenticated else { return .reject }
         switch evaluation {
         case .identityMismatch: return .blocked
-        case .unknown: return pinnedAtStart ? .reject : .accept
+        case .unknown: return .reject
         case .trusted: return .accept
         }
     }

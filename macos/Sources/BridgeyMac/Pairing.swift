@@ -266,8 +266,6 @@ final class PairingCoordinator: ObservableObject {
     @Published private(set) var stillPairedThere: [String: String] = [:]
     /// Names of the devices this Mac was paired with before Reset Identity (in memory only, no trust).
     @Published private(set) var devicesToPairAgain: [String] = []
-    /// "Forget and Pair Again" forgot a device it could not reach (its name): pair from that device.
-    @Published private(set) var forgotWithoutReaching: String?
     /// Set when this Mac's own identity is lost or unusable (MacIdentity.recoveryReason): only then is
     /// Reset Identity offered. Never set by anything a peer sends.
     @Published private(set) var identityRecovery: MacIdentity.Status? {
@@ -704,14 +702,15 @@ final class PairingCoordinator: ObservableObject {
 
     /// User action on a discovered device: pairs a new device, or selects a trusted one as the
     /// preferred device for today's single-peer features (dialling it only if it has no session).
+    /// Reconnects a paired device. QR §8.2 item 2: this Mac never dials a device without a pin; a new
+    /// pairing is "Pair New Phone…" (QR).
     func pair(host: String, port: Int, peerName: String, deviceID peerID: String? = nil) {
         failureMessage = nil
-        if let peerID, registry.trustedDeviceIDs.contains(peerID) {
-            settings.setPreferredDevice(peerID)
-            if peers.isBusy(peerID) {
-                refreshState()
-                return
-            }
+        guard let peerID, registry.trustedDeviceIDs.contains(peerID) else { return showQrPairingWindow() }
+        settings.setPreferredDevice(peerID)
+        if peers.isBusy(peerID) {
+            refreshState()
+            return
         }
         dial(host: host, port: port, peerName: peerName, expectedDeviceID: peerID, trigger: .user)
     }
@@ -723,15 +722,17 @@ final class PairingCoordinator: ObservableObject {
             NSLog("CONNECT skipped: this Mac's identity needs recovery")
             return
         }
-        if let expectedDeviceID { reconnectWork.removeValue(forKey: expectedDeviceID)?.cancel() }
-        var shadowAttempt: Int?
-        let trusted = expectedDeviceID.map { registry.trustedDeviceIDs.contains($0) } ?? false
-        if let expectedDeviceID, trusted {
-            let endpoints = registry.endpoints(for: expectedDeviceID)
-            let index = endpoints.firstIndex { $0.host == host && $0.port == port }
-            shadowAttempt = retryShadow.attemptStarted(expectedDeviceID, trigger: trigger, endpointKind: classifyEndpoint(host),
-                                                       endpointIndex: index, endpointCount: index.map { _ in endpoints.count })
+        // QR §8.2 item 2: only pinned devices are dialled (reconnect).
+        guard let expectedDeviceID, registry.identityKey(for: expectedDeviceID) != nil else {
+            NSLog("CONNECT skipped: not a paired device")
+            return
         }
+        reconnectWork.removeValue(forKey: expectedDeviceID)?.cancel()
+        let trusted = true
+        let endpoints = registry.endpoints(for: expectedDeviceID)
+        let index = endpoints.firstIndex { $0.host == host && $0.port == port }
+        let shadowAttempt: Int? = retryShadow.attemptStarted(expectedDeviceID, trigger: trigger, endpointKind: classifyEndpoint(host),
+                                                             endpointIndex: index, endpointCount: index.map { _ in endpoints.count })
         diagnostics.record(category: "connect", event: "attempt_started", outcome: trigger.rawValue, peer: expectedDeviceID,
                            attempt: shadowAttempt, data: ["endpointKind": classifyEndpoint(host), "trusted": trusted])
         guard let endpointPort = NWEndpoint.Port(rawValue: UInt16(port)) else {
@@ -739,7 +740,7 @@ final class PairingCoordinator: ObservableObject {
             refreshState()
             return
         }
-        if let expectedDeviceID { lastEndpoints[expectedDeviceID] = (host, port, peerName) }
+        lastEndpoints[expectedDeviceID] = (host, port, peerName)
         NSLog("CONNECT attempting %@:%d peer=%@", host, port, peerName)
         let connection = NWConnection(host: NWEndpoint.Host(host), port: endpointPort, using: .tcp)
         let current = Session(connection: connection, peerName: peerName)
@@ -869,24 +870,6 @@ final class PairingCoordinator: ObservableObject {
     }
 
     func dismissDevicesToPairAgain() { devicesToPairAgain = [] }
-
-    /// "Forget and Pair Again": the user's explicit choice for a device that says it no longer has this
-    /// pairing (forgottenThere). Forgets it, then starts a new pairing with it right away: a pairing new
-    /// on both devices, so the code appears on both screens. Only a local action; nothing a peer sends
-    /// starts it. The endpoint is taken before Forget, which removes it.
-    func forgetAndPairAgain(deviceID: String) {
-        let name = registry.device(deviceID)?.name ?? "this device"
-        let endpoint = registry.endpoints(for: deviceID).first.map { (host: $0.host, port: $0.port) }
-            ?? lastEndpoints[deviceID].map { (host: $0.host, port: $0.port) }
-        forget(deviceID: deviceID)
-        guard let endpoint else {
-            forgotWithoutReaching = name
-            refreshState()
-            return
-        }
-        NSLog("PAIRING forget and pair again peer=%@", String(deviceID.prefix(8)))
-        pair(host: endpoint.host, port: endpoint.port, peerName: name, deviceID: deviceID)
-    }
 
     func forget(deviceID: String) {
         // QR R6: Forget of a repair target ends that offer (a locked session gets its reject first).
@@ -2074,6 +2057,8 @@ final class PairingCoordinator: ObservableObject {
     /// The pin a repair offer is for (chosen locally) and its stored name, for "New Code" and the copy.
     private var qrRepairTarget: String?
     @Published private(set) var qrRepairTargetName: String?
+    /// R7-1: a locked attempt in this window ended without pairing; the next prompt asks to compare codes.
+    @Published private(set) var qrCompareCode = false
     private var qrWindow: QrPairingWindowController?
 
     /// Opens the QR window for "Pair New Phone…" (nil) or "Re-pair <device>…".
@@ -2144,6 +2129,7 @@ final class PairingCoordinator: ObservableObject {
     func closeQrPairing() {
         qrInvalidate(.cancelled)
         qrResponder.reset()
+        qrCompareCode = false
         qrPublish()
     }
 
@@ -2162,8 +2148,10 @@ final class PairingCoordinator: ObservableObject {
         let reply: QrPairingResponder.Reply
         if current.qrMode {
             reply = qrResponder.receive(message, from: ObjectIdentifier(current))
-        } else if case .initiate = message, !current.initiatedLocally, peers.deviceID(of: current) == nil,
-                  current.pairingKey == nil, current.remoteDeviceID.isEmpty, current.privateKey == nil {
+        } else if case .initiate = message,
+                  QrSessionRules.acceptsInit(qrMode: current.qrMode, initiatedLocally: current.initiatedLocally,
+                                             identified: peers.deviceID(of: current) != nil || !current.remoteDeviceID.isEmpty,
+                                             hasKey: current.pairingKey != nil || current.privateKey != nil) {
             reply = qrResponder.receiveInit(message, from: ObjectIdentifier(current))
             if case .send = reply {
                 // §6.3 step 8: LOCKED; the generic 8 s timer no longer applies (§6.2).
@@ -2253,6 +2241,11 @@ final class PairingCoordinator: ObservableObject {
 
     private func qrPublish() {
         if qrPhase != qrResponder.phase {
+            switch (qrPhase, qrResponder.phase) {
+            case (.connecting, .ended), (.confirm, .ended), (.finishing, .ended): qrCompareCode = true
+            case (_, .paired): qrCompareCode = false
+            default: break
+            }
             qrPhase = qrResponder.phase
             qrNotify(qrPhase)
         }
@@ -2309,18 +2302,10 @@ final class PairingCoordinator: ObservableObject {
     /// one evicts the oldest such session of the address holding the most (never a `qr` or legacy one).
     private func admitIncoming(from host: String?) {
         let idle = peers.pendingSessions.filter { !$0.initiatedLocally && !$0.qrMode && $0.remoteDeviceID.isEmpty && $0.pairingKey == nil }
-        let sameHost = idle.filter { $0.remoteHost == host }
-        let victim: Session?
-        if sameHost.count >= Self.maxIncomingPerAddress {
-            victim = sameHost.first
-        } else if idle.count >= Self.maxIncomingUnidentified {
-            let counts = Dictionary(grouping: idle, by: { $0.remoteHost ?? "" }).mapValues(\.count)
-            let busiest = counts.max { $0.value < $1.value }?.key
-            victim = idle.first { ($0.remoteHost ?? "") == busiest }
-        } else {
-            victim = nil
-        }
-        if let victim {
+        let index = QrSessionRules.evictionIndex(idleHosts: idle.map(\.remoteHost), newHost: host,
+                                                 maxTotal: Self.maxIncomingUnidentified, maxPerAddress: Self.maxIncomingPerAddress)
+        if let index {
+            let victim = idle[index]
             diagnostics.record(category: "connect", event: "incoming_evicted")
             endSession(victim, scheduleReconnect: false)
         }
@@ -3053,6 +3038,15 @@ final class PairingCoordinator: ObservableObject {
                       HandshakeGate.hasRequiredFields(kind: message.kind, deviceId: message.deviceId, publicKey: message.publicKey),
                       let publicKey = message.publicKey,
                       let remoteDeviceID = message.deviceId else { throw PairingError.invalidMessage }
+                // QR §8.2 item 1: a legacy offer is only the reconnect of a pinned device. A new pairing
+                // exists only over QR: refused here, before identify, a key or an answer, whatever
+                // platform the peer claims (item 3).
+                guard registry.identityKey(for: remoteDeviceID) != nil else {
+                    NSLog("PAIRING legacy offer from an unpaired device refused (pair over QR)")
+                    current.closeReason = .authError
+                    endSession(current, scheduleReconnect: false)
+                    return
+                }
                 // Without its own key this Mac presents nothing; it only says why, so the device can tell
                 // its user instead of retrying in silence.
                 if identity.recoveryReason != nil {
@@ -3087,6 +3081,13 @@ final class PairingCoordinator: ObservableObject {
                       let key = current.privateKey,
                       let publicKey = message.publicKey,
                       let remoteDeviceID = message.deviceId else { throw PairingError.invalidMessage }
+                // QR §8.2 / L10: the answer comes from exactly the pinned device this Mac dialled.
+                guard registry.identityKey(for: remoteDeviceID) != nil, current.expectedDeviceID == remoteDeviceID else {
+                    NSLog("PAIRING legacy answer from another or an unpaired device refused")
+                    current.closeReason = .authError
+                    endSession(current, scheduleReconnect: false)
+                    return
+                }
                 guard identify(current, as: remoteDeviceID) else { return }
                 current.peerName = message.deviceName ?? current.peerName
                 current.remoteDeviceID = remoteDeviceID
@@ -3115,7 +3116,7 @@ final class PairingCoordinator: ObservableObject {
                     && verifySignature(signature, identityKey: identityKey, data: authTranscript(current))
                 switch ConfirmGate.decide(sessionDeviceID: current.remoteDeviceID, confirmDeviceID: remoteID,
                                           evaluation: registry.evaluate(deviceID: remoteID, identityKey: identityKey),
-                                          authenticated: authenticated, pinnedAtStart: current.confirmedAsPaired) {
+                                          authenticated: authenticated) {
                 case .accept:
                     break
                 case .reject:
@@ -3749,7 +3750,6 @@ final class PairingCoordinator: ObservableObject {
             peerIdentityLostDeviceIDs.remove(id)
             // R5 / Q-4: every status mark of this device, also a left-over "still paired there" card.
             stillPairedThere[id] = nil
-            if forgotWithoutReaching != nil { forgotWithoutReaching = nil }
             devicesToPairAgain.removeAll { $0 == current.peerName }
             current.timeoutWork?.cancel()
             // F12: the ephemeral private key is not needed once the session key exists.
@@ -3758,6 +3758,7 @@ final class PairingCoordinator: ObservableObject {
             // was written by replacePin before it got here.
             if !current.qrPaired, !saveTrust(current),
                registry.evaluate(deviceID: id, identityKey: current.remoteIdentityKey ?? "") != .trusted {
+                // (Also the pin was forgotten meanwhile: evaluate is no longer trusted, so it never connects.)
                 NSLog("PAIRING could not store trust for peer=%@; not connecting", String(id.prefix(8)))
                 failureMessage = "Couldn't save the pairing. Nothing was changed on this Mac."
                 current.closeReason = .localError
@@ -3981,18 +3982,11 @@ final class PairingCoordinator: ObservableObject {
             confirm(current)
             return
         case .newPairing:
-            stillPairedThere[id] = nil
-        }
-        if let other = peers.verifyingSession, other !== current {
-            // One verification code on screen at a time; the other device can retry.
-            NSLog("PAIRING another device is being verified, rejecting peer=%@", String(current.remoteDeviceID.prefix(8)))
-            current.send(PairingMessage(kind: "pairing.cancel", sessionId: current.id))
+            // QR §8.2: no legacy new pairing and no code prompt. Unreachable (unpinned offers and
+            // answers are refused before identify); kept fail-closed.
+            current.closeReason = .authError
             endSession(current, scheduleReconnect: false)
-            return
         }
-        peers.setPhase(.verifying, for: current)
-        scheduleVerificationTimeout(for: current)
-        refreshState()
     }
 
     private func authTranscript(_ current: Session) -> Data {
@@ -4747,7 +4741,9 @@ final class PairingCoordinator: ObservableObject {
 
     /// Legacy completion's trust write; false when nothing could be stored (R3-7).
     private func saveTrust(_ current: Session) -> Bool {
+        // N1 / §8.2: the legacy completion only refreshes a pin that still exists, never creates one.
         guard let identityKey = current.remoteIdentityKey,
+              registry.evaluate(deviceID: current.remoteDeviceID, identityKey: identityKey) == .trusted,
               registry.remember(deviceID: current.remoteDeviceID, name: current.peerName, identityKey: identityKey) else { return false }
         trustedDeviceIDs = registry.trustedDeviceIDs
         bleCentral?.peersChanged()

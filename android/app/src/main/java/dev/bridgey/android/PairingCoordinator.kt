@@ -215,9 +215,6 @@ class PairingCoordinator(
     private val mutableDevicesToPairAgain = MutableStateFlow<List<String>>(emptyList())
     /** Names of the Macs this phone was paired with before Reset identity (in memory only, no trust). */
     val devicesToPairAgain: StateFlow<List<String>> = mutableDevicesToPairAgain.asStateFlow()
-    private val mutableForgotWithoutReaching = MutableStateFlow<String?>(null)
-    /** "Forget and pair again" forgot a Mac it could not reach (its name): pair from that Mac. */
-    val forgotWithoutReaching: StateFlow<String?> = mutableForgotWithoutReaching.asStateFlow()
     // MULTI-DEVICE CORE (DeviceCore.kt): trust + presence per deviceId and one independent
     // PeerSession per device. Nothing below the routing seam is limited to a single peer.
     private val registry = DeviceRegistry(
@@ -674,14 +671,17 @@ class PairingCoordinator(
      * User action on a discovered device: pairs a new device, or selects a trusted one as the
      * preferred device for today's single-peer features (dialling it only if it has no session).
      */
+    /** Reconnects a paired Mac. QR §8.2 item 2: never a dial to an unpaired device; a new pairing is a scan. */
     fun pair(host: String, port: Int, peerName: String, deviceId: String? = null) {
         failureMessage = null
-        if (deviceId != null && deviceId in registry.trustedDeviceIds()) {
-            settings.setPreferredDevice(deviceId)
-            if (peers.isBusy(deviceId) || outgoingDials.containsKey(deviceId)) {
-                refreshState()
-                return
-            }
+        if (deviceId == null || deviceId !in registry.trustedDeviceIds()) {
+            startQrScan()
+            return
+        }
+        settings.setPreferredDevice(deviceId)
+        if (peers.isBusy(deviceId) || outgoingDials.containsKey(deviceId)) {
+            refreshState()
+            return
         }
         dial(host, port, peerName, deviceId, RetryTrigger.USER)
     }
@@ -690,6 +690,8 @@ class PairingCoordinator(
     private fun dial(host: String, port: Int, peerName: String, expectedDeviceId: String?, trigger: RetryTrigger) {
         // Without its own key this phone cannot connect to anyone (the recovery card explains).
         if (identity == null) return
+        // QR §8.2 item 2: only pinned Macs are dialled (reconnect).
+        if (expectedDeviceId == null || registry.identityKey(expectedDeviceId) == null) return
         expectedDeviceId?.let { reconnectJobs.remove(it)?.cancel() }
         val dialKey = expectedDeviceId ?: "$host:$port"
         if (outgoingDials.putIfAbsent(dialKey, peerName) != null) return
@@ -819,24 +821,6 @@ class PairingCoordinator(
     }
 
     fun dismissDevicesToPairAgain() { mutableDevicesToPairAgain.value = emptyList() }
-
-    /**
-     * "Forget and pair again": the user's explicit choice for a Mac that says it no longer has this
-     * pairing (forgottenThere). Forgets it, then starts a new pairing with it right away: a pairing new on
-     * both devices, so the code appears on both screens. Only a local action; nothing a peer sends starts
-     * it. The endpoint is taken before Forget.
-     */
-    fun forgetAndPairAgain(deviceId: String) {
-        val name = trustedDevices.value.firstOrNull { it.id == deviceId }?.name ?: "this Mac"
-        val endpoint = registry.endpoints(deviceId).firstOrNull()
-        forget(deviceId)
-        if (endpoint == null) {
-            mutableForgotWithoutReaching.value = name
-            return
-        }
-        android.util.Log.i("Bridgey", "PAIRING forget and pair again peer=${deviceId.take(8)}")
-        pair(endpoint.host, endpoint.port, name, deviceId)
-    }
 
     fun forget(deviceId: String) {
         // QR R6: Forget of a repair target ends that scan.
@@ -2599,6 +2583,15 @@ class PairingCoordinator(
                 if (handshakeVerdict(current, message) != HandshakeGate.Verdict.ACCEPT) return rejectHandshake(current, message)
                 if (!HandshakeGate.hasRequiredFields(message.kind, message.deviceId, message.publicKey)) return rejectHandshake(current, message)
                 val remoteId = message.deviceId!!
+                // QR §8.2 item 1: a legacy offer is only the reconnect of a pinned device; a new pairing
+                // exists only over QR. Refused before identify, a key or an answer, whatever the peer claims.
+                if (registry.identityKey(remoteId) == null) {
+                    android.util.Log.w("Bridgey", "PAIRING legacy offer from an unpaired device refused (pair over QR)")
+                    current.closedWithExplanation = true
+                    current.closeReason = LinkReason.AUTH_ERROR
+                    current.close()
+                    return
+                }
                 // Without its own key this phone presents nothing; it only says why, so the device can tell
                 // its user instead of retrying in silence.
                 if (identity == null) {
@@ -2634,6 +2627,14 @@ class PairingCoordinator(
                 if (handshakeVerdict(current, message) != HandshakeGate.Verdict.ACCEPT) return rejectHandshake(current, message)
                 if (!HandshakeGate.hasRequiredFields(message.kind, message.deviceId, message.publicKey)) return rejectHandshake(current, message)
                 val remoteId = message.deviceId!!
+                // QR §8.2 / L10: the answer comes from exactly the pinned Mac this phone dialled.
+                if (registry.identityKey(remoteId) == null || current.expectedDeviceId != remoteId) {
+                    android.util.Log.w("Bridgey", "PAIRING legacy answer from another or an unpaired device refused")
+                    current.closedWithExplanation = true
+                    current.closeReason = LinkReason.AUTH_ERROR
+                    current.close()
+                    return
+                }
                 if (!identify(current, remoteId)) return
                 current.peerName = message.deviceName ?: current.peerName
                 current.remoteDeviceId = remoteId
@@ -2658,7 +2659,7 @@ class PairingCoordinator(
                 val signature = message.signature ?: return failSession(current, "Invalid pairing confirmation")
                 val authenticated = Crypto.verifyConfirmationProof(pairingKey, current.id, remoteId, identityKey, proof) &&
                     Crypto.verifySignature(identityKey, authTranscript(current), signature)
-                when (ConfirmGate.decide(current.remoteDeviceId, remoteId, registry.evaluate(remoteId, identityKey), authenticated, current.confirmedAsPaired)) {
+                when (ConfirmGate.decide(current.remoteDeviceId, remoteId, registry.evaluate(remoteId, identityKey), authenticated)) {
                     ConfirmOutcome.ACCEPT -> Unit
                     ConfirmOutcome.REJECT -> return failSession(current, "Pairing authentication failed", LinkReason.AUTH_ERROR)
                     ConfirmOutcome.BLOCKED -> {
@@ -3319,19 +3320,14 @@ class PairingCoordinator(
                 confirm(current)
                 return
             }
-            PairingAgreement.NEW_PAIRING -> mutableStillPairedThere.update { it - id }
+            PairingAgreement.NEW_PAIRING -> {
+                // QR §8.2: no legacy new pairing and no code prompt. Unreachable (unpinned offers and
+                // answers are refused before identify); kept fail-closed.
+                current.closedWithExplanation = true
+                current.closeReason = LinkReason.AUTH_ERROR
+                current.close()
+            }
         }
-        val other = peers.verifyingSession()
-        if (other != null && other !== current) {
-            // One verification code on screen at a time; the other device can retry.
-            android.util.Log.i("Bridgey", "PAIRING another device is being verified, rejecting peer=${current.deviceIdForLog()}")
-            current.send(Message(kind = "pairing.cancel", sessionId = current.id))
-            endSession(current, Reconnect.NONE)
-            return
-        }
-        current.verifyingSinceMillis = SystemClock.elapsedRealtime()
-        peers.setPhase(PeerSessionPhase.VERIFYING, current)
-        refreshState()
     }
 
     private fun confirm(current: Session) {
@@ -3427,7 +3423,6 @@ class PairingCoordinator(
             // R5 / Q-4: a completed connection clears every status mark of this device, also the
             // "still paired there" card (left over when this device was forgotten and paired again).
             mutableStillPairedThere.update { it - id }
-            mutableForgotWithoutReaching.value = null
             mutableDevicesToPairAgain.update { names -> names - current.peerName }
             // F12: the ephemeral private key is not needed once the session key exists.
             current.keyPair = null

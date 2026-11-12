@@ -457,3 +457,23 @@ final class QrPairingResponder {
         return left == right
     }
 }
+
+/// The session rules PairingCoordinator applies around the responder (pure, tested).
+enum QrSessionRules {
+    /// §7.1: M1 starts a QR handshake only on an incoming session in mode `none` that has not identified
+    /// and has no key; everything else that is qrpair.* closes the session.
+    static func acceptsInit(qrMode: Bool, initiatedLocally: Bool, identified: Bool, hasKey: Bool) -> Bool {
+        !qrMode && !initiatedLocally && !identified && !hasKey
+    }
+
+    /// §7.3 (N4): the idle incoming session (oldest first) to evict before admitting one from `host`, or nil.
+    static func evictionIndex(idleHosts: [String?], newHost: String?, maxTotal: Int, maxPerAddress: Int) -> Int? {
+        let sameHost = idleHosts.indices.filter { idleHosts[$0] == newHost }
+        if sameHost.count >= maxPerAddress { return sameHost.first }
+        guard idleHosts.count >= maxTotal else { return nil }
+        var counts: [String?: Int] = [:]
+        idleHosts.forEach { counts[$0, default: 0] += 1 }
+        let busiest = counts.max { $0.value < $1.value }?.key
+        return idleHosts.firstIndex { $0 == busiest }
+    }
+}

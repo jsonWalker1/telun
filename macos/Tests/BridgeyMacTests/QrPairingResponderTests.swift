@@ -421,4 +421,21 @@ final class QrPairingResponderTests: XCTestCase {
         XCTAssertEqual(QrPairingNames.display(String(repeating: "x", count: 64)).count, 40)
         XCTAssertEqual(QrPairingNames.display("\u{202E}"), "Android phone")
     }
+
+    // MARK: - Coordinator rules (§7.1, §7.3)
+
+    func testOnlyAFreshIncomingSessionMayStartAQrHandshake() {
+        XCTAssertTrue(QrSessionRules.acceptsInit(qrMode: false, initiatedLocally: false, identified: false, hasKey: false))
+        XCTAssertFalse(QrSessionRules.acceptsInit(qrMode: true, initiatedLocally: false, identified: false, hasKey: false), "second M1")
+        XCTAssertFalse(QrSessionRules.acceptsInit(qrMode: false, initiatedLocally: true, identified: false, hasKey: false), "a Mac never initiates")
+        XCTAssertFalse(QrSessionRules.acceptsInit(qrMode: false, initiatedLocally: false, identified: true, hasKey: false), "legacy session")
+        XCTAssertFalse(QrSessionRules.acceptsInit(qrMode: false, initiatedLocally: false, identified: false, hasKey: true), "keyed session")
+    }
+
+    func testIncomingCapsEvictTheOldestOfTheBusiestAddress() {
+        XCTAssertNil(QrSessionRules.evictionIndex(idleHosts: ["a", "b"], newHost: "c", maxTotal: 16, maxPerAddress: 4))
+        XCTAssertEqual(QrSessionRules.evictionIndex(idleHosts: ["b", "a", "a", "a", "a"], newHost: "a", maxTotal: 16, maxPerAddress: 4), 1)
+        let full: [String?] = Array(repeating: "a", count: 3) + Array(repeating: "b", count: 10) + Array(repeating: "a", count: 3)
+        XCTAssertEqual(QrSessionRules.evictionIndex(idleHosts: full, newHost: "c", maxTotal: 16, maxPerAddress: 4), 3)
+    }
 }

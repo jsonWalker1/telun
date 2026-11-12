@@ -69,7 +69,6 @@ private struct BridgeyPanel: View {
     let onOpenSettings: () -> Void
     @State private var showingDeviceDetails = false
     @State private var confirmingIdentityReset = false
-    @State private var forgetAndPairTarget: DeviceListItem?
     /// MD-4c: telemetry is subscribed only while the panel is actually visible. A MenuBarExtra
     /// window's view can outlive its window, so onChange alone must not resubscribe a closed panel.
     @State private var panelVisible = false
@@ -165,11 +164,6 @@ private struct BridgeyPanel: View {
                 }
                 ForEach(pairing.stillPairedThere.sorted(by: { $0.key < $1.key }), id: \.key) { id, name in
                     stillPairedCard(deviceID: id, name: name)
-                }
-                if let name = pairing.forgotWithoutReaching {
-                    statusCard(title: "Almost done",
-                               detail: "On \(name), tap Pair next to this Mac. Both screens will show a code.",
-                               progress: false)
                 }
                 switch pairing.state {
                 case let .verification(name, code): verificationCard(name: name, code: code)
@@ -688,7 +682,10 @@ private struct BridgeyPanel: View {
                     }
                     Text(item.blocked
                          ? "Bridgey stopped a connection from a device using this name because it couldn't confirm it's the \(item.name) you paired. Nothing was shared and your settings are unchanged."
-                         : item.forgottenThere ? "\(item.name) no longer recognises this Mac, so they can't connect. Pair them again to keep using Bridgey."
+                         : item.forgottenThere
+                            ? (pairing.canRepair(item.deviceID)
+                               ? "\(item.name) may no longer be paired with this Mac. If so, click Re-pair \(item.name)… and scan the code with it."
+                               : "\(item.name) may no longer be paired with this Mac, so it can't connect right now.")
                          : "Open Bridgey on \(item.name) and follow the steps there. Nothing to do on this Mac yet.")
                         .font(.caption).foregroundStyle(.secondary)
                         .fixedSize(horizontal: false, vertical: true)
@@ -697,8 +694,6 @@ private struct BridgeyPanel: View {
                     if pairing.canRepair(item.deviceID) {
                         Button("Re-pair \(item.name)…") { pairing.showQrPairingWindow(repair: item.deviceID) }
                             .buttonStyle(.borderedProminent)
-                    } else if !item.blocked && item.forgottenThere {
-                        Button("Pair Again…") { forgetAndPairTarget = item }.buttonStyle(.borderedProminent)
                     }
                 }
                 .accessibilityElement(children: .contain)
@@ -707,25 +702,14 @@ private struct BridgeyPanel: View {
                 .background(.quaternary.opacity(0.55), in: RoundedRectangle(cornerRadius: 12))
             }
         }
-        .alert("Pair “\(forgetAndPairTarget?.name ?? "")” again?",
-               isPresented: Binding(get: { forgetAndPairTarget != nil }, set: { if !$0 { forgetAndPairTarget = nil } }),
-               presenting: forgetAndPairTarget) { item in
-            Button("Pair Again", role: .destructive) { pairing.forgetAndPairAgain(deviceID: item.deviceID) }
-            Button("Cancel", role: .cancel) {}
-        } message: { item in
-            Text("This Mac forgets \(item.name) and pairs with it again. Continue only if Bridgey on \(item.name) is asking you to pair this Mac.")
-        }
     }
 
     /// The device still has an old pairing with this Mac: nothing happens here until it is forgotten there.
     private func stillPairedCard(deviceID: String, name: String) -> some View {
         VStack(alignment: .leading, spacing: 6) {
             Text("Waiting for \(name)").fontWeight(.medium)
-            Text("On \(name), tap Pair again. Both screens will then show a code.")
+            Text("\(name) still lists this Mac. To pair them, click Pair New Phone… and scan the code with \(name).")
                 .font(.caption).foregroundStyle(.secondary)
-            if let peer = discovery.peers.first(where: { $0.deviceIDHint == deviceID }), let host = peer.host, let port = peer.port {
-                Button("Try Again") { pairing.pair(host: host, port: port, peerName: name, deviceID: deviceID) }
-            }
         }
         .padding(14).frame(maxWidth: .infinity, alignment: .leading)
         .background(.quaternary.opacity(0.55), in: RoundedRectangle(cornerRadius: 14))
@@ -735,7 +719,7 @@ private struct BridgeyPanel: View {
     private func pairAgainCard(_ names: [String]) -> some View {
         VStack(alignment: .leading, spacing: 6) {
             Text("Pair your devices again").fontWeight(.medium)
-            Text("Open Bridgey on \(names.joined(separator: ", ")). Each one will ask to pair this Mac again.")
+            Text("Pair \(names.joined(separator: ", ")) again: click Pair New Phone… and scan the code with each phone.")
                 .font(.caption).foregroundStyle(.secondary)
             Button("Done") { pairing.dismissDevicesToPairAgain() }
         }
@@ -864,7 +848,6 @@ private struct SettingsView: View {
     @ObservedObject var settings: BridgeySettings
     @State private var editedName = ""
     @State private var forgetTarget: TrustedDeviceInfo?
-    @State private var forgetAndPairTarget: TrustedDeviceInfo?
     @State private var phoneLinkStatus: String?
 
     private func pairedDeviceRow(_ device: TrustedDeviceInfo) -> some View {
@@ -880,9 +863,6 @@ private struct SettingsView: View {
                      ? "\(device.name) can't be re-paired in this version."
                      : "To pair \(device.name) again, forget it here, then pair it as a new phone.")
                     .font(.caption).foregroundStyle(.secondary)
-                if pairing.forgottenThereDeviceIDs.contains(device.id) && !pairing.blockedDeviceIDs.contains(device.id) {
-                    Button("Pair Again…") { forgetAndPairTarget = device }
-                }
             }
             Button("Forget…", role: .destructive) { forgetTarget = device }
         }
@@ -906,8 +886,8 @@ private struct SettingsView: View {
         .disabled(settings.globalFeatures[feature] == false)
     }
 
-    /// Paired devices: each with its features, and Forget behind a confirmation (Forget and Pair Again
-    /// for a device that says it no longer has this pairing).
+    /// Paired devices: each with its features, Re-pair where QR allows it (E5), and Forget behind a
+    /// confirmation.
     private var pairedDevicesSection: some View {
         Section("Paired devices") {
             if pairing.trustedDevices.isEmpty { Text("No paired devices").foregroundStyle(.secondary) }
@@ -921,15 +901,7 @@ private struct SettingsView: View {
             Button("Forget", role: .destructive) { pairing.forget(deviceID: device.id) }
             Button("Cancel", role: .cancel) {}
         } message: { device in
-            Text("This Mac stops connecting to \(device.name) and removes its settings. To use it again, pair both devices again. \(device.name) keeps listing this Mac until you forget it there too.")
-        }
-        .alert("Pair “\(forgetAndPairTarget?.name ?? "")” again?",
-               isPresented: Binding(get: { forgetAndPairTarget != nil }, set: { if !$0 { forgetAndPairTarget = nil } }),
-               presenting: forgetAndPairTarget) { device in
-            Button("Pair Again", role: .destructive) { pairing.forgetAndPairAgain(deviceID: device.id) }
-            Button("Cancel", role: .cancel) {}
-        } message: { device in
-            Text("This Mac forgets \(device.name) and pairs with it again. Continue only if Bridgey on \(device.name) is asking you to pair this Mac.")
+            Text("This Mac stops connecting to \(device.name) and removes its settings. To use it again, pair them again by scanning a new code. \(device.name) keeps listing this Mac until you forget it there too.")
         }
     }
 

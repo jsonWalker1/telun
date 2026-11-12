@@ -19,9 +19,10 @@ class IdentityTrustTest {
         ConfirmGate.decide(session, confirm, evaluation, authenticated)
 
     @Test
-    fun aTrustedDeviceWithItsPinnedKeyReconnectsAndAFirstPairingIsAccepted() {
+    fun aTrustedDeviceReconnectsAndALegacyConfirmNeverCreatesAPairing() {
         assertEquals(ConfirmOutcome.ACCEPT, decide(phone, phone, TrustEvaluation.TRUSTED))
-        assertEquals(ConfirmOutcome.ACCEPT, decide(phone, phone, TrustEvaluation.UNKNOWN))
+        // QR Pairing v1 §8.2: new pairings exist only over QR.
+        assertEquals(ConfirmOutcome.REJECT, decide(phone, phone, TrustEvaluation.UNKNOWN))
     }
 
     @Test
@@ -43,8 +44,8 @@ class IdentityTrustTest {
     @Test
     fun aForgetRacingAPairedReconnectNeverPinsTheKeyItPresents() {
         // QR review 2 N1: confirmed automatically as paired, then the user forgot the device.
-        assertEquals(ConfirmOutcome.REJECT, ConfirmGate.decide(phone, phone, TrustEvaluation.UNKNOWN, true, pinnedAtStart = true))
-        assertEquals(ConfirmOutcome.ACCEPT, ConfirmGate.decide(phone, phone, TrustEvaluation.TRUSTED, true, pinnedAtStart = true))
+        assertEquals(ConfirmOutcome.REJECT, ConfirmGate.decide(phone, phone, TrustEvaluation.UNKNOWN, true))
+        assertEquals(ConfirmOutcome.ACCEPT, ConfirmGate.decide(phone, phone, TrustEvaluation.TRUSTED, true))
     }
 
     @Test

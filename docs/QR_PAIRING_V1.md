@@ -1,9 +1,9 @@
 # QR Pairing v1 — protocol specification (draft, revision 6)
 
-Status: **draft for review — phase 1 (pure crypto core, §11.1) implemented, nothing on the wire,
-not approved; phase 2 in progress.** Revision 6, 2026-11-08, against `feature/multi-device` at `ea641e8` (identity
-milestone) plus the uncommitted phase-1 core `QrPairingV1.swift` / `QrPairingV1.kt` and the shared
-vectors (`protocol/test-vectors/qr-pairing-v1.json`, `protocol/tools/qr_pairing_v1_reference.py`).
+Status: **implemented, not approved by a human cryptographer.** Revision 6, 2026-11-09: phase 1 crypto core
+(`4616e77`), phase 2 integration (`dcd4907`), legacy new pairing removed (§8.2), HW-tested S23 ↔ M4
+(new pairing, refresh, replacement). AI security reviews 1–7 (all APPROVE WITH CONDITIONS, conditions
+addressed in §15).
 
 | Revision | Date | Change |
 |---|---|---|
@@ -410,7 +410,10 @@ the first valid M1 (§6.1), so the phone in the user's hand shows "Click Accept 
 the Mac's prompt is for it; a phone that lost the race shows "This code was already used". The Mac
 prompt says "Accept only if your phone is now asking you to click Accept". The code stays visible
 as a small label ("Check code 482 913") for anyone who compares it; its derivation is unchanged.
-This weakens the A3 defence only in human factors (a glance instead of six digits). It is not a MITM
+This weakens the A3 defence only in human factors (a glance instead of six digits). The equivalence
+holds for the **current** lock only: a phone can keep an old "Click Accept" screen after its locked
+attempt was ended on the Mac (a forged RST, review 7 R7-1). So after any locked attempt in the same
+window ended without pairing, the next prompt asks to compare the check code, shown large. It is not a MITM
 defence and not a secret; it is derived from `MS`, so an attacker without `ps` and `Z` cannot
 predict it, and grinding it gains nothing because MITM is already excluded by §5.4. The UI must
 not present it as the old pairing code (§10.3).
@@ -600,7 +603,7 @@ deviceId string. The same applies to the `ID_M` check against `mid` in M3 (§6.5
   On a verified M5: `replacePin(target, expected: that key, …)` → `refreshed`, then M6. No
   CONFIRM_REPLACE.
 - **Phone, mode `repair`, different key (R3-3):** on a verified M5 the phone shows the confirmation
-  state (§6.5 CONFIRM_REPLACE: stored name, check code, "Codes match · replace"). Only after the
+  state (§6.5 CONFIRM_REPLACE: stored name, "Replace", variant B). Only after the
   user confirms: `replacePin(target, expected: the key pinned when the target was chosen, …)` →
   `replaced`, then M6. Cancel or the 120 s timeout: close, nothing written. The check code exists only after M4 (it is
   derived from TH4), so no pin is ever written at M3.
@@ -649,7 +652,7 @@ link and media state, and the marks `blocked`, `forgottenThere`, `peerIdentityLo
 | AWAIT_RESP | M2 | AWAIT_MAC_AUTH; `reject`: its message; closed without reply: "Your Mac didn't respond" |
 | AWAIT_MAC_AUTH | M3 verified (`mfp`, `SIG_M`, `FIN_M`, `ID_M` deviceId = `mid` by value) | send M4, show check code → AWAIT_DONE |
 | AWAIT_DONE | M5 verified | mode `new`, or mode `repair` with `IK_M` = the target's pinned key (refresh, R5): pin (§6.4), send M6 → FINISHING. Mode `repair` with another key: CONFIRM_REPLACE. `reject: declined`: "<Mac> declined the pairing" |
-| CONFIRM_REPLACE | user confirms "Codes match · replace" | pin (§6.4), send M6 → FINISHING; Cancel → close, nothing written |
+| CONFIRM_REPLACE | user confirms "Replace" (variant B) | pin (§6.4), send M6 → FINISHING; Cancel → close, nothing written |
 | FINISHING | the Mac's `features.update` in the new v1 session: the v1 encrypted payload under `session_key` with `sessionId = session_id`, which the Mac sends in the same step as its write (§7.2, D2, A-7) | PAIRED ("Paired with <Mac>"); session ends first → "<Mac> didn't finish pairing" |
 | any | Cancel (close socket), unexpected message, socket closed, 15 s per step, 130 s in AWAIT_DONE, 120 s in CONFIRM_REPLACE, 15 s in FINISHING (elapsed-realtime clock, counts deep sleep) | FAILED: erase secrets, close |
 
@@ -799,7 +802,7 @@ nobody else within its lifetime, unless stated.
 | 9.2 | A1 impersonates the phone or splices two sessions | **Prevented** under (b)–(d) | M1 needs the binder (`ps`); M4 needs `FIN_P` keyed from `HS` (`ps` and `Z`); swapping `eP`/`eM` changes `TH2` and breaks `SIG_M`, `FIN_*` |
 | 9.3 | Passive observer during pairing | **Prevented** for the session key and signatures; identities only **limited** (L6) | Keys need `Z`. M3/M4 hide identity keys during pairing, but mDNS TXT `id` (`Discovery.swift:136`) and plaintext `identityKey` in every legacy `pairing.confirm` reveal them anyway |
 | 9.4 | Replay of M1 or a later message | **Prevented** | Offer locks on the first valid M1; later messages are bound to fresh `eP`, `eM`, `nP`, `nM`, `hsid` via the transcript; another offer has another `ps`/`pid` |
-| 9.5 | A3 photographs the QR and races the real phone | **Limited** (variant B: the user checks that the phone in hand asks for Accept; the code is an optional label) | First valid M1 locks the offer. 120 s real-time lifetime, invalid on sleep/lock, single use; the Mac's prompt shows the phone's name **and the check code**, which the user compares with the phone in hand (§5.5); the real phone gets `busy` and says "This code was already used — choose Decline on the Mac" |
+| 9.5 | A3 photographs the QR and races the real phone | **Limited** (variant B: the user checks that the phone in hand asks for Accept; the code is an optional label) | First valid M1 locks the offer. 120 s real-time lifetime, invalid on sleep/lock, single use; the Mac's prompt asks to accept only if the phone in hand asks for Accept, the check code is a label (§5.5); the real phone gets `busy` and says "This code was already used". **After a stopped locked attempt in the same window** (review 7, R7-1: e.g. a forged RST leaves the phone on an old "Click Accept" screen) the next prompt asks to compare the check code, shown large |
 | 9.6 | Screen capture, recording or sharing of the QR (OQ-10) | **Not prevented**, limited only by lifetime and single use | `NSWindow.sharingType = .none` gives no protection: Apple documents it as "A legacy constant that macOS no longer uses … Don't use this value to hide or omit content from being captured" ([Apple](https://developer.apple.com/tutorials/data/documentation/appkit/nswindow/sharingtype-swift.enum/none.md)); ScreenCaptureKit ignores it on macOS 15+ ([report](https://github.com/tauri-apps/tauri/issues/14200)). The design does not use it as a security boundary. The QR window offers no copy, save or share |
 | 9.7 | A1 DoS against pairing | **Limited** | Unknown `pid`, malformed M1: cheap reject, offer untouched; bad binders need the real `pid` (QR only); connection caps with oldest-first eviction (§7.3); 15 s handshake steps. A1 can always cut TCP |
 | 9.8 | Secrets in logs, diagnostics, crash reports, clipboard | **Limited by rule** | `ps`, `pid`, the URI, the QR image, ephemeral private keys, `ES`/`HS`/`MS`, derived keys, MACs and the check code are never logged, exported or copied; only state names and short reasons. The scanner library must not log decoded text (OQ-11). Zeroization is best effort |
@@ -1038,7 +1041,8 @@ QR open, two phones on one code.
 | Pins from the old six-digit pairing might stem from F1 | history | No evidence; forced re-pairing not justified | — | — (QR replaces a pin only in recovery, decision C) |
 | No new Mac↔Mac pairing | decision A | Feature gap, not a vulnerability | — | future Mac↔Mac pairing design |
 | No non-camera pairing path | D5 | No alternative security channel by decision | — (accessibility limitation, not an attack) | — |
-| Interim "Pair Again" (Forget + six-digit pairing) offered from an unauthenticated hint | identity milestone (PAIRAGAIN-1, R3-4) | Exists until QR ships | A1 while the real device is offline | Removed in the QR release (§8.2 item 6) |
+| Interim "Pair Again" (Forget + six-digit pairing) offered from an unauthenticated hint | identity milestone (PAIRAGAIN-1, R3-4) | **Removed** with the legacy new pairing (§8.2, 2026-11-09) | — | — |
+| Variant B relies on the user glancing at the phone | owner decision after HW test 1 | The check code is only a label except after a stopped attempt in the same window (R7-1) | A3 + A1 with an inattentive user | — (accepted; the code stays visible) |
 
 QR Pairing v1 must not be presented as making Bridgey's communication secure against an active
 network attacker. It makes **pairing** resistant to MITM and grinding.

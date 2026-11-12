@@ -5,6 +5,11 @@ Consolidated 2026-11-01 against `feature/multi-device` at `189462f` plus the unc
 consolidation of existing evidence, **not a new audit**. No code, test or existing document was changed to
 produce it.
 
+**Update 2026-11-09** (QR Pairing v1, `feature/multi-device` at `dcd4907` plus the uncommitted legacy
+removal): sections A, C and D below are updated for QR Pairing v1 spec revision 6, its phase 1 crypto core
+(`4616e77`), phase 2 integration (`dcd4907`) and the removal of the legacy new pairing (QR §8.2). Every other
+section still describes 2026-11-01.
+
 **Status labels**
 
 | Label | Meaning |
@@ -31,11 +36,13 @@ Tests were **not re-run** for this document; test results below are as recorded 
 - **The most urgent known flaw has been fixed.** F12 let an injected `pairing.offer` re-key a connected
   session. It is fixed in `189462f` (IMPLEMENTED, TESTED), together with F13 (crash), F15 (missing timeout)
   and most of F14 (unauthenticated cancel).
-- **First pairing is the weakest remaining point.** It relies on a six-digit code that an attacker can grind
-  (F1, High). That makes a lasting, silent MITM possible at the moment of first pairing.
-  - The planned fix, QR Pairing v1, is **SPECIFIED only**: a draft at revision 2, not approved and not
-    implemented. No code references it.
-  - Review 2 left conditions N1–N12, which are recorded only outside the repository.
+- **First pairing now runs only over QR Pairing v1** (IMPLEMENTED, HW-tested S23 ↔ M4 on 2026-11-08;
+  legacy removal uncommitted). The six-digit legacy first pairing (F1, High) no longer exists in QR builds:
+  legacy `pairing.*` serves only the reconnect of pinned devices (QR §8.2).
+  - Spec `docs/QR_PAIRING_V1.md` revision 6; AI security reviews 1–7, all APPROVE WITH CONDITIONS; no
+    human cryptographic review yet.
+  - Residual: a photographed or shared QR can race the real phone (QR §9.5, §9.15b, "Limited"); the
+    session after pairing still uses the v1 record layer (F3–F5).
 - **Trusted reconnects are sound against signature forgery.** They require an ECDSA signature by the pinned
   identity over a transcript with fresh ephemerals (IMPLEMENTED). Their session state machine is now gated
   (F12 fix).
@@ -109,56 +116,58 @@ Tests were **not re-run** for this document; test results below are as recorded 
 
 ### C.2 QR Pairing v1
 
-- **SPECIFIED only.** `docs/QR_PAIRING_V1.md` is a draft at revision 2 (2026-10-30), "not implemented, not
-  approved". A search of `macos/`, `android/`, `core/`, `platform/` and `features/` for `qrpair` or
-  `qrPairing` found nothing.
+- **IMPLEMENTED** (`4616e77` phase 1 crypto core, `dcd4907` phase 2 integration; legacy removal uncommitted).
+  Spec `docs/QR_PAIRING_V1.md` revision 6.
 - **Design:**
   - The QR code carries a 256-bit secret, a pairing id, the Mac's deviceId and its key fingerprint.
-  - The key schedule is TLS 1.3-style, with the QR secret as an external PSK.
-  - A binder authenticates the first message. SIGMA-style signatures and Finished MACs follow.
-  - The Mac user must Accept, and both screens show a check code.
-  - The session is then handed over to the v1 record layer (decision B).
-  - There is no new Mac↔Mac pairing (decision A).
-- **Security review 1** (AI, 2026-10-30): APPROVE WITH CONDITIONS. Status per finding is in spec §15.
-  "Resolved (spec)" means required by the spec, not implemented.
-- **Security review 2:** APPROVE WITH CONDITIONS, conditions N1–N12. **These conditions are not recorded in
-  the repository.** They exist only in session notes, so their exact content is UNKNOWN from repository
-  evidence. Revision 3 has not been written.
-- **The spec states its own residual risks** (§13): F3–F7, the race with a photographed QR, screen capture,
-  and the random-nonce limit. In its words, it makes **pairing** resistant to MITM and grinding, not the
-  session.
+  - TLS 1.3-style key schedule with the QR secret as external PSK, binder on M1, SIGMA-style signatures
+    and Finished MACs, one AES-GCM record per direction, explicit P-256 point validation, strict decoders.
+  - The Mac user accepts; the phone in hand showing "Click Accept on <Mac>" is the check (variant B), the
+    check code stays as a label; after a stopped locked attempt in the same window the code must be
+    compared (review 7 R7-1).
+  - Modes `new` / `repair(target)`: recovery only in a repair session the user starts locally for one
+    pinned phone (R1, R2); pins are written only by a compare-and-set `replacePin`; a replacement resets
+    the device's settings (D6).
+  - Hand-over to the v1 record layer (decision B); no new Mac↔Mac pairing (decision A).
+- **Evidence:** shared vectors from an independent Python reference (byte-identical in Swift and Kotlin),
+  negative tests and fuzzing (§11); responder/initiator state machines tested against peers built from the
+  core; HW S23 ↔ M4: refresh, forget + new pairing, replacement after the phone lost its identity.
+- **Reviews:** AI security reviews 1–7, code review and UX review; status per finding in spec §15.
+- **Residual risks** (spec §13): F3–F7, the race with a photographed QR (§9.5, §9.15b), screen capture,
+  no non-camera path (D5). It makes **pairing** resistant to MITM and grinding, not the session.
 
 ### C.3 Identity verification and user confirmation
 
 | Path | Mechanism | Status |
 |---|---|---|
-| Legacy first pairing | Six-digit code compared by the user | IMPLEMENTED; grindable (F1, OPEN) |
-| Legacy, one side already pinned | Pinned side auto-confirms; other side shows a code | IMPLEMENTED; weak ceremony (MD-11 F1, OPEN) |
-| QR first pairing | Out-of-band 256-bit secret plus key fingerprint, Mac Accept and check code | SPECIFIED |
+| Legacy first pairing | Removed (QR §8.2): unpinned `pairing.offer`/`answer` refused before identify; `ConfirmGate` rejects unknown | IMPLEMENTED (uncommitted) |
+| Legacy, one side already pinned | No code is shown any more; the device is listed with a hint and Re-pair (QR) where allowed | IMPLEMENTED (uncommitted) |
+| QR first pairing | Out-of-band 256-bit secret plus key fingerprint, Mac Accept, phone screen as check (variant B) | IMPLEMENTED, HW-tested |
 | Existing pins | Optional "verify this device" fingerprint comparison proposed | SPECIFIED as a proposal only (Security v2; QR §13) |
 | Paired device presents another key | Blocked and listed ("presented a different security key"); no prompt, no code, no replacement; Forget is not suggested (anyone can provoke the mark) | IMPLEMENTED (uncommitted) |
-| This device lost its own key | Local recovery state (Keychain/Keystore only, never a peer); Reset Identity creates a new key and removes every pairing; each peer then Forgets it first and pairs again, confirming only if the code shows on both screens | IMPLEMENTED (uncommitted); interim until QR recovery: inherits SV2-F1/MD11-F1 (milestone review NEW-3) |
-| QR recovery | A pin for an existing deviceId is replaced only inside a QR session the user started locally (QR §6.4, rev 3) | SPECIFIED (rev 3, not implemented) |
+| This device lost its own key | Local recovery state (Keychain/Keystore only, never a peer); Start Over creates a new key and removes every pairing; peers then re-pair it over QR | IMPLEMENTED (`ea641e8`) |
+| QR recovery | A pin is replaced only inside a QR `repair(target)` session the user started locally for that one phone; on the Mac only for pins whose platform was authenticated over QR (E5); same key = refresh, another key = replacement with reset | IMPLEMENTED, HW-tested (replacement) |
 
-**Trust-change rule.** A pin is created by a first pairing of an unknown device and removed by Forget.
-It is replaced only by a locally started QR recovery (not implemented yet). Nothing received over the
+**Trust-change rule.** A pin is created only by a QR pairing and removed by Forget. It is replaced only by a
+locally started QR recovery. Nothing received over the
 network changes it: not a different key, not an unauthenticated status or flag, not a timeout.
 
 ### C.4 Trust pinning
 
 - **Mac:** synchronous, checked Keychain write (IMPLEMENTED).
-- **Android:** asynchronous `apply()` with no checked result (IMPLEMENTED). QR spec §6.4 requires a
-  synchronous, checked write. For Android this is SPECIFIED, not implemented.
+- **Android:** QR pins are written with a checked `commit()` under `trustLock` (`replacePin`, IMPLEMENTED);
+  legacy refreshes of existing pins still use `apply()`.
 - **Pins from the old six-digit pairing** might in theory have come from an F1 MITM. There is no evidence of
   that, and forced re-pairing was judged unjustified. Status: OPEN decision.
 - **Exact-string keys allow case variants.** Pins are keyed by the exact deviceId string, so a case-variant
-  deviceId gets a separate pin. P1 pilot reviewers raised this repeatedly, and review 2 raised it as N6. QR
-  spec §4.3 accepts exact-string keying. Status: OPEN, potential.
+  deviceId gets a separate pin. P1 pilot reviewers raised this repeatedly, and review 2 raised it as N6. The
+  QR path compares by UUID value and never adds a second pin (§4.3, E3); legacy reconnect keeps exact
+  strings. Status: mitigated for new pins.
 
 ### C.5 Open pairing questions
 
-- Approval of QR spec revision 3 and its conditions (N1–N12).
-- Human cryptographic review of QR §4–§6.
+- Human cryptographic review of QR §4–§6 (OQ-1: PSK plus signatures; phone authenticated by `ps` plus the
+  human check).
 - Whether existing pins need a verification step.
 - Default feature grants for a newly paired device (MD-11 F8).
 - Platform facts still to check (QR spec §12, OQ-13/14): CryptoKit point validation, behaviour of
@@ -179,18 +188,19 @@ confirmed by the source, re-checked here only where an evidence column cites cod
 | SV2-F13 | Early `pairing.confirm` reaches `pairingKey!` → Mac crash | Medium | **FIXED** | `HandshakeGate.swift:33–35` (confirm needs a pairing key); commit `189462f` HW note | — |
 | SV2-F15 | No verifying-phase timeout | Low | **FIXED** (timeout); prompt part continues as MD11-F1 | `Pairing.swift:2596`; `PairingCoordinator.kt:3543` | — |
 | SV2-F14 | Plaintext `pairing.cancel` ends a connected session | Low–Medium | **PARTIALLY FIXED**: ignored when connected; still plaintext during the handshake | `HandshakeGate.swift:36–37`; memory final audit 2026-10-29 | Authenticated cancel in record layer v2 |
-| SV2-F1 | First-pairing MITM by grinding the six-digit code | High | **OPEN**: confirmed by design, not measured | Security v2 F1 + corrections; `ProtocolCrypto.swift:23–26` | QR Pairing v1 (rev 3, review, implement) or commitment step |
+| SV2-F1 | First-pairing MITM by grinding the six-digit code | High | **FIXED in QR builds (uncommitted legacy removal)**: no legacy first pairing remains (QR §8.2); pins from the old pairing stay (C.4) | Security v2 F1; QR §8.2; `ConfirmGate` | Commit; human crypto review of QR |
 | SV2-F3 | Replay inside a TCP session (`messageId` outside AEAD, 256-entry cache) | Medium | **OPEN**: accepted residual risk for QR v1 | `Pairing.swift:4377–4381`; QR §13 | Record layer v2 |
 | SV2-F5 | Unauthenticated metadata and plaintext control messages | Medium | **OPEN** | MD11-F5; `docs/protocol.md:19–21` | Record layer v2 |
 | SV2-F11 | No identity rotation or revocation; Mac key in software | Medium | **OPEN**, partly addressed: new Mac identities use the Secure Enclave; existing Mac identities stay software; Android Keystore level is reported (`IdentityKey.kt`), not enforced; a lost or unusable own key is an explicit local recovery (Reset Identity, pairings removed), never a silent new key; no signed rotation; revocation is Forget | `Pairing.swift:4719–4731`; `SECURITY.md:68–78` (target only) | Secure Enclave/StrongBox experiment; rotation design |
 | SV2-F6 | Input-event replay on the dedicated channel (sequence header unauthenticated) | Medium (experimental feature) | **OPEN** | Security v2 F6; `TCPInputTransport.swift:102, 168–175` | Record layer v2 before KVM ships |
 | SV2-F4 | Reflection between directions (one key both ways) | Medium-low | **OPEN** | `ProtocolCrypto.swift:51–57` | Record layer v2 |
 | SV2-F7 | BLE: phone reveals its identity before the Mac authenticates | Low–Medium | **OPEN** (BLE off by default) | Security v2 F7; QR §13 | BLE handshake v2 (P3, SIGMA-I) |
-| MD11-F1 | Unsolicited and one-sided pairing prompts train blind confirmation | (not rated) | **OPEN** | MD-11/09 §3 F1 | Pairing window / "Add device" UX; QR replaces the legacy code |
+| MD11-F1 | Unsolicited and one-sided pairing prompts train blind confirmation | (not rated) | **FIXED (uncommitted)**: no legacy code prompt; a pairing starts only from "Pair New Phone…" / "Scan pairing code" | MD-11/09 §3 F1; QR §8.2, §10.3 | — |
 | MD11-F8 | New device gets every globally enabled feature | (not rated) | **OPEN decision** | MD-11/09 §3 F8 | Product decision on default grants |
-| QR-REV2 | Review 2 conditions N1–N12 for the QR spec (e.g. legacy path may still create a pin, Android integration, `busy` before `pid`) | per item | **OPEN** (spec stage) | Recorded in `docs/QR_PAIRING_V1.md` §15 (rev 3) | Address in the QR implementation; security review 3 |
-| PAIRAGAIN-1 | Interim "Pair Again…" (forget + six-digit pairing) is offered from the unauthenticated `paired:false` hint: any LAN device claiming a paired deviceId while it is offline can make this device suggest forgetting a valid pairing and re-pairing under F1 (QR review 3, R3-4) | Medium | **OPEN, accepted until QR ships**: two clicks and a warning alert; the code must match on both screens | `Pairing.swift` `forgetAndPairAgain`, `PairingAgreement`; Android `PairingCoordinator.kt` | Remove with QR (spec §8.2); the hint may then only explain and point to a local "Re-pair <device>" (QR) |
-| REVERIFY-1 | Re-verification with the six-digit code (9d15faa) let any LAN device provoke a pin replacement (review N1, High); rejected state bound to an unauthenticated deviceId (N2); global request flag vs. session (N3); timing guard presented as security (N4); unauthenticated `reverify`/`identity_changed` (N5); 120 s waits (N7); no request expiry (N8); docs claimed pins never change (N9) | High | **FIXED (uncommitted)**: mechanism removed; `ConfirmGate` binds blocking to the authenticated session; no flags, statuses or long waits remain; docs updated. N6 (Android hold race) fixed by `CompletionGate` | `DeviceCore.swift/.kt` `ConfirmGate`, `CompletionGate`; `IdentityTrustTests` | Security review of the milestone diff |
+| QR-REV2 | Review 2 conditions N1–N12 for the QR spec | per item | **FIXED**: normative since rev 4, implemented in `4616e77`/`dcd4907`, N1 completed by the legacy removal | `docs/QR_PAIRING_V1.md` §15.1 | — |
+| QR-9.15b | A photographed or shared QR (or a device showing the target's `mid`) can race the real phone and take over the chosen repair target | Low (Limited) | **OPEN, accepted**: one offer, first valid M1 locks it, the phone screen shows the loser "already used", Mac Accept; code comparison required after a stopped attempt (R7-1) | QR §9.5, §9.15b, §13 | Mode binding in CTX (QR §14 item 7) |
+| PAIRAGAIN-1 | Interim "Pair Again…" (forget + six-digit pairing) offered from the unauthenticated `paired:false` hint (QR review 3, R3-4) | Medium | **FIXED (uncommitted)**: `forgetAndPairAgain` and every "Pair Again" removed; hints only explain and show the local Re-pair (QR) where allowed | QR §8.2 item 6 | — |
+| REVERIFY-1 (committed `ea641e8`) | Re-verification with the six-digit code (9d15faa) let any LAN device provoke a pin replacement (review N1, High); rejected state bound to an unauthenticated deviceId (N2); global request flag vs. session (N3); timing guard presented as security (N4); unauthenticated `reverify`/`identity_changed` (N5); 120 s waits (N7); no request expiry (N8); docs claimed pins never change (N9) | High | **FIXED (uncommitted)**: mechanism removed; `ConfirmGate` binds blocking to the authenticated session; no flags, statuses or long waits remain; docs updated. N6 (Android hold race) fixed by `CompletionGate` | `DeviceCore.swift/.kt` `ConfirmGate`, `CompletionGate`; `IdentityTrustTests` | Security review of the milestone diff |
 | LEG-PV | Legacy Android ECDH decodes the peer point with no explicit on-curve check; relies on the provider | (not rated) | **OPEN, potential**: provider behaviour UNKNOWN | `PairingCoordinator.kt:3797, 3859–3866`; QR §14 item 3 | Explicit validation plus negative test |
 | SV2-F2 | Pairing code taken from the session key (~20 bits disclosed) | Low | **OPEN** | `ProtocolCrypto.swift:23–26`; MD11-F6 | Separate labelled outputs (wire change) |
 | SV2-F8 | BLE admission exhaustion (4 slots × 10 s) | Low | **OPEN**: plausible | Security v2 F8; `docs/protocol.md:860–862` | Rate limiting with BLE P3 |

@@ -52,6 +52,14 @@ final class QrPairingCopyTests: XCTestCase {
         }
     }
 
+    func testAfterAStoppedAttemptThePromptAsksToCompareTheCode() {
+        // Review 7 R7-1: a phone can still show an old "Click Accept" screen.
+        let copy = QrPairingCopy.make(prompt(.newPairing), target: nil, compareCode: true)
+        XCTAssertTrue(copy.detail!.contains("check code 082 913"))
+        XCTAssertEqual(copy.primary, "Accept")
+        XCTAssertFalse(QrPairingCopy.make(prompt(.newPairing), target: nil).detail!.contains("check code"))
+    }
+
     func testBannersNeverCarryTheCode() {
         let banner = QrPairingCopy.notification(prompt(.newPairing), target: nil)
         XCTAssertEqual(banner?.title, "Pair with “My Pixel”?")
