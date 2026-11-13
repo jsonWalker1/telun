@@ -352,13 +352,26 @@ internal class BlePeripheral(
         if (!running || gattServer == null || device.address in ignored) return null
         val key = device.address
         val conn = ++ordinal
-        val admitted = admission.onConnected(key) ?: run {
-            // The newcomer is refused; established connections are never evicted.
+        val admitted = admission.onConnected(key, SystemClock.elapsedRealtime()) ?: run {
+            // The newcomer is refused: no slot holds an unauthenticated connection old enough to evict.
             record("connection_limit", data = mapOf("conn" to conn, "max" to admission.maxConnections))
             ignored += key
             runCatching { gattServer?.cancelConnection(device) }
             return null
         }
+
+        // The admission evicted the oldest unauthenticated connection to make room (SV2-F8).
+        admitted.evicted?.let { evicted ->
+            val evictedConn = connections[evicted.key]
+            if (evictedConn != null && evictedConn.token == evicted.token) {
+                close(evictedConn, "evicted_unauthenticated")
+                record("connection_evicted", data = mapOf("conn" to evictedConn.ordinal), session = evictedConn.session)
+            } else {
+                // Defensive: admission and connections are kept in sync today; a mismatch would leave a stuck entry.
+                record("connection_evicted", "not_found", data = mapOf("conn" to conn))
+            }
+        }
+
         val connection = Connection(device, key, admitted.token, conn).also { it.mtu = mtus[key] ?: 23 }
         connections[key] = connection
         record("connection_opened", data = mapOf("conn" to conn, "mtu" to connection.mtu))
@@ -469,7 +482,9 @@ internal class BlePeripheral(
         }
         record("authenticated", peer = deviceId, session = connection.session,
             durationMs = connection.authenticatedAtMs - connection.authStartedAtMs,
-            data = mapOf("conn" to connection.ordinal, "links" to links.deviceIds().size, "mtu" to connection.mtu))
+            data = mapOf("conn" to connection.ordinal, "links" to links.deviceIds().size, "mtu" to connection.mtu,
+                // SV2-F8: the margin against minEvictAgeMs, measured from admission (watch it on hardware).
+                "sinceAdmitMs" to (connection.authenticatedAtMs - connection.openedAtMs)))
         enqueueSealed(connection, JSONObject().put("t", "ready"))
         runCatching(onLinksChanged)
     }

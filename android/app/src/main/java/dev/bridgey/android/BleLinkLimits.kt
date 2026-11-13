@@ -9,30 +9,56 @@ package dev.bridgey.android
  * Admits at most [maxConnections] BLE connections and gives each one [authTimeoutMs] to
  * authenticate. Every connection gets a token (a generation number): a timer, an authentication or
  * a disconnect carrying an older token is stale and never touches a newer connection that reuses
- * the same key. The newcomer is refused at the limit; an established connection is never evicted.
+ * the same key. At the limit a newcomer evicts the oldest AUTHENTICATING connection that is at least
+ * [minEvictAgeMs] old (SV2-F8: strangers cannot hold every slot); with none, the newcomer is refused.
+ * An authenticated connection is never evicted.
  *
  * Why 10 s: measured, a BLE connection authenticates ~1 s after the GATT connect (subscribe ~0.7 s
  * + handshake ~150 ms); an unauthenticated client holds a slot for at most 10 s (test 7: 10.8 s).
  * Why 4: test 6 measured two Macs on one phone without interference; 4 leaves room for every
  * trusted Mac of a household while an unauthenticated client can only take a bounded share.
  */
-internal class BleAdmission(val maxConnections: Int = 4, val authTimeoutMs: Long = 10_000) {
+internal class BleAdmission(
+    val maxConnections: Int = 4,
+    val authTimeoutMs: Long = 10_000,
+    val minEvictAgeMs: Long = 3_000
+) {
     enum class State { AUTHENTICATING, AUTHENTICATED }
 
-    data class Admitted(val key: String, val token: Long)
+    data class Admitted(val key: String, val token: Long, val evicted: Admitted? = null)
 
-    private data class Entry(val token: Long, var state: State)
+    private data class Entry(val token: Long, var state: State, val timestamp: Long)
 
     private val entries = LinkedHashMap<String, Entry>()
     private var nextToken = 1L
 
-    /** A new connection: admitted with a fresh token, or null when the limit is reached (refuse it). */
-    @Synchronized fun onConnected(key: String): Admitted? {
+    /**
+     * A new connection: admitted with a fresh token, or null when the limit is reached and nothing can
+     * be evicted (refuse it). [Admitted.evicted] names the connection that made room; the caller closes it.
+     */
+    @Synchronized fun onConnected(key: String, nowMs: Long): Admitted? {
         entries.remove(key) // the same key reconnecting: the old entry is gone (its callbacks become stale)
-        if (entries.size >= maxConnections) return null
+
+        var evicted: Admitted? = null
+        if (entries.size >= maxConnections) {
+            val iterator = entries.entries.iterator()
+            while (iterator.hasNext()) {
+                val entryMap = iterator.next()
+                val entryKey = entryMap.key
+                val entry = entryMap.value
+
+                if (entry.state == State.AUTHENTICATING && (nowMs - entry.timestamp) >= minEvictAgeMs) {
+                    evicted = Admitted(entryKey, entry.token)
+                    iterator.remove()
+                    break
+                }
+            }
+            if (evicted == null) return null
+        }
+
         val token = nextToken++
-        entries[key] = Entry(token, State.AUTHENTICATING)
-        return Admitted(key, token)
+        entries[key] = Entry(token, State.AUTHENTICATING, nowMs)
+        return Admitted(key, token, evicted)
     }
 
     /** True when this exact connection may become authenticated; false for an expired or replaced one. */

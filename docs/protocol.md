@@ -858,14 +858,16 @@ identity keys and primitives are the production ones of a trusted reconnect.
 - **Messages (B1):** `ready`, `ping {n}` (Mac, every 5 s) and `pong {n}`. Unknown types are ignored. A
   link silent for 15 s is closed.
 - **Limits:** the phone admits at most 4 BLE connections, closes one that has not authenticated within
-  10 s and keeps one authenticated link per deviceId (a newer one replaces the older). Outgoing queues
-  are bounded (128 chunks); a frame is queued whole or refused.
+  10 s and keeps one authenticated link per deviceId (a newer one replaces the older). When all slots
+  are taken, a newcomer evicts the oldest unauthenticated connection that is at least 3 s old; an
+  authenticated one is never evicted. Outgoing queues are bounded (128 chunks); a frame is queued
+  whole or refused.
 - **Lifecycle:** the Mac makes one attempt at a time with the existing `reconnectDelay` backoff, waits
   while Bluetooth is off and drops every link on system sleep (no attempt until wake). The phone
   restarts its GATT server only on a Bluetooth adapter off → on transition.
 - **Diagnostics:** category `ble` (`started`, `unavailable`, `available`, `bluetooth`,
   `connection_opened`, `connecting`, `auth_started`, `authenticated`, `peer_rejected`, `auth_failed`,
-  `auth_timeout`, `connection_limit`, `link_replaced`, `link_lost`, `link_silent`, `connection_closed`,
+  `auth_timeout`, `connection_limit`, `connection_evicted`, `link_replaced`, `link_lost`, `link_silent`, `connection_closed`,
   `transport_error`, `queue_full`, `reconnect_*`, `sleep_suspended`, `wake_resumed`, `link_test`).
   `session` is the first 8 characters of `linkId`; never a Bluetooth address or a payload.
 

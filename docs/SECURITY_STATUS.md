@@ -203,7 +203,7 @@ confirmed by the source, re-checked here only where an evidence column cites cod
 | REVERIFY-1 (committed `ea641e8`) | Re-verification with the six-digit code (9d15faa) let any LAN device provoke a pin replacement (review N1, High); rejected state bound to an unauthenticated deviceId (N2); global request flag vs. session (N3); timing guard presented as security (N4); unauthenticated `reverify`/`identity_changed` (N5); 120 s waits (N7); no request expiry (N8); docs claimed pins never change (N9) | High | **FIXED (uncommitted)**: mechanism removed; `ConfirmGate` binds blocking to the authenticated session; no flags, statuses or long waits remain; docs updated. N6 (Android hold race) fixed by `CompletionGate` | `DeviceCore.swift/.kt` `ConfirmGate`, `CompletionGate`; `IdentityTrustTests` | Security review of the milestone diff |
 | LEG-PV | Legacy Android ECDH decodes the peer point with no explicit on-curve check; relies on the provider | (not rated) | **OPEN, potential**: provider behaviour UNKNOWN | `PairingCoordinator.kt:3797, 3859–3866`; QR §14 item 3 | Explicit validation plus negative test |
 | SV2-F2 | Pairing code taken from the session key (~20 bits disclosed) | Low | **OPEN** | `ProtocolCrypto.swift:23–26`; MD11-F6 | Separate labelled outputs (wire change) |
-| SV2-F8 | BLE admission exhaustion (4 slots × 10 s) | Low | **OPEN**: plausible | Security v2 F8; `docs/protocol.md:860–862` | Rate limiting with BLE P3 |
+| SV2-F8 | BLE admission exhaustion (4 slots × 10 s) | Low | **PARTIALLY MITIGATED** (2026-11-13): a newcomer evicts the oldest unauthenticated connection ≥ 3 s old, so a passive slot holder no longer blocks the Mac. Residual: an active attacker cycling connections faster than 3 s with rotating addresses still blocks it (pinned by `BleLinkLimitsTest.residual…`); raw link-layer connections are not covered (HW unverified) | Security v2 F8; `docs/protocol.md` BLE "Limits"; security review 2026-11-13 | Admission ticket with BLE P3: `docs/ble-p3-admission-ticket.md` (needs crypto review) |
 | SV2-F9 | Unauthenticated deviceId claim displaces a handshake in progress | Low | **OPEN**: plausible, DoS | Security v2 F9; `DeviceCore.swift:213–215` | Bind identification to the signature |
 | MD11-F2 | Forget is local only; the forgotten peer keeps dialing (prompt loop) | (not rated) | **OPEN** | MD-11/09 §3 F2 | Local deny-list (no wire change) |
 | MD11-F3 | Pinned-key mismatch loops with no guidance | (not rated) | **UNKNOWN**: not re-checked since 2026-10-13 | MD-11/09 §3 F3 | Re-check against current code |
@@ -320,6 +320,8 @@ confirmed by the source, re-checked here only where an evidence column cites cod
 8. **SV2-F7/F8/F9: BLE privacy, BLE admission DoS, and deviceId displacement** (Low to Low–Medium).
    - **Why it matters:** BLE is off by default, which limits exposure today.
    - **Needed:** handle these with BLE P3 and v2 identification.
+   - **Progress:** F8 partially mitigated on 2026-11-13 (passive slot holding); the residual needs
+     the P3 admission ticket (`docs/ble-p3-admission-ticket.md`).
 9. **DOC-1: documentation drift** (section I.2).
    - **Why it matters:** readers may believe target guarantees are current.
    - **Needed:** an update together with the QR implementation.

@@ -4,27 +4,28 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /** BLE transport (Phase B1): admission, one link per device, bounded queue, adapter lifecycle. */
 class BleLinkLimitsTest {
-    @Test fun admissionRefusesTheNewcomerAtTheLimitAndNeverEvicts() {
+    @Test fun admissionRefusesTheNewcomerWhenNoUnauthenticatedConnectionIsOldEnough() {
         val admission = BleAdmission(maxConnections = 2)
-        val a = admission.onConnected("a")!!
-        val b = admission.onConnected("b")!!
-        assertNull(admission.onConnected("c"))
+        val a = admission.onConnected("a", 1_000)!!
+        val b = admission.onConnected("b", 2_000)!!
+        assertNull(admission.onConnected("c", 3_000))
         assertTrue(admission.isActive("a", a.token))
         assertTrue(admission.isActive("b", b.token))
         assertTrue(admission.onDisconnected("a", a.token))
-        assertNotNull(admission.onConnected("c"))
+        assertNotNull(admission.onConnected("c", 4_000))
     }
 
     @Test fun lateTimersAndCallbacksOfAnOlderConnectionNeverTouchANewerOne() {
         val admission = BleAdmission()
-        val old = admission.onConnected("mac")!!
-        val new = admission.onConnected("mac")!! // the same central reconnects
+        val old = admission.onConnected("mac", 1_000)!!
+        val new = admission.onConnected("mac", 2_000)!! // the same central reconnects
         assertFalse(admission.onAuthTimeout("mac", old.token))
         assertFalse(admission.onAuthenticated("mac", old.token))
         assertFalse(admission.onDisconnected("mac", old.token))
@@ -35,7 +36,7 @@ class BleLinkLimitsTest {
 
     @Test fun anExpiredConnectionCannotAuthenticateLater() {
         val admission = BleAdmission()
-        val c = admission.onConnected("x")!!
+        val c = admission.onConnected("x", 1_000)!!
         assertTrue(admission.onAuthTimeout("x", c.token))
         assertFalse(admission.onAuthenticated("x", c.token))
         assertFalse(admission.isActive("x", c.token))
@@ -45,6 +46,7 @@ class BleLinkLimitsTest {
         val admission = BleAdmission()
         assertEquals(4, admission.maxConnections) // test 6: two Macs on one phone, room for a household
         assertEquals(10_000L, admission.authTimeoutMs)
+        assertEquals(3_000L, admission.minEvictAgeMs)
     }
 
     @Test fun severalTrustedMacsKeepIndependentLinksAndANewerLinkReplacesTheOlderOne() {
@@ -118,6 +120,125 @@ class BleLinkLimitsTest {
         assertEquals(970L, snapshot["sinceSentCallbackMs"])
         assertEquals(1_500L, snapshot["sinceReceivedMs"])
         assertEquals(null, BleNotifyStats().snapshot(0, 0, 0)["sinceStartedMs"])
+    }
+
+    @Test fun evictsOldestUnauthenticatedAfterMinAge() {
+        val admission = BleAdmission(maxConnections = 2, minEvictAgeMs = 1_000)
+        val a = admission.onConnected("a", 1_000)!!
+        val b = admission.onConnected("b", 2_000)!!
+
+        // c should evict a, because a is oldest and unauthenticated
+        val c = admission.onConnected("c", 3_500)!!
+
+        assertNotNull(c)
+        assertEquals("c", c.key)
+        assertNotNull(c.evicted)
+        assertEquals("a", c.evicted?.key)
+        assertEquals(a.token, c.evicted?.token)
+
+        assertTrue(admission.isActive("b", b.token))
+        assertTrue(admission.isActive("c", c.token))
+        assertFalse(admission.isActive("a", a.token))
+    }
+
+    @Test fun doesNotEvictAuthenticatedConnection() {
+        val admission = BleAdmission(maxConnections = 2, minEvictAgeMs = 1_000)
+        val a = admission.onConnected("a", 1_000)!!
+        assertTrue(admission.onAuthenticated("a", a.token))
+        val b = admission.onConnected("b", 2_000)!!
+
+        // c should evict b, NOT a, because a is authenticated.
+        val c = admission.onConnected("c", 4_000)!!
+
+        assertNotNull(c)
+        assertEquals("c", c.key)
+        assertNotNull(c.evicted)
+        assertEquals("b", c.evicted?.key)
+        assertEquals(b.token, c.evicted?.token)
+
+        assertTrue(admission.isActive("a", a.token))
+        assertTrue(admission.isActive("c", c.token))
+        assertFalse(admission.isActive("b", b.token))
+    }
+
+    @Test fun doesNotEvictUnauthenticatedIfTooYoung() {
+        val admission = BleAdmission(maxConnections = 2, minEvictAgeMs = 5_000)
+        val a = admission.onConnected("a", 1_000)!!
+        val b = admission.onConnected("b", 2_000)!!
+
+        // c arrives at 4000. a is only 3000 old, which is < 5000.
+        val c = admission.onConnected("c", 4_000)
+        assertNull(c)
+
+        assertTrue(admission.isActive("a", a.token))
+        assertTrue(admission.isActive("b", b.token))
+    }
+
+    @Test fun afterEvictionTheOldTokenCannotAuthenticate() {
+        val admission = BleAdmission(maxConnections = 2, minEvictAgeMs = 1_000)
+        val a = admission.onConnected("a", 1_000)!!
+        admission.onConnected("b", 2_000)
+        assertEquals("a", admission.onConnected("c", 3_500)!!.evicted?.key)
+
+        assertFalse(admission.onAuthenticated("a", a.token))
+        assertFalse(admission.isActive("a", a.token))
+    }
+
+    @Test fun reconnectOfTheSameKeyEvictsNobody() {
+        val admission = BleAdmission(maxConnections = 2, minEvictAgeMs = 1_000)
+        val a = admission.onConnected("a", 1_000)!!
+        val b = admission.onConnected("b", 2_000)!!
+
+        val bNew = admission.onConnected("b", 5_000)!!
+
+        assertNull(bNew.evicted)
+        assertTrue(admission.isActive("a", a.token))
+        assertFalse(admission.isActive("b", b.token))
+    }
+
+    @Test fun allAuthenticatedRefusesTheNewcomer() {
+        val admission = BleAdmission(maxConnections = 2, minEvictAgeMs = 1_000)
+        val a = admission.onConnected("a", 1_000)!!
+        val b = admission.onConnected("b", 2_000)!!
+        assertTrue(admission.onAuthenticated("a", a.token))
+        assertTrue(admission.onAuthenticated("b", b.token))
+        assertNull(admission.onConnected("c", 60_000L))
+        assertTrue(admission.isActive("a", a.token))
+        assertTrue(admission.isActive("b", b.token))
+    }
+
+    @Test fun aMacThatAuthenticatesQuicklyIsNeverEvictedByAFlood() {
+        val admission = BleAdmission(maxConnections = 4, minEvictAgeMs = 3_000)
+        val x1 = admission.onConnected("x1", 0)!!
+        val x2 = admission.onConnected("x2", 0)!!
+        val x3 = admission.onConnected("x3", 0)!!
+        val mac = admission.onConnected("mac", 1_000)!!
+        assertTrue(admission.onAuthenticated("mac", mac.token))
+        for (t in 4_000..40_000 step 1_000) {
+            val evicted = admission.onConnected("x$t", t.toLong())?.evicted
+            assertNotEquals("mac", evicted?.key)
+        }
+        assertTrue(admission.isActive("mac", mac.token))
+    }
+
+    /** Known residual of SV2-F8 (docs/SECURITY_STATUS.md): address-keyed admission cannot stop an active attacker; the fix needs P3. */
+    @Test fun residualAnAttackerCyclingFasterThanTheMinAgeStillBlocksTheMac() {
+        val admission = BleAdmission(maxConnections = 4, minEvictAgeMs = 3_000)
+        val attackerConnections = mutableListOf<Pair<String, Long>>() // key to token
+
+        for (t in 0..30_000 step 2_500) {
+            for (i in 0..3) {
+                val old = attackerConnections.find { it.first.startsWith("k$i-") }
+                if (old != null) {
+                    admission.onDisconnected(old.first, old.second)
+                }
+                val newKey = "k$i-$t"
+                val conn = admission.onConnected(newKey, t.toLong())!!
+                attackerConnections.removeIf { it.first.startsWith("k$i-") }
+                attackerConnections.add(newKey to conn.token)
+            }
+            assertNull(admission.onConnected("mac", (t + 100).toLong()))
+        }
     }
 
     @Test fun theTransportIsOffByDefaultAndTheFlagPersists() {
