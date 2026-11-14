@@ -39,7 +39,7 @@ internal object BleWire {
      * P5: the only application kinds the phone accepts over a link (media only). Security work must
      * not widen this; KVM, files and video never travel over BLE (BleTransportTest pins the set).
      */
-    val PHONE_ACCEPTED_MESSAGE_KINDS: Set<String> = setOf("media.remote.action")
+    val PHONE_ACCEPTED_MESSAGE_KINDS: Set<String> = PeerDelivery.BLE_KINDS_MAC_TO_PHONE
 
     const val TYPE_HANDSHAKE: Byte = 0
     const val TYPE_SEALED: Byte = 1

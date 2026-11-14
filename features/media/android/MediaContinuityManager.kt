@@ -72,6 +72,21 @@ internal fun mediaRemoteTarget(preferredDeviceId: String?, routedDeviceId: Strin
 /** MD-10: media.remote.action is accepted only from the current target Mac. */
 internal fun acceptsMediaRemoteAction(sender: String?, target: String?): Boolean = acceptsNotificationCommand(sender, target)
 
+/**
+ * P5: the one validation of a media.remote.action payload, the same over the TCP session and the BLE
+ * link: at most 4 KiB, a JSON object, version 1, a UUID requestId. Null when invalid (the caller
+ * decides: TCP fails the session, BLE ignores the message).
+ */
+internal fun parseMediaRemoteAction(plaintext: ByteArray): Pair<JSONObject, String>? {
+    if (plaintext.size > MEDIA_REMOTE_ACTION_MAX_BYTES) return null
+    val payload = runCatching { JSONObject(plaintext.toString(Charsets.UTF_8)) }.getOrNull() ?: return null
+    val requestId = payload.optString("requestId")
+    if (payload.optInt("version") != 1 || runCatching { java.util.UUID.fromString(requestId) }.isFailure) return null
+    return payload to requestId
+}
+
+internal const val MEDIA_REMOTE_ACTION_MAX_BYTES = 4_096
+
 /** A Mac-issued action must target the generation Android is currently on, or it's stale. */
 internal fun isActionGenerationValid(current: Long, requested: Long): Boolean = current == requested
 

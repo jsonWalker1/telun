@@ -111,4 +111,40 @@ final class PeerDeliveryTests: XCTestCase {
             }
         }
     }
+
+    func testBleKindDirectionsAreDisjoint() {
+        XCTAssertTrue(PeerDelivery.bleKindsMacToPhone.isDisjoint(with: PeerDelivery.bleKindsPhoneToMac))
+    }
+
+    func testEnabledKindsAreExactlyBothBleDirections() {
+        XCTAssertEqual(PeerDelivery.enabledSessionIndependentKinds, PeerDelivery.bleKindsMacToPhone.union(PeerDelivery.bleKindsPhoneToMac))
+        XCTAssertEqual(PeerDelivery.bleKindsMacToPhone, ["media.remote.action"])
+        XCTAssertEqual(PeerDelivery.bleKindsPhoneToMac, ["media.remote.state", "media.remote.action.ack"])
+    }
+
+    func testMacAcceptsExactlyThePhoneToMacDirection() {
+        XCTAssertEqual(BleWire.macAcceptedMessageKinds, PeerDelivery.bleKindsPhoneToMac)
+    }
+
+    func testTheMacSendsOnlyPhoneBoundKindsOverBle() {
+        XCTAssertEqual(PeerDelivery.bleSendKinds, PeerDelivery.bleKindsMacToPhone)
+        for kind in PeerDelivery.bleKindsPhoneToMac {
+            XCTAssertEqual(PeerDelivery.route(kind: kind, deliveryClass: .smallControl, sessionConnected: false,
+                                              sessionIndependentLinkReady: true, enabledKinds: PeerDelivery.bleSendKinds), .unavailable, kind)
+        }
+        XCTAssertEqual(PeerDelivery.route(kind: "media.remote.action", deliveryClass: .smallControl, sessionConnected: false,
+                                          sessionIndependentLinkReady: true, enabledKinds: PeerDelivery.bleSendKinds), .sessionIndependent)
+    }
+
+    func testASuspectSessionIsSkippedOnlyByKindsThatHaveTheLink() {
+        let ble = PeerDelivery.bleSendKinds
+        let action = "media.remote.action"
+        XCTAssertTrue(PeerDelivery.sessionUsable(kind: action, deliveryClass: .smallControl, enabledKinds: ble, sessionSuspect: false))
+        XCTAssertFalse(PeerDelivery.sessionUsable(kind: action, deliveryClass: .smallControl, enabledKinds: ble, sessionSuspect: true))
+        // A smallControl kind the link may not carry has no other route: the suspect session is still tried.
+        XCTAssertTrue(PeerDelivery.sessionUsable(kind: "telemetry.update", deliveryClass: .smallControl, enabledKinds: ble, sessionSuspect: true))
+        // Clipboard, files, KVM...: no other route, so a suspect session is still tried (unchanged).
+        XCTAssertTrue(PeerDelivery.sessionUsable(kind: "clipboard.update", deliveryClass: .sessionOnly, enabledKinds: ble, sessionSuspect: true))
+        XCTAssertTrue(PeerDelivery.sessionUsable(kind: action, deliveryClass: .sessionOnly, enabledKinds: ble, sessionSuspect: true))
+    }
 }

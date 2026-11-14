@@ -766,14 +766,24 @@ fixed property of the message or of the call, declared by the sending feature.
   TCP session; if that peer has no connected session, the message is not sent.
 - `smallControl`: a small message whose feature has made it idempotent or versioned (for example
   `media.remote.action`, executed at most once per sender and `requestId`, and its
-  `media.remote.action.ack`). It **only declares intent**: a later phase may allow such a kind over a
-  transport independent of the TCP session (the BLE link).
+  `media.remote.action.ack`). It declares intent; such a kind leaves the TCP session only when it is
+  also on the BLE kind table below (P5: Media Continuity).
 
 Rules (enforced by `PeerDelivery.route` and its tests):
 - Only kinds on the enabled list may leave the TCP session. P4 left it empty; **P5 enables exactly
   `media.remote.action`, `media.remote.action.ack` and `media.remote.state`** (see "Media Continuity
   over BLE" below). Every other message goes over the session or is not sent. TCP wire format,
   routing and `preferredDeviceId` are unchanged.
+- **One table, per direction:** `PeerDelivery.bleKindsMacToPhone` / `bleKindsPhoneToMac`
+  (`BLE_KINDS_MAC_TO_PHONE` / `BLE_KINDS_PHONE_TO_MAC` on Android) is the only list of BLE kinds.
+  Each side sends over BLE only its own outgoing direction (`bleSendKinds` / `BLE_SEND_KINDS`), and
+  its accepted kinds (`BleWire.macAcceptedMessageKinds` / `PHONE_ACCEPTED_MESSAGE_KINDS`) are the
+  other direction. Tests on both platforms pin the same literal strings; a change must update both.
+- **The transport decides, not the feature:** a feature declares only the delivery class. Whether a
+  session that still exists but no longer reaches the peer (Mac only, "TCP suspect": the phone already
+  talks over its link) is skipped is decided in the Mac's `send(to:)` (`PeerDelivery.sessionUsable`):
+  only a `smallControl` kind the link may carry skips it; everything else has no other route and still
+  tries the session.
 - One route per message: a connected session always wins; there is no dual-send and no automatic
   fallback. A message for one peer is never delivered to another peer instead.
 - A future BLE use must be enabled for one specific kind by its feature, backed by that feature's
@@ -825,7 +835,8 @@ widely**.
 
 Status: implemented on both platforms behind a flag that is **off by default** (Android
 `transport.ble.enabled` in `bridgey.settings`, only settable through the debug-build test receiver;
-macOS `settings.transport.ble.enabled`). No feature routes traffic over it yet; TCP is unchanged.
+macOS `settings.transport.ble.enabled`). The only traffic routed over it is Media Continuity (P5, see
+"Delivery classes" and "Media Continuity over BLE" above); TCP is unchanged.
 Code: `android/.../BleTransport.kt`, `BlePeripheral.kt`, `BleLinkLimits.kt`;
 `macos/.../BleTransport.swift`, `BleCentral.swift`, `BleLinkLifecycle.swift`.
 

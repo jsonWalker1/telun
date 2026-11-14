@@ -27,8 +27,21 @@ internal enum class DeliveryRoute {
 }
 
 internal object PeerDelivery {
+    /**
+     * The single source of truth for which kinds may travel over the BLE link, per direction. A new
+     * kind is its own explicit, reviewed step (BleWire accepted kinds derive from these).
+     */
+    val BLE_KINDS_MAC_TO_PHONE: Set<String> = setOf("media.remote.action")
+    val BLE_KINDS_PHONE_TO_MAC: Set<String> = setOf("media.remote.state", "media.remote.action.ack")
+
+    /**
+     * What this phone itself may send over a BLE link: only the Mac-bound direction. `send()` in
+     * PairingCoordinator passes it, so a Mac-to-phone kind is never sent over BLE from here.
+     */
+    val BLE_SEND_KINDS: Set<String> = BLE_KINDS_PHONE_TO_MAC
+
     /** Message kinds a feature has explicitly enabled for a session-independent transport (P5: media only). */
-    val ENABLED_SESSION_INDEPENDENT_KINDS: Set<String> = setOf("media.remote.action", "media.remote.action.ack", "media.remote.state")
+    val ENABLED_SESSION_INDEPENDENT_KINDS: Set<String> = BLE_KINDS_MAC_TO_PHONE + BLE_KINDS_PHONE_TO_MAC
 
     /**
      * One route, for exactly one addressed peer. The session is used whenever it is connected (no

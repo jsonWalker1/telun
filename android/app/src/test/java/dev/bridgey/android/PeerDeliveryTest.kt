@@ -117,4 +117,30 @@ class PeerDeliveryTest {
             }
         }
     }
+
+    @Test fun bleKindDirectionsAreDisjoint() {
+        assertTrue((PeerDelivery.BLE_KINDS_MAC_TO_PHONE intersect PeerDelivery.BLE_KINDS_PHONE_TO_MAC).isEmpty())
+    }
+
+    @Test fun enabledKindsAreExactlyBothBleDirections() {
+        assertEquals(PeerDelivery.BLE_KINDS_MAC_TO_PHONE + PeerDelivery.BLE_KINDS_PHONE_TO_MAC, PeerDelivery.ENABLED_SESSION_INDEPENDENT_KINDS)
+        assertEquals(setOf("media.remote.action"), PeerDelivery.BLE_KINDS_MAC_TO_PHONE)
+        assertEquals(setOf("media.remote.state", "media.remote.action.ack"), PeerDelivery.BLE_KINDS_PHONE_TO_MAC)
+    }
+
+    @Test fun phoneAcceptsExactlyTheMacToPhoneDirection() {
+        assertEquals(PeerDelivery.BLE_KINDS_MAC_TO_PHONE, BleWire.PHONE_ACCEPTED_MESSAGE_KINDS)
+    }
+
+    @Test fun thePhoneSendsOnlyMacBoundKindsOverBle() {
+        assertEquals(PeerDelivery.BLE_KINDS_PHONE_TO_MAC, PeerDelivery.BLE_SEND_KINDS)
+        for (kind in PeerDelivery.BLE_KINDS_MAC_TO_PHONE) {
+            assertEquals(kind, DeliveryRoute.UNAVAILABLE,
+                PeerDelivery.route(kind, DeliveryClass.SMALL_CONTROL, false, true, PeerDelivery.BLE_SEND_KINDS))
+        }
+        for (kind in PeerDelivery.BLE_KINDS_PHONE_TO_MAC) {
+            assertEquals(kind, DeliveryRoute.SESSION_INDEPENDENT,
+                PeerDelivery.route(kind, DeliveryClass.SMALL_CONTROL, false, true, PeerDelivery.BLE_SEND_KINDS))
+        }
+    }
 }

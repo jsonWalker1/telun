@@ -1020,8 +1020,7 @@ final class PairingCoordinator: ObservableObject {
             return nil
         }
         // A small, idempotent (P1) command: over the phone's TCP session, else (P5) its BLE link - never both.
-        guard send(to: deviceID, kind: "media.remote.action", payload: plaintext, deliveryClass: .smallControl,
-                   sessionUsable: !mediaSessionSuspect.contains(deviceID)) else {
+        guard send(to: deviceID, kind: "media.remote.action", payload: plaintext, deliveryClass: .smallControl) else {
             diagnostics.record(category: "media", event: "remote_action_not_sent", outcome: "send_failed", peer: deviceID,
                                data: ["action": action, "path": "\(path)"])
             return nil
@@ -3841,13 +3840,18 @@ final class PairingCoordinator: ObservableObject {
     /// session, independent of the routed (active) peer. False when that device is not connected.
     /// `deliveryClass` declares what the message needs (PeerDelivery): the session when connected, else
     /// (P5, enabled media kinds only) the device's BLE link - never both, never another peer.
+    /// Whether a session that already looks dead (the phone uses its link) is still chosen is decided
+    /// here, from transport state (PeerDelivery.sessionUsable) - never by the feature that sends.
     @discardableResult
     func send(to deviceID: String, kind: String, payload: Data, messageID: String = UUID().uuidString.lowercased(),
-              deliveryClass: DeliveryClass = .sessionOnly, sessionUsable: Bool = true) -> Bool {
+              deliveryClass: DeliveryClass = .sessionOnly) -> Bool {
         PeerDelivery.deliver(
             to: deviceID, kind: kind, deliveryClass: deliveryClass, peers: peers,
             sessionIndependentLinkReady: bleCentral?.statusSnapshot().links[deviceID] != nil,
-            sessionUsable: sessionUsable,
+            enabledKinds: PeerDelivery.bleSendKinds,
+            sessionUsable: PeerDelivery.sessionUsable(kind: kind, deliveryClass: deliveryClass,
+                                                      enabledKinds: PeerDelivery.bleSendKinds,
+                                                      sessionSuspect: mediaSessionSuspect.contains(deviceID)),
             viaSessionIndependent: { [weak self] in self?.bleCentral?.sendMessage(to: deviceID, kind: kind, plaintext: payload) ?? false }
         ) { session in
             guard let key = session.pairingKey, let encrypted = try? encrypt(payload, key: key) else { return false }

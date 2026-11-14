@@ -2926,13 +2926,8 @@ class PairingCoordinator(
             message.nonce ?: return failSession(current, "Invalid encrypted media action"),
             message.ciphertext ?: return failSession(current, "Invalid encrypted media action"),
         ) ?: return failSession(current, "Invalid encrypted media action")
-        if (plaintext.size > 4_096) return failSession(current, "Media action payload too large")
-        val payload = runCatching { JSONObject(plaintext.toString(Charsets.UTF_8)) }.getOrNull()
-            ?: return failSession(current, "Invalid media action")
-        val requestId = payload.optString("requestId")
-        if (payload.optInt("version") != 1 || runCatching { UUID.fromString(requestId) }.isFailure) {
-            return failSession(current, "Invalid media action")
-        }
+        if (plaintext.size > MEDIA_REMOTE_ACTION_MAX_BYTES) return failSession(current, "Media action payload too large")
+        val (payload, requestId) = parseMediaRemoteAction(plaintext) ?: return failSession(current, "Invalid media action")
         executeMediaRemoteAction(sender, payload, requestId) { ack ->
             // MD-10: the ack goes back to the session the action came from, never to another peer.
             if (peers.connectedSession(sender) === current) {
@@ -2951,10 +2946,8 @@ class PairingCoordinator(
             diagnostics.record("media", "ble_message_ignored", outcome = "not_target", peer = sender)
             return
         }
-        if (!settings.isEnabled(BridgeyFeature.MEDIA, sender) || plaintext.size > 4_096) return
-        val payload = runCatching { JSONObject(plaintext.toString(Charsets.UTF_8)) }.getOrNull() ?: return
-        val requestId = payload.optString("requestId")
-        if (payload.optInt("version") != 1 || runCatching { UUID.fromString(requestId) }.isFailure) return
+        if (!settings.isEnabled(BridgeyFeature.MEDIA, sender)) return
+        val (payload, requestId) = parseMediaRemoteAction(plaintext) ?: return
         // The ack goes to the same Mac: its session if it is back, else the link (PeerDelivery).
         executeMediaRemoteAction(sender, payload, requestId) { ack ->
             send(sender, "media.remote.action.ack", ack, deliveryClass = DeliveryClass.SMALL_CONTROL)
@@ -3803,6 +3796,7 @@ class PairingCoordinator(
     ): Boolean = PeerDelivery.deliver(
         to, kind, deliveryClass, peers,
         sessionIndependentLinkReady = synchronized(bleLock) { blePeripheral }?.status()?.links?.containsKey(to) == true,
+        enabledKinds = PeerDelivery.BLE_SEND_KINDS,
         viaSessionIndependent = { sendOverBle(to, kind, payload) },
     ) { session ->
         val key = session.pairingKey ?: return@deliver false

@@ -27,9 +27,26 @@ enum DeliveryRoute: Equatable {
 }
 
 enum PeerDelivery {
+    /// The single source of truth for which kinds may travel over the BLE link, per direction. A new
+    /// kind is its own explicit, reviewed step (BleWire's accepted kinds derive from these).
+    static let bleKindsMacToPhone: Set<String> = ["media.remote.action"]
+    static let bleKindsPhoneToMac: Set<String> = ["media.remote.state", "media.remote.action.ack"]
+
+    /// What this Mac itself may send over a BLE link: only the phone-bound direction. `send(to:)` in
+    /// Pairing passes it, so a phone-to-Mac kind is never sent over BLE from here (the phone drops it).
+    static let bleSendKinds: Set<String> = bleKindsMacToPhone
+
     /// Message kinds a feature has explicitly enabled for a session-independent transport (P5:
     /// Media Continuity only). `smallControl` on any other kind never leaves the TCP session.
-    static let enabledSessionIndependentKinds: Set<String> = ["media.remote.action", "media.remote.action.ack", "media.remote.state"]
+    static let enabledSessionIndependentKinds: Set<String> = bleKindsMacToPhone.union(bleKindsPhoneToMac)
+
+    /// Whether an existing session that is suspected not to reach the peer (P5: the peer already
+    /// talks over its BLE link) is still chosen. Only a smallControl kind the link may carry skips it;
+    /// anything else has no other route, so it still tries the session, as before.
+    static func sessionUsable(kind: String, deliveryClass: DeliveryClass, enabledKinds: Set<String>,
+                              sessionSuspect: Bool) -> Bool {
+        !(sessionSuspect && deliveryClass == .smallControl && enabledKinds.contains(kind))
+    }
 
     /// One route, for exactly one addressed peer. The session is used whenever it is connected (no
     /// dual-send); a session-independent route only for an enabled smallControl kind while the

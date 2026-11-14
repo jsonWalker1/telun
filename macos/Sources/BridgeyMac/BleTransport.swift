@@ -33,7 +33,7 @@ enum BleWire {
 
     /// P5: the only application kinds a Mac accepts over a link (media only). Security work must not
     /// widen this; KVM, files and video never travel over BLE (BleTransportTests pins the set).
-    static let macAcceptedMessageKinds: Set<String> = ["media.remote.state", "media.remote.action.ack"]
+    static let macAcceptedMessageKinds: Set<String> = PeerDelivery.bleKindsPhoneToMac
 
     static let typeHandshake: UInt8 = 0
     static let typeSealed: UInt8 = 1
