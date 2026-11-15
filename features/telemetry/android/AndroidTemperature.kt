@@ -7,7 +7,7 @@ import java.io.File
 
 sealed class TemperatureStatus {
     data class Known(val thermalState: String, val celsius: Int?) : TemperatureStatus()
-    object Unavailable : TemperatureStatus()
+    data object Unavailable : TemperatureStatus()
 }
 
 /// Maps PowerManager's THERMAL_STATUS_* ints to the small stable wire vocabulary shared with
@@ -26,6 +26,12 @@ fun androidThermalStateName(status: Int): String? = when (status) {
 }
 
 private val CPU_ZONE_TYPE = Regex("^cpu")
+
+/// Zones whose read failure was already logged: on the S23 some zones fail with EINVAL on every sample.
+private val loggedZoneReadFailures = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
+
+/// True only the first time [zoneName] fails in this process (the warning is logged once per zone).
+internal fun firstZoneReadFailure(zoneName: String): Boolean = loggedZoneReadFailures.add(zoneName)
 
 /// Pure calc: given each thermal zone's raw `type` label and millidegree reading, returns the max
 /// across zones that look CPU-related, in whole Celsius - or null if none qualify or the reading is
@@ -47,7 +53,7 @@ fun maxCpuTemperatureCelsius(zones: List<Pair<String, Int>>): Int? {
 /// Each zone is read independently (own try/catch) rather than under one shared try: some zones on
 /// this device throw EINVAL on read (transient/driver-specific, not a permission issue) - letting
 /// that abort the whole scan would silently discard every OTHER zone's perfectly good reading, not
-/// just the one that failed.
+/// just the one that failed. Each failing zone is logged once per process ([firstZoneReadFailure]).
 fun currentAndroidCpuTemperatureCelsius(): Int? {
     val zones = try {
         File("/sys/class/thermal").listFiles { f -> f.name.startsWith("thermal_zone") }
@@ -61,7 +67,9 @@ fun currentAndroidCpuTemperatureCelsius(): Int? {
             val milli = File(zone, "temp").takeIf { it.canRead() }?.readText()?.trim()?.toIntOrNull() ?: return@mapNotNull null
             type to milli
         } catch (e: Exception) {
-            android.util.Log.w("Bridgey", "TEMPERATURE zone read failed for ${zone.name}: ${e.message}")
+            if (firstZoneReadFailure(zone.name)) {
+                android.util.Log.w("Bridgey", "TEMPERATURE zone read failed for ${zone.name}: ${e.message}")
+            }
             null
         }
     }

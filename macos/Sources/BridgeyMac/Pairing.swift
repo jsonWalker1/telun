@@ -1416,13 +1416,14 @@ final class PairingCoordinator: ObservableObject {
         let targets = telemetrySubscribers.deviceIDs.filter { telemetryAllowed(.temperature, for: $0) }
         guard !targets.isEmpty else { return }
         var payload = TelemetryPayload(version: 1)
-        switch currentMacTemperatureStatus() {
+        let status = currentMacTemperatureStatus()
+        switch status {
         case .known(let thermalState): payload.thermalState = thermalState
         case .unavailable: payload.temperatureUnavailable = true
         }
         guard let plaintext = try? JSONEncoder().encode(payload) else { return }
         for deviceID in targets { send(to: deviceID, kind: "telemetry.update", payload: plaintext) }
-        NSLog("PLUGIN temperature sent")
+        NSLog("PLUGIN temperature sent %@", String(describing: status))
     }
 
     /// MD-4c display side: the panel now shows `deviceID` (nil = panel closed). Subscribes exactly

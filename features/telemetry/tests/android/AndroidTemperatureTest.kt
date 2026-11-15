@@ -2,7 +2,9 @@ package dev.bridgey.android
 
 import android.os.PowerManager
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class AndroidTemperatureTest {
@@ -77,5 +79,12 @@ class AndroidTemperatureTest {
         val (label, tier) = thermalDisplayLabel("weird")
         assertEquals("Weird", label)
         assertEquals(1, tier)
+    }
+
+    @Test
+    fun aZoneReadFailureIsReportedOnlyTheFirstTime() {
+        assertTrue(firstZoneReadFailure("test_zone_once_a"))
+        assertFalse(firstZoneReadFailure("test_zone_once_a"))
+        assertTrue(firstZoneReadFailure("test_zone_once_b"))
     }
 }

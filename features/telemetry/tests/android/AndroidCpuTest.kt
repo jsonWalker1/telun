@@ -91,4 +91,10 @@ class AndroidCpuTest {
         val status = computeCpuPercent(previous, current)
         assertEquals(CpuStatus.Available(100), status)
     }
+
+    @Test
+    fun unavailableStatusesPrintCorrectly() {
+        assertEquals("Unavailable", CpuStatus.Unavailable.toString())
+        assertEquals("Unavailable", TemperatureStatus.Unavailable.toString())
+    }
 }

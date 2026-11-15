@@ -4,7 +4,7 @@ import java.io.File
 
 sealed class CpuStatus {
     data class Available(val percent: Int) : CpuStatus()
-    object Unavailable : CpuStatus()
+    data object Unavailable : CpuStatus()
 }
 
 data class CpuSample(val total: Long, val idle: Long)
@@ -46,17 +46,22 @@ fun computeCpuPercent(previous: CpuSample?, current: CpuSample): CpuStatus? {
     return CpuStatus.Available(percent)
 }
 
+/// The /proc/stat read failure is logged once per process: on the S23 it fails on every sample.
+private val cpuReadFailureLogged = java.util.concurrent.atomic.AtomicBoolean(false)
+
 /// Best-effort: /proc/stat has been SELinux-restricted for regular (untrusted_app) processes since
 /// Android 8, and remains inaccessible even on this project's own test device (Samsung S23 Ultra,
 /// Android 16/API 36) - confirmed via `adb shell run-as dev.bridgey.android cat /proc/stat` ->
 /// "Permission denied". Any read failure (SecurityException, IOException, missing file, malformed
 /// content) returns null rather than throwing, matching the project's "explicit unavailable, never
 /// invent a value" telemetry policy. Kept as a real attempt (not stubbed to always-null) so it still
-/// works on whatever device/OS combination it remains permitted on.
+/// works on whatever device/OS combination it remains permitted on. The warning is logged at most once.
 fun readProcStatCpuSample(): CpuSample? = try {
     val line = File("/proc/stat").bufferedReader().use { it.readLine() }
     parseProcStatCpuLine(line)
 } catch (e: Exception) {
-    android.util.Log.w("Bridgey", "CPU read failed: ${e.message}")
+    if (cpuReadFailureLogged.compareAndSet(false, true)) {
+        android.util.Log.w("Bridgey", "CPU read failed: ${e.message}")
+    }
     null
 }
