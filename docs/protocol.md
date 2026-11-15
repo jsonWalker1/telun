@@ -197,7 +197,8 @@ Mac" — can never collide or be confused with each other.
   `VolumeProvider` otherwise), and optional `artworkHash`/`artwork` (SHA-256
   hex / base64 JPEG, at most 16 KiB, at most 128×128 — sent only when the
   hash changes from what the receiver already has cached).
-- `media.remote.action`: Mac → Android. `version`, UUID `requestId`, `action`
+- `media.remote.action`: Mac → Android. `version`, canonical UUID `requestId` (8-4-4-4-12 hex; Android
+  rejects any other form), `action`
   (`play`/`pause`/`toggle`/`next`/`previous`/`seek`/`volume`), integer
   `value` (seek position in milliseconds, or volume percent), and the
   `generation` the Mac last received — Android rejects the action outright if
@@ -206,8 +207,8 @@ Mac" — can never collide or be confused with each other.
 - `media.remote.action.ack`: Android → Mac. `version`, `requestId`, boolean
   `accepted`, optional `reason` (`no_session`, `stale_generation`,
   `unsupported`, `invalid`, `execution_failed`, `rate_limited`). At most 4 KiB: a larger ack fails the TCP
-  session and is ignored over BLE.
-- Android executes a `requestId` at most once per sending Mac (kept about two
+  session and is ignored over BLE. The ack echoes `requestId` in lowercase (the form the Mac sends).
+- Android executes a `requestId` at most once per sending Mac (keyed by its lowercase form) (kept about two
   minutes, bounded). A repeated request is not executed again and gets the same
   ack (`accepted`/`reason`) as its first execution, failures included; a sender
   that wants another try uses a new `requestId`. Today's Mac sends every command

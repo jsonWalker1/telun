@@ -26,6 +26,13 @@ class MediaRemoteActionPayloadTest {
     @Test fun aMissingOrNonUuidRequestIdIsRejected() {
         assertNull(parseMediaRemoteAction(bytes(JSONObject().put("version", 1))))
         assertNull(parseMediaRemoteAction(bytes(JSONObject().put("version", 1).put("requestId", "not-a-uuid"))))
+        assertNull(parseMediaRemoteAction(bytes(JSONObject().put("version", 1).put("requestId", "1-1-1-1-1"))))
+        assertNull(parseMediaRemoteAction(bytes(JSONObject().put("version", 1).put("requestId", "{$id}"))))
+        assertNull(parseMediaRemoteAction(bytes(JSONObject().put("version", 1).put("requestId", "$id "))))
+        val upperId = id.uppercase()
+        val parsedUpper = parseMediaRemoteAction(bytes(JSONObject().put("version", 1).put("requestId", upperId)))
+        assertNotNull(parsedUpper)
+        assertEquals("one idempotency key per UUID, whatever its case", id, parsedUpper!!.second)
     }
 
     @Test fun notJsonIsRejected() {

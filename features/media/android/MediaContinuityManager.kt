@@ -74,18 +74,22 @@ internal fun acceptsMediaRemoteAction(sender: String?, target: String?): Boolean
 
 /**
  * P5: the one validation of a media.remote.action payload, the same over the TCP session and the BLE
- * link: at most 4 KiB, a JSON object, version 1, a UUID requestId. Null when invalid (the caller
+ * link: at most 4 KiB, a JSON object, version 1, a canonical UUID requestId. Null when invalid (the caller
  * decides: TCP fails the session, BLE ignores the message).
  */
 internal fun parseMediaRemoteAction(plaintext: ByteArray): Pair<JSONObject, String>? {
     if (plaintext.size > MEDIA_REMOTE_ACTION_MAX_BYTES) return null
     val payload = runCatching { JSONObject(plaintext.toString(Charsets.UTF_8)) }.getOrNull() ?: return null
     val requestId = payload.optString("requestId")
-    if (payload.optInt("version") != 1 || runCatching { java.util.UUID.fromString(requestId) }.isFailure) return null
-    return payload to requestId
+    if (payload.optInt("version") != 1 || !requestId.matches(MEDIA_REMOTE_ACTION_REQUEST_ID_REGEX)) return null
+    // One spelling per UUID: the at-most-once key and the ack use the lowercase form the Mac sends.
+    return payload to requestId.lowercase()
 }
 
 internal const val MEDIA_REMOTE_ACTION_MAX_BYTES = 4_096
+
+/** The canonical 8-4-4-4-12 UUID text the Mac sends (UUID.fromString would also take e.g. "1-1-1-1-1"). */
+private val MEDIA_REMOTE_ACTION_REQUEST_ID_REGEX = Regex("^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$")
 
 /** A Mac-issued action must target the generation Android is currently on, or it's stale. */
 internal fun isActionGenerationValid(current: Long, requested: Long): Boolean = current == requested
