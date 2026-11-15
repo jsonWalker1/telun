@@ -282,10 +282,10 @@ class BridgeyNotificationListenerService : NotificationListenerService() {
         )
     }
 
-    // BRIDGEY NOTIFICATION++ POC PHASE 2 (TEMPORARY): logs every field that could plausibly identify
-    // a "logical conversation" so real WhatsApp POST/REMOVE events can be compared - see the
-    // Notification++ Phase 2 audit. Remove once the conversation-identity strategy is confirmed
-    // against real device behavior; not meant to ship long-term.
+    // BRIDGEY NOTIFICATION++ identity diagnostics: the fields that decide the logical notification
+    // (key, shortcutId, category, flags) for POST/REMOVE, so conversation identity can be
+    // checked on a real device. Never the content: no title, text, sender names or messages - the
+    // log is readable over adb and in bug reports.
     private fun logNotificationDiagnostics(phase: String, sbn: StatusBarNotification) {
         runCatching {
             val n = sbn.notification
@@ -293,34 +293,16 @@ class BridgeyNotificationListenerService : NotificationListenerService() {
             val shortcutId = if (android.os.Build.VERSION.SDK_INT >= 26) n.shortcutId else null
             val channelId = if (android.os.Build.VERSION.SDK_INT >= 26) n.channelId else null
             val isGroupSummary = n.flags and Notification.FLAG_GROUP_SUMMARY != 0
-            val messagingMessages = runCatching {
-                @Suppress("DEPRECATION")
-                val raw = extras.getParcelableArray(Notification.EXTRA_MESSAGES)
-                raw?.let { Notification.MessagingStyle.Message.getMessagesFromBundleArray(it) }
-                    ?.map { "sender=${it.senderPerson?.name ?: it.sender} text=${it.text}" }
-            }.getOrNull()
-            val historicMessages = runCatching {
-                @Suppress("DEPRECATION")
-                val raw = extras.getParcelableArray(Notification.EXTRA_HISTORIC_MESSAGES)
-                raw?.let { Notification.MessagingStyle.Message.getMessagesFromBundleArray(it) }
-                    ?.map { "sender=${it.senderPerson?.name ?: it.sender} text=${it.text}" }
-            }.getOrNull()
-            val people = runCatching {
-                extras.getParcelableArrayList<android.app.Person>(Notification.EXTRA_PEOPLE_LIST)
-                    ?.map { "name=${it.name} hasIcon=${it.icon != null} uri=${it.uri}" }
-            }.getOrNull()
+            @Suppress("DEPRECATION")
+            val messageCount = extras.getParcelableArray(Notification.EXTRA_MESSAGES)?.size ?: 0
             android.util.Log.i(
                 "Bridgey",
-                "NOTIF_DIAG phase=$phase package=${sbn.packageName} id=${sbn.id} tag=${sbn.tag} " +
-                    "key=${sbn.key} groupKey=${sbn.groupKey} isGroupSummary=$isGroupSummary " +
-                    "channelId=$channelId shortcutId=$shortcutId category=${n.category} flags=${n.flags} " +
-                    "conversationTitle=${extras.getCharSequence(Notification.EXTRA_CONVERSATION_TITLE)} " +
-                    "title=${extras.getCharSequence(Notification.EXTRA_TITLE)} " +
-                    "text=${extras.getCharSequence(Notification.EXTRA_TEXT)} " +
-                    "bigText=${extras.getCharSequence(Notification.EXTRA_BIG_TEXT)} " +
-                    "subText=${extras.getCharSequence(Notification.EXTRA_SUB_TEXT)} " +
-                    "selfDisplayName=${extras.getCharSequence(Notification.EXTRA_SELF_DISPLAY_NAME)} " +
-                    "people=$people messages=$messagingMessages historicMessages=$historicMessages",
+                "NOTIF_DIAG phase=$phase package=${sbn.packageName} id=${sbn.id} " +
+                    "key=${notificationToken(sbn.key).take(12)} isGroupSummary=$isGroupSummary " +
+                    "channelId=$channelId shortcutId=${shortcutId?.let { notificationToken(it).take(12) }} " +
+                    "category=${n.category} flags=${n.flags} " +
+                    "hasTitle=${!extras.getCharSequence(Notification.EXTRA_TITLE).isNullOrEmpty()} " +
+                    "hasText=${!extras.getCharSequence(Notification.EXTRA_TEXT).isNullOrEmpty()} messages=$messageCount",
             )
         }.onFailure { android.util.Log.w("Bridgey", "NOTIF_DIAG failed", it) }
     }

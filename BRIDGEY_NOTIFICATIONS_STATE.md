@@ -86,8 +86,13 @@ the Mac cannot have seen).
 3. A new Bridgey post within ~20 s after a Mac Clear All cancels propagation of
    that clear.
 4. Mac Clear All reaches the phone ~10–20 s later (two heartbeat checks).
-5. Temporary `NOTIF_DIAG` logging (Notification++ phase 2) is still in
-   `BridgeyNotificationListenerService.kt`; remove once no longer needed.
+5. `NOTIF_DIAG` (POST/REMOVE identity diagnostics) stays in
+   `BridgeyNotificationListenerService.kt`, but since 2026-11-15 logs no content
+   (no title/text/senders/messages; key and shortcutId only as a 12-hex hash).
+6. A notification posted while the Mac is offline arrives on reconnect as a
+   silent `resync` (no banner, no sound) - by design, not a missed alert.
+7. Notifications travel only over the TCP session; they are not on the BLE kind
+   table and there is no notification-specific BLE handshake/admission.
 
 ## 6. VALIDATION
 
@@ -106,6 +111,12 @@ the Mac cannot have seen).
     (24 failed before).
   - Mac single dismiss → phone removal; Mac Clear All → 4/4 removed on phone;
     Android Clear All → no echo; reconnect → no false Clear All.
+- HW regression 2026-11-15 (S23 + Mac debug, after the transport refactor
+  9ad1f4a): post, update (same ID replaced), group summary filtered, remove;
+  Mac app stopped -> one post + one remove on the phone -> restart: silent
+  resync of 8, `reconcile reason=sync delivered=8 removed=1` (stale removed,
+  missed one shown, no duplicates). Notifications stay TCP-only (session-bound,
+  not on the BLE kind table).
 - Not yet validated on hardware: WhatsApp multi-message conversation, multiple
   conversations, Notification Sync OFF/ON toggle, phone reboot.
 
