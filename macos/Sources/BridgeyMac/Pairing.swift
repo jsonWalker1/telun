@@ -292,6 +292,9 @@ final class PairingCoordinator: ObservableObject {
     @Published private(set) var remoteFeatures = defaultRemoteFeatureState()
     @Published private(set) var notificationHistory: [NotificationHistoryItem] = []
     @Published var remoteCall: RemoteCallStatus?
+    /// CALLS MVP A: the short "Call ended" / "Missed call" card (Calls.swift finishRemoteCall).
+    @Published var finishedRemoteCall: FinishedRemoteCall?
+    @Published var callOverlayExpanded = false
     @Published private(set) var callStatus: String?
     @Published private(set) var pingStatus: String?
     let quickActions = QuickActions()
@@ -299,6 +302,8 @@ final class PairingCoordinator: ObservableObject {
     let mediaRemote = MediaRemoteController()
     let shortcuts = ShortcutSettings()
     let notificationActions = NotificationActionSettings()
+    /// CALLS MVP A: per-app "Show calls from this app" (features/calls/macos/CallAppSettings.swift).
+    let callApps = CallAppSettings()
     // M1: transport/security/lifecycle foundation only - no BridgeyFeature gate yet (that's M3), no
     // encoder/decoder/KVM consumer wired up yet (M2/M4/M5).
     lazy var videoChannel = VideoChannelController(
@@ -392,6 +397,9 @@ final class PairingCoordinator: ObservableObject {
     lazy var callOverlayWindow = CallOverlayWindowController(pairing: self)
     var hiddenCallOverlayIdentity: String?
     var audibleCallIdentity: String?
+    var callPhases = RemoteCallPhaseTracker()
+    var finishedCallWorkItem: DispatchWorkItem?
+    var pendingCallFinish: (identity: String, work: DispatchWorkItem)?
     private var cancelledFileTransfers = CancelledFileTransfers()
     private var findDeviceSound: NSSound?
     /// Battery last sent to each peer (sent on change to every connected peer that grants it).
@@ -4686,12 +4694,8 @@ final class PairingCoordinator: ObservableObject {
     }
 
     private func removeRemoteNotification(_ notificationID: String, deviceID: String) {
-        if remoteCall?.notificationID == notificationID && remoteCall?.deviceID == deviceID {
-            mediaController.callChanged(active: false)
-            remoteCall = nil
-            callOverlayWindow.hide()
-            hiddenCallOverlayIdentity = nil
-            audibleCallIdentity = nil
+        if let call = remoteCall, call.notificationID == notificationID, call.deviceID == deviceID {
+            scheduleRemoteCallFinish(call)
         }
         let identifier = remoteNotificationRequestIdentifier(deviceID: deviceID, notificationID: notificationID)
         let center = UNUserNotificationCenter.current()

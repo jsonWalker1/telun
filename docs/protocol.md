@@ -423,6 +423,18 @@ are the only ongoing notifications forwarded. Call controls reuse the same
 scoped notification action tokens and therefore exist only when the Android
 phone application supplies the corresponding `PendingIntent`.
 
+Calls (MVP A, wire format unchanged): a call is a **telephony** call when its
+notification comes from the phone process (uid 1001, e.g. Samsung
+`com.samsung.android.incallui`) or the default/system dialer; any other
+`CATEGORY_CALL` is a **VoIP** call (WhatsApp, Signal, ...). A `CATEGORY_CALL` group
+summary is forwarded (WhatsApp posts its call as one); other group summaries are
+not. Only telephony calls are dropped while telephony is idle, get the
+`TelecomManager` Answer/Decline/Hang Up actions and `availableAudioRoutes`; a VoIP
+call carries its app's own actions. All call notifications of one app share one
+`notificationId` (`SHA-256("<package> call")`), so a call's summary and child, or
+its ringing and ongoing notifications, are one Mac call. macOS may hide calls of
+an app locally (Settings → Calls); nothing is sent for that.
+
 #### Notification state reconciliation (`notifications.sync`)
 
 `notifications.post`/`.remove`/`.dismiss`/`.action` remain the fast path. They

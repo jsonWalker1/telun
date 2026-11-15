@@ -17,13 +17,15 @@ final class CallOverlayWindowController: NSWindowController {
         panel.level = .floating
         panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .transient]
         panel.animationBehavior = .utilityWindow
-        panel.setContentSize(NSSize(width: 390, height: 154))
+        panel.setContentSize(NSSize(width: callOverlayWidth, height: callOverlayFullHeight))
         super.init(window: panel)
     }
 
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
 
-    func show() {
+    /// CALLS MVP A: `compact` = the one-line card (call in progress, or ended/missed).
+    func show(compact: Bool = false) {
+        window?.setContentSize(NSSize(width: callOverlayWidth, height: compact ? callOverlayCompactHeight : callOverlayFullHeight))
         positionNearTopRight()
         window?.orderFrontRegardless()
     }
@@ -43,12 +45,23 @@ final class CallOverlayWindowController: NSWindowController {
     }
 }
 
+private let callOverlayWidth: CGFloat = 390
+private let callOverlayFullHeight: CGFloat = 154
+private let callOverlayCompactHeight: CGFloat = 64
+
 private struct CallOverlayView: View {
     @ObservedObject var pairing: PairingCoordinator
 
+    private var isCompact: Bool {
+        callOverlayIsCompact(callType: pairing.remoteCall?.type, hasFinishedCall: pairing.finishedRemoteCall != nil,
+                             expanded: pairing.callOverlayExpanded)
+    }
+
     var body: some View {
         Group {
-            if let call = pairing.remoteCall {
+            if let call = pairing.remoteCall, isCompact {
+                compactCall(call)
+            } else if let call = pairing.remoteCall {
                 VStack(alignment: .leading, spacing: 14) {
                     HStack(spacing: 12) {
                         Image(nsImage: NSApp.applicationIconImage)
@@ -63,6 +76,32 @@ private struct CallOverlayView: View {
                                 .lineLimit(1)
                         }
                         Spacer()
+                        if call.type == "ongoing" {
+                            Button {
+                                pairing.toggleCallOverlayExpanded()
+                            } label: {
+                                Image(systemName: "chevron.up.circle.fill")
+                                    .font(.title3)
+                                    .foregroundStyle(.secondary)
+                            }
+                            .buttonStyle(.plain)
+                            .help("Collapse call controls")
+                        }
+                        if !call.packageName.isEmpty {
+                            Menu {
+                                Button("Don't show calls from \(call.applicationName) on this Mac") {
+                                    pairing.hideCalls(fromPackage: call.packageName)
+                                }
+                            } label: {
+                                Image(systemName: "ellipsis.circle.fill")
+                                    .font(.title3)
+                                    .foregroundStyle(.secondary)
+                            }
+                            .menuStyle(.borderlessButton)
+                            .menuIndicator(.hidden)
+                            .fixedSize()
+                            .help("Call options")
+                        }
                         Button {
                             pairing.hideCallOverlay()
                         } label: {
@@ -109,14 +148,68 @@ private struct CallOverlayView: View {
                     }
                 }
                 .padding(16)
+            } else if let finished = pairing.finishedRemoteCall {
+                HStack(spacing: 12) {
+                    Image(systemName: finished.outcome == .missed ? "phone.arrow.down.left" : "phone.down.fill")
+                        .font(.title2)
+                        .foregroundStyle(finished.outcome == .missed ? .red : .secondary)
+                        .frame(width: 32)
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text(finishedRemoteCallTitle(finished.outcome))
+                            .font(.headline)
+                        Text(finished.caller.isEmpty ? finished.applicationName : finished.caller)
+                            .font(.subheadline)
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                    }
+                    Spacer()
+                }
+                .padding(.horizontal, 16)
             }
         }
-        .frame(width: 390, height: 154)
+        .frame(width: callOverlayWidth, height: isCompact ? callOverlayCompactHeight : callOverlayFullHeight)
         .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
         .overlay {
             RoundedRectangle(cornerRadius: 20, style: .continuous)
                 .strokeBorder(.white.opacity(0.18))
         }
+    }
+
+    /// One line for a call in progress: who, expand, and its first action (Hang Up).
+    @ViewBuilder
+    private func compactCall(_ call: RemoteCallStatus) -> some View {
+        HStack(spacing: 12) {
+            Image(systemName: "phone.fill")
+                .font(.title3)
+                .foregroundStyle(.green)
+                .frame(width: 32)
+            VStack(alignment: .leading, spacing: 1) {
+                Text(remoteCallStatusTitle(call.type))
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                Text(call.caller.isEmpty ? call.applicationName : call.caller)
+                    .font(.headline)
+                    .lineLimit(1)
+            }
+            Spacer()
+            if let action = orderedCallActions(call.actions).first {
+                Button(action.title) {
+                    pairing.performRemoteCallAction(action)
+                }
+                .buttonStyle(CallActionButtonStyle(color: callActionColor(action.title)))
+                .frame(width: 96)
+            }
+            Button {
+                pairing.toggleCallOverlayExpanded()
+            } label: {
+                Image(systemName: "chevron.down.circle.fill")
+                    .font(.title3)
+                    .foregroundStyle(.secondary)
+            }
+            .buttonStyle(.plain)
+            .help("Show all call controls")
+        }
+        .padding(.horizontal, 16)
     }
 
     private func callActionColor(_ title: String) -> Color {

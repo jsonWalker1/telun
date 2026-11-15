@@ -19,8 +19,8 @@ import androidx.annotation.RequiresApi
 /**
  * Call-specific state resolution and system call-control actions, extracted from
  * BridgeyNotificationListenerService so the notification listener only owns generic
- * notification plumbing. Behavior is unchanged from the pre-extraction implementation;
- * this file introduces no new call functionality.
+ * notification plumbing. Calls MVP A adds the telephony-vs-VoIP source rules
+ * ([isTelephonyCallSource], [callSourcePolicy]).
  */
 
 internal enum class SystemCallAction { ANSWER, END }
@@ -133,6 +133,40 @@ internal fun callStyleFallbackActions(callType: String): List<CallStyleFallbackA
 
 internal fun shouldDelayCallPost(callType: String?): Boolean = callType == "ongoing"
 
+/** The phone process uid (`android.os.Process.PHONE_UID`): Samsung's in-call UI posts as it. */
+internal const val PHONE_UID = 1001
+
+/**
+ * CALLS MVP A: whether a CATEGORY_CALL notification belongs to a real telephony (carrier) call,
+ * as opposed to a VoIP app's own call (WhatsApp, Signal, ...). Telephony = posted by the phone
+ * process (Samsung `com.samsung.android.incallui`, uid 1001) or by the default/system dialer.
+ * Everything else is VoIP: TelephonyManager does not see it and TelecomManager must not be
+ * assumed to control it. [uid] is null below API 29 (StatusBarNotification.getUid).
+ */
+internal fun isTelephonyCallSource(packageName: String, uid: Int?, dialerPackages: Set<String>): Boolean =
+    uid == PHONE_UID || packageName in dialerPackages || packageName in KNOWN_IN_CALL_UI_PACKAGES
+
+/** In-call UIs that post the carrier call as the phone process - the only signal below API 29. */
+internal val KNOWN_IN_CALL_UI_PACKAGES = setOf("com.samsung.android.incallui", "com.android.incallui")
+
+/**
+ * CALLS MVP A: what a call notification may use, by its source. Only a telephony call gets the
+ * telephony state correction, the TelecomManager Answer/Decline/Hang Up actions and the phone's
+ * audio routes; a VoIP call keeps its own notification actions and its app owns its audio.
+ */
+internal data class CallSourcePolicy(
+    val usesTelephonyState: Boolean,
+    val usesSystemCallControls: Boolean,
+    val offersAudioRoutes: Boolean,
+)
+
+internal fun callSourcePolicy(isTelephonyCall: Boolean, canControlSystemCalls: Boolean, callType: String?): CallSourcePolicy =
+    CallSourcePolicy(
+        usesTelephonyState = isTelephonyCall,
+        usesSystemCallControls = isTelephonyCall && canControlSystemCalls,
+        offersAudioRoutes = isTelephonyCall && callType == "incoming",
+    )
+
 internal fun notificationActionCandidates(
     notification: Notification,
     callType: String?,
@@ -195,6 +229,16 @@ internal class CallsController(
         if (!isCallIntegrationEnabled()) return null
         if (context.checkSelfPermission(Manifest.permission.READ_PHONE_STATE) != PackageManager.PERMISSION_GRANTED) return null
         return telephonyCallType(context.getSystemService(TelephonyManager::class.java).callState)
+    }
+
+    /** [isTelephonyCallSource] with this device's default and system dialer (no permission needed). */
+    fun isTelephonyCall(packageName: String, uid: Int?): Boolean {
+        val telecom = context.getSystemService(TelecomManager::class.java)
+        val dialers = setOfNotNull(
+            runCatching { telecom?.defaultDialerPackage }.getOrNull(),
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) runCatching { telecom?.systemDialerPackage }.getOrNull() else null,
+        )
+        return isTelephonyCallSource(packageName, uid, dialers)
     }
 
     fun canControlSystemCalls(): Boolean =

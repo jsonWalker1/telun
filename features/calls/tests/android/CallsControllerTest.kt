@@ -1,6 +1,8 @@
 package dev.bridgey.android
 
 import android.telephony.TelephonyManager
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -35,6 +37,26 @@ class CallsControllerTest {
         assertTrue(resolvedNotificationCallType("unknown", hasAnswer = true, hasDecline = false, hasHangUp = true) == "screening")
         assertTrue(resolvedNotificationCallType("incoming", hasAnswer = false, hasDecline = false, hasHangUp = false) == "incoming")
         assertTrue(resolvedNotificationCallType("ongoing", hasAnswer = true, hasDecline = true, hasHangUp = true) == "ongoing")
+    }
+
+    // CALLS MVP A: telephony vs VoIP sources and what each may use
+
+    @Test fun classifiesTelephonyCallsByPhoneUidOrDialerAndEverythingElseAsVoip() {
+        val dialers = setOf("com.samsung.android.dialer")
+        assertTrue(isTelephonyCallSource("com.samsung.android.incallui", PHONE_UID, dialers))
+        assertTrue(isTelephonyCallSource("com.samsung.android.dialer", 10123, dialers))
+        assertTrue(isTelephonyCallSource("com.google.android.dialer", null, setOf("com.google.android.dialer")))
+        assertFalse(isTelephonyCallSource("com.whatsapp", 10365, dialers))
+        assertTrue(isTelephonyCallSource("com.samsung.android.incallui", null, dialers)) // API < 29: no uid
+        assertFalse(isTelephonyCallSource("org.thoughtcrime.securesms", 10400, emptySet()))
+    }
+
+    @Test fun onlyTelephonyCallsUseTelecomControlsTelephonyStateAndAudioRoutes() {
+        assertEquals(CallSourcePolicy(true, true, true), callSourcePolicy(isTelephonyCall = true, canControlSystemCalls = true, callType = "incoming"))
+        assertEquals(CallSourcePolicy(true, true, false), callSourcePolicy(isTelephonyCall = true, canControlSystemCalls = true, callType = "ongoing"))
+        assertEquals(CallSourcePolicy(true, false, true), callSourcePolicy(isTelephonyCall = true, canControlSystemCalls = false, callType = "incoming"))
+        // VoIP: never TelecomManager, never the phone's routes - even with call integration on.
+        assertEquals(CallSourcePolicy(false, false, false), callSourcePolicy(isTelephonyCall = false, canControlSystemCalls = true, callType = "incoming"))
     }
 
     @Test fun samsungFullScreenCallIntentOverridesItsIncorrectOngoingType() {

@@ -40,6 +40,8 @@ struct RemoteCallStatus: Equatable {
     // hardcoded - see CallsController.availableAudioRoutes on the Android side).
     var availableAudioRoutes: [String] = []
     var bluetoothRouteName: String? = nil
+    /// The Android app the call comes from (CALLS MVP A: per-app visibility, CallAppSettings).
+    var packageName: String = ""
 }
 
 struct CallRequestPayload: Codable {
@@ -150,11 +152,103 @@ func telecomCallActions(for state: String) -> [RemoteCallAction] {
     }
 }
 
+// MARK: - Call lifecycle (CALLS MVP A)
+
+/// How a mirrored call ended: `ended` once it was answered (on either device) or declined / hung
+/// up from this Mac; `missed` when it only ever rang. A decline on the phone itself cannot be told
+/// apart from the caller hanging up, so it reads as missed - as in the phone's own call log.
+enum RemoteCallOutcome: Equatable {
+    case ended
+    case missed
+}
+
+/// CALLS MVP A: what each mirrored call (by overlay identity) has been so far, so the end of its
+/// notification can be shown as ended or missed. Survives a disconnect (the card goes, the phase
+/// stays), so a call answered before a reconnect still ends as `ended`. Pure and bounded.
+struct RemoteCallPhaseTracker: Equatable {
+    private(set) var rang: Set<String> = []
+    private(set) var answered: Set<String> = []
+    private(set) var endedHere: Set<String> = []
+    static let limit = 32
+
+    /// [startsCard]: this post brings the card up (no card for this call was showing). A ringing
+    /// call that starts a card is a new call - one id per app means the previous call of the same
+    /// app (which may have ended while this Mac was disconnected) must not lend it its phase.
+    mutating func observe(identity: String, type: String, startsCard: Bool = false) {
+        trimIfNeeded()
+        if startsCard && type == "incoming" { forget(identity: identity) }
+        switch type {
+        case "incoming": rang.insert(identity)
+        case "ongoing": answered.insert(identity)
+        default: break
+        }
+    }
+
+    /// An action sent from this Mac: the call was handled here, so it never ends as missed. Answer
+    /// counts as answered at once (a short call can end before its "ongoing" post reaches the Mac).
+    /// Any other title counts too - VoIP apps send their own, localized titles ("Odmítnout").
+    mutating func noteAction(identity: String, title: String) {
+        trimIfNeeded()
+        if title.localizedCaseInsensitiveContains("answer") {
+            answered.insert(identity)
+        } else {
+            endedHere.insert(identity)
+        }
+    }
+
+    /// The call's notification is gone on the phone: its outcome, and the call is forgotten.
+    mutating func finish(identity: String) -> RemoteCallOutcome {
+        defer { forget(identity: identity) }
+        if answered.contains(identity) || endedHere.contains(identity) { return .ended }
+        return rang.contains(identity) ? .missed : .ended
+    }
+
+    mutating func forget(identity: String) {
+        rang.remove(identity)
+        answered.remove(identity)
+        endedHere.remove(identity)
+    }
+
+    private mutating func trimIfNeeded() {
+        if rang.count + answered.count + endedHere.count > Self.limit { self = RemoteCallPhaseTracker() }
+    }
+}
+
+/// The short terminal card shown after a call ends (never a lasting "active call" UI).
+struct FinishedRemoteCall: Equatable {
+    let identity: String
+    let caller: String
+    let applicationName: String
+    let outcome: RemoteCallOutcome
+}
+
+func finishedRemoteCallTitle(_ outcome: RemoteCallOutcome) -> String {
+    switch outcome {
+    case .ended: return "Call ended"
+    case .missed: return "Missed call"
+    }
+}
+
+/// How long the ended/missed card stays before the overlay hides itself.
+let finishedRemoteCallDisplaySeconds: TimeInterval = 4
+
+/// A removed call is finished only after this long: Android can replace a ringing notification
+/// by its "ongoing" one (a new key, posted up to 450 ms later) - that is the same call, not an end.
+let remoteCallFinishSettleSeconds: TimeInterval = 1
+
+/// The overlay is compact (one line + one action) for a call in progress unless the user expanded
+/// it, and always for the ended/missed card; ringing calls get the full card.
+func callOverlayIsCompact(callType: String?, hasFinishedCall: Bool, expanded: Bool) -> Bool {
+    if let callType { return callType == "ongoing" && !expanded }
+    return hasFinishedCall
+}
+
 // MARK: - Incoming-call presentation lifecycle (moved from Pairing.swift)
 
 extension PairingCoordinator {
     func performRemoteCallAction(_ action: RemoteCallAction, route: String? = nil) {
         guard let call = remoteCall else { return }
+        callPhases.noteAction(identity: callOverlayIdentity(call.notificationID, deviceID: call.deviceID), title: action.title)
         switch call.source {
         case .notification:
             performAndroidNotificationAction(
@@ -173,16 +267,24 @@ extension PairingCoordinator {
         if let call = remoteCall {
             hiddenCallOverlayIdentity = callOverlayIdentity(call.notificationID, deviceID: call.deviceID)
         }
+        dismissFinishedRemoteCall()
         callOverlayWindow.hide()
     }
 
     func updateRemoteCall(_ payload: RemoteNotificationPayload, deviceID: String) {
         guard let callType = normalizedRemoteCallType(payload.callType) else { return }
+        callApps.observe(androidPackage: payload.packageName, displayName: payload.applicationName)
+        // CALLS MVP A: an app turned off in Settings → Calls gets no card, no beep (its own Mac app rings).
+        guard callApps.shows(payload.packageName) else { return }
         let identity = callOverlayIdentity(payload.notificationId, deviceID: deviceID)
         if let existing = remoteCall,
            existing.notificationID != payload.notificationId || existing.deviceID != deviceID {
             clearRemoteCall()
         }
+        // The same call came back within the settle window: it did not end.
+        let resumesPendingFinish = pendingCallFinish?.identity == identity
+        cancelPendingCallFinish()
+        let startsCard = remoteCall == nil && !resumesPendingFinish
         clearCallStatus()
         let actions = (payload.actions ?? []).filter { !$0.allowsReply }.prefix(4).map {
             RemoteCallAction(id: $0.actionToken, title: $0.title)
@@ -197,16 +299,108 @@ extension PairingCoordinator {
             actions: actions,
             source: .notification,
             availableAudioRoutes: callType == "incoming" ? (payload.availableAudioRoutes ?? []) : [],
-            bluetoothRouteName: payload.bluetoothRouteName
+            bluetoothRouteName: payload.bluetoothRouteName,
+            packageName: payload.packageName
         )
+        callPhases.observe(identity: identity, type: callType, startsCard: startsCard)
+        NSLog("PLUGIN call card type=%@ starts=%@ resync=%@ actions=%d", callType, String(startsCard),
+              String(payload.resync == true), actions.count)
+        dismissFinishedRemoteCall()
+        if callType != "ongoing" { callOverlayExpanded = false }
         mediaController.callChanged(active: ["incoming", "ongoing"].contains(callType))
         if hiddenCallOverlayIdentity != identity {
-            callOverlayWindow.show()
+            showCallOverlay()
         }
+        // A resync (reconnect) of a ringing call replaces the card silently - and counts as heard,
+        // so its next ordinary update does not beep mid-ring either.
         if callType == "incoming", audibleCallIdentity != identity {
-            NSSound.beep()
+            if payload.resync != true { NSSound.beep() }
             audibleCallIdentity = identity
         }
+    }
+
+    /// The phone removed the call's notification: finish it after [remoteCallFinishSettleSeconds]
+    /// unless a post of the same call arrives first (updateRemoteCall cancels this).
+    func scheduleRemoteCallFinish(_ call: RemoteCallStatus) {
+        let identity = callOverlayIdentity(call.notificationID, deviceID: call.deviceID)
+        cancelPendingCallFinish()
+        let work = DispatchWorkItem { [weak self] in
+            guard let self, self.pendingCallFinish?.identity == identity else { return }
+            self.pendingCallFinish = nil
+            if let current = self.remoteCall,
+               self.callOverlayIdentity(current.notificationID, deviceID: current.deviceID) == identity {
+                self.finishRemoteCall(current)
+            }
+        }
+        pendingCallFinish = (identity, work)
+        DispatchQueue.main.asyncAfter(deadline: .now() + remoteCallFinishSettleSeconds, execute: work)
+    }
+
+    func cancelPendingCallFinish() {
+        pendingCallFinish?.work.cancel()
+        pendingCallFinish = nil
+    }
+
+    /// CALLS MVP A: the phone removed the call's notification (call over, or Android's snapshot no
+    /// longer has it). Shows "Call ended" / "Missed call" briefly - only if the user had not hidden
+    /// the card - and never leaves an active-call UI behind.
+    func finishRemoteCall(_ call: RemoteCallStatus) {
+        let identity = callOverlayIdentity(call.notificationID, deviceID: call.deviceID)
+        let outcome = callPhases.finish(identity: identity)
+        NSLog("PLUGIN call finished outcome=%@ hidden=%@", String(describing: outcome), String(hiddenCallOverlayIdentity == identity))
+        let wasHidden = hiddenCallOverlayIdentity == identity
+        mediaController.callChanged(active: false)
+        remoteCall = nil
+        hiddenCallOverlayIdentity = nil
+        audibleCallIdentity = nil
+        callOverlayExpanded = false
+        let who = call.caller.isEmpty ? call.applicationName : call.caller
+        if outcome == .missed { setTransientCallStatus("Missed call from \(who)") }
+        guard !wasHidden else {
+            callOverlayWindow.hide()
+            return
+        }
+        finishedRemoteCall = FinishedRemoteCall(identity: identity, caller: call.caller,
+                                                applicationName: call.applicationName, outcome: outcome)
+        showCallOverlay()
+        finishedCallWorkItem?.cancel()
+        let work = DispatchWorkItem { [weak self] in
+            guard let self, self.remoteCall == nil else { return }
+            self.dismissFinishedRemoteCall()
+            self.callOverlayWindow.hide()
+        }
+        finishedCallWorkItem = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + finishedRemoteCallDisplaySeconds, execute: work)
+    }
+
+    /// The call card's "Don't show calls from <app> on this Mac" (same switch as Settings → Calls).
+    func hideCalls(fromPackage androidPackage: String) {
+        guard !androidPackage.isEmpty else { return }
+        callApps.setShows(false, androidPackage: androidPackage)
+        applyCallAppVisibility()
+    }
+
+    /// Settings → Calls changed: a card of an app that is now hidden goes at once, without an outcome.
+    func applyCallAppVisibility() {
+        guard let call = remoteCall, !call.packageName.isEmpty, !callApps.shows(call.packageName) else { return }
+        clearRemoteCall()
+    }
+
+    func dismissFinishedRemoteCall() {
+        finishedCallWorkItem?.cancel()
+        finishedCallWorkItem = nil
+        finishedRemoteCall = nil
+    }
+
+    func toggleCallOverlayExpanded() {
+        callOverlayExpanded.toggle()
+        showCallOverlay()
+    }
+
+    func showCallOverlay() {
+        callOverlayWindow.show(compact: callOverlayIsCompact(
+            callType: remoteCall?.type, hasFinishedCall: finishedRemoteCall != nil, expanded: callOverlayExpanded
+        ))
     }
 
     /// Primary incoming-call path: driven by Android's Telecom-sourced `calls.state` messages
@@ -236,7 +430,7 @@ extension PairingCoordinator {
             )
             mediaController.callChanged(active: true)
             if hiddenCallOverlayIdentity != identity {
-                callOverlayWindow.show()
+                showCallOverlay()
             }
             if type == "incoming", audibleCallIdentity != identity {
                 NSSound.beep()
@@ -256,10 +450,14 @@ extension PairingCoordinator {
         }
     }
 
+    /// Without an outcome (disconnect, feature off, routing): the card goes, the call's phase stays
+    /// in `callPhases` so its real end after a reconnect is still reported correctly.
     func clearRemoteCall() {
         mediaController.callChanged(active: false)
+        cancelPendingCallFinish()
         guard let call = remoteCall else { return }
         remoteCall = nil
+        callOverlayExpanded = false
         callOverlayWindow.hide()
         hiddenCallOverlayIdentity = nil
         audibleCallIdentity = nil

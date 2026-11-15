@@ -22,7 +22,8 @@ class NotificationReconciliationTest {
         title: String = "Karolína",
         text: String = "Ahoj",
         shortcutId: String? = "112575488491769@lid",
-    ) = NotificationEligibilityInput(key, packageName, flags, category, visibility, importance, title, text, shortcutId)
+        isTelephonyCall: Boolean = false,
+    ) = NotificationEligibilityInput(key, packageName, flags, category, visibility, importance, title, text, shortcutId, isTelephonyCall)
 
     private fun id(input: NotificationEligibilityInput, idleCall: Boolean = false, enabled: Boolean = true) =
         eligibleNotificationId(input, own, isApplicationEnabled = { enabled }, isIdleCall = { idleCall })
@@ -67,8 +68,75 @@ class NotificationReconciliationTest {
         assertNull(id(input(title = "", text = "")))
         assertNotNull(id(input(title = "", text = "only text")))
         assertNull(id(input(), enabled = false))
-        assertNull(id(input(category = Notification.CATEGORY_CALL), idleCall = true))
+        assertNull(id(input(category = Notification.CATEGORY_CALL, isTelephonyCall = true), idleCall = true))
         assertNotNull(id(input(category = Notification.CATEGORY_MESSAGE), idleCall = true))
+    }
+
+    // CALLS MVP A: telephony vs VoIP calls
+
+    private fun phoneCall(key: String = "0|com.samsung.android.incallui|1|null|1001", flags: Int = Notification.FLAG_ONGOING_EVENT) =
+        input(key = key, packageName = "com.samsung.android.incallui", flags = flags, category = Notification.CATEGORY_CALL,
+            title = "Mom", text = "Incoming call", shortcutId = null, isTelephonyCall = true)
+
+    private fun whatsAppCall(key: String, flags: Int = Notification.FLAG_ONGOING_EVENT) =
+        input(key = key, flags = flags, category = Notification.CATEGORY_CALL, title = "Karolína", text = "Incoming voice call")
+
+    @Test fun aClassicPhoneCallIsForwardedWhileRingingAndDroppedOnceTelephonyIsIdle() {
+        assertNotNull(id(phoneCall()))
+        assertNull(id(phoneCall(), idleCall = true))
+    }
+
+    @Test fun aVoipCallIsNotDroppedBecauseTelephonyIsIdle() {
+        assertNotNull(id(whatsAppCall("0|com.whatsapp|7|call|10365"), idleCall = true))
+    }
+
+    @Test fun aWhatsAppCallGroupSummaryIsForwardedButOtherGroupSummariesStayFiltered() {
+        assertNotNull(id(whatsAppCall("0|com.whatsapp|7|call|10365", flags = Notification.FLAG_GROUP_SUMMARY or Notification.FLAG_ONGOING_EVENT)))
+        assertNull(id(input(flags = Notification.FLAG_GROUP_SUMMARY)))
+        assertNull(id(input(flags = Notification.FLAG_GROUP_SUMMARY, category = null)))
+    }
+
+    @Test fun aCallsSummaryAndChildAreOneLogicalCallNotTwo() {
+        val summary = id(whatsAppCall("0|com.whatsapp|7|summary|10365", flags = Notification.FLAG_GROUP_SUMMARY))!!
+        val child = id(whatsAppCall("0|com.whatsapp|8|child|10365"))!!
+        assertEquals(summary, child)
+        assertEquals(notificationToken(callIdentitySeed("com.whatsapp")), summary)
+        val registry = ForwardedNotificationRegistry()
+        registry.record(summary, "0|com.whatsapp|7|summary|10365", "com.whatsapp")
+        registry.record(child, "0|com.whatsapp|8|child|10365", "com.whatsapp")
+        assertNull(registry.removeSystemKey("0|com.whatsapp|7|summary|10365"))
+        assertEquals(summary, registry.removeSystemKey("0|com.whatsapp|8|child|10365"))
+    }
+
+    @Test fun aCallSummaryNeverReplacesTheCardOfItsLiveChild() {
+        val summaryKey = "0|com.whatsapp|7|summary|10365"
+        assertTrue(shouldOnlyRecordCallSummary(Notification.FLAG_GROUP_SUMMARY, setOf("0|com.whatsapp|8|child|10365"), summaryKey))
+        assertTrue(!shouldOnlyRecordCallSummary(Notification.FLAG_GROUP_SUMMARY, emptySet(), summaryKey))
+        assertTrue(!shouldOnlyRecordCallSummary(Notification.FLAG_GROUP_SUMMARY, setOf(summaryKey), summaryKey))
+        assertTrue(!shouldOnlyRecordCallSummary(0, setOf(summaryKey), "0|com.whatsapp|8|child|10365"))
+    }
+
+    @Test fun theRegistryNamesTheCallIdOfAKeySoASurvivingKeyCanBeFound() {
+        val registry = ForwardedNotificationRegistry()
+        val callId = notificationToken(callIdentitySeed("com.samsung.android.incallui"))
+        registry.record(callId, "0|com.samsung.android.incallui|1|a|1001", "com.samsung.android.incallui")
+        registry.record(callId, "0|com.samsung.android.incallui|2|b|1001", "com.samsung.android.incallui")
+        assertEquals(callId, registry.notificationIdOf("0|com.samsung.android.incallui|2|b|1001"))
+        assertNull(registry.removeSystemKey("0|com.samsung.android.incallui|2|b|1001"))
+        assertEquals(setOf("0|com.samsung.android.incallui|1|a|1001"), registry.systemKeys(callId))
+        assertNull(registry.notificationIdOf("0|com.samsung.android.incallui|2|b|1001"))
+    }
+
+    @Test fun ringingAndOngoingNotificationsOfOneCallKeepOneId() {
+        assertEquals(id(phoneCall(key = "0|com.samsung.android.incallui|1|ringing|1001")),
+            id(phoneCall(key = "0|com.samsung.android.incallui|2|ongoing|1001")))
+    }
+
+    @Test fun aWhatsAppCallDoesNotMergeWithThatChatsMessages() {
+        val chat = id(input())
+        val call = id(whatsAppCall("0|com.whatsapp|7|call|10365"))
+        assertTrue(chat != call)
+        assertTrue(call != id(phoneCall()))
     }
 
     // Multi-key registry

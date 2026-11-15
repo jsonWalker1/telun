@@ -974,6 +974,8 @@ private struct SettingsView: View {
                         .foregroundStyle(phoneLinkStatus.hasPrefix("Could not") ? .red : .secondary)
                 }
             }
+            CallAppSettingsView(calls: pairing.callApps, notificationApps: pairing.notificationActions,
+                                changed: { pairing.applyCallAppVisibility() })
             MediaSettingsView(media: pairing.mediaController)
             ShortcutSettingsView(shortcuts: pairing.shortcuts)
             Section("Notification history") {

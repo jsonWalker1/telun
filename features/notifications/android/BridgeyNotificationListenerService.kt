@@ -91,8 +91,13 @@ class BridgeyNotificationListenerService : NotificationListenerService() {
             title = notification.extras.getCharSequence(Notification.EXTRA_TITLE)?.toString()?.trim().orEmpty(),
             text = notification.extras.getCharSequence(Notification.EXTRA_TEXT)?.toString()?.trim().orEmpty(),
             shortcutId = notification.shortcutId,
+            isTelephonyCall = notification.category == Notification.CATEGORY_CALL && isTelephonyCall(sbn),
         )
     }
+
+    /** CALLS MVP A: a carrier call (phone process or dialer), not a VoIP app's call. */
+    private fun isTelephonyCall(sbn: StatusBarNotification): Boolean =
+        callsController.isTelephonyCall(sbn.packageName, if (android.os.Build.VERSION.SDK_INT >= 29) sbn.uid else null)
 
     private fun eligibleNotificationId(input: NotificationEligibilityInput): String? {
         val bridgey = application as BridgeyApplication
@@ -131,6 +136,12 @@ class BridgeyNotificationListenerService : NotificationListenerService() {
 
         val notification = sbn.notification
         val isCall = notification.category == Notification.CATEGORY_CALL
+        // CALLS MVP A: a call's group summary joins a call another notification already shows; it
+        // never replaces that card (a summary may carry none of the call's actions).
+        if (isCall && shouldOnlyRecordCallSummary(notification.flags, forwardedNotifications.systemKeys(notificationId), sbn.key)) {
+            forwardedNotifications.record(notificationId, sbn.key, sbn.packageName)
+            return notificationId
+        }
         val ranking = Ranking()
         val hasRanking = rankingMap?.getRanking(sbn.key, ranking) == true
         val hasSound = notificationIsAudible(
@@ -140,16 +151,19 @@ class BridgeyNotificationListenerService : NotificationListenerService() {
         val title = input.title
         val text = input.text
         val applicationIcon = applicationIcon(sbn.packageName)
-        val telephonyCallType = if (isCall) callsController.currentTelephonyCallType() else null
+        val telephonyCallType = if (isCall && input.isTelephonyCall) callsController.currentTelephonyCallType() else null
 
         forwardedNotifications.record(notificationId, sbn.key, sbn.packageName)?.let(::sendRemovedIfForwarded)
         pendingCallPosts.remove(notificationId)?.let(mainHandler::removeCallbacks)
         val callType = if (isCall) resolvedNotificationCallType(notification, telephonyCallType) else null
-        val audioRoutes = if (isCall && callType == "incoming") callsController.availableAudioRoutes() else null
+        // CALLS MVP A: Telecom controls and phone audio routes only for a telephony call; a VoIP
+        // call keeps its app's own actions (acceptRingingCall/endCall need not reach it).
+        val callPolicy = callSourcePolicy(input.isTelephonyCall, callsController.canControlSystemCalls(), callType)
+        val audioRoutes = if (isCall && callPolicy.offersAudioRoutes) callsController.availableAudioRoutes() else null
         val bluetoothRouteName = if (audioRoutes?.contains("BLUETOOTH") == true) callsController.bluetoothRouteName() else null
         val actions = storeActions(
             notificationId,
-            notificationActionCandidates(notification, callType, callsController.canControlSystemCalls()),
+            notificationActionCandidates(notification, callType, callPolicy.usesSystemCallControls),
         )
         val send = Runnable {
             pendingCallPosts.remove(notificationId)
@@ -199,13 +213,31 @@ class BridgeyNotificationListenerService : NotificationListenerService() {
     // would fan out to the 1-argument one), so all removal handling lives here.
     override fun onNotificationRemoved(sbn: StatusBarNotification, rankingMap: RankingMap, reason: Int) {
         if (sbn.packageName != packageName) logNotificationDiagnostics("REMOVE", sbn)
+        val callId = if (sbn.notification.category == Notification.CATEGORY_CALL) forwardedNotifications.notificationIdOf(sbn.key) else null
         forgetSystemKey(sbn.key)
+        callId?.let { refreshSurvivingCall(it, rankingMap) }
         // BRIDGEY NOTIFICATION++ RECONCILIATION: Clear All still sends every individual remove above
         // for immediate UX; one debounced authoritative sync then repairs anything those events
         // could not (audit section 6). Re-armed per callback, so a 30-item Clear All = one sync.
         if (reason == REASON_CANCEL_ALL) {
             mainHandler.removeCallbacks(cancelAllReconciliation)
             mainHandler.postDelayed(cancelAllReconciliation, CANCEL_ALL_SYNC_DEBOUNCE_MS)
+        }
+    }
+
+    /**
+     * CALLS MVP A: one call id can be backed by several keys (call waiting, a WhatsApp summary and
+     * its child). When one goes but the call id lives on, the Mac card must follow the notification
+     * that is still live - not keep the removed one's content and dead action tokens.
+     */
+    private fun refreshSurvivingCall(callId: String, rankingMap: RankingMap?) {
+        val keys = forwardedNotifications.systemKeys(callId)
+        if (keys.isEmpty()) return
+        val survivors = runCatching { activeNotifications?.toList() }.getOrNull().orEmpty().filter { it.key in keys }
+        val survivor = survivors.firstOrNull { it.notification.flags and Notification.FLAG_GROUP_SUMMARY == 0 } ?: survivors.firstOrNull()
+        survivor?.let {
+            forwardedNotifications.removeSystemKey(it.key) // re-recorded by forward(), which may now show a summary
+            if (forward(it, rankingMap, resync = false) == null) sendRemovedIfForwarded(callId)
         }
     }
 
@@ -451,17 +483,20 @@ class BridgeyNotificationListenerService : NotificationListenerService() {
         mainHandler.postDelayed({ callsController.applyAudioRoute(route) }, CALL_POST_SETTLE_DELAY_MS)
     }
 
+    // Telephony state changes concern carrier calls only: a VoIP call's own notification decides
+    // its lifecycle, and a carrier call ending must not remove a WhatsApp call card.
+    private fun activeTelephonyCalls(): List<StatusBarNotification> =
+        activeNotifications.orEmpty().filter {
+            it.packageName != packageName && it.notification.category == Notification.CATEGORY_CALL && isTelephonyCall(it)
+        }
+
     private fun refreshActiveCallNotifications() {
         val ranking = currentRanking
-        activeNotifications.orEmpty()
-            .filter { it.packageName != packageName && it.notification.category == Notification.CATEGORY_CALL }
-            .forEach { onNotificationPosted(it, ranking) }
+        activeTelephonyCalls().forEach { onNotificationPosted(it, ranking) }
     }
 
     private fun removeActiveForwardedCalls() {
-        activeNotifications.orEmpty()
-            .filter { it.packageName != packageName && it.notification.category == Notification.CATEGORY_CALL }
-            .forEach { forgetSystemKey(it.key) }
+        activeTelephonyCalls().forEach { forgetSystemKey(it.key) }
         // BRIDGEY CALL CONTINUITY: never leave the device stuck in speakerphone/Bluetooth-SCO
         // mode once the call actually ends.
         callsController.resetAudioRoute()
@@ -597,6 +632,9 @@ internal class ForwardedNotificationRegistry(private val limit: Int = 512) {
         entriesByNotificationId[notificationId]?.systemKeys?.contains(systemKey) == true
 
     @Synchronized
+    fun notificationIdOf(systemKey: String): String? = notificationIdBySystemKey[systemKey]
+
+    @Synchronized
     fun systemKeys(notificationId: String): Set<String> = entriesByNotificationId[notificationId]?.systemKeys?.toSet().orEmpty()
 
     /** Returns the notificationId only when [systemKey] was its last live key; `null` otherwise
@@ -645,6 +683,8 @@ internal data class NotificationEligibilityInput(
     val title: String,
     val text: String,
     val shortcutId: String?,
+    /** CATEGORY_CALL from the phone process or dialer ([isTelephonyCallSource]); false = VoIP. */
+    val isTelephonyCall: Boolean = false,
 )
 
 /**
@@ -654,6 +694,11 @@ internal data class NotificationEligibilityInput(
  * Rules are unchanged from the pre-reconciliation onNotificationPosted: Bridgey's own package,
  * group summaries, ongoing non-call notifications, secret visibility, IMPORTANCE_MIN or lower,
  * empty title+text, per-app filter, and call notifications while telephony is idle are excluded.
+ *
+ * CALLS MVP A: a CATEGORY_CALL group summary is kept (WhatsApp posts its incoming call as one),
+ * the telephony-idle rule applies only to telephony calls (TelephonyManager never sees a VoIP
+ * call), and every call notification of one app has the single identity [callIdentitySeed], so a
+ * call's summary and child - or its ringing and ongoing notifications - are one Mac call, never two.
  */
 internal fun eligibleNotificationId(
     input: NotificationEligibilityInput,
@@ -662,14 +707,16 @@ internal fun eligibleNotificationId(
     isIdleCall: () -> Boolean = { false },
 ): String? {
     if (input.packageName == ownPackageName) return null
-    if (input.flags and Notification.FLAG_GROUP_SUMMARY != 0) return null
+    val isCall = input.category == Notification.CATEGORY_CALL
+    if (input.flags and Notification.FLAG_GROUP_SUMMARY != 0 && !isCall) return null
     if (shouldIgnoreOngoingNotification(input.flags, input.category)) return null
     if (input.visibility == Notification.VISIBILITY_SECRET) return null
     if (input.rankingImportance != null && input.rankingImportance <= NotificationManager.IMPORTANCE_MIN) return null
     if (input.title.isEmpty() && input.text.isEmpty()) return null
     if (!isApplicationEnabled(input.packageName)) return null
-    if (input.category == Notification.CATEGORY_CALL && isIdleCall()) return null
-    return notificationToken(notificationIdentitySeed(input.packageName, input.shortcutId, input.systemKey))
+    if (isCall && input.isTelephonyCall && isIdleCall()) return null
+    val seed = if (isCall) callIdentitySeed(input.packageName) else notificationIdentitySeed(input.packageName, input.shortcutId, input.systemKey)
+    return notificationToken(seed)
 }
 
 /**
@@ -728,6 +775,16 @@ internal class RemoteDismissTracker {
     @Synchronized
     fun consumeIfPending(notificationId: String): Boolean = pending.remove(notificationId)
 }
+
+/** CALLS MVP A: see [BridgeyNotificationListenerService.forward] - a summary of a call already backed by another key. */
+internal fun shouldOnlyRecordCallSummary(flags: Int, liveKeys: Set<String>, systemKey: String): Boolean =
+    flags and Notification.FLAG_GROUP_SUMMARY != 0 && (liveKeys - systemKey).isNotEmpty()
+
+/**
+ * CALLS MVP A: one logical call per app. Not the conversation identity: a WhatsApp call carries
+ * the chat's shortcutId and would otherwise merge with that chat's message notification.
+ */
+internal fun callIdentitySeed(packageName: String): String = "$packageName call"
 
 /**
  * BRIDGEY NOTIFICATION++ PHASE 2: real-device evidence (dumpsys notification, live WhatsApp
