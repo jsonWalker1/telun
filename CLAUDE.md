@@ -72,6 +72,10 @@ and input-capture surface.)
 
 ## Local AI coworker (`delegate_to_coworker`)
 
+> Status 2026-11-15: the MCP server is currently unavailable (missing venv);
+> `tools/lai.py` (local Gemma 26B on 192.168.0.101 + Qwen 8B on this Mac) is
+> the primary local-AI path — see `.lai/README.md` and the constraints below.
+
 Separate from the specialist agents above: a Linux-hosted Qwen/Devstral
 model, reached via the `delegate_to_coworker` MCP tool, for:
 
@@ -125,8 +129,24 @@ first move for research/mapping, not an afterthought.
 
 ## Constraints on this team setup
 
-- No automatic model routing between local AI models.
-- No Mac-local AI integration.
+- Routing between local AI models only through the deterministic rules in
+  `tools/lai.py` (task KIND, capabilities in `tools/lai-models.json`, health,
+  size; order in `tools/lai-policy.json`). No AI-based router. Every run prints
+  its route and the reason (`tools/lai.py route <task>`).
+- Mac-local Qwen (Ollama) is used only through `tools/lai.py` and only for read
+  tasks (`find`, `digest`). It never edits code.
+- Local models never get file-system or shell access: they return
+  SEARCH/REPLACE blocks that `lai.py` applies to the task's EDIT files only
+  (all or nothing); `lai.py` runs the tests (allow-listed presets only), at most
+  2 stateless repairs, rollback on failure.
+- Local models never touch the paths in `tools/lai-policy.json` "forbidden"
+  (handshake, crypto, keys, identity/trust, QR, BLE transport/admission/link
+  limits, security docs, build/permission files, the policy and lai itself,
+  CLAUDE.md/AGENTS.md, `.claude/`, `my-doc/`), never commit, never do security
+  or final review. Claude reviews every diff (`.lai/results/NNN.diff`); a
+  SECURITY-TOUCH flag means read the whole diff and decide on security-reviewer.
+- One Claude session per batch: start from `.lai/HANDOFF.md` (git-excluded),
+  not from the previous conversation; end the batch by updating it.
 - No additional specialist agents beyond the five listed above.
 - No autonomous multi-agent orchestration framework — keep delegation
   explicit and judgment-driven.
