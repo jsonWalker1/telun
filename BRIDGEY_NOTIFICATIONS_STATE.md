@@ -117,8 +117,19 @@ the Mac cannot have seen).
   resync of 8, `reconcile reason=sync delivered=8 removed=1` (stale removed,
   missed one shown, no duplicates). Notifications stay TCP-only (session-bound,
   not on the BLE kind table).
+- HW phone reboot 2026-11-15 (S23 `adb reboot`, Mac debug app running): Mac
+  reconnect backoff until the first unlock; Bridgey up ~1 min after boot,
+  `listener connected` -> `reconcile reason=target active=2 synced=0` ->
+  `sync ids=0` -> Mac `reconcile reason=sync delivered=8 removed=8` (the
+  pre-reboot set incl. the shell test notifications, which Android drops on
+  boot). Apps re-posting after boot arrive as normal posts with the same key /
+  shortcutId as before (Messages `incoming_message:4`, shortcut 4), so the same
+  Mac identifier - no duplicates. Final state: phone eligible = 1 (Messages),
+  Mac = that one. Note: such a re-post after boot is a new post on Android too,
+  so the Mac shows its banner again. The installed APK predates 466d339, so its
+  NOTIF_DIAG still logged content; the content-free logging is unit-tested only.
 - Not yet validated on hardware: WhatsApp multi-message conversation, multiple
-  conversations, Notification Sync OFF/ON toggle, phone reboot.
+  conversations, Notification Sync OFF/ON toggle.
 
 ## 7. NOTIFICATION CLICK ACTIONS (per-app routing, macOS)
 
