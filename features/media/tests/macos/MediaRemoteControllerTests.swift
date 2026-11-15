@@ -469,4 +469,52 @@ final class MediaRemoteControllerTests: XCTestCase {
         XCTAssertTrue(mediaRemoteClearedByFeatureUpdate(capabilities: ["media": false], peer: "phone-1", shownFrom: "phone-1"))
         XCTAssertFalse(mediaRemoteClearedByFeatureUpdate(capabilities: ["media": false], peer: "phone-1", shownFrom: nil))
     }
+
+    // MARK: - One validation of received payloads, shared by the TCP and the BLE path
+
+    private func json(_ object: [String: Any]) -> Data { try! JSONSerialization.data(withJSONObject: object) }
+
+    func testAStatePayloadIsAcceptedOnlyAsVersionOneWithinTheLimit() {
+        func state(version: Int = 1, artwork: String? = nil) -> Data {
+            try! JSONEncoder().encode(MediaRemoteStatePayload(version: version, generation: 2, sequence: 3, hasSession: true,
+                                                              title: "T", artwork: artwork))
+        }
+        XCTAssertEqual(MediaRemoteStatePayload.parse(state())?.title, "T")
+        XCTAssertNil(MediaRemoteStatePayload.parse(state(version: 2)))
+        XCTAssertNil(MediaRemoteStatePayload.parse(Data("not json".utf8)))
+        XCTAssertNil(MediaRemoteStatePayload.parse(json(["version": 1])), "required fields missing")
+        let big = state(artwork: String(repeating: "A", count: MediaRemoteStatePayload.maxBytes))
+        XCTAssertGreaterThan(big.count, MediaRemoteStatePayload.maxBytes)
+        XCTAssertNil(MediaRemoteStatePayload.parse(big))
+    }
+
+    func testAnAckPayloadIsAcceptedOnlyAsVersionOneWithinTheLimit() {
+        let ack: [String: Any] = ["version": 1, "requestId": "6f1c2a8e-3b7d-4c1e-9a2f-0d4b5e6f7a8b", "accepted": true]
+        XCTAssertEqual(MediaRemoteActionAckPayload.parse(json(ack))?.accepted, true)
+        XCTAssertNil(MediaRemoteActionAckPayload.parse(json(ack.merging(["version": 0]) { $1 })))
+        XCTAssertNil(MediaRemoteActionAckPayload.parse(json(["version": 1, "accepted": true])), "no requestId")
+        let big = json(ack.merging(["reason": String(repeating: "x", count: MediaRemoteActionAckPayload.maxBytes)]) { $1 })
+        XCTAssertNil(MediaRemoteActionAckPayload.parse(big))
+    }
+
+    func testAnAckOfExactlyTheLimitIsAcceptedAndOneByteMoreIsNot() {
+        func ack(size: Int) -> Data {
+            let base = json(["version": 1, "requestId": "6f1c2a8e-3b7d-4c1e-9a2f-0d4b5e6f7a8b", "accepted": false, "reason": ""])
+            let padded = json(["version": 1, "requestId": "6f1c2a8e-3b7d-4c1e-9a2f-0d4b5e6f7a8b", "accepted": false,
+                               "reason": String(repeating: "x", count: size - base.count)])
+            XCTAssertEqual(padded.count, size)
+            return padded
+        }
+        XCTAssertNotNil(MediaRemoteActionAckPayload.parse(ack(size: MediaRemoteActionAckPayload.maxBytes)))
+        XCTAssertNil(MediaRemoteActionAckPayload.parse(ack(size: MediaRemoteActionAckPayload.maxBytes + 1)))
+    }
+
+    func testOneKindsPayloadIsNeverAcceptedAsTheOther() {
+        let ack = json(["version": 1, "requestId": "6f1c2a8e-3b7d-4c1e-9a2f-0d4b5e6f7a8b", "accepted": true])
+        let state = try! JSONEncoder().encode(MediaRemoteStatePayload(version: 1, generation: 2, sequence: 3, hasSession: true, title: "T"))
+        XCTAssertNotNil(MediaRemoteActionAckPayload.parse(ack))
+        XCTAssertNotNil(MediaRemoteStatePayload.parse(state))
+        XCTAssertNil(MediaRemoteStatePayload.parse(ack), "an ack is not a state")
+        XCTAssertNil(MediaRemoteActionAckPayload.parse(state), "a state is not an ack")
+    }
 }

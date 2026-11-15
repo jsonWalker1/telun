@@ -26,6 +26,13 @@ internal enum class DeliveryRoute {
     UNAVAILABLE,
 }
 
+/**
+ * One peer's routes as the transport layer sees them right now (P4/P5). PairingCoordinator builds it in
+ * one place (`transportState(to)`), so `send()` never reads the BLE link itself. Mirrors the Mac's
+ * PeerTransportState without its suspect-session flag (the phone keeps no such state).
+ */
+internal data class PeerTransportState(val linkReady: Boolean = false)
+
 internal object PeerDelivery {
     /**
      * The single source of truth for which kinds may travel over the BLE link, per direction. A new
@@ -61,6 +68,12 @@ internal object PeerDelivery {
     }
 
     /**
+     * The receive-side gate for the BLE link: a kind of the Mac-to-phone table, nothing else. The
+     * TCP session keeps its own checks (session id, message id, decryption) - this does not replace them.
+     */
+    fun acceptsOverLink(kind: String): Boolean = kind in BLE_KINDS_MAC_TO_PHONE
+
+    /**
      * Addressed delivery to exactly [deviceId]: its connected session, else (enabled SMALL_CONTROL kinds
      * only) its authenticated BLE link, else not sent. Never both, never another peer.
      */
@@ -78,4 +91,18 @@ internal object PeerDelivery {
         DeliveryRoute.SESSION_INDEPENDENT -> viaSessionIndependent()
         DeliveryRoute.UNAVAILABLE -> false
     }
+
+    /** [deliver] from the transport state: this side sends over the link only its own direction. */
+    fun <S : Any> deliver(
+        deviceId: String,
+        kind: String,
+        deliveryClass: DeliveryClass,
+        peers: PeerSessionManager<S>,
+        transport: PeerTransportState,
+        enabledKinds: Set<String> = BLE_SEND_KINDS,
+        viaSessionIndependent: () -> Boolean = { false },
+        viaSession: (S) -> Boolean,
+    ): Boolean = deliver(
+        deviceId, kind, deliveryClass, peers, transport.linkReady, enabledKinds, viaSessionIndependent, viaSession
+    )
 }

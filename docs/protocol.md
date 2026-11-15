@@ -205,7 +205,8 @@ Mac" — can never collide or be confused with each other.
   to a session the Mac's UI no longer actually reflects.
 - `media.remote.action.ack`: Android → Mac. `version`, `requestId`, boolean
   `accepted`, optional `reason` (`no_session`, `stale_generation`,
-  `unsupported`, `invalid`, `execution_failed`, `rate_limited`).
+  `unsupported`, `invalid`, `execution_failed`, `rate_limited`). At most 4 KiB: a larger ack fails the TCP
+  session and is ignored over BLE.
 - Android executes a `requestId` at most once per sending Mac (kept about two
   minutes, bounded). A repeated request is not executed again and gets the same
   ack (`accepted`/`reason`) as its first execution, failures included; a sender
@@ -779,11 +780,20 @@ Rules (enforced by `PeerDelivery.route` and its tests):
   Each side sends over BLE only its own outgoing direction (`bleSendKinds` / `BLE_SEND_KINDS`), and
   its accepted kinds (`BleWire.macAcceptedMessageKinds` / `PHONE_ACCEPTED_MESSAGE_KINDS`) are the
   other direction. Tests on both platforms pin the same literal strings; a change must update both.
-- **The transport decides, not the feature:** a feature declares only the delivery class. Whether a
-  session that still exists but no longer reaches the peer (Mac only, "TCP suspect": the phone already
-  talks over its link) is skipped is decided in the Mac's `send(to:)` (`PeerDelivery.sessionUsable`):
-  only a `smallControl` kind the link may carry skips it; everything else has no other route and still
-  tries the session.
+- **The transport decides, not the feature:** a feature declares only the delivery class. `send()` routes
+  on one `PeerTransportState` per peer, built in one place (`Pairing.transportState(for:)` /
+  `PairingCoordinator.transportState(to)`): whether a BLE link is ready and, Mac only, whether the
+  existing session is suspect ("TCP suspect": the phone already talks over its link). The suspect set
+  is transport state (`Pairing.sessionSuspect`); media only reports evidence (`peerReachedOverLink`), and
+  anything that shows the session or the link is the truth clears it. `PeerDelivery.deliver(transport:)`
+  applies the rule: only a `smallControl` kind the link may carry skips a suspect session; everything
+  else has no other route and still tries the session.
+- **Receive gate:** a message received over the link is dispatched only if its kind is in this side's
+  incoming table (`PeerDelivery.acceptsOverLink`; BleWire already drops the rest), then the feature's
+  own checks run (target, grant, size, version). The TCP session keeps its own, separate checks
+  (session id, message-id replay, decryption); the two are not merged. Payload validation is shared
+  per kind across both transports (`MediaRemoteStatePayload.parse`, `MediaRemoteActionAckPayload.parse`
+  at most 4 KiB, `parseMediaRemoteAction`).
 - One route per message: a connected session always wins; there is no dual-send and no automatic
   fallback. A message for one peer is never delivered to another peer instead.
 - A future BLE use must be enabled for one specific kind by its feature, backed by that feature's

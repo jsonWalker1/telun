@@ -843,7 +843,7 @@ final class PairingCoordinator: ObservableObject {
     private func releaseMediaPlayer(of deviceID: String) {
         if mediaRemote.deviceID == deviceID { mediaRemote.reset(deviceID: deviceID) }
         mediaPlayerReset(deviceID)
-        mediaSessionSuspect.remove(deviceID)
+        sessionNoLongerSuspect(deviceID)
         bleMediaEvidence[deviceID] = nil
     }
 
@@ -1570,7 +1570,7 @@ final class PairingCoordinator: ObservableObject {
         clipboardDeviceEnded(deviceID) // MD-5
         endFileTransfers(of: deviceID) // MD-6
         quickActions.deviceEnded(deviceID) // MD-7
-        mediaSessionSuspect.remove(deviceID)
+        sessionNoLongerSuspect(deviceID)
         // MD-10: that phone's player cannot be controlled any more - unless (P5) its authenticated BLE
         // link keeps Media Continuity going (MediaContinuityHold); then it goes when that link goes.
         if MediaContinuityHold.keepOnSessionEnd(phone: deviceID, shownFrom: mediaRemote.deviceID,
@@ -2323,9 +2323,6 @@ final class PairingCoordinator: ObservableObject {
     private var mediaFlowedOverTCP: Set<String> = []
     /// P5: the phone whose player is kept over its BLE link while its TCP session is gone (at most one).
     private var mediaHeldOverBle: String?
-    /// P5: phones whose TCP session still exists here but which already reach this Mac over BLE (their
-    /// side of the session is gone): media commands use the link instead of the dead session.
-    @Published private(set) var mediaSessionSuspect: Set<String> = []
     /// P5: devices with an authenticated BLE link (for the device list; one entry per device).
     @Published private(set) var bleLinkedDeviceIDs: Set<String> = []
     /// P5: the held phone whose link dropped with no session either: its player stays (unreachable)
@@ -2367,7 +2364,7 @@ final class PairingCoordinator: ObservableObject {
             }
             self.mediaRemote.reset(deviceID: deviceID)
             self.mediaPlayerReset(deviceID)
-            self.mediaSessionSuspect.remove(deviceID)
+            self.sessionNoLongerSuspect(deviceID)
             self.diagnostics.record(category: "media", event: "player_released", outcome: "unreachable_timeout", peer: deviceID)
         }
         mediaUnreachableRelease = release
@@ -2382,7 +2379,7 @@ final class PairingCoordinator: ObservableObject {
     /// P5: the path media commands to this phone take now (see MediaContinuityHold.path).
     func mediaPath(for deviceID: String) -> MediaPath {
         MediaContinuityHold.path(tcpConnected: peers.connectedSession(for: deviceID) != nil,
-                                 tcpSuspect: mediaSessionSuspect.contains(deviceID),
+                                 tcpSuspect: transportState(for: deviceID).sessionSuspect,
                                  bleAccepted: mediaRemote.deviceID == deviceID && acceptsMediaOverBle(deviceID))
     }
 
@@ -2400,8 +2397,7 @@ final class PairingCoordinator: ObservableObject {
                 mediaHeldOverBle = deviceID
                 diagnostics.record(category: "media", event: "player_held", outcome: "ble_message", peer: deviceID)
             }
-        } else if !mediaSessionSuspect.contains(deviceID) {
-            mediaSessionSuspect.insert(deviceID)
+        } else if peerReachedOverLink(deviceID) {
             mediaHeldOverBle = deviceID
             diagnostics.record(category: "media", event: "tcp_suspected", outcome: "phone_uses_ble", peer: deviceID)
         }
@@ -2411,14 +2407,14 @@ final class PairingCoordinator: ObservableObject {
     /// its accepted BLE link). The media-key tap consumes a key only then.
     func mediaRemoteRoutable() -> Bool {
         guard let id = mediaRemote.deviceID, mediaRemote.state.hasSession else { return false }
-        if peers.connectedSession(for: id) != nil && !mediaSessionSuspect.contains(id) { return true }
+        if peers.connectedSession(for: id) != nil && !transportState(for: id).sessionSuspect { return true }
         return acceptsMediaOverBle(id)
     }
 
     /// P5: what the panel shows for this device - PeerReachability plus the media path and hold.
     func connectionStatus(for deviceID: String) -> DeviceConnectionStatus {
         DeviceConnectionStatus.make(peerReachability(for: deviceID, ble: bleCentral?.statusSnapshot()),
-                                    path: mediaPath(for: deviceID), tcpSuspect: mediaSessionSuspect.contains(deviceID),
+                                    path: mediaPath(for: deviceID), tcpSuspect: transportState(for: deviceID).sessionSuspect,
                                     playerShown: mediaRemote.deviceID == deviceID && mediaRemote.state.hasSession,
                                     heldUnreachable: mediaUnreachable == deviceID)
     }
@@ -2432,6 +2428,30 @@ final class PairingCoordinator: ObservableObject {
     private var bleMediaEvidence: [String: String] = [:]
 
     private func bleLinkReady(_ deviceID: String) -> Bool { bleCentral?.statusSnapshot().links[deviceID] != nil }
+
+    // MARK: Transport state (P4/P5) - owned here, not by a feature
+
+    /// Phones whose TCP session still exists here but which already reach this Mac over their BLE
+    /// link (their side of the session is gone): kinds the link carries skip that session. Set by
+    /// `peerReachedOverLink`, cleared by anything that shows the session (or the link) is the truth.
+    @Published private(set) var sessionSuspect: Set<String> = []
+
+    /// The transport layer's view of one peer's routes: the only input `send(to:)` routes on.
+    func transportState(for deviceID: String) -> PeerTransportState {
+        PeerTransportState(sessionSuspect: sessionSuspect.contains(deviceID), linkReady: bleLinkReady(deviceID))
+    }
+
+    /// The peer just reached this Mac over its BLE link. A session to it that still exists here is then
+    /// suspected not to reach it. True when it was newly suspected.
+    @discardableResult
+    private func peerReachedOverLink(_ deviceID: String) -> Bool {
+        guard peers.connectedSession(for: deviceID) != nil else { return false }
+        return sessionSuspect.insert(deviceID).inserted
+    }
+
+    /// Something arrived over this peer's TCP session, a new session started, the link that showed it
+    /// dead is gone, or the peer is forgotten: its session is no longer suspect.
+    private func sessionNoLongerSuspect(_ deviceID: String) { sessionSuspect.remove(deviceID) }
 
     /// Read once at launch, like the flag itself (shows the Diagnostics test button).
     var bleTransportRunning: Bool { settings.bleTransportEnabled }
@@ -2491,15 +2511,20 @@ final class PairingCoordinator: ObservableObject {
 
     /// P5: Media Continuity messages from a phone over its authenticated BLE link. Same checks and
     /// handlers as over TCP; accepted only while that phone's player is held over BLE (MediaContinuityHold).
+    /// The transport gate comes first: only a kind of the phone-to-Mac BLE table is ever dispatched
+    /// (BleWire already drops the rest; this keeps the dispatcher itself table-driven).
     private func receiveBleMessage(deviceID: String, kind: String, plaintext: Data, linkSession: String) {
+        guard PeerDelivery.acceptsOverLink(kind: kind) else {
+            diagnostics.record(category: "transport", event: "ble_message_ignored", outcome: "kind_not_allowed", peer: deviceID)
+            return
+        }
         guard acceptsMediaOverBle(deviceID) else {
             diagnostics.record(category: "media", event: "ble_message_ignored", outcome: "not_held", peer: deviceID)
             return
         }
         switch kind {
         case "media.remote.state":
-            guard plaintext.count <= 32_768, let payload = try? JSONDecoder().decode(MediaRemoteStatePayload.self, from: plaintext),
-                  payload.version == 1 else {
+            guard let payload = MediaRemoteStatePayload.parse(plaintext) else {
                 diagnostics.record(category: "media", event: "ble_message_ignored", outcome: "invalid", peer: deviceID)
                 return
             }
@@ -2516,8 +2541,7 @@ final class PairingCoordinator: ObservableObject {
                 }
             }
         case "media.remote.action.ack":
-            guard deviceID == mediaRemote.deviceID,
-                  let payload = try? JSONDecoder().decode(MediaRemoteActionAckPayload.self, from: plaintext), payload.version == 1 else { return }
+            guard deviceID == mediaRemote.deviceID, let payload = MediaRemoteActionAckPayload.parse(plaintext) else { return }
             mediaRemote.receiveAck(payload)
         default:
             return
@@ -2543,7 +2567,7 @@ final class PairingCoordinator: ObservableObject {
             mediaFlowedOverTCP.remove(deviceID) // neither path left: it must flow over TCP again first
         }
         // The link that showed the session dead is gone: the session is all that is left to try.
-        if !linkStillReady { mediaSessionSuspect.remove(deviceID) }
+        if !linkStillReady { sessionNoLongerSuspect(deviceID) }
     }
 
     #if DEBUG
@@ -3445,12 +3469,10 @@ final class PairingCoordinator: ObservableObject {
                       let nonce = message.nonce,
                       let ciphertext = message.ciphertext,
                       let plaintext = try? decrypt(nonce: nonce, ciphertext: ciphertext, key: current.pairingKey!),
-                      plaintext.count <= 32_768,
-                      let payload = try? JSONDecoder().decode(MediaRemoteStatePayload.self, from: plaintext),
-                      payload.version == 1 else {
+                      let payload = MediaRemoteStatePayload.parse(plaintext) else {
                     throw PairingError.invalidMessage
                 }
-                mediaSessionSuspect.remove(sender) // something arrived over this TCP session: it reaches the phone
+                sessionNoLongerSuspect(sender) // something arrived over this TCP session: it reaches the phone
                 if mediaRemote.receive(payload, from: sender) {
                     mediaFlowedOverTCP.insert(sender)
                     mediaHeldOverBle = nil // TCP media again (this phone back, or another phone took over)
@@ -3464,8 +3486,7 @@ final class PairingCoordinator: ObservableObject {
                       let nonce = message.nonce,
                       let ciphertext = message.ciphertext,
                       let plaintext = try? decrypt(nonce: nonce, ciphertext: ciphertext, key: current.pairingKey!),
-                      let payload = try? JSONDecoder().decode(MediaRemoteActionAckPayload.self, from: plaintext),
-                      payload.version == 1 else {
+                      let payload = MediaRemoteActionAckPayload.parse(plaintext) else {
                     throw PairingError.invalidMessage
                 }
                 mediaRemote.receiveAck(payload)
@@ -3785,7 +3806,7 @@ final class PairingCoordinator: ObservableObject {
             scheduleHeartbeat(for: current)
             if settings.preferredDeviceID == nil { settings.setPreferredDevice(id) }
             recomputeActivePeer()
-            mediaSessionSuspect.remove(id) // a new session: it reaches the phone again
+            sessionNoLongerSuspect(id) // a new session: it reaches the phone again
             if mediaUnreachable == id { mediaReachableAgain() }
             peerLifecycle.sessionStarted(deviceID: id, session: current) { [peers] in peers.connectedSession(for: id) === current }
             NSLog("PAIRING verified peer=%@", current.peerName)
@@ -3841,17 +3862,13 @@ final class PairingCoordinator: ObservableObject {
     /// `deliveryClass` declares what the message needs (PeerDelivery): the session when connected, else
     /// (P5, enabled media kinds only) the device's BLE link - never both, never another peer.
     /// Whether a session that already looks dead (the phone uses its link) is still chosen is decided
-    /// here, from transport state (PeerDelivery.sessionUsable) - never by the feature that sends.
+    /// by PeerDelivery from `transportState(for:)` - never by the feature that sends.
     @discardableResult
     func send(to deviceID: String, kind: String, payload: Data, messageID: String = UUID().uuidString.lowercased(),
               deliveryClass: DeliveryClass = .sessionOnly) -> Bool {
         PeerDelivery.deliver(
             to: deviceID, kind: kind, deliveryClass: deliveryClass, peers: peers,
-            sessionIndependentLinkReady: bleCentral?.statusSnapshot().links[deviceID] != nil,
-            enabledKinds: PeerDelivery.bleSendKinds,
-            sessionUsable: PeerDelivery.sessionUsable(kind: kind, deliveryClass: deliveryClass,
-                                                      enabledKinds: PeerDelivery.bleSendKinds,
-                                                      sessionSuspect: mediaSessionSuspect.contains(deviceID)),
+            transport: transportState(for: deviceID),
             viaSessionIndependent: { [weak self] in self?.bleCentral?.sendMessage(to: deviceID, kind: kind, plaintext: payload) ?? false }
         ) { session in
             guard let key = session.pairingKey, let encrypted = try? encrypt(payload, key: key) else { return false }

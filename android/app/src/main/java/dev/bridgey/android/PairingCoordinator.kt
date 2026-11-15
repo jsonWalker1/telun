@@ -589,8 +589,13 @@ class PairingCoordinator(
             diagnostics = diagnostics,
             acceptedMessageKinds = BleWire.PHONE_ACCEPTED_MESSAGE_KINDS, // P5: media only
             onMessage = { deviceId, kind, plaintext, _ ->
-                // One at a time, in arrival order (as on the TCP reader): pause/play never swap.
-                if (kind == "media.remote.action") scope.launch(bleMediaActions) { receiveBleMediaAction(deviceId, plaintext) }
+                // The transport gate first: only a kind of the Mac-to-phone BLE table is ever dispatched.
+                if (!PeerDelivery.acceptsOverLink(kind)) {
+                    diagnostics.record("transport", "ble_message_ignored", outcome = "kind_not_allowed", peer = deviceId)
+                } else if (kind == "media.remote.action") {
+                    // One at a time, in arrival order (as on the TCP reader): pause/play never swap.
+                    scope.launch(bleMediaActions) { receiveBleMediaAction(deviceId, plaintext) }
+                }
             },
             onLinksChanged = { scope.launch { refreshMediaTarget() } }, // P5: MD-10 candidates over BLE
         ).also { blePeripheral = it }
@@ -3784,6 +3789,10 @@ class PairingCoordinator(
         }
     }
 
+    /** The transport layer's view of one peer's routes: the only input [send] routes on. */
+    private fun transportState(to: String): PeerTransportState =
+        PeerTransportState(linkReady = synchronized(bleLock) { blePeripheral }?.status()?.links?.containsKey(to) == true)
+
     /**
      * Addressed messaging: queues an encrypted feature message on exactly this device's connected
      * session (its own outbox), independent of the routed (active) peer. [deliveryClass] declares what
@@ -3795,8 +3804,7 @@ class PairingCoordinator(
         deliveryClass: DeliveryClass = DeliveryClass.SESSION_ONLY,
     ): Boolean = PeerDelivery.deliver(
         to, kind, deliveryClass, peers,
-        sessionIndependentLinkReady = synchronized(bleLock) { blePeripheral }?.status()?.links?.containsKey(to) == true,
-        enabledKinds = PeerDelivery.BLE_SEND_KINDS,
+        transport = transportState(to),
         viaSessionIndependent = { sendOverBle(to, kind, payload) },
     ) { session ->
         val key = session.pairingKey ?: return@deliver false

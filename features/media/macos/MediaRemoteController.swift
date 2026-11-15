@@ -44,6 +44,33 @@ struct MediaRemoteActionAckPayload: Codable {
     var reason: String? = nil
 }
 
+extension MediaRemoteStatePayload {
+    /// Largest media.remote.state plaintext accepted (artwork included), over TCP and BLE alike.
+    static let maxBytes = 32_768
+
+    /// The one validation of a received media.remote.state, shared by the TCP and the BLE path:
+    /// nil when too large, not decodable or not version 1.
+    static func parse(_ plaintext: Data) -> MediaRemoteStatePayload? {
+        guard plaintext.count <= maxBytes,
+              let payload = try? JSONDecoder().decode(MediaRemoteStatePayload.self, from: plaintext),
+              payload.version == 1 else { return nil }
+        return payload
+    }
+}
+
+extension MediaRemoteActionAckPayload {
+    /// Largest media.remote.action.ack plaintext accepted (a small fixed-shape JSON object).
+    static let maxBytes = 4_096
+
+    /// The one validation of a received media.remote.action.ack, shared by the TCP and the BLE path.
+    static func parse(_ plaintext: Data) -> MediaRemoteActionAckPayload? {
+        guard plaintext.count <= maxBytes,
+              let payload = try? JSONDecoder().decode(MediaRemoteActionAckPayload.self, from: plaintext),
+              payload.version == 1 else { return nil }
+        return payload
+    }
+}
+
 /// Newer-state-wins guard for media.remote.state: a state is only applied if its (generation,
 /// sequence) is strictly greater than the last accepted one. `reset()` (called on disconnect)
 /// clears this so the very next state after a reconnect - whatever its numbers are, since Android's

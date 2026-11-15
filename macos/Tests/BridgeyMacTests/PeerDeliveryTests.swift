@@ -147,4 +147,43 @@ final class PeerDeliveryTests: XCTestCase {
         XCTAssertTrue(PeerDelivery.sessionUsable(kind: "clipboard.update", deliveryClass: .sessionOnly, enabledKinds: ble, sessionSuspect: true))
         XCTAssertTrue(PeerDelivery.sessionUsable(kind: action, deliveryClass: .sessionOnly, enabledKinds: ble, sessionSuspect: true))
     }
+
+    // MARK: - The transport state (PeerTransportState) is what send(to:) routes on
+
+    private func deliver(_ peers: PeerSessionManager<FakeSession>, to id: String, kind: String, _ deliveryClass: DeliveryClass,
+                         _ transport: PeerTransportState) -> [String] {
+        var used: [String] = []
+        PeerDelivery.deliver(to: id, kind: kind, deliveryClass: deliveryClass, peers: peers, transport: transport,
+                             viaSessionIndependent: { used.append("ble"); return true }) { _ in used.append("tcp"); return true }
+        return used
+    }
+
+    func testTheTransportStateSkipsASuspectSessionOnlyForKindsThisMacSendsOverTheLink() {
+        let (peers, _) = manager(connected: [phoneA])
+        let suspect = PeerTransportState(sessionSuspect: true, linkReady: true)
+        XCTAssertEqual(deliver(peers, to: phoneA, kind: "media.remote.action", .smallControl, suspect), ["ble"])
+        XCTAssertEqual(deliver(peers, to: phoneA, kind: "media.remote.action", .smallControl, PeerTransportState(linkReady: true)), ["tcp"],
+                       "a healthy session wins over the link")
+        // A phone-to-Mac kind is never sent from here over BLE, so a suspect session is still its route.
+        XCTAssertEqual(deliver(peers, to: phoneA, kind: "media.remote.state", .smallControl, suspect), ["tcp"])
+        XCTAssertEqual(deliver(peers, to: phoneA, kind: "clipboard.update", .sessionOnly, suspect), ["tcp"])
+        // Suspect session and no link: the command is not sent at all (never the dead session).
+        XCTAssertEqual(deliver(peers, to: phoneA, kind: "media.remote.action", .smallControl, PeerTransportState(sessionSuspect: true)), [])
+    }
+
+    func testTheTransportStateNeverUsesTheLinkForAnotherPeerOrWithoutIt() {
+        let (peers, _) = manager(connected: [])
+        XCTAssertEqual(deliver(peers, to: phoneB, kind: "media.remote.action", .smallControl, PeerTransportState(linkReady: true)), ["ble"])
+        XCTAssertEqual(deliver(peers, to: phoneB, kind: "media.remote.action", .smallControl, PeerTransportState()), [])
+        XCTAssertEqual(deliver(peers, to: phoneB, kind: "clipboard.update", .sessionOnly, PeerTransportState(linkReady: true)), [])
+    }
+
+    func testTheLinkReceiveGateAcceptsExactlyThePhoneToMacTable() {
+        for kind in PeerDelivery.bleKindsPhoneToMac { XCTAssertTrue(PeerDelivery.acceptsOverLink(kind: kind), kind) }
+        for kind in PeerDelivery.bleKindsMacToPhone.union(["clipboard.update", "files.offer", "input.offer", "pairing.request",
+                                                           "media.remote.state ", "MEDIA.REMOTE.STATE", ""]) {
+            XCTAssertFalse(PeerDelivery.acceptsOverLink(kind: kind), kind)
+        }
+        XCTAssertEqual(BleWire.macAcceptedMessageKinds, PeerDelivery.bleKindsPhoneToMac, "BleWire and the gate share one table")
+    }
 }

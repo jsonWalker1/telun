@@ -26,6 +26,17 @@ enum DeliveryRoute: Equatable {
     case unavailable
 }
 
+/// One peer's routes as the transport layer sees them right now (P4/P5). Pairing builds it in one
+/// place (`transportState(for:)`), so neither `send(to:)` nor a feature reads the BLE link or the
+/// session's health directly. Whether a TCP session exists comes from the session table in `deliver`.
+struct PeerTransportState: Equatable {
+    /// The peer's TCP session still exists here but is suspected not to reach it: the peer already
+    /// talks to this Mac over its BLE link (its side of the session is gone).
+    var sessionSuspect = false
+    /// An authenticated BLE link to the same peer is ready.
+    var linkReady = false
+}
+
 enum PeerDelivery {
     /// The single source of truth for which kinds may travel over the BLE link, per direction. A new
     /// kind is its own explicit, reviewed step (BleWire's accepted kinds derive from these).
@@ -35,6 +46,10 @@ enum PeerDelivery {
     /// What this Mac itself may send over a BLE link: only the phone-bound direction. `send(to:)` in
     /// Pairing passes it, so a phone-to-Mac kind is never sent over BLE from here (the phone drops it).
     static let bleSendKinds: Set<String> = bleKindsMacToPhone
+
+    /// The receive-side gate for the BLE link: a kind of the phone-to-Mac table, nothing else. The
+    /// TCP session has its own checks (session id, message id, decryption) - this does not replace them.
+    static func acceptsOverLink(kind: String) -> Bool { bleKindsPhoneToMac.contains(kind) }
 
     /// Message kinds a feature has explicitly enabled for a session-independent transport (P5:
     /// Media Continuity only). `smallControl` on any other kind never leaves the TCP session.
@@ -86,5 +101,25 @@ enum PeerDelivery {
         case .sessionIndependent: return viaSessionIndependent()
         case .unavailable: return false
         }
+    }
+
+    /// `deliver` from the transport state: the suspect-session rule (`sessionUsable`) is applied here,
+    /// in the transport layer, for exactly the kinds this side may send over the link.
+    @discardableResult
+    static func deliver<Session: AnyObject>(
+        to deviceID: String,
+        kind: String,
+        deliveryClass: DeliveryClass,
+        peers: PeerSessionManager<Session>,
+        transport: PeerTransportState,
+        enabledKinds: Set<String> = bleSendKinds,
+        viaSessionIndependent: () -> Bool = { false },
+        viaSession: (Session) -> Bool
+    ) -> Bool {
+        deliver(to: deviceID, kind: kind, deliveryClass: deliveryClass, peers: peers,
+                sessionIndependentLinkReady: transport.linkReady, enabledKinds: enabledKinds,
+                sessionUsable: sessionUsable(kind: kind, deliveryClass: deliveryClass, enabledKinds: enabledKinds,
+                                             sessionSuspect: transport.sessionSuspect),
+                viaSessionIndependent: viaSessionIndependent, viaSession: viaSession)
     }
 }

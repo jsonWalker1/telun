@@ -132,6 +132,18 @@ class PeerDeliveryTest {
         assertEquals(PeerDelivery.BLE_KINDS_MAC_TO_PHONE, BleWire.PHONE_ACCEPTED_MESSAGE_KINDS)
     }
 
+    @Test fun theLinkReceiveGateAcceptsExactlyTheMacToPhoneTable() {
+        for (kind in PeerDelivery.BLE_KINDS_MAC_TO_PHONE) {
+            assertTrue("expected $kind to be accepted", PeerDelivery.acceptsOverLink(kind))
+        }
+        for (kind in PeerDelivery.BLE_KINDS_PHONE_TO_MAC.union(
+            setOf("clipboard.update", "files.offer", "pairing.request", "", "MEDIA.REMOTE.ACTION", "media.remote.action ")
+        )) {
+            assertFalse("expected $kind to be rejected", PeerDelivery.acceptsOverLink(kind))
+        }
+        assertEquals(BleWire.PHONE_ACCEPTED_MESSAGE_KINDS, PeerDelivery.BLE_KINDS_MAC_TO_PHONE)
+    }
+
     @Test fun thePhoneSendsOnlyMacBoundKindsOverBle() {
         assertEquals(PeerDelivery.BLE_KINDS_PHONE_TO_MAC, PeerDelivery.BLE_SEND_KINDS)
         for (kind in PeerDelivery.BLE_KINDS_MAC_TO_PHONE) {
@@ -142,5 +154,32 @@ class PeerDeliveryTest {
             assertEquals(kind, DeliveryRoute.SESSION_INDEPENDENT,
                 PeerDelivery.route(kind, DeliveryClass.SMALL_CONTROL, false, true, PeerDelivery.BLE_SEND_KINDS))
         }
+    }
+
+    // The transport state (PeerTransportState) is what send() routes on.
+
+    private fun deliver(peers: PeerSessionManager<FakeSession>, to: String, kind: String, deliveryClass: DeliveryClass,
+                        transport: PeerTransportState): List<String> {
+        val used = mutableListOf<String>()
+        PeerDelivery.deliver(to, kind, deliveryClass, peers, transport = transport,
+            viaSessionIndependent = { used += "ble"; true }) { used += "tcp"; true }
+        return used
+    }
+
+    @Test fun theTransportStateUsesTheLinkOnlyWithoutASessionAndOnlyForThisPhonesKinds() {
+        val (none, _) = manager()
+        assertEquals(listOf("ble"), deliver(none, macA, "media.remote.state", DeliveryClass.SMALL_CONTROL, PeerTransportState(linkReady = true)))
+        assertEquals(emptyList<String>(), deliver(none, macA, "media.remote.state", DeliveryClass.SMALL_CONTROL, PeerTransportState()))
+        // A Mac-to-phone kind is never sent from the phone over BLE, link or not.
+        assertEquals(emptyList<String>(), deliver(none, macA, "media.remote.action", DeliveryClass.SMALL_CONTROL, PeerTransportState(linkReady = true)))
+        val (connected, _) = manager(macA)
+        assertEquals("a connected session always wins", listOf("tcp"),
+            deliver(connected, macA, "media.remote.state", DeliveryClass.SMALL_CONTROL, PeerTransportState(linkReady = true)))
+    }
+
+    @Test fun theTransportStateNeverSendsSessionOnlyKindsOverTheLink() {
+        val (none, _) = manager()
+        assertEquals(emptyList<String>(), deliver(none, macA, "clipboard.update", DeliveryClass.SESSION_ONLY, PeerTransportState(linkReady = true)))
+        assertEquals(emptyList<String>(), deliver(none, macB, "media.remote.state", DeliveryClass.SESSION_ONLY, PeerTransportState(linkReady = true)))
     }
 }
