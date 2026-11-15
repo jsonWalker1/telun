@@ -34,6 +34,16 @@ class NotificationRoutingTest {
         assertFalse(acceptsNotificationCommand(sender = null, target = null))
     }
 
+    // BCS-2: calls.action uses the same target check (PairingCoordinator.receiveCallAction).
+    @Test fun callActionsAreAcceptedOnlyFromTheTargetMac() {
+        val target = notificationTarget(preferredDeviceId = m4, routedDeviceId = work, eligible = listOf(m4, work))
+        assertTrue(acceptsNotificationCommand(sender = m4, target = target))
+        assertFalse(acceptsNotificationCommand(sender = work, target = target))
+        val noTarget = notificationTarget(preferredDeviceId = m4, routedDeviceId = work, eligible = listOf(work))
+        assertFalse(acceptsNotificationCommand(sender = work, target = noTarget))
+        assertFalse(acceptsNotificationCommand(sender = m4, target = noTarget))
+    }
+
     // Reconciliation and cleanup decisions
 
     private val m4Session = Any()

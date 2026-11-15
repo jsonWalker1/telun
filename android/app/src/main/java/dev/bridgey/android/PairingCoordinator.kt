@@ -2868,6 +2868,9 @@ class PairingCoordinator(
         if (mutableState.value !is PairingState.Connected || message.sessionId != current.id ||
             !current.acceptMessageId(messageId)
         ) return
+        // BCS-2: like every notification command, a call command only from the MD-9 target Mac -
+        // another paired Mac must not answer, decline or hang up this phone's call.
+        if (!acceptsNotificationCommandFrom(current)) return
         if (!settings.isEnabled(BridgeyFeature.CALLS, current.remoteDeviceId)) {
             sendFeatureState()
             return
