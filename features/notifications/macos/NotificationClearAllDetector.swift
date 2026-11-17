@@ -99,11 +99,26 @@ struct NotificationClearAllDetector {
 /// `notifications.dismissMany` (docs/protocol.md): at most this many IDs per message.
 let maximumNotificationDismissManyIDs = 256
 
-/// Splits a bulk dismissal into independent messages of at most [maximumNotificationDismissManyIDs].
-func notificationDismissManyParts(_ notificationIDs: [String]) -> [[String]] {
-    stride(from: 0, to: notificationIDs.count, by: maximumNotificationDismissManyIDs).map {
-        Array(notificationIDs[$0..<min($0 + maximumNotificationDismissManyIDs, notificationIDs.count)])
+/// The `notifications.dismissMany` payloads of a bulk dismissal: at most
+/// [maximumNotificationDismissManyIDs] IDs and `maxBytes` (one BLE message) each. An ID that alone does
+/// not fit is skipped (IDs are at most 512 characters, far below the budget).
+func notificationDismissManyPayloads(_ notificationIDs: [String], maxBytes: Int = BleWire.maxMessagePlaintext) -> [Data] {
+    func encode(_ ids: [String]) -> Data? {
+        try? JSONSerialization.data(withJSONObject: ["version": 1, "reason": "mac_clear_all", "notificationIds": ids])
     }
+    var payloads: [Data] = []
+    var part: [String] = []
+    for id in notificationIDs {
+        let candidate = part + [id]
+        if candidate.count <= maximumNotificationDismissManyIDs, let data = encode(candidate), data.count <= maxBytes {
+            part = candidate
+            continue
+        }
+        if let data = encode(part), !part.isEmpty { payloads.append(data) }
+        part = (encode([id]).map { $0.count <= maxBytes } ?? false) ? [id] : []
+    }
+    if !part.isEmpty, let data = encode(part) { payloads.append(data) }
+    return payloads
 }
 
 /// MD-9: an inferred Clear All split per originating phone - each phone is sent only its own IDs.

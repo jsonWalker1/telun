@@ -44,6 +44,8 @@ internal object PeerDelivery {
         // BLE CONTROL PLANE (BleControlPlane.kt): call actions only (the phone refuses any other action),
         // clipboard, battery, find. Both directions carry the same clipboard/battery/find kinds.
         "notifications.action",
+        // D3 (HW 2026-11-17): a dismissal / Clear All on the target Mac reaches this phone over its link too.
+        "notifications.dismiss", "notifications.dismissMany",
         "clipboard.update", "clipboard.rich", "clipboard.ack", "clipboard.rejected",
         "battery.update",
         // Telemetry of the shown peer (subscribe/unsubscribe, small state values); both ways.

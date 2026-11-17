@@ -110,11 +110,24 @@ final class NotificationClearAllDetectorTests: XCTestCase {
 
     // Message parts
 
-    func testDismissManyIsSplitIntoPartsOfAtMost256() {
-        let ids = (0..<600).map { String(format: "%064x", $0) }
-        XCTAssertEqual(notificationDismissManyParts(ids).map(\.count), [256, 256, 88])
-        XCTAssertEqual(notificationDismissManyParts(ids).flatMap { $0 }, ids)
-        XCTAssertEqual(notificationDismissManyParts([]).count, 0)
+    private func ids(of payload: Data) -> [String] {
+        ((try? JSONSerialization.jsonObject(with: payload)) as? [String: Any])?["notificationIds"] as? [String] ?? []
+    }
+
+    func testDismissManyIsSplitIntoPartsOfAtMost256IDs() {
+        let ids = (0..<600).map { String(format: "%04x", $0) }
+        let payloads = notificationDismissManyPayloads(ids)
+        XCTAssertEqual(payloads.map { self.ids(of: $0).count }, [256, 256, 88])
+        XCTAssertEqual(payloads.flatMap { self.ids(of: $0) }, ids)
+        XCTAssertTrue(notificationDismissManyPayloads([]).isEmpty)
+    }
+
+    func testEveryDismissManyPartFitsOneBleMessage() {
+        let ids = (0..<600).map { String(format: "%064x", $0) } // long ids: the byte budget splits first
+        let payloads = notificationDismissManyPayloads(ids)
+        XCTAssertTrue(payloads.allSatisfy { $0.count <= BleWire.maxMessagePlaintext })
+        XCTAssertTrue(payloads.allSatisfy { self.ids(of: $0).count <= maximumNotificationDismissManyIDs })
+        XCTAssertEqual(payloads.flatMap { self.ids(of: $0) }, ids, "nothing lost or reordered")
     }
 
     // MD-9: per phone

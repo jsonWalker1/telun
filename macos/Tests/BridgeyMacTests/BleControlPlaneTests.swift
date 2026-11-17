@@ -26,6 +26,71 @@ final class BleControlPlaneTests: XCTestCase {
         XCTAssertFalse(caps.has(phone, "clipboard"), "Forget")
     }
 
+    private func scratchDefaults() -> UserDefaults {
+        let suite = "BleControlPlaneTests.\(UUID().uuidString)"
+        addTeardownBlock { UserDefaults().removePersistentDomain(forName: suite) }
+        return UserDefaults(suiteName: suite)!
+    }
+
+    private func storedRecords(_ defaults: UserDefaults) -> [String] {
+        defaults.dictionaryRepresentation().keys.filter { $0.hasPrefix(LinkCapabilities.keyPrefix) }
+    }
+
+    func testCapabilitiesOfTheFirstSessionSurviveARestart() {
+        let defaults = scratchDefaults()
+        var caps = LinkCapabilities(defaults: defaults, trustedDeviceIDs: [phone])
+        caps.record(phone, ["notifications": true, "battery": true, "files": false])
+        let restarted = LinkCapabilities(defaults: defaults, trustedDeviceIDs: [phone]) // BLE-only, no session yet
+        XCTAssertTrue(restarted.has(phone, "notifications"))
+        XCTAssertTrue(restarted.has(phone, "battery"))
+        XCTAssertFalse(restarted.has(phone, "files"))
+        XCTAssertTrue(linkOffered(sessionUp: false, linkReady: true, peerTookFeature: restarted.has(phone, "notifications"), locallyAllowed: true))
+    }
+
+    func testALaterSessionUpdatesThePersistedCapabilities() {
+        let defaults = scratchDefaults()
+        var caps = LinkCapabilities(defaults: defaults, trustedDeviceIDs: [phone])
+        caps.record(phone, ["notifications": true])
+        caps.record(phone, ["notifications": false]) // turned off on the phone, seen over TCP
+        XCTAssertFalse(LinkCapabilities(defaults: defaults, trustedDeviceIDs: [phone]).has(phone, "notifications"))
+    }
+
+    func testForgetRemovesThePersistedCapabilities() {
+        let defaults = scratchDefaults()
+        var caps = LinkCapabilities(defaults: defaults, trustedDeviceIDs: [phone])
+        caps.record(phone, ["clipboard": true])
+        caps.forget(phone)
+        XCTAssertTrue(storedRecords(defaults).isEmpty)
+        XCTAssertNil(LinkCapabilities(defaults: defaults, trustedDeviceIDs: [phone]).of(phone))
+    }
+
+    func testCapabilitiesOfADeviceThatIsNoLongerTrustedAreDroppedAtLoad() {
+        let defaults = scratchDefaults()
+        var caps = LinkCapabilities(defaults: defaults, trustedDeviceIDs: [phone])
+        caps.record(phone, ["clipboard": true])
+        let other = "aaaaaaaa-0000-4000-8000-000000000003"
+        let loaded = LinkCapabilities(defaults: defaults, trustedDeviceIDs: [other]) // trust gone outside Forget
+        XCTAssertFalse(loaded.has(phone, "clipboard"))
+        XCTAssertTrue(storedRecords(defaults).isEmpty, "pruned from storage")
+        XCTAssertFalse(loaded.has(other, "clipboard"), "never seen")
+    }
+
+    func testAnUnreadableRecordIsUnknownNotOffered() {
+        let defaults = scratchDefaults()
+        defaults.set("not json", forKey: LinkCapabilities.keyPrefix + phone + LinkCapabilities.keySuffix)
+        XCTAssertNil(LinkCapabilities(defaults: defaults, trustedDeviceIDs: [phone]).of(phone))
+        XCTAssertTrue(storedRecords(defaults).isEmpty)
+        XCTAssertNil(decodeLinkCapabilities(#"{"v":2,"features":{"clipboard":true}}"#))
+        XCTAssertNil(decodeLinkCapabilities(#"{"v":1,"features":{"clipboard":1}}"#))
+        XCTAssertEqual(decodeLinkCapabilities(encodeLinkCapabilities(["clipboard": true])), ["clipboard": true])
+    }
+
+    func testTheBluetoothNotePromisesFeaturesOnlyOnceTheyAreKnown() {
+        XCTAssertTrue(bluetoothOnlyNote(capabilitiesKnown: true).contains("work"))
+        XCTAssertFalse(bluetoothOnlyNote(capabilitiesKnown: false).contains(" work"))
+        XCTAssertTrue(bluetoothOnlyNote(capabilitiesKnown: false).contains("once"))
+    }
+
     func testTheClipboardBleFormCarriesTheMessageIdAndRoundTrips() {
         let ble = bleClipboardPlaintext(messageID: "id-1", plaintext: Data("Ahoj 😀".utf8))!
         let parsed = parseBleClipboard(ble)!

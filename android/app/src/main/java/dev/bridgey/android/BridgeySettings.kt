@@ -189,6 +189,25 @@ class BridgeySettings internal constructor(private val preferences: SharedPrefer
         mutableState.value = mutableState.value.copy(deviceFeatures = mutableState.value.deviceFeatures - deviceId)
     }
 
+    /** BLE CONTROL PLANE (D1): each peer's last-session capabilities, encoded (BleControlPlane.kt). */
+    internal fun linkCapabilityRecords(): Map<String, String> = preferences.all.mapNotNull { (key, value) ->
+        if (!key.startsWith(KEY_LINK_CAPABILITIES_PREFIX) || !key.endsWith(KEY_LINK_CAPABILITIES_SUFFIX) || value !is String) {
+            return@mapNotNull null
+        }
+        val deviceId = key.removePrefix(KEY_LINK_CAPABILITIES_PREFIX).removeSuffix(KEY_LINK_CAPABILITIES_SUFFIX)
+        if (deviceId.isBlank()) null else deviceId to value
+    }.toMap()
+
+    internal fun saveLinkCapabilityRecord(deviceId: String, encoded: String) {
+        preferences.edit().putString(linkCapabilitiesKey(deviceId), encoded).apply()
+    }
+
+    internal fun removeLinkCapabilityRecord(deviceId: String) {
+        preferences.edit().remove(linkCapabilitiesKey(deviceId)).apply()
+    }
+
+    private fun linkCapabilitiesKey(deviceId: String) = "$KEY_LINK_CAPABILITIES_PREFIX$deviceId$KEY_LINK_CAPABILITIES_SUFFIX"
+
     private fun load(defaultDeviceName: String): BridgeySettingsState {
         val globals = BridgeyFeature.entries.associateWith {
             preferences.getBoolean("global.${it.key}", it !in OPT_IN_FEATURES)
@@ -225,6 +244,8 @@ class BridgeySettings internal constructor(private val preferences: SharedPrefer
     companion object {
         private const val KEY_DEVICE_NAME = "device_name"
         private const val KEY_NOTIFICATION_APPLICATION_PREFIX = "notification.application."
+        private const val KEY_LINK_CAPABILITIES_PREFIX = "link."
+        private const val KEY_LINK_CAPABILITIES_SUFFIX = ".capabilities"
         private const val KEY_DISABLED_NOTIFICATION_PACKAGES = "notification.disabled_packages"
         private const val KEY_DIRECT_CALLS_ENABLED = "calls.direct_enabled"
         private const val KEY_SYNC_EXISTING_LIBRARY = "photo_sync.include_existing_library"

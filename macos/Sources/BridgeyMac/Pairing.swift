@@ -482,6 +482,8 @@ final class PairingCoordinator: ObservableObject {
         peers = PeerSessionManager(localDeviceID: local.deviceID)
         trustedDeviceIDs = registry.trustedDeviceIDs
         settings.migratePreferredDevice(trustedDeviceIDs: registry.trustedDeviceIDs)
+        // BLE CONTROL PLANE (D1): each phone's last-session capabilities survive a restart.
+        linkCapabilities = LinkCapabilities(defaults: .standard, trustedDeviceIDs: registry.trustedDeviceIDs)
         identityRecovery = local.identity.recoveryReason
         notificationPresenter.onDismiss = { [weak self] notificationID, deviceID in
             Task { @MainActor [weak self] in
@@ -2538,6 +2540,9 @@ final class PairingCoordinator: ObservableObject {
     /// P5: the BLE link session on which a phone's media state was last APPLIED (freshness evidence).
     private var bleMediaEvidence: [String: String] = [:]
 
+    /// BLE CONTROL PLANE (D1): whether this phone's last-session capabilities are known (persisted).
+    func linkCapabilitiesKnown(_ deviceID: String) -> Bool { linkCapabilities.of(deviceID) != nil }
+
     private func bleLinkReady(_ deviceID: String) -> Bool { bleCentral?.statusSnapshot().links[deviceID] != nil }
 
     // MARK: Transport state (P4/P5) - owned here, not by a feature
@@ -2792,6 +2797,10 @@ final class PairingCoordinator: ObservableObject {
             bleLinkedDeviceIDs.insert(deviceID)
             // BLE CONTROL PLANE: a phone reachable only over its link gets this Mac's battery.
             if peers.connectedSession(for: deviceID) == nil {
+                // D3: Clear All over the link, re-seeded after settling like a new session.
+                clearAllDetector.reset()
+                clearAllSettlingStartedAt = Date()
+                scheduleLinkClearAllCheck()
                 publishLocalBattery(force: true, to: deviceID)
                 telemetrySubscription.sessionEnded(deviceID) // resubscribe over the link if the panel shows it
                 applyTelemetrySubscription(telemetrySubscription.sessionStarted(deviceID))
@@ -3072,6 +3081,12 @@ final class PairingCoordinator: ObservableObject {
         }
         current.heartbeatWork?.cancel()
         current.timeoutWork?.cancel()
+        // D3: a phone left with its BLE link alone keeps Clear All (re-seeded after settling).
+        if bleLinkReady(current.remoteDeviceID) {
+            clearAllDetector.reset()
+            clearAllSettlingStartedAt = Date()
+            DispatchQueue.main.async { [weak self] in self?.scheduleLinkClearAllCheck() }
+        }
         let wasActive = current === activeSession
         // Lifecycle is bound to this session object: only the session that was started ends its
         // device (a failed pending dial or an older session never ends a newer one).
@@ -4547,7 +4562,7 @@ final class PairingCoordinator: ObservableObject {
         let center = UNUserNotificationCenter.current()
         if clear {
             center.removeDeliveredNotifications(withIdentifiers: [identifier])
-            if notificationCommandSession(for: deviceID) != nil {
+            if notificationCommandReachable(deviceID) {
                 dismissAndroidNotification(notificationID, deviceID: deviceID)
             } else {
                 NSLog("PLUGIN notification click clear: phone not connected, Android keeps it until the next sync")
@@ -4605,11 +4620,39 @@ final class PairingCoordinator: ObservableObject {
         }
     }
 
+    /// D3 (HW 2026-11-17): phones whose notifications this Mac shows over their BLE link alone.
+    private var linkNotificationPhoneIDs: [String] {
+        bleLinkedDeviceIDs.filter { offeredOverLink(.notifications, $0) }.sorted()
+    }
+
+    private var linkClearAllWork: DispatchWorkItem?
+
+    /// D3: Clear All rides a notification phone's session heartbeat; with only BLE-linked notification
+    /// phones it is checked on its own 10 s beat instead, which stops once none is left.
+    private func scheduleLinkClearAllCheck() {
+        guard linkClearAllWork == nil, !linkNotificationPhoneIDs.isEmpty else { return }
+        let work = DispatchWorkItem { [weak self] in
+            guard let self else { return }
+            self.linkClearAllWork = nil
+            guard !self.linkNotificationPhoneIDs.isEmpty else { return }
+            if self.notificationPhoneIDs.isEmpty { self.checkNotificationClearAll() }
+            self.scheduleLinkClearAllCheck()
+        }
+        linkClearAllWork = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + 10, execute: work)
+    }
+
     /// Dismiss / action / reply / Clear All go to the phone the notification came from - its own
     /// session, never the routed peer and never another device. Nil when it cannot take them now.
     private func notificationCommandSession(for deviceID: String) -> Session? {
         guard applicability(of: .notificationActions, with: deviceID, localIsSource: true) == .offered else { return nil }
         return peers.connectedSession(for: deviceID)
+    }
+
+    /// BLE CONTROL PLANE (D3, HW 2026-11-17): a dismissal reaches the phone over its session, else over
+    /// its authenticated BLE link when it took notifications in its last session and this Mac grants them.
+    private func notificationCommandReachable(_ deviceID: String) -> Bool {
+        notificationCommandSession(for: deviceID) != nil || offeredOverLink(.notifications, deviceID)
     }
 
     // MARK: - BRIDGEY NOTIFICATION++ macOS CLEAR ALL (see NotificationClearAllDetector.swift)
@@ -4621,7 +4664,7 @@ final class PairingCoordinator: ObservableObject {
     private var clearAllNotificationsAuthorized: Bool?
 
     private func checkNotificationClearAll() {
-        let forwardingAvailable = !notificationPhoneIDs.isEmpty
+        let forwardingAvailable = !notificationPhoneIDs.isEmpty || !linkNotificationPhoneIDs.isEmpty
         let center = UNUserNotificationCenter.current()
         center.getNotificationSettings { settings in
             // Turning Bridgey notifications off in System Settings also empties Notification Center;
@@ -4672,24 +4715,13 @@ final class PairingCoordinator: ObservableObject {
     }
 
     private func sendNotificationDismissMany(_ notificationIDs: [String], deviceID: String) {
-        guard !notificationIDs.isEmpty, let current = notificationCommandSession(for: deviceID) else {
+        guard !notificationIDs.isEmpty, notificationCommandReachable(deviceID) else {
             NSLog("PLUGIN notification clear_all dropped: phone not available")
             return
         }
-        for part in notificationDismissManyParts(notificationIDs) {
-            guard let plaintext = try? JSONSerialization.data(withJSONObject: [
-                "version": 1,
-                "reason": "mac_clear_all",
-                "notificationIds": part,
-            ]),
-                  let encrypted = try? encrypt(plaintext, key: current.pairingKey!) else { continue }
-            current.send(PairingMessage(
-                kind: "notifications.dismissMany",
-                sessionId: current.id,
-                messageId: UUID().uuidString.lowercased(),
-                nonce: encrypted.nonce,
-                ciphertext: encrypted.ciphertext
-            ))
+        // The session, else the phone's BLE link (D3): every part fits one BLE message.
+        for plaintext in notificationDismissManyPayloads(notificationIDs) {
+            send(to: deviceID, kind: "notifications.dismissMany", payload: plaintext, deliveryClass: .smallControl)
         }
         diagnostics.record(category: "notification", event: "dismiss_many_sent")
     }
@@ -4723,7 +4755,7 @@ final class PairingCoordinator: ObservableObject {
             // Piggybacks on the existing heartbeat, no new timer. MD-9: one notification phone's
             // heartbeat drives it, whatever this Mac routes to.
             let notificationPhones = self.notificationPhoneIDs
-            if notificationPhones.isEmpty {
+            if notificationPhones.isEmpty && self.linkNotificationPhoneIDs.isEmpty {
                 self.clearAllDetector.reset() // nothing mirrored here: nothing to infer a Clear All from
             } else if notificationPhones.first == self.peers.connectedDeviceID(of: current) {
                 self.checkNotificationClearAll()
@@ -4874,19 +4906,14 @@ final class PairingCoordinator: ObservableObject {
     }
 
     private func dismissAndroidNotification(_ notificationID: String, deviceID: String) {
-        guard let current = notificationCommandSession(for: deviceID),
+        guard notificationCommandReachable(deviceID),
               !notificationID.isEmpty,
               notificationID.count <= 512,
-              let plaintext = try? JSONEncoder().encode(NotificationReferencePayload(notificationId: notificationID)),
-              let encrypted = try? encrypt(plaintext, key: current.pairingKey!) else { return }
-        current.send(PairingMessage(
-            kind: "notifications.dismiss",
-            sessionId: current.id,
-            messageId: UUID().uuidString.lowercased(),
-            nonce: encrypted.nonce,
-            ciphertext: encrypted.ciphertext
-        ))
-        diagnostics.record(category: "notification", event: "dismiss_sent")
+              let plaintext = try? JSONEncoder().encode(NotificationReferencePayload(notificationId: notificationID)) else { return }
+        // The session, else the phone's BLE link (D3).
+        if send(to: deviceID, kind: "notifications.dismiss", payload: plaintext, deliveryClass: .smallControl) {
+            diagnostics.record(category: "notification", event: "dismiss_sent")
+        }
     }
 
     // Called from performRemoteCallAction in Calls.swift, hence not `private`.

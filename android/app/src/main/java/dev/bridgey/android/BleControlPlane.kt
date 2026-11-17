@@ -7,17 +7,50 @@ import org.json.JSONObject
 // (docs/protocol.md "BLE control plane"). Nothing here changes the handshake, crypto, pairing or trust:
 // a link exists only to an already trusted device. Large data (files, screen, audio) stays TCP-only.
 
+/** Where [LinkCapabilities] keeps its records across restarts: deviceId -> encoded record. */
+internal interface LinkCapabilityStorage {
+    fun loadLinkCapabilities(): Map<String, String>
+    fun saveLinkCapabilities(deviceId: String, encoded: String)
+    fun removeLinkCapabilities(deviceId: String)
+}
+
 /**
  * The capabilities each peer negotiated in its last TCP session (`features.update`). A session's own
  * capabilities disappear with it; over the BLE link alone this is the evidence of what the peer takes.
- * Overwritten by every new session's features.update, removed by Forget.
+ * Overwritten by every new session's features.update, removed by Forget. Persisted (D1, HW 2026-11-17),
+ * so a BLE-only link right after an app restart still knows them. Only these peer-declared booleans are
+ * kept: every use still needs an authenticated link and the local grant. At load, a record of a device
+ * that is no longer trusted, or one that does not decode, is dropped (unknown = not offered).
  */
-internal class LinkCapabilities {
+internal class LinkCapabilities(
+    private val storage: LinkCapabilityStorage? = null,
+    trustedDeviceIds: Set<String> = emptySet(),
+) {
     private val byDevice = mutableMapOf<String, Map<String, Boolean>>()
+
+    init {
+        storage?.loadLinkCapabilities()?.forEach { (deviceId, encoded) ->
+            val capabilities = decodeLinkCapabilities(encoded)
+            if (deviceId in trustedDeviceIds && capabilities != null) byDevice[deviceId] = capabilities
+            else storage.removeLinkCapabilities(deviceId)
+        }
+    }
 
     @Synchronized
     fun record(deviceId: String, capabilities: Map<String, Boolean>) {
+        if (byDevice[deviceId] == capabilities) return
         byDevice[deviceId] = capabilities
+        storage?.saveLinkCapabilities(deviceId, encodeLinkCapabilities(capabilities))
+    }
+
+    /**
+     * [record] only while [stillCurrent] holds, checked under the same lock as [forget]: a late
+     * features.update of a session ended by a QR replacement cannot outlive the replacement's reset
+     * (security review L1, 2026-11-17).
+     */
+    @Synchronized
+    fun recordIf(deviceId: String, capabilities: Map<String, Boolean>, stillCurrent: () -> Boolean) {
+        if (stillCurrent()) record(deviceId, capabilities)
     }
 
     @Synchronized
@@ -29,7 +62,19 @@ internal class LinkCapabilities {
     @Synchronized
     fun forget(deviceId: String) {
         byDevice.remove(deviceId)
+        storage?.removeLinkCapabilities(deviceId)
     }
+}
+
+internal fun encodeLinkCapabilities(capabilities: Map<String, Boolean>): String =
+    JSONObject().put("v", 1).put("features", JSONObject(capabilities)).toString()
+
+/** Null unless a version-1 record whose features are all booleans. */
+internal fun decodeLinkCapabilities(encoded: String): Map<String, Boolean>? {
+    val json = runCatching { JSONObject(encoded) }.getOrNull() ?: return null
+    if (json.optInt("v") != 1) return null
+    val features = json.optJSONObject("features") ?: return null
+    return features.keys().asSequence().associateWith { key -> features.opt(key) as? Boolean ?: return null }
 }
 
 /**
@@ -44,6 +89,17 @@ internal val LINK_FEATURES = mapOf(
     FeatureApplicability.Feature.CLIPBOARD to BridgeyFeature.CLIPBOARD,
     FeatureApplicability.Feature.FIND_DEVICE to BridgeyFeature.FIND_DEVICE,
 )
+
+/**
+ * The device card's note while only the BLE link is up. Until the Mac's capabilities are known (no
+ * session with it since this install) nothing goes over the link, so the note promises nothing.
+ */
+internal fun bluetoothOnlyNote(peerName: String, capabilitiesKnown: Boolean): String =
+    if (capabilitiesKnown) {
+        "Connected over Bluetooth. Notifications, calls, clipboard, battery and Ring work; connect this phone to the same Wi-Fi network as $peerName for everything else."
+    } else {
+        "Connected over Bluetooth. Connect this phone to the same Wi-Fi network as $peerName once to turn on notifications, calls, clipboard, battery and Ring over Bluetooth."
+    }
 
 /** The notice shown when a feature that needs the TCP session is used while only the BLE link is up. */
 internal fun wifiRequiredNotice(peerName: String) =

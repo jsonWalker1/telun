@@ -1270,6 +1270,7 @@ private fun DeviceScreen(
                         pingEligible = pingTargets.any { it.first == selected.deviceId } ||
                             selected.bluetoothOnly && pairing.shownOnCard(FeatureApplicability.Feature.PING, selected.deviceId),
                         findEligible = findTargets.any { it.first == selected.deviceId },
+                        linkFeaturesKnown = pairing.linkCapabilitiesKnown(selected.deviceId),
                         // MD-4c: telemetry is this peer's own, whether or not it is the routed peer.
                         remoteBattery = telemetry[selected.deviceId]?.battery,
                         remoteStorage = telemetry[selected.deviceId]?.storage,
@@ -1519,6 +1520,8 @@ private fun ConnectedDeviceCard(
     remoteRinging: Set<String>,
     pingEligible: Boolean,
     findEligible: Boolean,
+    /** BLE CONTROL PLANE (D1): the Mac's last-session capabilities are known here. */
+    linkFeaturesKnown: Boolean,
     remoteBattery: RemoteBatteryStatus?,
     remoteStorage: RemoteStorageStatus?,
     remoteMemory: RemoteMemoryStatus?,
@@ -1641,7 +1644,7 @@ private fun ConnectedDeviceCard(
             // BLE CONTROL PLANE: still paired and connected, only the large features need the network.
             if (device.bluetoothOnly) {
                 Text(
-                    "Connected over Bluetooth. Notifications, calls, clipboard, battery and Ring work; connect this phone to the same Wi-Fi network as ${device.name} for everything else.",
+                    bluetoothOnlyNote(device.name, linkFeaturesKnown),
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = .72f),
                 )

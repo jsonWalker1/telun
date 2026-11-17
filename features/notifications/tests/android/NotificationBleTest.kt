@@ -115,18 +115,4 @@ class NotificationBleTest {
         assertEquals(preferred, tracker.update(preferred, mapOf(preferred to Any())).reconcile)
         assertNotNull(tracker.target)
     }
-
-    @Test fun aMacEligibleOverTcpStaysRememberedWithoutItsSessionUntilASessionShowsOtherwise() {
-        val remembered = RememberedNotificationMacs()
-        assertFalse(preferred in remembered)
-        remembered.update(overTcp = setOf(preferred), sessions = setOf(preferred))
-        remembered.update(overTcp = emptySet(), sessions = emptySet()) // Wi-Fi off: no session, no capabilities
-        assertTrue("still evidence that it takes notifications", preferred in remembered)
-        remembered.update(overTcp = emptySet(), sessions = setOf(preferred)) // its session says: not eligible
-        assertFalse(preferred in remembered)
-        remembered.update(overTcp = setOf(preferred), sessions = setOf(preferred))
-        remembered.forget(preferred)
-        assertFalse("Forget", preferred in remembered)
-        assertFalse("never seen over TCP", other in remembered)
-    }
 }

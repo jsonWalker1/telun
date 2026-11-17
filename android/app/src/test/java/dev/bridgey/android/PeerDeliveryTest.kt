@@ -109,7 +109,7 @@ class PeerDeliveryTest {
     }
 
     @Test fun bleOnOrOffDoesNotChangeMessagesOffTheBleTables() {
-        listOf("notifications.sync", "notifications.dismiss", "ping.request", "files.offer").forEach { kind ->
+        listOf("notifications.sync", "calls.request", "ping.request", "files.offer").forEach { kind ->
             DeliveryClass.entries.forEach { deliveryClass ->
                 listOf(true, false).forEach { connected ->
                     assertEquals("$kind $deliveryClass connected=$connected",
@@ -131,7 +131,7 @@ class PeerDeliveryTest {
     @Test fun enabledKindsAreExactlyBothBleDirections() {
         assertEquals(PeerDelivery.BLE_KINDS_MAC_TO_PHONE + PeerDelivery.BLE_KINDS_PHONE_TO_MAC, PeerDelivery.ENABLED_SESSION_INDEPENDENT_KINDS)
         assertEquals(setOf(
-            "media.remote.action", "notifications.action",
+            "media.remote.action", "notifications.action", "notifications.dismiss", "notifications.dismissMany",
             "clipboard.update", "clipboard.rich", "clipboard.ack", "clipboard.rejected",
             "battery.update", "telemetry.update", "telemetry.subscribe", "telemetry.unsubscribe",
             "find.start", "find.stop", "find.started", "find.stopped",
@@ -143,8 +143,8 @@ class PeerDeliveryTest {
                 "find.start", "find.stop", "find.started", "find.stopped"),
             PeerDelivery.BLE_KINDS_PHONE_TO_MAC,
         )
-        // BLE CONTROL PLANE: never sync, dismiss or dismissMany; large data never.
-        for (kind in listOf("notifications.sync", "notifications.dismiss", "notifications.dismissMany", "files.offer", "files.chunk",
+        // BLE CONTROL PLANE: never sync; large data never (dismissals: D3, Mac -> phone only).
+        for (kind in listOf("notifications.sync", "files.offer", "files.chunk",
             "video.offer", "input.offer", "calls.request", "features.update", "ping.request")) {
             assertFalse(kind, kind in PeerDelivery.ENABLED_SESSION_INDEPENDENT_KINDS)
         }

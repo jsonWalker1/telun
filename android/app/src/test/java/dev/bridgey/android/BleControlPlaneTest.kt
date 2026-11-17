@@ -31,6 +31,80 @@ class BleControlPlaneTest {
         assertFalse("Forget", caps.has(mac, "clipboard"))
     }
 
+    private class MemoryStorage : LinkCapabilityStorage {
+        val records = mutableMapOf<String, String>()
+        override fun loadLinkCapabilities() = records.toMap()
+        override fun saveLinkCapabilities(deviceId: String, encoded: String) { records[deviceId] = encoded }
+        override fun removeLinkCapabilities(deviceId: String) { records.remove(deviceId) }
+    }
+
+    @Test fun capabilitiesOfTheFirstSessionSurviveARestart() {
+        val storage = MemoryStorage()
+        LinkCapabilities(storage, setOf(mac)).record(mac, mapOf("notifications" to true, "battery" to true, "files" to false))
+        val restarted = LinkCapabilities(storage, setOf(mac)) // app restart, BLE-only: no session yet
+        assertTrue(restarted.has(mac, "notifications"))
+        assertTrue(restarted.has(mac, "battery"))
+        assertFalse(restarted.has(mac, "files"))
+        assertTrue(linkOffered(sessionUp = false, linkReady = true, peerTookFeature = restarted.has(mac, "battery"), locallyAllowed = true))
+    }
+
+    @Test fun aLaterSessionUpdatesThePersistedCapabilities() {
+        val storage = MemoryStorage()
+        val caps = LinkCapabilities(storage, setOf(mac))
+        caps.record(mac, mapOf("notifications" to true))
+        caps.record(mac, mapOf("notifications" to false)) // turned off on the Mac, seen over TCP
+        assertFalse(LinkCapabilities(storage, setOf(mac)).has(mac, "notifications"))
+    }
+
+    @Test fun forgetRemovesThePersistedCapabilities() {
+        val storage = MemoryStorage()
+        val caps = LinkCapabilities(storage, setOf(mac))
+        caps.record(mac, mapOf("clipboard" to true))
+        caps.forget(mac)
+        assertTrue(storage.records.isEmpty())
+        assertNull(LinkCapabilities(storage, setOf(mac)).of(mac))
+    }
+
+    @Test fun aLateFeatureUpdateOfAnEndedSessionDoesNotOutliveAReplacementReset() {
+        val storage = MemoryStorage()
+        val caps = LinkCapabilities(storage, setOf(mac))
+        var oldSessionRegistered = true
+        caps.recordIf(mac, mapOf("clipboard" to true)) { oldSessionRegistered }
+        oldSessionRegistered = false // QR replacement: the old session ends ...
+        caps.forget(mac) // ... then resetDeviceState
+        caps.recordIf(mac, mapOf("clipboard" to true, "notifications" to true)) { oldSessionRegistered } // late, old session
+        assertNull(caps.of(mac))
+        assertTrue(storage.records.isEmpty())
+        caps.recordIf(mac, mapOf("notifications" to true)) { true } // the new identity's own session
+        assertTrue(LinkCapabilities(storage, setOf(mac)).has(mac, "notifications"))
+    }
+
+    @Test fun capabilitiesOfADeviceThatIsNoLongerTrustedAreDroppedAtLoad() {
+        val storage = MemoryStorage()
+        LinkCapabilities(storage, setOf(mac)).record(mac, mapOf("clipboard" to true))
+        val other = "aaaaaaaa-0000-4000-8000-000000000003"
+        val loaded = LinkCapabilities(storage, setOf(other)) // trust gone outside Forget (e.g. restored data)
+        assertFalse(loaded.has(mac, "clipboard"))
+        assertTrue("pruned from storage", storage.records.isEmpty())
+        assertFalse("never seen", loaded.has(other, "clipboard"))
+    }
+
+    @Test fun anUnreadableRecordIsUnknownNotOffered() {
+        val storage = MemoryStorage()
+        storage.records[mac] = "not json"
+        assertNull(LinkCapabilities(storage, setOf(mac)).of(mac))
+        assertTrue(storage.records.isEmpty())
+        assertNull(decodeLinkCapabilities("""{"v":2,"features":{"clipboard":true}}"""))
+        assertNull(decodeLinkCapabilities("""{"v":1,"features":{"clipboard":"yes"}}"""))
+        assertEquals(mapOf("clipboard" to true), decodeLinkCapabilities(encodeLinkCapabilities(mapOf("clipboard" to true))))
+    }
+
+    @Test fun theBluetoothNotePromisesFeaturesOnlyOnceTheyAreKnown() {
+        assertTrue(bluetoothOnlyNote("Mac", capabilitiesKnown = true).contains("work"))
+        assertFalse(bluetoothOnlyNote("Mac", capabilitiesKnown = false).contains(" work"))
+        assertTrue(bluetoothOnlyNote("Mac", capabilitiesKnown = false).contains("once"))
+    }
+
     @Test fun theClipboardBleFormCarriesTheMessageIdAndRoundTrips() {
         val ble = bleClipboardPlaintext("id-1", "Ahoj 😀".toByteArray())!!
         val (id, body) = parseBleClipboard(ble)!!

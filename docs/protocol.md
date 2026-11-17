@@ -827,13 +827,16 @@ is offered more widely.
 
 - **Messages:** `notifications.post` and `notifications.remove` (phone → Mac), on the BLE table of
   both platforms; a call post (`callType` set) included (see "BLE control plane" → Calls).
-  `notifications.sync`, `.dismiss`, `.dismissMany` and every non-call `.action` stay on the session.
+  `notifications.dismiss` and `.dismissMany` (Mac → phone, the target Mac only) also travel over the
+  link (D3, HW 2026-11-17), so a dismissal or Clear All on the Mac is not lost while there is no session.
+  `notifications.sync` and every non-call `.action` stay on the session.
 - **Route:** `PeerDelivery`, one route per message: the target's connected session, else its BLE link,
   else not sent; never both, never another Mac. All notification messages of the phone go through one
   ordered queue and, on TCP, through the session's own outbox (a sync never overtakes a post).
 - **Target:** the MD-9 target. Without a session, only the explicitly **preferred** Mac can be the
-  target, and only while it has an authenticated BLE link, it took notifications in its last session in
-  this run (capabilities exist only with a session, so that is remembered; Forget removes it) and this
+  target, and only while it has an authenticated BLE link, it took notifications in its last session
+  (capabilities exist only with a session, so they are persisted per trusted device; Forget and a QR
+  replacement remove them, an untrusted or unreadable record is dropped at load - D1) and this
   phone still grants them. A routed-only or any other trusted Mac never gets notifications
   over BLE. When the target becomes reachable over a new link, the phone re-posts its eligible
   notifications silently (`resync: true`) over the link once; the `notifications.sync` follows only on
@@ -845,9 +848,14 @@ is offered more widely.
 - **Mac:** accepts them over the link only while it shows that phone's notifications (with a session:
   `notificationMirror` offered; without one: the phone took notifications in its last session and this
   Mac still grants them), with the same validation as over TCP (`RemoteNotificationPayload.parse`,
-  `NotificationReferencePayload.parse`); a call post drives the call card as over TCP. Arrival over the link marks an existing TCP session to that phone as suspect. Clicking a
-  notification shown this way while there is no session behaves as before (Android keeps it until the
-  next resync).
+  `NotificationReferencePayload.parse`); a call post drives the call card as over TCP. Arrival over the link marks an existing TCP session to that phone as suspect.
+- **Dismissals over the link (D3):** without a session, a notification dismissed or cleared on the Mac
+  goes to the phone as `notifications.dismiss` / `.dismissMany` over its link when the phone took
+  notifications in its last session and this Mac grants them. The phone applies them with the TCP
+  checks without the envelope: this phone grants notifications to the sender and the sender is the
+  notification target (BCS-2 rule). Each `.dismissMany` part fits one BLE message (at most 256 ids and
+  8 KiB). Clear All detection, which rides a notification phone's session heartbeat, runs on its own
+  10 s beat while only BLE-linked notification phones exist, re-seeded after the same 60 s settling.
 
 ### BLE control plane (development; BLE off by default)
 
@@ -859,8 +867,10 @@ before BLE is offered more widely. Code: `BleControlPlane.kt` / `BleControlPlane
 
 - **Eligibility over the link alone** (`linkOffered`): no session to that peer, an authenticated link,
   the peer took the feature in its **last session** (`LinkCapabilities`: a session's capabilities are
-  gone with it; the next `features.update` replaces them, Forget removes them) and this side still
-  grants it. A session always decides when it exists.
+  gone with it, so they are persisted per trusted device (D1); the next `features.update` replaces
+  them, Forget and a QR identity replacement remove them, a record of an untrusted device or one that
+  does not decode is dropped at load, and a session that has already ended no longer records them) and
+  this side still grants it. A session always decides when it exists.
 - **Suspect session (both platforms):** a peer whose message arrives over its link while a session to
   it still exists marks that session suspect; link kinds then skip it (no ack into a half-dead TCP).
   Anything over the session, the session ending or the link going clears it.

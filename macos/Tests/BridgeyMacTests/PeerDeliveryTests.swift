@@ -100,7 +100,7 @@ final class PeerDeliveryTests: XCTestCase {
     }
 
     func testBleOnOrOffDoesNotChangeMessagesOffTheBleTables() {
-        let kinds = ["ping.request", "notifications.dismiss", "files.offer"]
+        let kinds = ["ping.request", "notifications.sync", "files.offer"]
         for kind in kinds {
             for deliveryClass in [DeliveryClass.sessionOnly, .smallControl] {
                 for connected in [true, false] {
@@ -122,7 +122,7 @@ final class PeerDeliveryTests: XCTestCase {
     func testEnabledKindsAreExactlyBothBleDirections() {
         XCTAssertEqual(PeerDelivery.enabledSessionIndependentKinds, PeerDelivery.bleKindsMacToPhone.union(PeerDelivery.bleKindsPhoneToMac))
         XCTAssertEqual(PeerDelivery.bleKindsMacToPhone,
-                       ["media.remote.action", "notifications.action", "clipboard.update", "clipboard.rich", "clipboard.ack",
+                       ["media.remote.action", "notifications.action", "notifications.dismiss", "notifications.dismissMany", "clipboard.update", "clipboard.rich", "clipboard.ack",
                         "clipboard.rejected", "battery.update", "telemetry.update", "telemetry.subscribe", "telemetry.unsubscribe",
                         "find.start", "find.stop", "find.started", "find.stopped"])
         XCTAssertEqual(PeerDelivery.bleKindsPhoneToMac,
@@ -130,8 +130,8 @@ final class PeerDeliveryTests: XCTestCase {
                        "clipboard.update", "clipboard.rich", "clipboard.ack", "clipboard.rejected", "battery.update",
                        "telemetry.update", "telemetry.subscribe", "telemetry.unsubscribe",
                        "find.start", "find.stop", "find.started", "find.stopped"])
-        // BLE CONTROL PLANE: never sync, dismiss, large data or session control.
-        for kind in ["notifications.sync", "notifications.dismiss", "notifications.dismissMany", "files.offer", "files.chunk",
+        // BLE CONTROL PLANE: never sync, large data or session control (dismissals: D3, Mac -> phone only).
+        for kind in ["notifications.sync", "files.offer", "files.chunk",
                      "video.offer", "input.offer", "calls.request", "features.update", "ping.request"] {
             XCTAssertFalse(PeerDelivery.enabledSessionIndependentKinds.contains(kind), kind)
         }

@@ -143,7 +143,6 @@ class PairingCoordinator(
     private val notificationTargets = NotificationTargetTracker()
     // BLE CONTROL PLANE: one stable target token per BLE link of the preferred Mac (NotificationBle.kt).
     private val notificationLinkTokens = NotificationLinkTokens()
-    private val rememberedNotificationMacs = RememberedNotificationMacs()
     // MD-10: the same one-target bookkeeping for Media Continuity (reconcile = fresh state to the
     // new target, clear = "no session" to every other eligible Mac). See refreshMediaTarget().
     private val mediaTargets = NotificationTargetTracker()
@@ -236,7 +235,14 @@ class PairingCoordinator(
     // BLE CONTROL PLANE (BleControlPlane.kt): other small control messages from a link, one at a time;
     // what each peer took in its last session; clipboard ids already applied over BLE.
     private val bleControlMessages = Dispatchers.IO.limitedParallelism(1)
-    private val linkCapabilities = LinkCapabilities()
+    private val linkCapabilities = LinkCapabilities(
+        object : LinkCapabilityStorage {
+            override fun loadLinkCapabilities() = settings.linkCapabilityRecords()
+            override fun saveLinkCapabilities(deviceId: String, encoded: String) = settings.saveLinkCapabilityRecord(deviceId, encoded)
+            override fun removeLinkCapabilities(deviceId: String) = settings.removeLinkCapabilityRecord(deviceId)
+        },
+        trustedDeviceIds = registry.trustedDeviceIds(),
+    )
     private val linkClipboardIds = RecentLinkMessageIds()
     @Volatile private var lastLinkDevices: Set<String> = emptySet()
     private val mutableBluetoothLinkedDeviceIds = MutableStateFlow<Set<String>>(emptySet())
@@ -878,7 +884,6 @@ class PairingCoordinator(
         mediaContinuityBle.forget(deviceId)
         bleMediaStates.forget(deviceId)
         notificationLinkTokens.forget(deviceId)
-        rememberedNotificationMacs.forget(deviceId)
         linkCapabilities.forget(deviceId)
         linkClipboardIds.forget(deviceId)
         synchronized(bleLock) { blePeripheral?.closeDevice(deviceId) }
@@ -1564,12 +1569,11 @@ class PairingCoordinator(
             // BLE CONTROL PLANE: the preferred Mac stays eligible over its authenticated BLE link alone.
             val bleLinks = synchronized(bleLock) { blePeripheral }?.status()?.links?.mapValues { it.value.session }.orEmpty()
             val sessions = peers.connectedInOrder().map { it.deviceId }.toSet()
-            rememberedNotificationMacs.update(overTcp.keys, sessions)
-            // Capabilities exist only with a session: over the link alone, "offered" = eligible over TCP
-            // earlier in this run and still granted here.
+            // Over the link alone, "offered" is evaluated with the Mac's last-session capabilities
+            // (persisted, D1) and today's grant here.
             val overLink = notificationLinkCandidate(
                 preferred, bleLinks, sessions,
-                offered = { it in rememberedNotificationMacs && settings.isEnabled(BridgeyFeature.NOTIFICATIONS, it) },
+                offered = { offeredByLastSession(FeatureApplicability.Feature.NOTIFICATION_MIRROR, it) },
             )
             val eligible: Map<String, Any> = overTcp + listOfNotNull(overLink?.let { (id, link) -> id to notificationLinkTokens.token(id, link) })
             val target = notificationTarget(preferred, activePeerId, eligible.keys.toList())
@@ -1771,6 +1775,17 @@ class PairingCoordinator(
         peerTookFeature = linkCapabilities.has(deviceId, feature.key),
         locallyAllowed = settings.isEnabled(feature, deviceId),
     )
+
+    /** BLE CONTROL PLANE (D1): whether [deviceId]'s last-session capabilities are known (persisted). */
+    internal fun linkCapabilitiesKnown(deviceId: String): Boolean = linkCapabilities.of(deviceId) != null
+
+    /** BLE CONTROL PLANE: [feature] evaluated with [deviceId]'s last-session capabilities and today's grant. */
+    private fun offeredByLastSession(feature: FeatureApplicability.Feature, deviceId: String): Boolean {
+        val peer = device(deviceId) ?: return false
+        return FeatureApplicability.evaluate(feature, localProfile, peer.copy(capabilities = linkCapabilities.of(deviceId)), localIsSource = true) { key ->
+            BridgeyFeature.entries.firstOrNull { it.key == key }?.let { settings.isEnabled(it, deviceId) } ?: true
+        } == FeatureApplicabilityResult.OFFERED
+    }
 
     /** MD-3: the local Find grant for this device was revoked - it may no longer make this phone ring. */
     private fun deviceAuthorizationChanged(deviceId: String) {
@@ -3137,6 +3152,8 @@ class PairingCoordinator(
         peerReachedOverLink(sender)
         when (kind) {
             "notifications.action" -> receiveLinkCallAction(sender, plaintext)
+            "notifications.dismiss", "notifications.dismissMany" ->
+                receiveLinkNotificationDismiss(sender, plaintext, many = kind == "notifications.dismissMany")
             "clipboard.update", "clipboard.rich" -> receiveLinkClipboard(sender, plaintext, rich = kind == "clipboard.rich")
             "clipboard.ack", "clipboard.rejected" -> {
                 val messageId = parseBleClipboard(plaintext)?.first ?: return
@@ -3188,6 +3205,36 @@ class PairingCoordinator(
         val performed = BridgeyNotificationListenerService.perform(notificationId, actionToken, null, route)
         android.util.Log.i("Bridgey", "PLUGIN call action over BLE performed=$performed peer=${sender.take(8)}")
         diagnostics.record("notification", "action_requested", outcome = if (performed) "ble" else "ble_not_performed", peer = sender)
+    }
+
+    /**
+     * D3 (HW 2026-11-17): a dismissal or Clear All from the target Mac over its BLE link - the checks of
+     * [receiveNotificationDismiss] / [receiveNotificationDismissMany] without the session envelope.
+     */
+    private fun receiveLinkNotificationDismiss(sender: String, plaintext: ByteArray, many: Boolean) {
+        fun ignored(reason: String) {
+            android.util.Log.i("Bridgey", "PLUGIN notification dismiss over BLE ignored reason=$reason peer=${sender.take(8)}")
+            diagnostics.record("notification", "ble_message_ignored", outcome = reason, peer = sender)
+        }
+        if (!settings.isEnabled(BridgeyFeature.NOTIFICATIONS, sender)) return ignored("not_granted")
+        if (!acceptsNotificationCommand(sender, notificationTargetId())) return ignored("not_target")
+        val text = plaintext.toString(Charsets.UTF_8)
+        if (many) {
+            val ids = parseNotificationDismissManyPayload(text) ?: return ignored("invalid")
+            val outcomes = ids.map(BridgeyNotificationListenerService::dismissFromMacClearAll)
+            android.util.Log.i(
+                "Bridgey",
+                "PLUGIN notification dismissMany over BLE received=${ids.size} " +
+                    "dismissed=${outcomes.count { it == MacClearAllDismissOutcome.DISMISSED }}",
+            )
+            diagnostics.record("notification", "dismiss_many_received", outcome = "ble", peer = sender)
+        } else {
+            val notificationId = runCatching { JSONObject(text).getString("notificationId") }.getOrNull()
+                ?.takeIf { it.isNotBlank() && it.length <= 512 } ?: return ignored("invalid")
+            BridgeyNotificationListenerService.dismiss(notificationId)
+            android.util.Log.i("Bridgey", "PLUGIN notification dismiss over BLE peer=${sender.take(8)}")
+            diagnostics.record("notification", "dismiss_requested", outcome = "ble", peer = sender)
+        }
     }
 
     private fun receiveLinkClipboard(sender: String, plaintext: ByteArray, rich: Boolean) {
@@ -4175,7 +4222,8 @@ class PairingCoordinator(
         val capabilities = received.mapKeys { it.key.key }
         val previousCapabilities = peers.capabilities(current.remoteDeviceId)
         peers.setCapabilities(capabilities, current)
-        linkCapabilities.record(current.remoteDeviceId, capabilities) // BLE CONTROL PLANE
+        // BLE CONTROL PLANE: only while this session is still registered (an ended one may not persist).
+        linkCapabilities.recordIf(current.remoteDeviceId, capabilities) { peers.contains(current) }
         // Features: only the routed session's capabilities drive today's single-peer features.
         if (current === activeSession) applyRemoteFeatures(received)
         if (previousCapabilities != capabilities) peerLifecycle.authorizationChanged(setOf(current.remoteDeviceId))

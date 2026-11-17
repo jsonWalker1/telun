@@ -71,31 +71,6 @@ internal fun notificationLinkCandidate(
     ?.let { it to bleLinks.getValue(it) }
 
 /**
- * Macs that were notification targets-to-be over TCP (eligible: capability negotiated + granted) in
- * this run. A Mac's capabilities exist only while its session does, so without a session this is the
- * evidence that it takes notifications; a session that shows it no longer does (feature off there)
- * drops it, as does Forget. The local grant is still checked live by the caller.
- */
-internal class RememberedNotificationMacs {
-    private val macs = mutableSetOf<String>()
-
-    /** [overTcp]: eligible Macs with a session now; [sessions]: every Mac with a session now. */
-    @Synchronized
-    fun update(overTcp: Set<String>, sessions: Set<String>) {
-        macs += overTcp
-        macs -= (sessions - overTcp)
-    }
-
-    @Synchronized
-    operator fun contains(deviceId: String): Boolean = deviceId in macs
-
-    @Synchronized
-    fun forget(deviceId: String) {
-        macs -= deviceId
-    }
-}
-
-/**
  * One stable token per BLE link session, for [NotificationTargetTracker] (it compares tokens by
  * identity): the same link is one target session (reconciled once), a new link is a new one.
  */

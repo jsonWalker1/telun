@@ -7,13 +7,72 @@ import Foundation
 
 /// The capabilities each phone negotiated in its last TCP session. A session's capabilities disappear
 /// with it; over the BLE link alone this is the evidence of what the phone takes. Removed by Forget.
+/// Persisted in the settings defaults (D1, HW 2026-11-17), so a BLE-only link right after an app restart
+/// still knows them. Only these phone-declared booleans are kept: every use still needs an authenticated
+/// link and the local grant. At load, a record of a device that is no longer trusted, or one that does
+/// not decode, is dropped (unknown = not offered).
 struct LinkCapabilities {
-    private var byDevice: [String: [String: Bool]] = [:]
+    static let keyPrefix = "settings.link."
+    static let keySuffix = ".capabilities"
 
-    mutating func record(_ deviceID: String, _ capabilities: [String: Bool]) { byDevice[deviceID] = capabilities }
+    private var byDevice: [String: [String: Bool]] = [:]
+    private let defaults: UserDefaults?
+
+    init(defaults: UserDefaults? = nil, trustedDeviceIDs: Set<String> = []) {
+        self.defaults = defaults
+        guard let defaults else { return }
+        for (key, value) in defaults.dictionaryRepresentation()
+        where key.hasPrefix(Self.keyPrefix) && key.hasSuffix(Self.keySuffix) {
+            let deviceID = String(key.dropFirst(Self.keyPrefix.count).dropLast(Self.keySuffix.count))
+            if trustedDeviceIDs.contains(deviceID), let encoded = value as? String,
+               let capabilities = decodeLinkCapabilities(encoded) {
+                byDevice[deviceID] = capabilities
+            } else {
+                defaults.removeObject(forKey: key)
+            }
+        }
+    }
+
+    mutating func record(_ deviceID: String, _ capabilities: [String: Bool]) {
+        guard byDevice[deviceID] != capabilities else { return }
+        byDevice[deviceID] = capabilities
+        defaults?.set(encodeLinkCapabilities(capabilities), forKey: Self.key(deviceID))
+    }
     func has(_ deviceID: String, _ featureKey: String) -> Bool { byDevice[deviceID]?[featureKey] == true }
     func of(_ deviceID: String) -> [String: Bool]? { byDevice[deviceID] }
-    mutating func forget(_ deviceID: String) { byDevice[deviceID] = nil }
+    mutating func forget(_ deviceID: String) {
+        byDevice[deviceID] = nil
+        defaults?.removeObject(forKey: Self.key(deviceID))
+    }
+
+    private static func key(_ deviceID: String) -> String { keyPrefix + deviceID + keySuffix }
+}
+
+func encodeLinkCapabilities(_ capabilities: [String: Bool]) -> String {
+    let data = try? JSONSerialization.data(withJSONObject: ["v": 1, "features": capabilities], options: [.sortedKeys])
+    return data.flatMap { String(data: $0, encoding: .utf8) } ?? ""
+}
+
+/// Nil unless a version-1 record whose features are all booleans.
+func decodeLinkCapabilities(_ encoded: String) -> [String: Bool]? {
+    guard let json = (try? JSONSerialization.jsonObject(with: Data(encoded.utf8))) as? [String: Any],
+          let version = json["v"] as? Int, version == 1,
+          let features = json["features"] as? [String: Any] else { return nil }
+    var capabilities: [String: Bool] = [:]
+    for (key, value) in features {
+        // JSONSerialization reads true/false as NSNumber; only a real boolean counts.
+        guard let number = value as? NSNumber, CFGetTypeID(number) == CFBooleanGetTypeID() else { return nil }
+        capabilities[key] = number.boolValue
+    }
+    return capabilities
+}
+
+/// The phone card's note while only the BLE link is up. Until the phone's capabilities are known (no
+/// session with it since this install) nothing goes over the link, so the note promises nothing.
+func bluetoothOnlyNote(capabilitiesKnown: Bool) -> String {
+    capabilitiesKnown
+        ? "Connected over Bluetooth. Notifications, calls, clipboard, battery and Ring work; connect the phone to the same Wi-Fi network for everything else."
+        : "Connected over Bluetooth. Connect the phone to the same Wi-Fi network once to turn on notifications, calls, clipboard, battery and Ring over Bluetooth."
 }
 
 /// Whether a feature may use a phone's BLE link alone: no session (a session always decides), an

@@ -475,7 +475,7 @@ private struct BridgeyPanel: View {
             }
 
             if device.bluetoothOnly {
-                Label("Connected over Bluetooth. Notifications, calls, clipboard, battery and Ring work; connect the phone to the same Wi-Fi network for everything else.",
+                Label(bluetoothOnlyNote(capabilitiesKnown: pairing.linkCapabilitiesKnown(device.deviceID)),
                       systemImage: "dot.radiowaves.left.and.right")
                     .font(.caption)
                     .foregroundStyle(.secondary)

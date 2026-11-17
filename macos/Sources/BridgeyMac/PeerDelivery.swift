@@ -45,6 +45,8 @@ enum PeerDelivery {
         // BLE CONTROL PLANE (BleControlPlane.swift): call actions only (the phone refuses any other
         // action), clipboard, battery, find. Clipboard/battery/find kinds travel both ways.
         "notifications.action",
+        // D3 (HW 2026-11-17): a dismissal / Clear All on this Mac reaches the phone over its link too.
+        "notifications.dismiss", "notifications.dismissMany",
         "clipboard.update", "clipboard.rich", "clipboard.ack", "clipboard.rejected",
         "battery.update",
         // Telemetry of the shown peer (subscribe/unsubscribe, small state values); both ways.
