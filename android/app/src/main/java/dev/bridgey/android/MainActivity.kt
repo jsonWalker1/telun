@@ -121,6 +121,9 @@ class MainActivity : ComponentActivity() {
     private var mediaPermissionGranted by mutableStateOf(false)
     private var kvmAccessibilityEnabled by mutableStateOf(false)
     private var backgroundUnrestricted by mutableStateOf(true)
+    /** D2: the BLE transport runs but "Nearby devices" is not granted (BLE cannot start). */
+    private var nearbyDevicesMissing by mutableStateOf(false)
+    private var nearbyDevicesAsked = false
     private var sharedContent by mutableStateOf<SharedContent?>(null)
     private var showOnboarding by mutableStateOf(false)
     private val notificationPermissionLauncher = registerForActivityResult(ActivityResultContracts.RequestPermission()) {
@@ -129,6 +132,10 @@ class MainActivity : ComponentActivity() {
     private val callPermissionLauncher = registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
         bridgeySettings.setDirectCallsEnabled(hasCallIntegrationPermissions())
         BridgeyNotificationListenerService.callPermissionsChanged()
+    }
+    private val nearbyDevicesLauncher = registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
+        nearbyDevicesAsked = true
+        refreshPermissionState() // a grant starts BLE right away (PairingCoordinator.blePermissionsChanged)
     }
     private val mediaPermissionLauncher = registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
         refreshPermissionState()
@@ -183,6 +190,8 @@ class MainActivity : ComponentActivity() {
                     notificationAccessEnabled = notificationAccessEnabled,
                     backgroundUnrestricted = backgroundUnrestricted,
                     onAllowBackground = { BackgroundRunning.request(this) },
+                    nearbyDevicesMissing = nearbyDevicesMissing,
+                    onAllowNearbyDevices = ::requestNearbyDevices,
                     onTurnOff = {
                         startService(Intent(this, BridgeyConnectionService::class.java).setAction(BridgeyConnectionService.ACTION_TURN_OFF))
                         finishAndRemoveTask()
@@ -280,6 +289,10 @@ class MainActivity : ComponentActivity() {
         mediaPermissionGranted = hasMediaIntegrationPermissions()
         kvmAccessibilityEnabled = BridgeyAccessibilityService.isEnabled(this)
         backgroundUnrestricted = BackgroundRunning.isUnrestricted(this)
+        if (::pairing.isInitialized) {
+            pairing.blePermissionsChanged()
+            nearbyDevicesMissing = pairing.bleNeedsNearbyDevices()
+        }
         // Ask once, after the first Mac is paired: without the exemption Samsung's Freecess may
         // freeze Bridgey in the background whenever its foreground service is not running.
         if (::pairing.isInitialized && pairing.trustedDevices.value.isNotEmpty()) BackgroundRunning.askOnce(this)
@@ -303,6 +316,16 @@ class MainActivity : ComponentActivity() {
         sharedContent = null
         // Prevent a handled share intent from being replayed after configuration changes.
         setIntent(Intent(this, MainActivity::class.java))
+    }
+
+    /** D2: ask for "Nearby devices"; once Android stops showing the dialog, open the app's settings. */
+    private fun requestNearbyDevices() {
+        val dialogBlocked = nearbyDevicesAsked && BLE_RUNTIME_PERMISSIONS.none { shouldShowRequestPermissionRationale(it) }
+        if (dialogBlocked) {
+            startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.fromParts("package", packageName, null)))
+        } else {
+            nearbyDevicesLauncher.launch(BLE_RUNTIME_PERMISSIONS.toTypedArray())
+        }
     }
 
     private fun requestAppNotifications() {
@@ -468,6 +491,8 @@ private fun BridgeyApp(
     notificationAccessEnabled: Boolean,
     backgroundUnrestricted: Boolean,
     onAllowBackground: () -> Unit,
+    nearbyDevicesMissing: Boolean,
+    onAllowNearbyDevices: () -> Unit,
     onTurnOff: () -> Unit,
     onRequestAppNotifications: () -> Unit,
     onOpenAppNotificationSettings: () -> Unit,
@@ -637,6 +662,8 @@ private fun BridgeyApp(
                 notificationAccessEnabled = notificationAccessEnabled,
                 backgroundUnrestricted = backgroundUnrestricted,
                 onAllowBackground = onAllowBackground,
+                nearbyDevicesMissing = nearbyDevicesMissing,
+                onAllowNearbyDevices = onAllowNearbyDevices,
                 onAppNotifications = {
                     if (appNotificationsEnabled) onOpenAppNotificationSettings()
                     else permissionPrompt = PermissionPrompt.BridgeyNotifications
@@ -1193,6 +1220,8 @@ private fun DeviceScreen(
     notificationAccessEnabled: Boolean,
     backgroundUnrestricted: Boolean,
     onAllowBackground: () -> Unit,
+    nearbyDevicesMissing: Boolean,
+    onAllowNearbyDevices: () -> Unit,
     onAppNotifications: () -> Unit,
     onNotificationForwarding: () -> Unit,
     onTurnOff: () -> Unit,
@@ -1407,6 +1436,17 @@ private fun DeviceScreen(
                 action = if (appNotificationsEnabled) "Manage" else "Enable",
                 onClick = onAppNotifications,
             )
+        }
+        if (nearbyDevicesMissing) {
+            item {
+                ServiceCard(
+                    enabled = false,
+                    title = "Nearby devices",
+                    detail = "Allow Nearby devices so this phone stays connected to your Mac over Bluetooth when Wi-Fi is not available",
+                    action = "Allow",
+                    onClick = onAllowNearbyDevices,
+                )
+            }
         }
         if (!backgroundUnrestricted) {
             item {

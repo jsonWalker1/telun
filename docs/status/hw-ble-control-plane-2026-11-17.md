@@ -115,6 +115,39 @@ ChannelSecurity, P3 and QR were out of scope.
   - The Mac's TCP and BLE send gates are equivalent.
   - The BLE receive path ignores invalid input and does not fail a session.
 
+## D2 and release enablement (2026-11-17)
+
+**D2:** without "Nearby devices", BLE no longer fails silently.
+- The app shows a "Nearby devices — Allow" card in Services.
+- A grant starts BLE at once, through the existing `startBle()` path, without a restart.
+- `BlePermissionWatch` reports only the change from missing to granted, and `startBle()` does nothing
+  when the GATT server is already up.
+- Returning from Settings is handled in `onResume`.
+- Once Android stops showing the dialog, the card opens the app's settings.
+
+**Release enablement:**
+- The Bluetooth permissions moved from the debug manifest to the main manifest.
+- Android no longer limits BLE to debuggable builds.
+- The BLE flag is on by default on both platforms.
+- The Mac Bluetooth usage text describes the real use.
+- Pairing, trust, crypto, `PeerDelivery` and the BLE protocol are unchanged.
+
+| Check (release build, test-signed with the local debug key) | Observed | Result |
+| --- | --- | --- |
+| Release manifest | `BLUETOOTH_ADVERTISE`/`_CONNECT` (+ legacy maxSdk 30) present; not debuggable | PASS |
+| Permission revoked, app opened | "Nearby devices — Allow" card shown | PASS |
+| Allow, then grant | same process (pid 18442 before and after); `ADV_SET_START` at once; card gone | PASS |
+| Mac with no BLE defaults key (default on) | BLE link up | PASS |
+| Phone Wi-Fi off (release) | TCP lost; notification received on the Mac over BLE; TCP back, sync `delivered=0 removed=0` | PASS |
+
+Not re-run on the release build (all PASS earlier on debug builds with the same code):
+- Mac dismiss and Clear All over BLE,
+- clipboard,
+- Ring,
+- the "don't ask again" → Settings path.
+
+Tests: Android 846/0 (`ManifestPermissionsTest` now lists the BLE permissions), Mac 845/0.
+
 ## Known limitations (unchanged)
 
 - Answer with speaker on carrier calls cannot be done from Bridgey: Telecom

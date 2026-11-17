@@ -819,7 +819,7 @@ Rules (enforced by `PeerDelivery.route` and its tests):
   calls, notification commands (`notifications.sync`, `.dismiss`, `.dismissMany`, `.action`),
   video/input channels.
 
-### Notifications over BLE (BLE control plane, development; BLE off by default)
+### Notifications over BLE (BLE control plane; BLE on by default)
 
 The phone's notification events reach its Mac over the authenticated BLE link when there is no TCP
 session; TCP stays primary and its reconciliation stays authoritative. P3 is still required before BLE
@@ -857,7 +857,7 @@ is offered more widely.
   8 KiB). Clear All detection, which rides a notification phone's session heartbeat, runs on its own
   10 s beat while only BLE-linked notification phones exist, re-seeded after the same 60 s settling.
 
-### BLE control plane (development; BLE off by default)
+### BLE control plane (BLE on by default)
 
 Small control and state messages of existing features use the same model as notifications: the
 feature declares `smallControl`, `PeerDelivery` picks the peer's usable TCP session, else its
@@ -897,7 +897,7 @@ before BLE is offered more widely. Code: `BleControlPlane.kt` / `BleControlPlane
   over TCP (`find.start` needs the Find grant); a ringing request survives a TCP loss while the link is
   up and ends when both are gone.
 
-### Media Continuity over BLE (P5, development; BLE off by default)
+### Media Continuity over BLE (P5; BLE on by default)
 
 When the phone and its media Mac have **no TCP session** but an **authenticated BLE link to the same
 device** exists, Media Continuity continues over that link. Development only: BLE stays off by
@@ -935,11 +935,14 @@ widely**.
   when it was merely received. `PeerReachability` reports media `verified` from the current TCP
   session, or - without a session - from a state applied over the current BLE link.
 
-### BLE link (`ble.link.v1`) — Phase B1 transport foundation, off by default
+### BLE link (`ble.link.v1`) — transport foundation, on by default
 
-Status: implemented on both platforms behind a flag that is **off by default** (Android
-`transport.ble.enabled` in `bridgey.settings`, only settable through the debug-build test receiver;
-macOS `settings.transport.ble.enabled`). The traffic routed over it is Media Continuity (P5) and the
+Status: implemented on both platforms behind a flag that is **on by default** since the BLE control
+plane release, 2026-11-17, release builds included (Android `transport.ble.enabled` in
+`bridgey.settings`, which the debug-build test receiver can still turn off; macOS
+`settings.transport.ble.enabled`). Android 12+ needs the runtime "Nearby devices" permission
+(`BLUETOOTH_ADVERTISE`, `BLUETOOTH_CONNECT`); without it the app shows a "Nearby devices — Allow" card,
+and a grant starts BLE at once, without a restart (D2). The traffic routed over it is Media Continuity (P5) and the
 BLE control plane (notifications, call signalling, clipboard, battery, find; see "Delivery classes",
 "Notifications over BLE", "BLE control plane" and "Media Continuity over BLE" above); TCP is unchanged.
 Code: `android/.../BleTransport.kt`, `BlePeripheral.kt`, `BleLinkLimits.kt`;

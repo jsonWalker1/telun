@@ -47,6 +47,12 @@
          requestRemoteScreenShare) actually bypass DND for the Remote Start notification channel -
          the same standard mechanism alarm/call apps use, not a hidden or forced bypass. -->
     <uses-permission android:name="android.permission.ACCESS_NOTIFICATION_POLICY" />
+    <!-- BLE control plane: the authenticated BLE link to a paired Mac (BlePeripheral). Android 12+
+         asks for "Nearby devices" at runtime (D2); older versions grant these at install. -->
+    <uses-permission android:name="android.permission.BLUETOOTH" android:maxSdkVersion="30" />
+    <uses-permission android:name="android.permission.BLUETOOTH_ADMIN" android:maxSdkVersion="30" />
+    <uses-permission android:name="android.permission.BLUETOOTH_ADVERTISE" />
+    <uses-permission android:name="android.permission.BLUETOOTH_CONNECT" />
     <!-- BRIDGEY SMB POC (feasibility spike only, see SmbPocServer.kt) - lets SmbPocService run as a
          foreground service so the embedded SMB server survives backgrounding, same requirement as
          BridgeyConnectionService/ScreenCaptureService elsewhere in this app. DELETE alongside the

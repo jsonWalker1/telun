@@ -38,6 +38,11 @@ class ManifestPermissionsTest {
                 "android.permission.SYSTEM_ALERT_WINDOW",
                 "android.permission.ACCESS_NOTIFICATION_POLICY",
                 "android.permission.FOREGROUND_SERVICE_DATA_SYNC",
+                // BLE control plane: the authenticated BLE link to a paired Mac ("Nearby devices" on 12+, D2).
+                "android.permission.BLUETOOTH",
+                "android.permission.BLUETOOTH_ADMIN",
+                "android.permission.BLUETOOTH_ADVERTISE",
+                "android.permission.BLUETOOTH_CONNECT",
             ),
             declared,
         )

@@ -59,8 +59,8 @@ data class BridgeySettingsState(
     val deviceRoutingMode: DeviceRoutingMode = DeviceRoutingMode.SINGLE_ACTIVE,
     /** The device today's single-peer features prefer when it is connected. Kept while offline. */
     val preferredDeviceId: String? = null,
-    /** BLE transport (Phase B1): off unless explicitly enabled; never routes production features. */
-    val bleTransportEnabled: Boolean = false,
+    /** BLE transport: the authenticated BLE link behind the BLE control plane. On by default. */
+    val bleTransportEnabled: Boolean = true,
 )
 
 internal fun effectiveFeatureEnabled(
@@ -160,7 +160,7 @@ class BridgeySettings internal constructor(private val preferences: SharedPrefer
         mutableState.value = mutableState.value.copy(deviceRoutingMode = mode)
     }
 
-    /** No UI yet (Phase B1): set only through the explicit test path (debug builds). */
+    /** No UI: on by default; the debug test receiver can turn it off (and on again). */
     fun setBleTransportEnabled(enabled: Boolean) {
         preferences.edit().putBoolean(KEY_BLE_TRANSPORT_ENABLED, enabled).apply()
         mutableState.value = mutableState.value.copy(bleTransportEnabled = enabled)
@@ -237,7 +237,7 @@ class BridgeySettings internal constructor(private val preferences: SharedPrefer
             autoPocketDetectionEnabled = preferences.getBoolean(KEY_AUTO_POCKET_DETECTION_ENABLED, false),
             deviceRoutingMode = DeviceRoutingMode.fromKey(preferences.getString(KEY_ROUTING_MODE, null)),
             preferredDeviceId = preferences.getString(KEY_PREFERRED_DEVICE_ID, null),
-            bleTransportEnabled = preferences.getBoolean(KEY_BLE_TRANSPORT_ENABLED, false),
+            bleTransportEnabled = preferences.getBoolean(KEY_BLE_TRANSPORT_ENABLED, true),
         )
     }
 

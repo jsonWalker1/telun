@@ -46,8 +46,8 @@ Tests were **not re-run** for this document; test results below are as recorded 
 - **Trusted reconnects are sound against signature forgery.** They require an ECDSA signature by the pinned
   identity over a transcript with fresh ephemerals (IMPLEMENTED). Their session state machine is now gated
   (F12 fix).
-- **BLE is off by default.** It is IMPLEMENTED behind a flag, not offered widely, and has known open issues
-  F7 and F8.
+- **BLE is on by default** (BLE control plane release, 2026-11-17; release builds included). It has known
+  open issues F7 and F8, now exposed to every user with Bluetooth on (see SV2-F7).
 - **The security-reviewer agent now has an offline cryptography knowledge base.** P1 validated its integrity.
   The P1 pilot found 7 of 8 seeded defects in both arms. This is AI review support, **not an audit**.
 - **No human cryptographic review has taken place.** Every source that discusses it says one is required
@@ -74,7 +74,7 @@ Tests were **not re-run** for this document; test results below are as recorded 
 | Handshake state machine | `HandshakeGate`: offer only on a fresh incoming session, answer only on our own dial, confirm only while verifying; anything else closes or is ignored | IMPLEMENTED, TESTED | `HandshakeGate.swift:20–41`, `HandshakeGate.kt`; `Pairing.swift:3490–3499`; `PairingCoordinator.kt:3096` |
 | Handshake timeouts | Verification 120 s on both platforms; Android has a separate deadline watchdog | IMPLEMENTED, TESTED (HW 2026-10-29) | `Pairing.swift:2596`; `PairingCoordinator.kt:2162–2174, 3543` |
 | Video/input channels | Channel key = HKDF(pairingKey, salt = SHA-256(sessionId, purpose, direction)); HMAC open/ack handshake; AES-GCM per frame; plaintext sequence header (F6); one key per channel for both senders (F17) | IMPLEMENTED, unit TESTED; no UI or injection consumer | `docs/protocol.md:643–757`; `TCPInputTransport.swift:100–102, 168–175` |
-| BLE link | Authenticated link to an already trusted device; ephemeral ECDH + `bridgey-ble-auth-v1` signature; per-direction keys and sequence numbers; flag **off** by default | IMPLEMENTED (off by default) | `docs/protocol.md:824–870`; `BridgeySettings.swift:114–116`; `BridgeySettings.kt:221` |
+| BLE link | Authenticated link to an already trusted device; ephemeral ECDH + `bridgey-ble-auth-v1` signature; per-direction keys and sequence numbers; flag **on** by default since the BLE control plane release (2026-11-17) | IMPLEMENTED (on by default) | `docs/protocol.md:824–870`; `BridgeySettings.swift:114–116`; `BridgeySettings.kt:221` |
 | BLE message allowlist | Media (`media.remote.*`) and the BLE control plane: notification post/remove (incl. call posts), call-only `notifications.action`, `notifications.dismiss`/`.dismissMany` from the target Mac (D3), clipboard, battery, find; never sync, replies, files, video, input or session control. Enforced by sender and receiver; link-only use needs the peer's last-session capability + local grant; notifications/calls only to the preferred target Mac | IMPLEMENTED, HW PASS 2026-11-17 (`docs/status/hw-ble-control-plane-2026-11-17.md`); security-reviewer on D1+D3 2026-11-17: PASS, no blockers (L1 fixed) | `docs/protocol.md` "Delivery classes", "Notifications over BLE", "BLE control plane" |
 | Key lifecycle | No rotation and no revocation protocol. Forget is local only. Ephemeral private keys are cleared on connect (F12 fix; `Pairing.swift:3310`, `PairingCoordinator.kt:3184`) | OPEN (F11, MD-11 F2) | Security v2 F11; MD-11/09 F2; `SECURITY.md:68–78` describes rotation as target |
 | Feature authorization | Per-device switches exist, but a newly trusted device gets every globally enabled feature | IMPLEMENTED; policy OPEN | MD-11/09 F8 |
@@ -194,7 +194,7 @@ confirmed by the source, re-checked here only where an evidence column cites cod
 | SV2-F11 | No identity rotation or revocation; Mac key in software | Medium | **OPEN**, partly addressed: new Mac identities use the Secure Enclave; existing Mac identities stay software; Android Keystore level is reported (`IdentityKey.kt`), not enforced; a lost or unusable own key is an explicit local recovery (Reset Identity, pairings removed), never a silent new key; no signed rotation; revocation is Forget | `Pairing.swift:4719–4731`; `SECURITY.md:68–78` (target only) | Secure Enclave/StrongBox experiment; rotation design |
 | SV2-F6 | Input-event replay on the dedicated channel (sequence header unauthenticated) | Medium (experimental feature) | **OPEN** | Security v2 F6; `TCPInputTransport.swift:102, 168–175` | Record layer v2 before KVM ships |
 | SV2-F4 | Reflection between directions (one key both ways) | Medium-low | **OPEN** | `ProtocolCrypto.swift:51–57` | Record layer v2 |
-| SV2-F7 | BLE: phone reveals its identity before the Mac authenticates | Low–Medium | **OPEN** (BLE off by default) | Security v2 F7; QR §13 | BLE handshake v2 (P3, SIGMA-I) |
+| SV2-F7 | BLE: phone reveals its identity before the Mac authenticates | Low–Medium | **OPEN** (BLE on by default since 2026-11-17: exposed) | Security v2 F7; QR §13 | BLE handshake v2 (P3, SIGMA-I) |
 | MD11-F1 | Unsolicited and one-sided pairing prompts train blind confirmation | (not rated) | **FIXED (uncommitted)**: no legacy code prompt; a pairing starts only from "Pair New Phone…" / "Scan pairing code" | MD-11/09 §3 F1; QR §8.2, §10.3 | — |
 | MD11-F8 | New device gets every globally enabled feature | (not rated) | **OPEN decision** | MD-11/09 §3 F8 | Product decision on default grants |
 | QR-REV2 | Review 2 conditions N1–N12 for the QR spec | per item | **FIXED**: normative since rev 4, implemented in `4616e77`/`dcd4907`, N1 completed by the legacy removal | `docs/QR_PAIRING_V1.md` §15.1 | — |
@@ -319,7 +319,7 @@ confirmed by the source, re-checked here only where an evidence column cites cod
    - **Missing evidence:** how the provider behaves with invalid points.
    - **Needed:** an explicit check and a negative test.
 8. **SV2-F7/F8/F9: BLE privacy, BLE admission DoS, and deviceId displacement** (Low to Low–Medium).
-   - **Why it matters:** BLE is off by default, which limits exposure today.
+   - **Why it matters:** BLE is on by default since 2026-11-17, so these are exposed to every user with Bluetooth on.
    - **Needed:** handle these with BLE P3 and v2 identification.
    - **Progress:** F8 partially mitigated on 2026-11-13 (passive slot holding); the residual needs
      the P3 admission ticket (`docs/ble-p3-admission-ticket.md`).

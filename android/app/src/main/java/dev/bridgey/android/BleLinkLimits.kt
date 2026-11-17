@@ -189,6 +189,28 @@ internal class BleRadio {
     }
 }
 
+/** The runtime permissions the BLE peripheral needs on Android 12+ ("Nearby devices"). */
+internal val BLE_RUNTIME_PERMISSIONS = listOf("android.permission.BLUETOOTH_ADVERTISE", "android.permission.BLUETOOTH_CONNECT")
+
+/** Whether the BLE peripheral cannot start for lack of a runtime permission ([granted] = checkSelfPermission). */
+internal fun blePermissionsMissing(sdkInt: Int, granted: (String) -> Boolean): Boolean =
+    sdkInt >= 31 && BLE_RUNTIME_PERMISSIONS.any { !granted(it) }
+
+/**
+ * D2 (HW 2026-11-17): reports the moment the "Nearby devices" permission goes from missing to granted,
+ * once, so BLE starts right away (no app restart); repeated checks with it granted report nothing.
+ */
+internal class BlePermissionWatch(missing: Boolean) {
+    private var missing = missing
+
+    @Synchronized
+    fun update(nowMissing: Boolean): Boolean {
+        val granted = missing && !nowMissing
+        missing = nowMissing
+        return granted
+    }
+}
+
 /**
  * BLE notify-path observability (diagnostics only), for correlation with the Mac's write path: one
  * connection's outgoing notifications. Android reports each notification with onNotificationSent

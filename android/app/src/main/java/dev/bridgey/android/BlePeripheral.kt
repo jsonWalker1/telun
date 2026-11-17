@@ -1,6 +1,5 @@
 package dev.bridgey.android
 
-import android.Manifest
 import android.annotation.SuppressLint
 import android.bluetooth.BluetoothAdapter
 import android.bluetooth.BluetoothDevice
@@ -129,6 +128,15 @@ internal class BlePeripheral(
         startBle()
     }
 
+    /**
+     * D2: the "Nearby devices" permission was just granted - start BLE now if the transport runs, the
+     * same way as when Bluetooth comes on (startBle does nothing when the GATT server is already up).
+     */
+    fun permissionGranted() = post {
+        record("permission", "granted")
+        if (running) startBle()
+    }
+
     /** Ends everything BLE; TCP is not affected. Safe to call when not running. */
     fun stop() = post {
         if (!running) return@post
@@ -212,9 +220,8 @@ internal class BlePeripheral(
         }
     }
 
-    private fun missingPermission(): Boolean = Build.VERSION.SDK_INT >= 31 && listOf(
-        Manifest.permission.BLUETOOTH_ADVERTISE, Manifest.permission.BLUETOOTH_CONNECT,
-    ).any { context.checkSelfPermission(it) != PackageManager.PERMISSION_GRANTED }
+    private fun missingPermission(): Boolean =
+        blePermissionsMissing(Build.VERSION.SDK_INT) { context.checkSelfPermission(it) == PackageManager.PERMISSION_GRANTED }
 
     private fun startBle() {
         if (gattServer != null) return

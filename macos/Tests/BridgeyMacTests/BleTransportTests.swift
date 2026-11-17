@@ -179,8 +179,10 @@ final class BleTransportTests: XCTestCase {
         }
     }
 
-    func testTheTransportIsOffByDefault() {
+    func testTheTransportIsOnByDefault() {
         let defaults = UserDefaults(suiteName: "BleTransportTests-\(UUID().uuidString)")!
+        XCTAssertTrue(BridgeySettings.bleTransportEnabled(in: defaults), "BLE control plane release: on by default")
+        defaults.set(false, forKey: BridgeySettings.bleTransportKey)
         XCTAssertFalse(BridgeySettings.bleTransportEnabled(in: defaults))
         defaults.set(true, forKey: BridgeySettings.bleTransportKey)
         XCTAssertTrue(BridgeySettings.bleTransportEnabled(in: defaults))

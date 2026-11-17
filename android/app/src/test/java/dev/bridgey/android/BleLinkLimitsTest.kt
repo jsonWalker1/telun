@@ -241,15 +241,15 @@ class BleLinkLimitsTest {
         }
     }
 
-    @Test fun theTransportIsOffByDefaultAndTheFlagPersists() {
+    @Test fun theTransportIsOnByDefaultAndTheFlagPersists() {
         val preferences = InMemoryPreferences()
         val settings = BridgeySettings(preferences, "Phone")
-        assertFalse(settings.state.value.bleTransportEnabled)
-        settings.setBleTransportEnabled(true)
-        assertTrue(settings.state.value.bleTransportEnabled)
-        assertTrue(BridgeySettings(preferences, "Phone").state.value.bleTransportEnabled)
+        assertTrue("BLE control plane release: on by default", settings.state.value.bleTransportEnabled)
         settings.setBleTransportEnabled(false)
+        assertFalse(settings.state.value.bleTransportEnabled)
         assertFalse(BridgeySettings(preferences, "Phone").state.value.bleTransportEnabled)
+        settings.setBleTransportEnabled(true)
+        assertTrue(BridgeySettings(preferences, "Phone").state.value.bleTransportEnabled)
     }
 
     // HW 2026-11-15 (Samsung): no connection-state callback after cancelConnection - the entry must expire.
@@ -264,5 +264,34 @@ class BleLinkLimitsTest {
         ignored.remove("mac")
         assertFalse("the stack's report still ends it at once", ignored.contains("mac", 40_001))
         assertFalse(ignored.contains("other", 0))
+    }
+
+    // D2: "Nearby devices" permission
+
+    @Test fun aMissingNearbyDevicesPermissionIsDetectedNotIgnored() {
+        assertTrue(blePermissionsMissing(31) { false })
+        assertTrue("one of the two is enough to block BLE", blePermissionsMissing(33) { it != "android.permission.BLUETOOTH_CONNECT" })
+        assertFalse(blePermissionsMissing(31) { true })
+        assertFalse("not a runtime permission before Android 12", blePermissionsMissing(30) { false })
+    }
+
+    @Test fun grantingThePermissionAtRuntimeStartsBleOnceWithoutARestart() {
+        val watch = BlePermissionWatch(missing = true) // the app started without it: BLE did not start
+        assertFalse("still missing (dialog dismissed)", watch.update(nowMissing = true))
+        assertTrue("granted: start BLE now", watch.update(nowMissing = false))
+        assertFalse("a repeated resume does not start it again", watch.update(nowMissing = false))
+        assertFalse(watch.update(nowMissing = false))
+    }
+
+    @Test fun anAlreadyGrantedPermissionChangesNothing() {
+        val watch = BlePermissionWatch(missing = false) // BLE started normally at launch
+        assertFalse(watch.update(nowMissing = false))
+        assertFalse(watch.update(nowMissing = false))
+    }
+
+    @Test fun aRevokedThenGrantedPermissionStartsBleAgain() {
+        val watch = BlePermissionWatch(missing = false)
+        assertFalse(watch.update(nowMissing = true))
+        assertTrue(watch.update(nowMissing = false))
     }
 }

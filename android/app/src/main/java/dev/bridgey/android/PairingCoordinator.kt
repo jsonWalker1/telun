@@ -4,6 +4,7 @@ import android.content.Context
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.ContentValues
+import android.content.pm.PackageManager
 import android.net.ConnectivityManager
 import android.net.Network
 import android.net.Uri
@@ -589,14 +590,29 @@ class PairingCoordinator(
         }
     }
 
+    private fun blePermissionsMissing(): Boolean =
+        blePermissionsMissing(Build.VERSION.SDK_INT) { appContext.checkSelfPermission(it) == PackageManager.PERMISSION_GRANTED }
+
+    private val blePermissionWatch = BlePermissionWatch(missing = blePermissionsMissing()) // as of coordinator start
+
     /**
-     * Starts or stops the BLE transport. Off (the default): nothing BLE exists - no thread, no
-     * advertising. Phase B1 runs only in debuggable builds: a release build never starts it, even
-     * with the flag left over from a debug install (it lacks the Bluetooth permissions anyway).
+     * D2: the UI resumed or the permission request was answered. When "Nearby devices" has just been
+     * granted, the running BLE transport starts now - no app restart.
+     */
+    fun blePermissionsChanged() {
+        if (blePermissionWatch.update(blePermissionsMissing())) synchronized(bleLock) { blePeripheral }?.permissionGranted()
+    }
+
+    /** D2: the BLE transport runs here but cannot start without "Nearby devices" (the UI asks for it). */
+    fun bleNeedsNearbyDevices(): Boolean = synchronized(bleLock) { blePeripheral } != null && blePermissionsMissing()
+
+    /**
+     * Starts or stops the BLE transport (on by default since the BLE control plane release; the
+     * debug test receiver can still turn it off). Off: nothing BLE exists - no thread, no advertising.
+     * Without "Nearby devices" it runs but cannot start the GATT server until the grant (D2).
      */
     private fun applyBleTransport(enabled: Boolean) = synchronized(bleLock) {
-        val debuggable = appContext.applicationInfo.flags and android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE != 0
-        if (!enabled || !debuggable) {
+        if (!enabled) {
             blePeripheral?.shutdown()
             blePeripheral = null
             return@synchronized

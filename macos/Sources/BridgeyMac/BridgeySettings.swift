@@ -107,13 +107,15 @@ final class BridgeySettings: ObservableObject {
     @Published private(set) var preferredDeviceID: String?
     /// MD-6: file transfers with other Macs. Off by default; Android <-> Mac is unaffected.
     @Published private(set) var macToMacFilesEnabled: Bool
-    /// BLE transport (Phase B1): off unless set explicitly; read once at launch, no UI yet. It never
-    /// routes production features. Test path: `defaults write dev.bridgey.mac settings.transport.ble.enabled -bool true`.
+    /// BLE transport: the authenticated BLE link behind the BLE control plane. On by default; read
+    /// once at launch, no UI. Off for testing: `defaults write dev.bridgey.mac settings.transport.ble.enabled -bool false`.
     let bleTransportEnabled: Bool
 
     nonisolated static let bleTransportKey = "settings.transport.ble.enabled"
 
-    nonisolated static func bleTransportEnabled(in defaults: UserDefaults) -> Bool { defaults.bool(forKey: bleTransportKey) }
+    nonisolated static func bleTransportEnabled(in defaults: UserDefaults) -> Bool {
+        defaults.object(forKey: bleTransportKey) as? Bool ?? true
+    }
 
     private let defaults = UserDefaults.standard
 

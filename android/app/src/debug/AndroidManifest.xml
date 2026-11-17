@@ -1,11 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!-- DEBUG-ONLY additions for experiments/ble-transport-poc and the BLE transport test path. Merged into debug builds only; a
-     release build has neither these permissions nor the receiver (nor the POC code). -->
+     release build has neither the receiver nor the POC code (the Bluetooth permissions are in the main manifest). -->
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
-    <uses-permission android:name="android.permission.BLUETOOTH" android:maxSdkVersion="30" />
-    <uses-permission android:name="android.permission.BLUETOOTH_ADMIN" android:maxSdkVersion="30" />
-    <uses-permission android:name="android.permission.BLUETOOTH_ADVERTISE" />
-    <uses-permission android:name="android.permission.BLUETOOTH_CONNECT" />
 
     <application>
         <!-- Started from adb only: the DUMP permission is held by the shell, never by other apps. -->
