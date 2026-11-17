@@ -12,6 +12,8 @@ internal data class DeviceListItem(
     val platform: DevicePlatform,
     val kind: DeviceKind,
     val isConnected: Boolean,
+    /** BLE CONTROL PLANE: reachable only over its authenticated BLE link (no TCP session) - still paired and connected. */
+    val bluetoothOnly: Boolean = false,
     /** It proved a security key other than its pin: listed (not connected) so it does not just vanish. */
     val blocked: Boolean = false,
     /** It says it no longer has a pairing with this phone: listed (not connected) with what to do. */
@@ -27,6 +29,7 @@ internal data class DeviceListItem(
             blocked -> "Not connected · couldn't confirm it's your Mac"
             forgottenThere -> "Needs to be paired again"
             identityLostThere -> "Waiting for $name"
+            bluetoothOnly -> "Connected over Bluetooth"
             isConnected -> "Connected"
             else -> "Offline"
         }
@@ -105,19 +108,24 @@ internal sealed interface DeviceTarget {
 internal object DeviceList {
     /**
      * Connected devices first, then the directory's stable order (name, then deviceId). [blocked] devices
-     * (they proved a key other than their pin) stay listed, marked, never connected.
+     * (they proved a key other than their pin) stay listed, marked, never connected. [bluetoothLinked]
+     * devices (authenticated BLE link, BLE control plane) are listed even without a TCP session,
+     * marked `bluetoothOnly`. One entry per device, never a duplicate.
      */
     fun items(
         entries: List<DeviceDirectoryEntry>,
         connectedOnly: Boolean = true,
+        bluetoothLinked: Set<String> = emptySet(),
         blocked: Set<String> = emptySet(),
         forgottenThere: Set<String> = emptySet(),
         identityLostThere: Set<String> = emptySet(),
     ): List<DeviceListItem> = entries
         .map {
-            val connected = it.connection == PeerConnectionState.CONNECTED
+            val tcp = it.connection == PeerConnectionState.CONNECTED
+            val ble = !tcp && it.deviceId in bluetoothLinked
+            val connected = tcp || ble
             DeviceListItem(
-                it.deviceId, it.name, it.platform, it.kind, connected,
+                it.deviceId, it.name, it.platform, it.kind, connected, bluetoothOnly = ble,
                 blocked = !connected && it.deviceId in blocked,
                 forgottenThere = !connected && it.deviceId in forgottenThere,
                 identityLostThere = !connected && it.deviceId in identityLostThere,

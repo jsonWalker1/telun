@@ -155,11 +155,17 @@ class BleTransportTest {
     }
 
     /** The same values are asserted in macOS BleTransportTests (independent HKDF/AES-GCM computation). */
-    @Test fun theLinkAllowlistStaysMediaOnly() {
-        // Security v2: no security upgrade may widen what travels over BLE (no KVM, files or video).
-        assertEquals(setOf("media.remote.action"), BleWire.PHONE_ACCEPTED_MESSAGE_KINDS)
+    @Test fun theLinkAllowlistIsTheControlPlaneOnly() {
+        // Security v2 / BLE control plane: small control messages only - never KVM input, files, video,
+        // pairing or notification content other than call actions.
+        assertEquals(setOf(
+            "media.remote.action", "notifications.action",
+            "clipboard.update", "clipboard.rich", "clipboard.ack", "clipboard.rejected",
+            "battery.update", "telemetry.update", "telemetry.subscribe", "telemetry.unsubscribe",
+            "find.start", "find.stop", "find.started", "find.stopped",
+        ), BleWire.PHONE_ACCEPTED_MESSAGE_KINDS)
         assertNotNull(BleWire.parseAppMessage(JSONObject().put("t", "msg").put("kind", "media.remote.action").put("p", "{}"), BleWire.PHONE_ACCEPTED_MESSAGE_KINDS))
-        for (kind in listOf("input.offer", "video.offer", "files.offer", "files.chunk", "clipboard.update", "ping.request")) {
+        for (kind in listOf("input.offer", "video.offer", "files.offer", "files.chunk", "ping.request", "notifications.dismiss", "calls.request", "features.update")) {
             val message = JSONObject().put("t", "msg").put("kind", kind).put("p", "{}")
             assertNull(kind, BleWire.parseAppMessage(message, BleWire.PHONE_ACCEPTED_MESSAGE_KINDS))
         }

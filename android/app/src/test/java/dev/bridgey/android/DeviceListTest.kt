@@ -26,6 +26,21 @@ class DeviceListTest {
     )
 
     @Test
+    fun aBluetoothLinkedMacStaysConnectedNotUnpaired() {
+        val offline = entry(mac, "Tomášův MacBook", DevicePlatform.MACOS, DeviceKind.COMPUTER, connected = false)
+        val item = DeviceList.items(listOf(offline), bluetoothLinked = setOf(mac)).single()
+        assertTrue(item.isConnected)
+        assertTrue(item.bluetoothOnly)
+        assertEquals("Connected over Bluetooth", item.statusText)
+        assertEquals(mac, DeviceList.reconcile(null, listOf(item)))
+        // A TCP session wins: the same Mac with a session is not "Bluetooth only".
+        val tcp = DeviceList.items(listOf(entry(mac, "Tomášův MacBook", DevicePlatform.MACOS, DeviceKind.COMPUTER)), bluetoothLinked = setOf(mac)).single()
+        assertFalse(tcp.bluetoothOnly)
+        // No link, no session: not listed.
+        assertEquals(emptyList<DeviceListItem>(), DeviceList.items(listOf(offline)))
+    }
+
+    @Test
     fun emptyDirectory() {
         assertEquals(emptyList<DeviceListItem>(), DeviceList.items(emptyList()))
         assertNull(DeviceList.reconcile(phone, emptyList()))

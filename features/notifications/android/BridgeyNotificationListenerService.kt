@@ -27,6 +27,9 @@ class BridgeyNotificationListenerService : NotificationListenerService() {
     private val mainHandler = Handler(Looper.getMainLooper())
     private val pendingCallPosts = mutableMapOf<String, Runnable>()
     private val forwardedNotificationIds = mutableSetOf<String>()
+    // BLE CONTROL PLANE: logical ids currently forwarded as calls - the only ones whose actions a Mac
+    // may trigger over BLE (receiveLinkCallAction).
+    private val forwardedCallIds = java.util.Collections.synchronizedSet(mutableSetOf<String>())
     private val remoteDismissTracker = RemoteDismissTracker()
     // elapsedRealtime of the last notifications.post actually sent per logical id - lets a macOS
     // Clear All skip content the Mac cannot have seen yet (see dismissFromMacClearAll).
@@ -165,6 +168,8 @@ class BridgeyNotificationListenerService : NotificationListenerService() {
             notificationId,
             notificationActionCandidates(notification, callType, callPolicy.usesSystemCallControls),
         )
+        // After storeActions: it drops the previous tokens of this id, and with them its call mark.
+        if (callType != null) forwardedCallIds += notificationId
         val send = Runnable {
             pendingCallPosts.remove(notificationId)
             if (!forwardedNotifications.contains(notificationId, sbn.key)) return@Runnable
@@ -386,7 +391,7 @@ class BridgeyNotificationListenerService : NotificationListenerService() {
             val pendingIntent = action.pendingIntent
             if (title.isEmpty()) return@mapIndexedNotNull null
             val remoteInputs = action.remoteInputs.filter(RemoteInput::getAllowFreeFormInput).toTypedArray()
-            val token = notificationActionToken(notificationId, index)
+            val token = notificationActionToken(notificationId, index, title)
             storedActions[token] = StoredNotificationAction(
                 notificationId = notificationId,
                 pendingIntent = pendingIntent,
@@ -402,6 +407,7 @@ class BridgeyNotificationListenerService : NotificationListenerService() {
 
     @Synchronized
     private fun removeActions(notificationId: String) {
+        forwardedCallIds -= notificationId
         actionTokensByNotificationId.remove(notificationId).orEmpty().forEach(storedActions::remove)
     }
 
@@ -479,8 +485,13 @@ class BridgeyNotificationListenerService : NotificationListenerService() {
      * connects, and a single immediate attempt isn't always reliable across devices.
      */
     private fun applyAudioRouteWithSettleRetry(route: String) {
-        callsController.applyAudioRoute(route)
-        mainHandler.postDelayed({ callsController.applyAudioRoute(route) }, CALL_POST_SETTLE_DELAY_MS)
+        // Diagnostics only (no content): whether each attempt was accepted by AudioManager.
+        val applied = callsController.applyAudioRoute(route)
+        android.util.Log.i("Bridgey", "PLUGIN audio route requested route=$route applied=$applied")
+        mainHandler.postDelayed({
+            val retried = callsController.applyAudioRoute(route)
+            android.util.Log.i("Bridgey", "PLUGIN audio route retried route=$route applied=$retried")
+        }, CALL_POST_SETTLE_DELAY_MS)
     }
 
     // Telephony state changes concern carrier calls only: a VoIP call's own notification decides
@@ -514,6 +525,9 @@ class BridgeyNotificationListenerService : NotificationListenerService() {
         /** `notifications.dismissMany` (macOS Clear All). `UNKNOWN` when the listener is not bound. */
         fun dismissFromMacClearAll(notificationId: String): MacClearAllDismissOutcome =
             activeService?.get()?.dismissFromMacClearAll(notificationId) ?: MacClearAllDismissOutcome.UNKNOWN
+
+        /** BLE CONTROL PLANE: [notificationId] is a call forwarded right now. */
+        fun isCallNotification(notificationId: String): Boolean = activeService?.get()?.forwardedCallIds?.contains(notificationId) == true
 
         fun perform(notificationId: String, actionToken: String, replyText: String?, route: String? = null): Boolean {
             val service = activeService?.get() ?: return false
@@ -805,7 +819,13 @@ internal fun notificationToken(systemKey: String): String = MessageDigest.getIns
     .digest(systemKey.toByteArray(Charsets.UTF_8))
     .joinToString("") { "%02x".format(it.toInt() and 0xff) }
 
-internal fun notificationActionToken(notificationId: String, index: Int): String = notificationToken("$notificationId\u0000$index")
+/**
+ * CALL-1: the token also binds the action's title, so a stale token of a replaced action set never
+ * becomes another action at the same position (an incoming call's "Decline" pressed after the call was
+ * answered must not end it as the ongoing call's "Hang Up"). Still stable across reposts of one set.
+ */
+internal fun notificationActionToken(notificationId: String, index: Int, title: String): String =
+    notificationToken("$notificationId\u0000$index\u0000$title")
 
 /**
  * BRIDGEY NOTIFICATION++ POC: validates an incoming `notifications.action` payload's three fields

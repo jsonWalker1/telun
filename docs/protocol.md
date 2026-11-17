@@ -784,10 +784,12 @@ fixed property of the message or of the call, declared by the sending feature.
   also on the BLE kind table below (P5: Media Continuity).
 
 Rules (enforced by `PeerDelivery.route` and its tests):
-- Only kinds on the enabled list may leave the TCP session. P4 left it empty; **P5 enables exactly
+- Only kinds on the enabled list may leave the TCP session. P4 left it empty; **P5 enables
   `media.remote.action`, `media.remote.action.ack` and `media.remote.state`** (see "Media Continuity
-  over BLE" below). Every other message goes over the session or is not sent. TCP wire format,
-  routing and `preferredDeviceId` are unchanged.
+  over BLE" below); the **BLE control plane** adds notification post/remove, call actions,
+  clipboard, battery and find (see "Notifications over BLE" and "BLE control plane"). Every other
+  message goes over the session or is not sent. TCP wire format, routing and `preferredDeviceId`
+  are unchanged.
 - **One table, per direction:** `PeerDelivery.bleKindsMacToPhone` / `bleKindsPhoneToMac`
   (`BLE_KINDS_MAC_TO_PHONE` / `BLE_KINDS_PHONE_TO_MAC` on Android) is the only list of BLE kinds.
   Each side sends over BLE only its own outgoing direction (`bleSendKinds` / `BLE_SEND_KINDS`), and
@@ -814,7 +816,76 @@ Rules (enforced by `PeerDelivery.route` and its tests):
   proposes; it has no authority to change a delivery class or a route.
 - Not unified (they stay bound to their session by design): pairing, heartbeat, `features.update`,
   replies that must use the session a request came on (clipboard / files acks), file transfers,
-  calls, notification commands, video/input channels.
+  calls, notification commands (`notifications.sync`, `.dismiss`, `.dismissMany`, `.action`),
+  video/input channels.
+
+### Notifications over BLE (BLE control plane, development; BLE off by default)
+
+The phone's notification events reach its Mac over the authenticated BLE link when there is no TCP
+session; TCP stays primary and its reconciliation stays authoritative. P3 is still required before BLE
+is offered more widely.
+
+- **Messages:** `notifications.post` and `notifications.remove` (phone → Mac), on the BLE table of
+  both platforms; a call post (`callType` set) included (see "BLE control plane" → Calls).
+  `notifications.sync`, `.dismiss`, `.dismissMany` and every non-call `.action` stay on the session.
+- **Route:** `PeerDelivery`, one route per message: the target's connected session, else its BLE link,
+  else not sent; never both, never another Mac. All notification messages of the phone go through one
+  ordered queue and, on TCP, through the session's own outbox (a sync never overtakes a post).
+- **Target:** the MD-9 target. Without a session, only the explicitly **preferred** Mac can be the
+  target, and only while it has an authenticated BLE link, it took notifications in its last session in
+  this run (capabilities exist only with a session, so that is remembered; Forget removes it) and this
+  phone still grants them. A routed-only or any other trusted Mac never gets notifications
+  over BLE. When the target becomes reachable over a new link, the phone re-posts its eligible
+  notifications silently (`resync: true`) over the link once; the `notifications.sync` follows only on
+  the next TCP session (the existing reconciliation).
+- **BLE form of a post:** no `applicationIcon`; empty `actions` and no audio routes (they need the
+  session) - except a call post, which keeps them; `text`, then `title`, shortened to the longest prefix that fits the 8 KiB plaintext limit
+  (deterministic, never a split surrogate pair; no fragmentation); then padded with spaces in an ignored
+  `pad` field to 1, 2, 4 or 8 KiB so the frame length does not reveal the content length.
+- **Mac:** accepts them over the link only while it shows that phone's notifications (with a session:
+  `notificationMirror` offered; without one: the phone took notifications in its last session and this
+  Mac still grants them), with the same validation as over TCP (`RemoteNotificationPayload.parse`,
+  `NotificationReferencePayload.parse`); a call post drives the call card as over TCP. Arrival over the link marks an existing TCP session to that phone as suspect. Clicking a
+  notification shown this way while there is no session behaves as before (Android keeps it until the
+  next resync).
+
+### BLE control plane (development; BLE off by default)
+
+Small control and state messages of existing features use the same model as notifications: the
+feature declares `smallControl`, `PeerDelivery` picks the peer's usable TCP session, else its
+authenticated BLE link, else nothing; one transport per message, no dual-send. No new kinds, no new
+wire format on TCP. Large data (files, screen, audio, KVM input) stays TCP-only. P3 is still required
+before BLE is offered more widely. Code: `BleControlPlane.kt` / `BleControlPlane.swift`.
+
+- **Eligibility over the link alone** (`linkOffered`): no session to that peer, an authenticated link,
+  the peer took the feature in its **last session** (`LinkCapabilities`: a session's capabilities are
+  gone with it; the next `features.update` replaces them, Forget removes them) and this side still
+  grants it. A session always decides when it exists.
+- **Suspect session (both platforms):** a peer whose message arrives over its link while a session to
+  it still exists marks that session suspect; link kinds then skip it (no ack into a half-dead TCP).
+  Anything over the session, the session ending or the link going clears it.
+- **State across a TCP loss:** pending clipboard sends, Find state and the call card end only when
+  neither the session nor the link to that device remains.
+- **Calls (signalling only, no audio):** the live call path stays the notification one. Phone → Mac: the
+  call post (`notifications.post` with `callType`, keeping its actions and routes) and its
+  `notifications.remove`, to the notification target (the preferred Mac over the link alone). Mac →
+  phone: `notifications.action` over BLE **only for the current call card** (answer / decline / hang up;
+  never a reply); the phone accepts it over BLE only from the target Mac (BCS-2), with the
+  notifications grant, and only for a notification it currently forwards as a call. Audio stays on the
+  phone. `calls.state` / `calls.action` stay unused (no producer). Known: action tokens are not bound to
+  one call instance (CALL-1); over BLE the link sequence prevents replay, a late delivery is still
+  possible.
+- **Clipboard** (`clipboard.update`, `.rich`, `.ack`, `.rejected`, both ways): over BLE the plaintext is
+  `{"messageId": "<the TCP envelope id>", "body": "<the TCP plaintext as UTF-8>"}` (empty body for
+  ack/rejected), because a link message has no envelope. Only what fits one BLE message (8 KiB) goes
+  over the link; a larger clipboard (the 32 KiB limit stays) is refused locally with "too large to send
+  over Bluetooth". A retry with the same id is acknowledged again, never applied twice (bounded per
+  sender). Sender and grant checks as over TCP; the reply (ack/rejected) goes through `PeerDelivery`.
+- **Battery** (`battery.update`, both ways): latest state wins; sent on change, forced when a link to a
+  peer without a session comes up; accepted with the local battery grant.
+- **Find** (`find.start`, `.stop`, `.started`, `.stopped`, both ways): same state machine and grant as
+  over TCP (`find.start` needs the Find grant); a ringing request survives a TCP loss while the link is
+  up and ends when both are gone.
 
 ### Media Continuity over BLE (P5, development; BLE off by default)
 
@@ -858,8 +929,9 @@ widely**.
 
 Status: implemented on both platforms behind a flag that is **off by default** (Android
 `transport.ble.enabled` in `bridgey.settings`, only settable through the debug-build test receiver;
-macOS `settings.transport.ble.enabled`). The only traffic routed over it is Media Continuity (P5, see
-"Delivery classes" and "Media Continuity over BLE" above); TCP is unchanged.
+macOS `settings.transport.ble.enabled`). The traffic routed over it is Media Continuity (P5) and the
+BLE control plane (notifications, call signalling, clipboard, battery, find; see "Delivery classes",
+"Notifications over BLE", "BLE control plane" and "Media Continuity over BLE" above); TCP is unchanged.
 Code: `android/.../BleTransport.kt`, `BlePeripheral.kt`, `BleLinkLimits.kt`;
 `macos/.../BleTransport.swift`, `BleCentral.swift`, `BleLinkLifecycle.swift`.
 

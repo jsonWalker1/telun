@@ -509,9 +509,11 @@ private fun BridgeyApp(
     val blockedDeviceIds by pairing.blockedDeviceIds.collectAsStateWithLifecycle()
     val forgottenThere by pairing.forgottenThereDeviceIds.collectAsStateWithLifecycle()
     val peerIdentityLost by pairing.peerIdentityLostDeviceIds.collectAsStateWithLifecycle()
+    val bluetoothLinked by pairing.bluetoothLinkedDeviceIds.collectAsStateWithLifecycle()
     val deviceItems = directoryRevision.let {
         DeviceList.items(
             pairing.deviceDirectory(),
+            bluetoothLinked = bluetoothLinked,
             blocked = blockedDeviceIds,
             forgottenThere = forgottenThere,
             identityLostThere = peerIdentityLost,
@@ -666,6 +668,16 @@ private fun BridgeyApp(
         )
     }
 
+    // BLE CONTROL PLANE: a feature that needs the network was used while only Bluetooth is up.
+    val wifiRequired by pairing.wifiRequired.collectAsStateWithLifecycle()
+    wifiRequired?.let { notice ->
+        AlertDialog(
+            onDismissRequest = pairing::dismissWifiRequired,
+            title = { Text("Connected over Bluetooth") },
+            text = { Text(notice) },
+            confirmButton = { TextButton(onClick = pairing::dismissWifiRequired) { Text("OK") } },
+        )
+    }
     when (val state = pairingState) {
         is PairingState.Verification -> AlertDialog(
             onDismissRequest = pairing::cancel,
@@ -1220,7 +1232,8 @@ private fun DeviceScreen(
             directory.firstOrNull { it.isRouted }?.deviceId,
             preferredDeviceId,
         )
-        val legacy = context.legacyFeaturesApply
+        // BLE CONTROL PLANE: a Mac reachable only over Bluetooth keeps its whole card (nothing disappears).
+        val legacy = context.legacyFeaturesApply || context.selected?.bluetoothOnly == true
         // Only while this phone's own key is lost (never because of a peer).
         if (identityLost) item(key = "identity-recovery") { IdentityRecoveryCard(pairing) }
         if (devicesToPairAgain.isNotEmpty()) item(key = "pair-again") {
@@ -1254,7 +1267,8 @@ private fun DeviceScreen(
                         clipboardStatus = clipboardStatus,
                         phoneRinging = phoneRinging,
                         remoteRinging = remoteRinging,
-                        pingEligible = pingTargets.any { it.first == selected.deviceId },
+                        pingEligible = pingTargets.any { it.first == selected.deviceId } ||
+                            selected.bluetoothOnly && pairing.shownOnCard(FeatureApplicability.Feature.PING, selected.deviceId),
                         findEligible = findTargets.any { it.first == selected.deviceId },
                         // MD-4c: telemetry is this peer's own, whether or not it is the routed peer.
                         remoteBattery = telemetry[selected.deviceId]?.battery,
@@ -1268,15 +1282,15 @@ private fun DeviceScreen(
                         temperatureEnabled = pairing.isTelemetryAvailable(TelemetryMetric.TEMPERATURE, selected.deviceId),
                         pingStatus = pingStatus,
                         // MD-5: the clipboard goes to this peer, whichever peer legacy features use.
-                        clipboardEnabled = pairing.applicability(FeatureApplicability.Feature.CLIPBOARD, selected.deviceId, localIsSource = true) ==
-                            FeatureApplicabilityResult.OFFERED,
+                        clipboardEnabled = pairing.offeredTo(FeatureApplicability.Feature.CLIPBOARD, selected.deviceId),
                         // MD-6: files go to this peer, whichever peer legacy features use.
-                        filesEnabled = pairing.applicability(FeatureApplicability.Feature.FILES, selected.deviceId, localIsSource = true) ==
-                            FeatureApplicabilityResult.OFFERED,
+                        filesEnabled = pairing.shownOnCard(FeatureApplicability.Feature.FILES, selected.deviceId),
                         onClipboard = { pairing.sendClipboard(selected.deviceId) },
                         onFile = {
-                            fileTarget = selected.deviceId
-                            filePicker.launch(arrayOf("*/*"))
+                            if (pairing.requireNetwork(selected.deviceId)) {
+                                fileTarget = selected.deviceId
+                                filePicker.launch(arrayOf("*/*"))
+                            }
                         },
                         onRing = { pairing.startFinding(it) },
                         onStopRing = { pairing.stopFinding(it) },
@@ -1308,10 +1322,7 @@ private fun DeviceScreen(
                 }
             }
             // MD-7: "Send copied link" goes to the selected Mac; Mac media stays with the routed peer.
-            val linkTarget = context.selected?.takeIf {
-                pairing.applicability(FeatureApplicability.Feature.WEB_HANDOFF, it.deviceId, localIsSource = true) ==
-                    FeatureApplicabilityResult.OFFERED
-            }
+            val linkTarget = context.selected?.takeIf { pairing.shownOnCard(FeatureApplicability.Feature.WEB_HANDOFF, it.deviceId) }
             val mediaEnabled = legacy && enabledFeatures[BridgeyFeature.MEDIA] == true
             if (linkTarget != null || mediaEnabled) {
                 item { QuickActionsCard(pairing.quickActions, linkTarget, mediaEnabled) }
@@ -1322,7 +1333,9 @@ private fun DeviceScreen(
                     title = "Screen sharing",
                     detail = if (screenSharing) "Streaming this screen to your Mac" else "Show this phone's screen on your Mac",
                     action = if (screenSharing) "Stop" else "Start",
-                    onClick = if (screenSharing) onStopScreenShare else onRequestScreenShare,
+                    onClick = if (screenSharing) onStopScreenShare else {
+                        { if (pairing.requireNetwork(context.selected?.deviceId)) onRequestScreenShare() }
+                    },
                 )
             }
             if (legacy && screenSharing && pocketModeSettingEnabled) {
@@ -1547,7 +1560,7 @@ private fun ConnectedDeviceCard(
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                         Box(Modifier.size(8.dp).background(Color(0xFF2EAD69), CircleShape))
                         Text(
-                            listOf(device.detail, "Connected securely").filter { it.isNotEmpty() }.joinToString(" · "),
+                            listOf(device.detail, if (device.bluetoothOnly) "Connected over Bluetooth" else "Connected securely").filter { it.isNotEmpty() }.joinToString(" · "),
                             style = MaterialTheme.typography.bodyMedium,
                             color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = .72f),
                         )
@@ -1625,7 +1638,16 @@ private fun ConnectedDeviceCard(
             }
             clipboardStatus?.let { Text(it, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = .72f)) }
             pingStatus?.let { Text(it, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = .72f)) }
-            TextButton(onClick = { onDisconnect(device.deviceId) }) { Text("Disconnect ${device.name}") }
+            // BLE CONTROL PLANE: still paired and connected, only the large features need the network.
+            if (device.bluetoothOnly) {
+                Text(
+                    "Connected over Bluetooth. Notifications, calls, clipboard, battery and Ring work; connect this phone to the same Wi-Fi network as ${device.name} for everything else.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = .72f),
+                )
+            } else {
+                TextButton(onClick = { onDisconnect(device.deviceId) }) { Text("Disconnect ${device.name}") }
+            }
         }
     }
     if (showingStorageDetails) {

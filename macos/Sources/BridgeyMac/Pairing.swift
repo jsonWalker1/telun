@@ -143,6 +143,16 @@ struct RemoteNotificationPayload: Codable {
     let resync: Bool?
     /// TAP ROUTING POC: Android `Notification.shortcutId` (conversation id), when the app sets one.
     let conversationId: String?
+
+    /// One validation for `notifications.post` over the TCP session and over the BLE link.
+    static func parse(_ plaintext: Data) -> RemoteNotificationPayload? {
+        guard let payload = try? JSONDecoder().decode(RemoteNotificationPayload.self, from: plaintext),
+              !payload.packageName.isEmpty,
+              !payload.applicationName.isEmpty,
+              payload.callType == nil || normalizedRemoteCallType(payload.callType) != nil,
+              !payload.title.isEmpty || !payload.text.isEmpty else { return nil }
+        return payload
+    }
 }
 
 struct RemoteNotificationActionPayload: Codable {
@@ -151,8 +161,16 @@ struct RemoteNotificationActionPayload: Codable {
     let allowsReply: Bool
 }
 
-private struct NotificationReferencePayload: Codable {
+struct NotificationReferencePayload: Codable {
     let notificationId: String
+
+    /// One validation for `notifications.remove` / `.dismiss` references, over TCP and BLE.
+    static func parse(_ plaintext: Data) -> NotificationReferencePayload? {
+        guard let payload = try? JSONDecoder().decode(NotificationReferencePayload.self, from: plaintext),
+              !payload.notificationId.isEmpty,
+              payload.notificationId.count <= 512 else { return nil }
+        return payload
+    }
 }
 
 private struct NotificationActionCommandPayload: Codable {
@@ -559,7 +577,9 @@ final class PairingCoordinator: ObservableObject {
                 // MD-9: a new phone session re-seeds Clear All from what is delivered after settling.
                 self.clearAllDetector.reset()
                 self.clearAllSettlingStartedAt = Date()
-                // MD-4c: resubscribe if the panel shows this peer.
+                // MD-4c: resubscribe if the panel shows this peer - always on a new session, even when a
+                // BLE-link subscription was kept (BLE CONTROL PLANE); a repeated subscribe is idempotent.
+                self.telemetrySubscription.sessionEnded(deviceID)
                 self.applyTelemetrySubscription(self.telemetrySubscription.sessionStarted(deviceID))
             },
             ended: { [weak self] deviceID in self?.deviceSessionEnded(deviceID) },
@@ -900,6 +920,8 @@ final class PairingCoordinator: ObservableObject {
         releaseMediaPlayer(of: deviceID)
         bleLinkedDeviceIDs.remove(deviceID)
         bleCentral?.closeDevice(deviceID)
+        linkCapabilities.forget(deviceID)
+        linkClipboardIDs.forget(deviceID)
         linkOutages.forget(deviceID)
         retryShadow.forget(deviceID)
         settings.removeDevice(deviceID)
@@ -1119,7 +1141,7 @@ final class PairingCoordinator: ObservableObject {
     /// disconnect never touch another device's send.
     func sendClipboard(to deviceID: String, completion: ((Bool) -> Void)? = nil) {
         let name = displayName(deviceID)
-        guard applicability(of: .clipboard, with: deviceID, localIsSource: true) == .offered else {
+        guard applicability(of: .clipboard, with: deviceID, localIsSource: true) == .offered || offeredOverLink(.clipboard, deviceID) else {
             clipboardStatus = peers.connectedSession(for: deviceID) == nil
                 ? "\(name) is not connected — clipboard was not sent"
                 : "Clipboard is turned off on one of your devices"
@@ -1141,11 +1163,17 @@ final class PairingCoordinator: ObservableObject {
         let richContent = RichClipboardContent(text: text, html: html)
         let plaintext = richContent.flatMap { try? JSONEncoder().encode($0) } ?? Data(text.utf8)
         let messageID = UUID().uuidString.lowercased()
+        // BLE CONTROL PLANE: without a session only what fits one BLE message goes (no fragmentation).
+        if peers.connectedSession(for: deviceID) == nil, bleClipboardPlaintext(messageID: messageID, plaintext: plaintext) == nil {
+            clipboardStatus = "Clipboard is too large to send over Bluetooth. Connect to the same Wi-Fi."
+            completion?(false)
+            return
+        }
         let key = ClipboardSends.Key(deviceID: deviceID, messageID: messageID)
         clipboardSends.begin(deviceID: deviceID, messageID: messageID)
         if let completion { clipboardCompletions[key] = completion }
         guard send(to: deviceID, kind: richContent == nil ? "clipboard.update" : "clipboard.rich",
-                   payload: plaintext, messageID: messageID) else {
+                   payload: plaintext, messageID: messageID, deliveryClass: .smallControl) else {
             finishClipboardSend(key, success: false, status: "\(name) is not connected — clipboard was not sent") {
                 $0.failed(deviceID: deviceID, messageID: messageID)
             }
@@ -1344,7 +1372,8 @@ final class PairingCoordinator: ObservableObject {
     /// peer's capability/grant from its features.update.
     private func telemetryAllowed(_ metric: TelemetryMetric, for deviceID: String) -> Bool {
         settings.isEnabled(metric.feature, for: deviceID) &&
-            peers.capabilities(for: deviceID)?[metric.feature.rawValue] == true
+            peers.capabilities(for: deviceID)?[metric.feature.rawValue] == true ||
+            offeredOverLink(metric.feature, deviceID) // BLE CONTROL PLANE: telemetry continues over the link
     }
 
     /// UI: whether `deviceID`'s `metric` can be shown at all (otherwise it is not offered).
@@ -1358,37 +1387,40 @@ final class PairingCoordinator: ObservableObject {
         guard let status = currentMacBatteryStatus(),
               let plaintext = try? JSONEncoder().encode(BatteryPayload(level: status.level, isCharging: status.isCharging))
         else { return }
-        let targets = only.map { [$0] } ?? peers.connectedInOrder.map(\.deviceID)
-        for deviceID in targets where telemetryAllowed(.battery, for: deviceID) && (force || lastSentBattery[deviceID] != status) {
-            guard send(to: deviceID, kind: "battery.update", payload: plaintext) else { continue }
+        // BLE CONTROL PLANE: also phones reachable only over their BLE link.
+        let linkOnly = bleLinkedDeviceIDs.filter { peers.connectedSession(for: $0) == nil }
+        let targets = only.map { [$0] } ?? (peers.connectedInOrder.map(\.deviceID) + linkOnly.sorted())
+        for deviceID in targets where (telemetryAllowed(.battery, for: deviceID) || offeredOverLink(.battery, deviceID))
+            && (force || lastSentBattery[deviceID] != status) {
+            guard send(to: deviceID, kind: "battery.update", payload: plaintext, deliveryClass: .smallControl) else { continue }
             lastSentBattery[deviceID] = status
             NSLog("PLUGIN battery sent level=%d charging=%@", status.level, String(status.isCharging))
         }
     }
 
     /// Storage goes only to peers displaying this Mac, each behind its own 100 MiB dead-band.
-    private func publishLocalStorage(force: Bool = false) {
+    private func publishLocalStorage(force: Bool = false, linkDue: Bool = true) {
         guard !telemetrySubscribers.isEmpty, let status = currentMacStorageStatus(),
               let plaintext = try? JSONEncoder().encode(TelemetryPayload(
                 version: 1, storageUsedBytes: status.usedBytes, storageTotalBytes: status.totalBytes
               )) else { return }
-        for deviceID in telemetrySubscribers.deviceIDs where telemetryAllowed(.storage, for: deviceID) &&
+        for deviceID in telemetrySubscribers.deviceIDs where telemetryAllowed(.storage, for: deviceID) && telemetryDue(deviceID, linkDue) &&
             (force || telemetrySubscribers.shouldSend(storage: status, to: deviceID)) {
-            guard send(to: deviceID, kind: "telemetry.update", payload: plaintext) else { continue }
+            guard send(to: deviceID, kind: "telemetry.update", payload: plaintext, deliveryClass: .smallControl) else { continue }
             telemetrySubscribers.sent(storage: status, to: deviceID)
             NSLog("PLUGIN storage sent usedBytes=%lld totalBytes=%lld", status.usedBytes, status.totalBytes)
         }
     }
 
     /// Mirrors [publishLocalStorage]: same subscribers, same per-subscriber dead-band.
-    private func publishLocalMemory(force: Bool = false) {
+    private func publishLocalMemory(force: Bool = false, linkDue: Bool = true) {
         guard !telemetrySubscribers.isEmpty, let status = currentMacMemoryStatus(),
               let plaintext = try? JSONEncoder().encode(TelemetryPayload(
                 version: 1, memoryUsedBytes: status.usedBytes, memoryTotalBytes: status.totalBytes
               )) else { return }
-        for deviceID in telemetrySubscribers.deviceIDs where telemetryAllowed(.memory, for: deviceID) &&
+        for deviceID in telemetrySubscribers.deviceIDs where telemetryAllowed(.memory, for: deviceID) && telemetryDue(deviceID, linkDue) &&
             (force || telemetrySubscribers.shouldSend(memory: status, to: deviceID)) {
-            guard send(to: deviceID, kind: "telemetry.update", payload: plaintext) else { continue }
+            guard send(to: deviceID, kind: "telemetry.update", payload: plaintext, deliveryClass: .smallControl) else { continue }
             telemetrySubscribers.sent(memory: status, to: deviceID)
             NSLog("PLUGIN memory sent usedBytes=%lld totalBytes=%lld", status.usedBytes, status.totalBytes)
         }
@@ -1396,8 +1428,8 @@ final class PairingCoordinator: ObservableObject {
 
     /// One CPU sample per tick, shared by every subscriber. The first sample after the first
     /// subscribe only seeds the baseline; a read failure sends an explicit `cpuUnavailable`.
-    private func publishLocalCpu() {
-        let targets = telemetrySubscribers.deviceIDs.filter { telemetryAllowed(.cpu, for: $0) }
+    private func publishLocalCpu(linkDue: Bool = true) {
+        let targets = telemetrySubscribers.deviceIDs.filter { telemetryAllowed(.cpu, for: $0) && telemetryDue($0, linkDue) }
         guard !targets.isEmpty else { return }
         let sample = currentMacCpuSample()
         let previous = previousCpuSample
@@ -1415,13 +1447,13 @@ final class PairingCoordinator: ObservableObject {
         case .unavailable: payload.cpuUnavailable = true
         }
         guard let plaintext = try? JSONEncoder().encode(payload) else { return }
-        for deviceID in targets { send(to: deviceID, kind: "telemetry.update", payload: plaintext) }
+        for deviceID in targets { send(to: deviceID, kind: "telemetry.update", payload: plaintext, deliveryClass: .smallControl) }
         NSLog("PLUGIN cpu sent %@", String(describing: status))
     }
 
     /// Thermal state (macOS never sends Celsius, see MacTemperature.swift) to every subscriber.
-    private func publishLocalTemperature() {
-        let targets = telemetrySubscribers.deviceIDs.filter { telemetryAllowed(.temperature, for: $0) }
+    private func publishLocalTemperature(linkDue: Bool = true) {
+        let targets = telemetrySubscribers.deviceIDs.filter { telemetryAllowed(.temperature, for: $0) && telemetryDue($0, linkDue) }
         guard !targets.isEmpty else { return }
         var payload = TelemetryPayload(version: 1)
         let status = currentMacTemperatureStatus()
@@ -1430,14 +1462,51 @@ final class PairingCoordinator: ObservableObject {
         case .unavailable: payload.temperatureUnavailable = true
         }
         guard let plaintext = try? JSONEncoder().encode(payload) else { return }
-        for deviceID in targets { send(to: deviceID, kind: "telemetry.update", payload: plaintext) }
+        for deviceID in targets { send(to: deviceID, kind: "telemetry.update", payload: plaintext, deliveryClass: .smallControl) }
         NSLog("PLUGIN temperature sent %@", String(describing: status))
+    }
+
+    /// Applies one telemetry.update from `sender` (its session or, BLE CONTROL PLANE, its link) for the
+    /// metrics `enabled` allows. False when the payload is invalid (the caller decides what that ends).
+    private func applyTelemetryUpdate(_ payload: TelemetryPayload, from sender: String, enabled: (BridgeyFeature) -> Bool) -> Bool {
+        if enabled(.storage), let used = payload.storageUsedBytes, let total = payload.storageTotalBytes {
+            guard total > 0, used >= 0, used <= total else { return false }
+            telemetry.update(sender) { $0.storage = RemoteStorageStatus(usedBytes: used, totalBytes: total) }
+            NSLog("PLUGIN storage received usedBytes=%lld totalBytes=%lld", used, total)
+        }
+        if enabled(.memory), let used = payload.memoryUsedBytes, let total = payload.memoryTotalBytes {
+            guard total > 0, used >= 0, used <= total else { return false }
+            telemetry.update(sender) { $0.memory = RemoteMemoryStatus(usedBytes: used, totalBytes: total) }
+            NSLog("PLUGIN memory received usedBytes=%lld totalBytes=%lld", used, total)
+        }
+        if enabled(.cpu) {
+            if payload.cpuUnavailable == true {
+                telemetry.update(sender) { $0.cpu = .unavailable }
+                NSLog("PLUGIN cpu received unavailable")
+            } else if let percent = payload.cpuPercent {
+                guard (0...100).contains(percent) else { return false }
+                telemetry.update(sender) { $0.cpu = .available(percent) }
+                NSLog("PLUGIN cpu received percent=%d", percent)
+            }
+        }
+        if enabled(.temperature) {
+            if payload.temperatureUnavailable == true {
+                telemetry.update(sender) { $0.temperature = .unavailable }
+                NSLog("PLUGIN temperature received unavailable")
+            } else if let thermalState = payload.thermalState {
+                telemetry.update(sender) { $0.temperature = .known(thermalState: thermalState, celsius: payload.temperatureCelsius) }
+                NSLog("PLUGIN temperature received state=%@ celsius=%@", thermalState, payload.temperatureCelsius.map(String.init) ?? "nil")
+            }
+        }
+        return true
     }
 
     /// MD-4c display side: the panel now shows `deviceID` (nil = panel closed). Subscribes exactly
     /// that peer and unsubscribes the previous one - never the routed peer by default.
     func showTelemetry(for deviceID: String?) {
-        applyTelemetrySubscription(telemetrySubscription.show(deviceID) { [peers] in peers.connectedSession(for: $0) != nil })
+        applyTelemetrySubscription(telemetrySubscription.show(deviceID) { [weak self] in
+            self?.peers.connectedSession(for: $0) != nil || self?.bleLinkReady($0) == true
+        })
     }
 
     private func applyTelemetrySubscription(_ changes: [TelemetrySubscription.Change]) {
@@ -1446,10 +1515,12 @@ final class PairingCoordinator: ObservableObject {
             case .subscribe(let id): (id, "telemetry.subscribe")
             case .unsubscribe(let id): (id, "telemetry.unsubscribe")
             }
-            peers.deliver(to: deviceID) { session in
+            let viaSession = peers.deliver(to: deviceID) { session in
                 session.send(PairingMessage(kind: kind, sessionId: session.id))
                 return true
             }
+            // BLE CONTROL PLANE: without a session the subscription goes over the phone's link.
+            if !viaSession { _ = bleCentral?.sendMessage(to: deviceID, kind: kind, plaintext: Data("{}".utf8)) }
         }
     }
 
@@ -1461,27 +1532,36 @@ final class PairingCoordinator: ObservableObject {
             scheduleTelemetrySample()
         }
         publishLocalBattery(force: true, to: deviceID)
-        publishLocalStorage()
-        publishLocalMemory()
+        publishLocalStorage(force: true)
+        publishLocalMemory(force: true)
     }
 
     private func telemetryUnsubscribed(by deviceID: String) {
         if telemetrySubscribers.remove(deviceID) { stopTelemetrySamplingLoop() }
     }
 
+    /// BLE CONTROL PLANE: a subscriber reachable only over its BLE link is sampled every 15 s, not every 3 s.
+    private func telemetryDue(_ deviceID: String, _ linkDue: Bool) -> Bool {
+        linkDue || peers.connectedSession(for: deviceID) != nil
+    }
+
     private func scheduleTelemetrySample() {
         telemetrySamplingWorkItem?.cancel()
         let work = DispatchWorkItem { [weak self] in
             guard let self, !self.telemetrySubscribers.isEmpty else { return }
-            self.publishLocalStorage()
-            self.publishLocalMemory()
-            self.publishLocalCpu()
-            self.publishLocalTemperature()
+            let linkDue = self.telemetryTick % 5 == 0 // 5 x 3 s
+            self.telemetryTick += 1
+            self.publishLocalStorage(linkDue: linkDue)
+            self.publishLocalMemory(linkDue: linkDue)
+            self.publishLocalCpu(linkDue: linkDue)
+            self.publishLocalTemperature(linkDue: linkDue)
             self.scheduleTelemetrySample()
         }
         telemetrySamplingWorkItem = work
         DispatchQueue.main.asyncAfter(deadline: .now() + 3, execute: work)
     }
+
+    private var telemetryTick = 0
 
     private func stopTelemetrySamplingLoop() {
         previousCpuSample = nil
@@ -1497,7 +1577,8 @@ final class PairingCoordinator: ObservableObject {
     /// MD-3: asks exactly `deviceID` to ring.
     @discardableResult
     func startFinding(_ deviceID: String) -> Bool {
-        guard applicability(of: .findDevice, with: deviceID, localIsSource: true) == .offered else { return false }
+        guard applicability(of: .findDevice, with: deviceID, localIsSource: true) == .offered || offeredOverLink(.findDevice, deviceID)
+        else { return false }
         return sendFindCommand(kind: "find.start", to: deviceID)
     }
 
@@ -1525,7 +1606,7 @@ final class PairingCoordinator: ObservableObject {
     @discardableResult
     private func sendFindCommand(kind: String, to deviceID: String) -> Bool {
         guard let payload = try? JSONEncoder().encode(FindDevicePayload(alertId: "active")) else { return false }
-        return send(to: deviceID, kind: kind, payload: payload)
+        return send(to: deviceID, kind: kind, payload: payload, deliveryClass: .smallControl)
     }
 
     private func receiveFindCommand(_ message: PairingMessage, in current: Session, start: Bool) throws {
@@ -1539,6 +1620,12 @@ final class PairingCoordinator: ObservableObject {
               let plaintext = try? decrypt(nonce: nonce, ciphertext: ciphertext, key: current.pairingKey!),
               let payload = try? JSONDecoder().decode(FindDevicePayload.self, from: plaintext),
               payload.alertId == "active" else { throw PairingError.invalidMessage }
+        handleFindCommand(from: sender, start: start)
+    }
+
+    /// find.start / find.stop from `sender`, over its session or its BLE link.
+    private func handleFindCommand(from sender: String, start: Bool) {
+        if start && !settings.isEnabled(.findDevice, for: sender) { return }
         if start {
             if find.localRingRequested(by: sender) {
                 startMacSound()
@@ -1571,12 +1658,7 @@ final class PairingCoordinator: ObservableObject {
 
     /// MD-3: a device's session ended - drop only that device's Ping and Find state.
     private func deviceSessionEnded(_ deviceID: String) {
-        // MD-4c: only this peer's telemetry, subscription and dead-band state go away.
-        telemetry.remove(deviceID)
         lastSentBattery[deviceID] = nil
-        telemetryUnsubscribed(by: deviceID)
-        telemetrySubscription.sessionEnded(deviceID)
-        clipboardDeviceEnded(deviceID) // MD-5
         endFileTransfers(of: deviceID) // MD-6
         quickActions.deviceEnded(deviceID) // MD-7
         sessionNoLongerSuspect(deviceID)
@@ -1593,10 +1675,9 @@ final class PairingCoordinator: ObservableObject {
             mediaRemote.reset(deviceID: deviceID)
             mediaFlowedOverTCP.remove(deviceID)
         }
-        // MD-9: this phone's notification call card cannot be answered without its session.
-        if let call = remoteCall, call.source == .notification, call.deviceID == deviceID { clearRemoteCall() }
+        // BLE CONTROL PLANE: clipboard, Find and the call card continue over the phone's BLE link.
+        if !bleLinkReady(deviceID) { deviceUnreachable(deviceID) }
         if pings.deviceEnded(deviceID) { setTransientPingStatus("\(displayName(deviceID)) disconnected") }
-        if find.deviceEnded(deviceID) { stopMacSound() }
         deviceDirectoryRevision += 1
     }
 
@@ -1609,11 +1690,22 @@ final class PairingCoordinator: ObservableObject {
     }
 
     /// Connected devices to which `feature` is offered from this Mac (MD-3 target picker).
+    /// BLE CONTROL PLANE: a phone reachable only over its BLE link is a target for the features that
+    /// work over the link (clipboard, find), so its card keeps them instead of looking unpaired.
     func targets(for feature: FeatureApplicability.Feature) -> [DeviceDirectoryEntry] {
-        deviceDirectory.filter {
-            $0.connection == .connected && applicability(of: feature, with: $0.deviceID, localIsSource: true) == .offered
+        deviceDirectory.filter { entry in
+            if entry.connection == .connected {
+                return applicability(of: feature, with: entry.deviceID, localIsSource: true) == .offered
+            }
+            return Self.linkFeatures[feature].map { offeredOverLink($0, entry.deviceID) } == true
         }
     }
+
+    /// BLE CONTROL PLANE: the target-picker features that also work over a phone's BLE link alone.
+    private static let linkFeatures: [FeatureApplicability.Feature: BridgeyFeature] = [
+        .clipboard: .clipboard,
+        .findDevice: .findDevice,
+    ]
 
     private func displayName(_ deviceID: String) -> String {
         device(deviceID)?.name ?? "The device"
@@ -2433,6 +2525,16 @@ final class PairingCoordinator: ObservableObject {
         guard let link = bleCentral?.statusSnapshot().links[deviceID] else { return false }
         return bleMediaEvidence[deviceID] == link.session
     }
+    /// BLE CONTROL PLANE: what each phone took in its last session; clipboard ids applied over BLE.
+    private var linkCapabilities = LinkCapabilities()
+    private var linkClipboardIDs = RecentLinkMessageIDs()
+
+    /// BLE CONTROL PLANE: `feature` may use this phone's BLE link alone (BleControlPlane.swift).
+    private func offeredOverLink(_ feature: BridgeyFeature, _ deviceID: String) -> Bool {
+        linkOffered(sessionUp: peers.connectedSession(for: deviceID) != nil, linkReady: bleLinkReady(deviceID),
+                    peerTookFeature: linkCapabilities.has(deviceID, feature.rawValue),
+                    locallyAllowed: settings.isEnabled(feature, for: deviceID))
+    }
     /// P5: the BLE link session on which a phone's media state was last APPLIED (freshness evidence).
     private var bleMediaEvidence: [String: String] = [:]
 
@@ -2527,6 +2629,14 @@ final class PairingCoordinator: ObservableObject {
             diagnostics.record(category: "transport", event: "ble_message_ignored", outcome: "kind_not_allowed", peer: deviceID)
             return
         }
+        if kind.hasPrefix("notifications.") {
+            receiveBleNotification(deviceID: deviceID, kind: kind, plaintext: plaintext)
+            return
+        }
+        if !kind.hasPrefix("media.") {
+            receiveBleControlMessage(deviceID: deviceID, kind: kind, plaintext: plaintext)
+            return
+        }
         guard acceptsMediaOverBle(deviceID) else {
             diagnostics.record(category: "media", event: "ble_message_ignored", outcome: "not_held", peer: deviceID)
             return
@@ -2557,10 +2667,135 @@ final class PairingCoordinator: ObservableObject {
         }
     }
 
+    /// BLE CONTROL PLANE: `notifications.post` / `.remove` from a phone over its authenticated BLE link -
+    /// the same validation and handlers as over TCP. Accepted only while this Mac shows that phone's
+    /// notifications (`notificationMirror` offered: its capability and this Mac's grant for it); a call
+    /// post never comes this way. The phone uses the link only without a session, so a session to it that
+    /// still exists here becomes suspect. Sync, dismiss and actions stay on the TCP session.
+    private func receiveBleNotification(deviceID: String, kind: String, plaintext: Data) {
+        let offered = peers.connectedSession(for: deviceID) != nil
+            ? applicability(of: .notificationMirror, with: deviceID, localIsSource: false) == .offered
+            : linkCapabilities.has(deviceID, BridgeyFeature.notifications.rawValue) && settings.isEnabled(.notifications, for: deviceID)
+        guard offered else {
+            diagnostics.record(category: "notification", event: "ble_message_ignored", outcome: "not_offered", peer: deviceID)
+            return
+        }
+        switch kind {
+        case "notifications.post":
+            guard let payload = RemoteNotificationPayload.parse(plaintext) else {
+                diagnostics.record(category: "notification", event: "ble_message_ignored", outcome: "invalid", peer: deviceID)
+                return
+            }
+            peerReachedOverLink(deviceID)
+            recordNotificationHistory(payload, deviceID: deviceID)
+            updateRemoteCall(payload, deviceID: deviceID) // a call: its card (Calls.swift), as over TCP
+            if shouldUseSystemNotification(callType: payload.callType) { postNotification(payload, deviceID: deviceID) }
+        case "notifications.remove":
+            guard let reference = NotificationReferencePayload.parse(plaintext) else {
+                diagnostics.record(category: "notification", event: "ble_message_ignored", outcome: "invalid", peer: deviceID)
+                return
+            }
+            peerReachedOverLink(deviceID)
+            removeRemoteNotification(reference.notificationId, deviceID: deviceID)
+        default:
+            return
+        }
+    }
+
+    /// BLE CONTROL PLANE: clipboard, battery and find from a phone over its authenticated BLE link (the
+    /// link's AEAD sequence refuses replay and reordering). Same checks and handlers as over TCP.
+    private func receiveBleControlMessage(deviceID: String, kind: String, plaintext: Data) {
+        peerReachedOverLink(deviceID) // the phone uses its link only without a session: that session is suspect
+        switch kind {
+        case "clipboard.update", "clipboard.rich":
+            guard let (messageID, body) = parseBleClipboard(plaintext) else { return }
+            let senderAccepted = device(deviceID).map { ClipboardReceiveAction.acceptsSender($0.profile, receiver: localProfile) } ?? false
+            guard senderAccepted, settings.isEnabled(.clipboard, for: deviceID) else {
+                send(to: deviceID, kind: "clipboard.rejected", payload: Data(), messageID: messageID, deliveryClass: .smallControl)
+                return
+            }
+            guard linkClipboardIDs.accept(deviceID, messageID) else {
+                send(to: deviceID, kind: "clipboard.ack", payload: Data(), messageID: messageID, deliveryClass: .smallControl)
+                return
+            }
+            let text: String
+            var html: String?
+            if kind == "clipboard.rich" {
+                guard let payload = try? JSONDecoder().decode(RichClipboardContent.self, from: body),
+                      let content = payload.validated() else { return }
+                text = content.text
+                html = content.html
+            } else {
+                guard let decoded = String(data: body, encoding: .utf8), !decoded.isEmpty, clipboardTextFits(decoded) else { return }
+                text = decoded
+            }
+            NSPasteboard.general.clearContents()
+            NSPasteboard.general.setString(text, forType: .string)
+            if let html { NSPasteboard.general.setData(Data(html.utf8), forType: .html) }
+            diagnostics.record(category: "clipboard", event: html == nil ? "text_received" : "rich_received", outcome: "ble")
+            send(to: deviceID, kind: "clipboard.ack", payload: Data(), messageID: messageID, deliveryClass: .smallControl)
+        case "clipboard.ack", "clipboard.rejected":
+            guard let messageID = parseBleClipboard(plaintext)?.messageID else { return }
+            let key = ClipboardSends.Key(deviceID: deviceID, messageID: messageID)
+            if kind == "clipboard.ack" {
+                finishClipboardSend(key, success: true, status: "Delivered to \(displayName(deviceID))") {
+                    $0.acknowledge(messageID: messageID, from: deviceID)
+                }
+            } else {
+                finishClipboardSend(key, success: false, status: "Clipboard is turned off on \(displayName(deviceID))") {
+                    $0.reject(messageID: messageID, from: deviceID)
+                }
+            }
+        case "battery.update":
+            guard settings.isEnabled(.battery, for: deviceID),
+                  let payload = try? JSONDecoder().decode(BatteryPayload.self, from: plaintext),
+                  (0...100).contains(payload.level) else { return }
+            telemetry.update(deviceID) { $0.battery = RemoteBatteryStatus(level: payload.level, isCharging: payload.isCharging) }
+        case "telemetry.update":
+            guard let payload = try? JSONDecoder().decode(TelemetryPayload.self, from: plaintext),
+                  applyTelemetryUpdate(payload, from: deviceID, enabled: { [settings, linkCapabilities] in
+                      settings.isEnabled($0, for: deviceID) && linkCapabilities.has(deviceID, $0.rawValue)
+                  }) else {
+                diagnostics.record(category: "telemetry", event: "ble_message_ignored", outcome: "invalid", peer: deviceID)
+                return
+            }
+        case "telemetry.subscribe":
+            telemetrySubscribed(by: deviceID)
+        case "telemetry.unsubscribe":
+            telemetryUnsubscribed(by: deviceID)
+        case "find.start", "find.stop":
+            guard let payload = try? JSONDecoder().decode(FindDevicePayload.self, from: plaintext), payload.alertId == "active" else { return }
+            handleFindCommand(from: deviceID, start: kind == "find.start")
+        case "find.started", "find.stopped":
+            guard let payload = try? JSONDecoder().decode(FindDevicePayload.self, from: plaintext), payload.alertId == "active" else { return }
+            find.remoteReported(deviceID, ringing: kind == "find.started")
+        default:
+            diagnostics.record(category: "transport", event: "ble_message_ignored", outcome: "no_handler", peer: deviceID)
+        }
+    }
+
+    /// No session and no BLE link to this phone any more: its clipboard sends, Find state and call card end.
+    private func deviceUnreachable(_ deviceID: String) {
+        // MD-4c: only this peer's telemetry, subscription and dead-band state go away.
+        telemetry.remove(deviceID)
+        telemetryUnsubscribed(by: deviceID)
+        telemetrySubscription.sessionEnded(deviceID)
+        clipboardDeviceEnded(deviceID) // MD-5
+        if find.deviceEnded(deviceID) { stopMacSound() }
+        // MD-9: this phone's notification call card cannot be answered without a route to it.
+        if let call = remoteCall, call.source == .notification, call.deviceID == deviceID { clearRemoteCall() }
+    }
+
     /// P5: a phone's BLE link changed. Losing it releases a player that only the link kept.
     private func bleLinkChanged(_ deviceID: String, up: Bool) {
         if up {
             bleLinkedDeviceIDs.insert(deviceID)
+            // BLE CONTROL PLANE: a phone reachable only over its link gets this Mac's battery.
+            if peers.connectedSession(for: deviceID) == nil {
+                publishLocalBattery(force: true, to: deviceID)
+                telemetrySubscription.sessionEnded(deviceID) // resubscribe over the link if the panel shows it
+                applyTelemetrySubscription(telemetrySubscription.sessionStarted(deviceID))
+            }
             // A held, unreachable player is NOT resumed by the link alone: only once the phone applies
             // a state over it (it may have released this Mac meanwhile) - else its grace still ends it.
             return
@@ -2577,6 +2812,7 @@ final class PairingCoordinator: ObservableObject {
         }
         // The link that showed the session dead is gone: the session is all that is left to try.
         if !linkStillReady { sessionNoLongerSuspect(deviceID) }
+        if !tcpConnected && !linkStillReady { deviceUnreachable(deviceID) } // BLE CONTROL PLANE
     }
 
     #if DEBUG
@@ -3200,6 +3436,9 @@ final class PairingCoordinator: ObservableObject {
                 })
                 let previousCapabilities = peers.capabilities(for: current.remoteDeviceID)
                 peers.setCapabilities(capabilities, for: current)
+                // BLE CONTROL PLANE: capabilities exist only with a session; remember them for the phone's
+                // BLE link while the session is gone (BleControlPlane.swift).
+                linkCapabilities.record(current.remoteDeviceID, capabilities)
                 // Features: only the routed session's capabilities drive today's single-peer features.
                 if current === activeSession { applyRemoteFeatures(capabilities) }
                 // MD-10: this phone's player goes only when it turns media off (not on every update).
@@ -3346,36 +3585,8 @@ final class PairingCoordinator: ObservableObject {
                       let payload = try? JSONDecoder().decode(TelemetryPayload.self, from: plaintext) else {
                     throw PairingError.invalidMessage
                 }
-                if featureEnabled(.storage, current: current),
-                   let used = payload.storageUsedBytes, let total = payload.storageTotalBytes {
-                    guard total > 0, used >= 0, used <= total else { throw PairingError.invalidMessage }
-                    telemetry.update(sender) { $0.storage = RemoteStorageStatus(usedBytes: used, totalBytes: total) }
-                    NSLog("PLUGIN storage received usedBytes=%lld totalBytes=%lld", used, total)
-                }
-                if featureEnabled(.memory, current: current),
-                   let used = payload.memoryUsedBytes, let total = payload.memoryTotalBytes {
-                    guard total > 0, used >= 0, used <= total else { throw PairingError.invalidMessage }
-                    telemetry.update(sender) { $0.memory = RemoteMemoryStatus(usedBytes: used, totalBytes: total) }
-                    NSLog("PLUGIN memory received usedBytes=%lld totalBytes=%lld", used, total)
-                }
-                if featureEnabled(.cpu, current: current) {
-                    if payload.cpuUnavailable == true {
-                        telemetry.update(sender) { $0.cpu = .unavailable }
-                        NSLog("PLUGIN cpu received unavailable")
-                    } else if let percent = payload.cpuPercent {
-                        guard (0...100).contains(percent) else { throw PairingError.invalidMessage }
-                        telemetry.update(sender) { $0.cpu = .available(percent) }
-                        NSLog("PLUGIN cpu received percent=%d", percent)
-                    }
-                }
-                if featureEnabled(.temperature, current: current) {
-                    if payload.temperatureUnavailable == true {
-                        telemetry.update(sender) { $0.temperature = .unavailable }
-                        NSLog("PLUGIN temperature received unavailable")
-                    } else if let thermalState = payload.thermalState {
-                        telemetry.update(sender) { $0.temperature = .known(thermalState: thermalState, celsius: payload.temperatureCelsius) }
-                        NSLog("PLUGIN temperature received state=%@ celsius=%@", thermalState, payload.temperatureCelsius.map(String.init) ?? "nil")
-                    }
+                guard applyTelemetryUpdate(payload, from: sender, enabled: { featureEnabled($0, current: current) }) else {
+                    throw PairingError.invalidMessage
                 }
             case "telemetry.subscribe":
                 guard let sender = peers.connectedDeviceID(of: current), message.sessionId == current.id else { return }
@@ -3391,11 +3602,7 @@ final class PairingCoordinator: ObservableObject {
                       let nonce = message.nonce,
                       let ciphertext = message.ciphertext,
                       let plaintext = try? decrypt(nonce: nonce, ciphertext: ciphertext, key: current.pairingKey!),
-                      let payload = try? JSONDecoder().decode(RemoteNotificationPayload.self, from: plaintext),
-                      !payload.packageName.isEmpty,
-                      !payload.applicationName.isEmpty,
-                      payload.callType == nil || normalizedRemoteCallType(payload.callType) != nil,
-                      (!payload.title.isEmpty || !payload.text.isEmpty) else {
+                      let payload = RemoteNotificationPayload.parse(plaintext) else {
                     throw PairingError.invalidMessage
                 }
                 recordNotificationHistory(payload, deviceID: sender)
@@ -3866,6 +4073,36 @@ final class PairingCoordinator: ObservableObject {
         }
     }
 
+    /// UI: whether the card shows `feature` for `deviceID`. BLE CONTROL PLANE: a phone reachable only
+    /// over its BLE link keeps everything it took in its last session - nothing disappears; a feature
+    /// that needs the session then asks for Wi-Fi (`requireNetwork`).
+    func shownOnCard(_ feature: FeatureApplicability.Feature, _ deviceID: String) -> Bool {
+        guard let peer = device(deviceID) else { return false }
+        guard peer.connection != .connected, bleLinkReady(deviceID) else {
+            return applicability(of: feature, with: deviceID, localIsSource: true) == .offered
+        }
+        let linkEntry = DeviceDirectoryEntry(deviceID: peer.deviceID, name: peer.name, isTrusted: peer.isTrusted,
+                                             connection: peer.connection, capabilities: linkCapabilities.of(deviceID),
+                                             platform: peer.platform, kind: peer.kind, isRouted: peer.isRouted)
+        return FeatureApplicability.evaluate(feature, local: localProfile, peer: linkEntry, localIsSource: true) { [settings] key in
+            BridgeyFeature(rawValue: key).map { settings.isEnabled($0, for: deviceID) } ?? true
+        } == .offered
+    }
+
+    /// True when `deviceID` has a session (the feature may go ahead). With only its BLE link up, shows
+    /// the Wi-Fi alert and returns false - the feature does nothing.
+    @discardableResult
+    func requireNetwork(_ deviceID: String?) -> Bool {
+        guard let deviceID, peers.connectedSession(for: deviceID) == nil, bleLinkReady(deviceID) else { return true }
+        let alert = NSAlert()
+        alert.messageText = "Connected over Bluetooth"
+        alert.informativeText = wifiRequiredNotice(peerName: displayName(deviceID))
+        alert.addButton(withTitle: "OK")
+        NSApp.activate(ignoringOtherApps: true)
+        alert.runModal()
+        return false
+    }
+
     /// Addressed messaging: sends an encrypted feature message to exactly this device's connected
     /// session, independent of the routed (active) peer. False when that device is not connected.
     /// `deliveryClass` declares what the message needs (PeerDelivery): the session when connected, else
@@ -3878,7 +4115,12 @@ final class PairingCoordinator: ObservableObject {
         PeerDelivery.deliver(
             to: deviceID, kind: kind, deliveryClass: deliveryClass, peers: peers,
             transport: transportState(for: deviceID),
-            viaSessionIndependent: { [weak self] in self?.bleCentral?.sendMessage(to: deviceID, kind: kind, plaintext: payload) ?? false }
+            viaSessionIndependent: { [weak self] in
+                // BLE CONTROL PLANE: clipboard carries its messageId inside (BLE has no envelope).
+                let plaintext = bleClipboardKinds.contains(kind) ? bleClipboardPlaintext(messageID: messageID, plaintext: payload) : payload
+                guard let plaintext else { return false }
+                return self?.bleCentral?.sendMessage(to: deviceID, kind: kind, plaintext: plaintext) ?? false
+            }
         ) { session in
             guard let key = session.pairingKey, let encrypted = try? encrypt(payload, key: key) else { return false }
             session.send(PairingMessage(
@@ -4655,6 +4897,20 @@ final class PairingCoordinator: ObservableObject {
         replyText: String?,
         route: String? = nil
     ) {
+        // BLE CONTROL PLANE: a call's own action (answer / decline / hang up) goes through PeerDelivery -
+        // the session, else the phone's BLE link. Any other action and every reply stay on the session.
+        if replyText == nil, let call = remoteCall, call.notificationID == notificationID, call.deviceID == deviceID {
+            guard notificationID.count <= 512,
+                  actionToken.range(of: "^[0-9a-f]{64}$", options: .regularExpression) != nil,
+                  isValidAudioRoute(route),
+                  let plaintext = try? JSONEncoder().encode(NotificationActionCommandPayload(
+                    notificationId: notificationID, actionToken: actionToken, replyText: nil, route: route
+                  )) else { return }
+            if send(to: deviceID, kind: "notifications.action", payload: plaintext, deliveryClass: .smallControl) {
+                diagnostics.record(category: "notification", event: "action_sent")
+            }
+            return
+        }
         guard let current = notificationCommandSession(for: deviceID),
               !notificationID.isEmpty,
               notificationID.count <= 512,
@@ -4685,9 +4941,7 @@ final class PairingCoordinator: ObservableObject {
               let nonce = message.nonce,
               let ciphertext = message.ciphertext,
               let plaintext = try? decrypt(nonce: nonce, ciphertext: ciphertext, key: current.pairingKey!),
-              let payload = try? JSONDecoder().decode(NotificationReferencePayload.self, from: plaintext),
-              !payload.notificationId.isEmpty,
-              payload.notificationId.count <= 512 else {
+              let payload = NotificationReferencePayload.parse(plaintext) else {
             throw PairingError.invalidMessage
         }
         return payload

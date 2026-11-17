@@ -40,8 +40,27 @@ struct PeerTransportState: Equatable {
 enum PeerDelivery {
     /// The single source of truth for which kinds may travel over the BLE link, per direction. A new
     /// kind is its own explicit, reviewed step (BleWire's accepted kinds derive from these).
-    static let bleKindsMacToPhone: Set<String> = ["media.remote.action"]
-    static let bleKindsPhoneToMac: Set<String> = ["media.remote.state", "media.remote.action.ack"]
+    static let bleKindsMacToPhone: Set<String> = [
+        "media.remote.action",
+        // BLE CONTROL PLANE (BleControlPlane.swift): call actions only (the phone refuses any other
+        // action), clipboard, battery, find. Clipboard/battery/find kinds travel both ways.
+        "notifications.action",
+        "clipboard.update", "clipboard.rich", "clipboard.ack", "clipboard.rejected",
+        "battery.update",
+        // Telemetry of the shown peer (subscribe/unsubscribe, small state values); both ways.
+        "telemetry.update", "telemetry.subscribe", "telemetry.unsubscribe",
+        "find.start", "find.stop", "find.started", "find.stopped",
+    ]
+    static let bleKindsPhoneToMac: Set<String> = [
+        "media.remote.state", "media.remote.action.ack",
+        // BLE CONTROL PLANE: notification post/remove (incl. call posts) from a phone whose preferred Mac this is.
+        "notifications.post", "notifications.remove",
+        "clipboard.update", "clipboard.rich", "clipboard.ack", "clipboard.rejected",
+        "battery.update",
+        // Telemetry of the shown peer (subscribe/unsubscribe, small state values); both ways.
+        "telemetry.update", "telemetry.subscribe", "telemetry.unsubscribe",
+        "find.start", "find.stop", "find.started", "find.stopped",
+    ]
 
     /// What this Mac itself may send over a BLE link: only the phone-bound direction. `send(to:)` in
     /// Pairing passes it, so a phone-to-Mac kind is never sent over BLE from here (the phone drops it).

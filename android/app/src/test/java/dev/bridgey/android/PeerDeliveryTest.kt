@@ -40,7 +40,7 @@ class PeerDeliveryTest {
 
     @Test fun sessionOnlyGoesOverTheAddressedPeersSessionExactlyOnce() {
         val (peers, sessions) = manager(macA)
-        val (sent, used) = deliver(peers, macA, DeliveryClass.SESSION_ONLY, linkReady = false, kind = "telemetry.update")
+        val (sent, used) = deliver(peers, macA, DeliveryClass.SESSION_ONLY, linkReady = false, kind = "ping.request")
         assertTrue(sent)
         assertEquals(1, used.size)
         assertSame(sessions[macA], used.single())
@@ -54,13 +54,14 @@ class PeerDeliveryTest {
     }
 
     @Test fun smallControlAloneNeverLeavesTheSession() {
-        // P5 enables the media kinds only: smallControl on any other kind still never leaves the session.
-        assertEquals(setOf("media.remote.action", "media.remote.action.ack", "media.remote.state"), PeerDelivery.ENABLED_SESSION_INDEPENDENT_KINDS)
+        // Only the BLE tables' kinds: smallControl on any other kind still never leaves the session.
+        assertEquals(PeerDelivery.BLE_KINDS_MAC_TO_PHONE + PeerDelivery.BLE_KINDS_PHONE_TO_MAC, PeerDelivery.ENABLED_SESSION_INDEPENDENT_KINDS)
+        assertFalse("ping.request" in PeerDelivery.ENABLED_SESSION_INDEPENDENT_KINDS)
         val (peers, _) = manager()
-        val (sent, used) = deliver(peers, macA, DeliveryClass.SMALL_CONTROL, linkReady = true, kind = "telemetry.update")
+        val (sent, used) = deliver(peers, macA, DeliveryClass.SMALL_CONTROL, linkReady = true, kind = "ping.request")
         assertFalse(sent)
         assertTrue(used.isEmpty())
-        assertEquals(DeliveryRoute.UNAVAILABLE, PeerDelivery.route("telemetry.update", DeliveryClass.SMALL_CONTROL, false, true))
+        assertEquals(DeliveryRoute.UNAVAILABLE, PeerDelivery.route("ping.request", DeliveryClass.SMALL_CONTROL, false, true))
         assertEquals(DeliveryRoute.SESSION_INDEPENDENT,
             PeerDelivery.route("media.remote.action.ack", DeliveryClass.SMALL_CONTROL, false, true, setOf("media.remote.action.ack")))
         assertEquals(DeliveryRoute.UNAVAILABLE,
@@ -107,8 +108,8 @@ class PeerDeliveryTest {
             PeerDelivery.route("media.remote.action.ack", DeliveryClass.SMALL_CONTROL, true, true, setOf("media.remote.action.ack")))
     }
 
-    @Test fun bleOnOrOffDoesNotChangeNonMediaMessages() {
-        listOf("notifications.post", "telemetry.update", "clipboard.update", "files.offer").forEach { kind ->
+    @Test fun bleOnOrOffDoesNotChangeMessagesOffTheBleTables() {
+        listOf("notifications.sync", "notifications.dismiss", "ping.request", "files.offer").forEach { kind ->
             DeliveryClass.entries.forEach { deliveryClass ->
                 listOf(true, false).forEach { connected ->
                     assertEquals("$kind $deliveryClass connected=$connected",
@@ -118,14 +119,35 @@ class PeerDeliveryTest {
         }
     }
 
-    @Test fun bleKindDirectionsAreDisjoint() {
-        assertTrue((PeerDelivery.BLE_KINDS_MAC_TO_PHONE intersect PeerDelivery.BLE_KINDS_PHONE_TO_MAC).isEmpty())
+    @Test fun onlyTheSymmetricControlKindsTravelBothWays() {
+        // Media and notifications have one direction each; clipboard, battery, telemetry and find go both ways.
+        assertEquals(
+            setOf("clipboard.update", "clipboard.rich", "clipboard.ack", "clipboard.rejected", "battery.update",
+                "telemetry.update", "telemetry.subscribe", "telemetry.unsubscribe", "find.start", "find.stop", "find.started", "find.stopped"),
+            PeerDelivery.BLE_KINDS_MAC_TO_PHONE intersect PeerDelivery.BLE_KINDS_PHONE_TO_MAC,
+        )
     }
 
     @Test fun enabledKindsAreExactlyBothBleDirections() {
         assertEquals(PeerDelivery.BLE_KINDS_MAC_TO_PHONE + PeerDelivery.BLE_KINDS_PHONE_TO_MAC, PeerDelivery.ENABLED_SESSION_INDEPENDENT_KINDS)
-        assertEquals(setOf("media.remote.action"), PeerDelivery.BLE_KINDS_MAC_TO_PHONE)
-        assertEquals(setOf("media.remote.state", "media.remote.action.ack"), PeerDelivery.BLE_KINDS_PHONE_TO_MAC)
+        assertEquals(setOf(
+            "media.remote.action", "notifications.action",
+            "clipboard.update", "clipboard.rich", "clipboard.ack", "clipboard.rejected",
+            "battery.update", "telemetry.update", "telemetry.subscribe", "telemetry.unsubscribe",
+            "find.start", "find.stop", "find.started", "find.stopped",
+        ), PeerDelivery.BLE_KINDS_MAC_TO_PHONE)
+        assertEquals(
+            setOf("media.remote.state", "media.remote.action.ack", "notifications.post", "notifications.remove",
+                "clipboard.update", "clipboard.rich", "clipboard.ack", "clipboard.rejected", "battery.update",
+                "telemetry.update", "telemetry.subscribe", "telemetry.unsubscribe",
+                "find.start", "find.stop", "find.started", "find.stopped"),
+            PeerDelivery.BLE_KINDS_PHONE_TO_MAC,
+        )
+        // BLE CONTROL PLANE: never sync, dismiss or dismissMany; large data never.
+        for (kind in listOf("notifications.sync", "notifications.dismiss", "notifications.dismissMany", "files.offer", "files.chunk",
+            "video.offer", "input.offer", "calls.request", "features.update", "ping.request")) {
+            assertFalse(kind, kind in PeerDelivery.ENABLED_SESSION_INDEPENDENT_KINDS)
+        }
     }
 
     @Test fun phoneAcceptsExactlyTheMacToPhoneDirection() {
@@ -136,8 +158,8 @@ class PeerDeliveryTest {
         for (kind in PeerDelivery.BLE_KINDS_MAC_TO_PHONE) {
             assertTrue("expected $kind to be accepted", PeerDelivery.acceptsOverLink(kind))
         }
-        for (kind in PeerDelivery.BLE_KINDS_PHONE_TO_MAC.union(
-            setOf("clipboard.update", "files.offer", "pairing.request", "", "MEDIA.REMOTE.ACTION", "media.remote.action ")
+        for (kind in (PeerDelivery.BLE_KINDS_PHONE_TO_MAC - PeerDelivery.BLE_KINDS_MAC_TO_PHONE).union(
+            setOf("files.offer", "pairing.request", "", "MEDIA.REMOTE.ACTION", "media.remote.action ")
         )) {
             assertFalse("expected $kind to be rejected", PeerDelivery.acceptsOverLink(kind))
         }
@@ -146,7 +168,7 @@ class PeerDeliveryTest {
 
     @Test fun thePhoneSendsOnlyMacBoundKindsOverBle() {
         assertEquals(PeerDelivery.BLE_KINDS_PHONE_TO_MAC, PeerDelivery.BLE_SEND_KINDS)
-        for (kind in PeerDelivery.BLE_KINDS_MAC_TO_PHONE) {
+        for (kind in PeerDelivery.BLE_KINDS_MAC_TO_PHONE - PeerDelivery.BLE_KINDS_PHONE_TO_MAC) {
             assertEquals(kind, DeliveryRoute.UNAVAILABLE,
                 PeerDelivery.route(kind, DeliveryClass.SMALL_CONTROL, false, true, PeerDelivery.BLE_SEND_KINDS))
         }
@@ -181,5 +203,25 @@ class PeerDeliveryTest {
         val (none, _) = manager()
         assertEquals(emptyList<String>(), deliver(none, macA, "clipboard.update", DeliveryClass.SESSION_ONLY, PeerTransportState(linkReady = true)))
         assertEquals(emptyList<String>(), deliver(none, macB, "media.remote.state", DeliveryClass.SESSION_ONLY, PeerTransportState(linkReady = true)))
+    }
+
+    // BLE CONTROL PLANE: a suspect session (the Mac already talks over its link) is skipped only by link kinds.
+    @Test fun aSuspectSessionIsSkippedOnlyByKindsThatHaveTheLink() {
+        val ble = PeerDelivery.BLE_SEND_KINDS
+        assertTrue(PeerDelivery.sessionUsable("clipboard.ack", DeliveryClass.SMALL_CONTROL, ble, sessionSuspect = false))
+        assertFalse(PeerDelivery.sessionUsable("clipboard.ack", DeliveryClass.SMALL_CONTROL, ble, sessionSuspect = true))
+        assertTrue("no other route", PeerDelivery.sessionUsable("ping.request", DeliveryClass.SMALL_CONTROL, ble, sessionSuspect = true))
+        assertTrue("session only", PeerDelivery.sessionUsable("clipboard.ack", DeliveryClass.SESSION_ONLY, ble, sessionSuspect = true))
+        val (peers, _) = manager(macA)
+        val used = mutableListOf<String>()
+        PeerDelivery.deliver(macA, "clipboard.ack", DeliveryClass.SMALL_CONTROL, peers,
+            PeerTransportState(linkReady = true, sessionSuspect = true),
+            viaSessionIndependent = { used += "ble"; true }) { used += "tcp"; true }
+        assertEquals(listOf("ble"), used)
+        used.clear()
+        PeerDelivery.deliver(macA, "clipboard.ack", DeliveryClass.SMALL_CONTROL, peers,
+            PeerTransportState(linkReady = true, sessionSuspect = false),
+            viaSessionIndependent = { used += "ble"; true }) { used += "tcp"; true }
+        assertEquals(listOf("tcp"), used)
     }
 }

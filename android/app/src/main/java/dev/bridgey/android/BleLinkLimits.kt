@@ -221,3 +221,33 @@ internal class BleNotifyStats {
         "sinceReceivedMs" to nowMs - lastReceivedMs, "refused" to refusedFrames,
     )
 }
+
+/**
+ * Centrals this phone closed or refused, whose physical link may linger (measured, test 7): no new
+ * slot and no new handshake while ignored. An entry ends with the stack's disconnect or new
+ * connection report - or after [ttlMs]: Samsung stops reporting a central's connection state to a
+ * GATT server that cancelled it, so without the expiry one failed handshake would refuse that Mac
+ * until the app restarts (HW 2026-11-15). Expired, the central is admitted like any newcomer and
+ * still has to authenticate within the auth timeout.
+ */
+internal class BleIgnoredCentrals(val ttlMs: Long = 30_000) {
+    private val since = HashMap<String, Long>()
+
+    fun add(key: String, nowMs: Long) {
+        since[key] = nowMs
+    }
+
+    fun remove(key: String) {
+        since.remove(key)
+    }
+
+    /** True while [key] is ignored; an expired entry is dropped. */
+    fun contains(key: String, nowMs: Long): Boolean {
+        val at = since[key] ?: return false
+        if (nowMs - at < ttlMs) return true
+        since.remove(key)
+        return false
+    }
+
+    fun clear() = since.clear()
+}

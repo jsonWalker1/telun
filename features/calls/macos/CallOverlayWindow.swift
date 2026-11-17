@@ -120,28 +120,42 @@ private struct CallOverlayView: View {
                     } else {
                         HStack(spacing: 10) {
                             ForEach(orderedCallActions(call.actions).prefix(2)) { action in
+                                // CALL-1: locked after one action until the phone's next call state.
                                 // BRIDGEY CALL CONTINUITY: only the Answer action ever gets a route
                                 // picker, and only when Android actually reported routes for this
                                 // call (never shown for Decline/Hang Up, never invented when empty).
                                 if action.title.localizedCaseInsensitiveContains("answer"), !call.availableAudioRoutes.isEmpty {
-                                    Menu {
-                                        ForEach(call.availableAudioRoutes, id: \.self) { route in
-                                            Button(audioRouteLabel(route, bluetoothName: call.bluetoothRouteName)) {
-                                                pairing.performRemoteCallAction(action, route: route)
-                                            }
+                                    // Answer itself is always a plain button (the phone's current route);
+                                    // the route choice is a separate small menu next to it.
+                                    HStack(spacing: 4) {
+                                        Button(action.title) {
+                                            pairing.performRemoteCallAction(action)
                                         }
-                                    } label: {
-                                        Text("\(action.title) \u{25BE}")
+                                        .buttonStyle(CallActionButtonStyle(color: callActionColor(action.title)))
+                                        .frame(maxWidth: .infinity)
+                                        Menu {
+                                            ForEach(call.availableAudioRoutes, id: \.self) { route in
+                                                Button("\(action.title) · \(audioRouteLabel(route, bluetoothName: call.bluetoothRouteName))") {
+                                                    pairing.performRemoteCallAction(action, route: route)
+                                                }
+                                            }
+                                        } label: {
+                                            Image(systemName: "speaker.wave.2.fill")
+                                        }
+                                        .menuStyle(.borderlessButton)
+                                        .menuIndicator(.visible)
+                                        .fixedSize()
+                                        .help("Answer on a chosen audio output")
                                     }
-                                    .menuStyle(.borderlessButton)
-                                    .buttonStyle(CallActionButtonStyle(color: callActionColor(action.title)))
                                     .frame(maxWidth: .infinity)
+                                    .disabled(call.actionSent)
                                 } else {
                                     Button(action.title) {
                                         pairing.performRemoteCallAction(action)
                                     }
                                     .buttonStyle(CallActionButtonStyle(color: callActionColor(action.title)))
                                     .frame(maxWidth: .infinity)
+                                    .disabled(call.actionSent)
                                 }
                             }
                         }
@@ -198,6 +212,7 @@ private struct CallOverlayView: View {
                 }
                 .buttonStyle(CallActionButtonStyle(color: callActionColor(action.title)))
                 .frame(width: 96)
+                .disabled(call.actionSent)
             }
             Button {
                 pairing.toggleCallOverlayExpanded()

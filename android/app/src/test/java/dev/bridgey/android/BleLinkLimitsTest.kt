@@ -251,4 +251,18 @@ class BleLinkLimitsTest {
         settings.setBleTransportEnabled(false)
         assertFalse(BridgeySettings(preferences, "Phone").state.value.bleTransportEnabled)
     }
+
+    // HW 2026-11-15 (Samsung): no connection-state callback after cancelConnection - the entry must expire.
+    @Test fun anIgnoredCentralIsAdmittedAgainAfterTheTtl() {
+        val ignored = BleIgnoredCentrals(ttlMs = 30_000)
+        ignored.add("mac", 1_000)
+        assertTrue(ignored.contains("mac", 1_000))
+        assertTrue(ignored.contains("mac", 30_999))
+        assertFalse(ignored.contains("mac", 31_000))
+        assertFalse("an expired entry stays gone", ignored.contains("mac", 31_001))
+        ignored.add("mac", 40_000)
+        ignored.remove("mac")
+        assertFalse("the stack's report still ends it at once", ignored.contains("mac", 40_001))
+        assertFalse(ignored.contains("other", 0))
+    }
 }

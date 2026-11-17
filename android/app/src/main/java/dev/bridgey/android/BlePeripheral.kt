@@ -68,9 +68,10 @@ internal class BlePeripheral(
     private val mtus = HashMap<String, Int>()
     /**
      * Centrals we closed or refused whose physical link may linger (measured, test 7): ignored -
-     * no new slot, no new handshake - until the stack reports their disconnect or a new connection.
+     * no new slot, no new handshake - until the stack reports their disconnect or a new connection,
+     * at most [BleIgnoredCentrals.ttlMs] (BleLinkLimits.kt).
      */
-    private val ignored = HashSet<String>()
+    private val ignored = BleIgnoredCentrals()
     @Volatile private var running = false
     @Volatile private var gattServer: BluetoothGattServer? = null
     private var txCharacteristic: BluetoothGattCharacteristic? = null
@@ -349,13 +350,13 @@ internal class BlePeripheral(
      */
     private fun admit(device: BluetoothDevice): Connection? {
         connections[device.address]?.let { return it }
-        if (!running || gattServer == null || device.address in ignored) return null
+        if (!running || gattServer == null || ignored.contains(device.address, SystemClock.elapsedRealtime())) return null
         val key = device.address
         val conn = ++ordinal
         val admitted = admission.onConnected(key, SystemClock.elapsedRealtime()) ?: run {
             // The newcomer is refused: no slot holds an unauthenticated connection old enough to evict.
             record("connection_limit", data = mapOf("conn" to conn, "max" to admission.maxConnections))
-            ignored += key
+            ignored.add(key, SystemClock.elapsedRealtime())
             runCatching { gattServer?.cancelConnection(device) }
             return null
         }
@@ -600,7 +601,7 @@ internal class BlePeripheral(
                 data = mapOf("conn" to connection.ordinal, "status" to status))
         }
         if (cancel) {
-            ignored += connection.key
+            ignored.add(connection.key, SystemClock.elapsedRealtime())
             runCatching { gattServer?.cancelConnection(connection.device) }
         }
     }

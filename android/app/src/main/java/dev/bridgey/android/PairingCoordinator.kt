@@ -141,6 +141,9 @@ class PairingCoordinator(
     // MD-9: which Mac was last reconciled as the notification target and which other Macs were
     // cleared. See refreshNotificationTarget().
     private val notificationTargets = NotificationTargetTracker()
+    // BLE CONTROL PLANE: one stable target token per BLE link of the preferred Mac (NotificationBle.kt).
+    private val notificationLinkTokens = NotificationLinkTokens()
+    private val rememberedNotificationMacs = RememberedNotificationMacs()
     // MD-10: the same one-target bookkeeping for Media Continuity (reconcile = fresh state to the
     // new target, clear = "no session" to every other eligible Mac). See refreshMediaTarget().
     private val mediaTargets = NotificationTargetTracker()
@@ -152,6 +155,7 @@ class PairingCoordinator(
         receivable = { applicability(FeatureApplicability.Feature.LINK_TO_PHONE, it, localIsSource = false) == FeatureApplicabilityResult.OFFERED },
         granted = { settings.isEnabled(BridgeyFeature.LINKS, it) },
         peerName = { displayName(it) },
+        networkReady = { requireNetwork(it) },
     )
     val mediaRemote = MediaContinuityManager(
         appContext,
@@ -229,6 +233,17 @@ class PairingCoordinator(
     @Volatile private var mediaGraceRefresh: Job? = null
     @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
     private val bleMediaActions = Dispatchers.IO.limitedParallelism(1)
+    // BLE CONTROL PLANE (BleControlPlane.kt): other small control messages from a link, one at a time;
+    // what each peer took in its last session; clipboard ids already applied over BLE.
+    private val bleControlMessages = Dispatchers.IO.limitedParallelism(1)
+    private val linkCapabilities = LinkCapabilities()
+    private val linkClipboardIds = RecentLinkMessageIds()
+    @Volatile private var lastLinkDevices: Set<String> = emptySet()
+    private val mutableBluetoothLinkedDeviceIds = MutableStateFlow<Set<String>>(emptySet())
+    /** BLE CONTROL PLANE: devices with an authenticated BLE link; the UI lists them as connected over Bluetooth. */
+    val bluetoothLinkedDeviceIds: StateFlow<Set<String>> = mutableBluetoothLinkedDeviceIds.asStateFlow()
+    // Macs whose session still exists here but which already reach this phone over their BLE link.
+    private val sessionSuspect: MutableSet<String> = java.util.concurrent.ConcurrentHashMap.newKeySet()
     // BLE TRANSPORT (Phase B1, BlePeripheral.kt): created only while the flag is on. A separate
     // authenticated channel to trusted devices: never a session, never routed to by any feature.
     private val bleLock = Any()
@@ -509,14 +524,17 @@ class PairingCoordinator(
         peerLifecycle.addObserver(object : PeerLifecycleObserver {
             override fun sessionStarted(deviceId: String) {
                 mutableDeviceDirectoryRevision.update { it + 1 }
-                // MD-4c: resubscribe if the dashboard shows this peer.
+                // MD-4c: resubscribe if the dashboard shows this peer - always on a new session, even when
+                // a BLE-link subscription was kept (BLE CONTROL PLANE); a repeated subscribe is idempotent.
                 synchronized(telemetrySubscription) {
+                    telemetrySubscription.sessionEnded(deviceId)
                     applyTelemetrySubscription(telemetrySubscription.sessionStarted(deviceId))
                 }
                 refreshNotificationTarget() // MD-9
                 refreshMediaTarget() // MD-10
             }
             override fun sessionEnded(deviceId: String) {
+                sessionSuspect.remove(deviceId)
                 deviceSessionEnded(deviceId)
                 refreshNotificationTarget() // MD-9
                 refreshMediaTarget() // MD-10
@@ -595,9 +613,17 @@ class PairingCoordinator(
                 } else if (kind == "media.remote.action") {
                     // One at a time, in arrival order (as on the TCP reader): pause/play never swap.
                     scope.launch(bleMediaActions) { receiveBleMediaAction(deviceId, plaintext) }
+                } else {
+                    scope.launch(bleControlMessages) { receiveBleControlMessage(deviceId, kind, plaintext) }
                 }
             },
-            onLinksChanged = { scope.launch { refreshMediaTarget() } }, // P5: MD-10 candidates over BLE
+            onLinksChanged = {
+                scope.launch {
+                    refreshNotificationTarget() // BLE CONTROL PLANE: the preferred Mac over its link
+                    refreshMediaTarget() // P5: MD-10 candidates over BLE
+                    linksChanged()
+                }
+            },
         ).also { blePeripheral = it }
         peripheral.start()
     }
@@ -851,6 +877,10 @@ class PairingCoordinator(
         // P5: nothing of this Mac stays a media candidate over BLE (before its session ends).
         mediaContinuityBle.forget(deviceId)
         bleMediaStates.forget(deviceId)
+        notificationLinkTokens.forget(deviceId)
+        rememberedNotificationMacs.forget(deviceId)
+        linkCapabilities.forget(deviceId)
+        linkClipboardIds.forget(deviceId)
         synchronized(bleLock) { blePeripheral?.closeDevice(deviceId) }
         linkOutages.forget(deviceId)
         retryShadow.forget(deviceId)
@@ -913,7 +943,9 @@ class PairingCoordinator(
         onResult: (ClipboardSendResult) -> Unit = {},
     ) {
         val name = displayName(deviceId)
-        if (applicability(FeatureApplicability.Feature.CLIPBOARD, deviceId, localIsSource = true) != FeatureApplicabilityResult.OFFERED) {
+        if (applicability(FeatureApplicability.Feature.CLIPBOARD, deviceId, localIsSource = true) != FeatureApplicabilityResult.OFFERED &&
+            !offeredOverLink(BridgeyFeature.CLIPBOARD, deviceId)
+        ) {
             val connected = peers.connectedSession(deviceId) != null
             mutableClipboardStatus.value = if (connected) "Clipboard is turned off on one of your devices" else "$name is not connected — clipboard was not sent"
             onResult(if (connected) ClipboardSendResult.DISABLED else ClipboardSendResult.NOT_CONNECTED)
@@ -933,9 +965,15 @@ class PairingCoordinator(
         val plaintext = richContent?.encode() ?: text.toByteArray(Charsets.UTF_8)
         val kind = if (richContent == null) "clipboard.update" else "clipboard.rich"
         val messageId = UUID.randomUUID().toString()
+        // BLE CONTROL PLANE: without a session only what fits one BLE message goes (no fragmentation).
+        if (peers.connectedSession(deviceId) == null && bleClipboardPlaintext(messageId, plaintext) == null) {
+            mutableClipboardStatus.value = "Clipboard is too large to send over Bluetooth. Connect to the same Wi-Fi."
+            onResult(ClipboardSendResult.TOO_LARGE)
+            return
+        }
         clipboardSends.begin(deviceId, messageId)
         clipboardCompletions[messageId] = onResult
-        if (!send(deviceId, kind, plaintext, messageId)) {
+        if (!send(deviceId, kind, plaintext, messageId, DeliveryClass.SMALL_CONTROL)) {
             finishClipboardSend(messageId, ClipboardSendResult.NOT_CONNECTED, "$name is not connected — clipboard was not sent") {
                 clipboardSends.failed(deviceId, messageId)
             }
@@ -946,7 +984,7 @@ class PairingCoordinator(
         scope.launch {
             delay(3_000)
             if (!clipboardSends.isPending(deviceId, messageId)) return@launch
-            if (!send(deviceId, kind, plaintext, messageId)) return@launch // session gone: deviceEnded fails it
+            if (!send(deviceId, kind, plaintext, messageId, DeliveryClass.SMALL_CONTROL)) return@launch // no route: deviceUnreachable fails it
             delay(3_000)
             finishClipboardSend(messageId, ClipboardSendResult.NO_ACKNOWLEDGEMENT, "$name did not confirm the clipboard") {
                 clipboardSends.timeOut(deviceId, messageId)
@@ -976,7 +1014,8 @@ class PairingCoordinator(
      * peer's capability/grant from its features.update.
      */
     private fun telemetryAllowed(metric: TelemetryMetric, deviceId: String): Boolean =
-        settings.isEnabled(metric.feature, deviceId) && peers.capabilities(deviceId)?.get(metric.feature.key) == true
+        settings.isEnabled(metric.feature, deviceId) && peers.capabilities(deviceId)?.get(metric.feature.key) == true ||
+            offeredOverLink(metric.feature, deviceId) // BLE CONTROL PLANE: telemetry continues over the link
 
     /** UI: whether [deviceId]'s [metric] can be shown at all (otherwise it is not offered). */
     internal fun isTelemetryAvailable(metric: TelemetryMetric, deviceId: String): Boolean = telemetryAllowed(metric, deviceId)
@@ -988,29 +1027,30 @@ class PairingCoordinator(
     fun sendBattery(level: Int, isCharging: Boolean) {
         localBattery = RemoteBatteryStatus(level.coerceIn(0, 100), isCharging)
         peers.connectedInOrder().forEach { publishBattery(it.deviceId) }
+        lastLinkDevices.filter { peers.connectedSession(it) == null }.forEach { publishBattery(it) } // BLE CONTROL PLANE
     }
 
     private fun publishBattery(deviceId: String, force: Boolean = false) {
         val status = localBattery ?: return
-        if (!telemetryAllowed(TelemetryMetric.BATTERY, deviceId)) return
+        if (!telemetryAllowed(TelemetryMetric.BATTERY, deviceId) && !offeredOverLink(BridgeyFeature.BATTERY, deviceId)) return
         if (!force && lastSentBattery[deviceId] == status) return
         val payload = JSONObject().put("level", status.level).put("isCharging", status.isCharging).toString().toByteArray()
-        if (send(deviceId, "battery.update", payload)) {
+        if (send(deviceId, "battery.update", payload, deliveryClass = DeliveryClass.SMALL_CONTROL)) {
             lastSentBattery[deviceId] = status
             android.util.Log.i("Bridgey", "PLUGIN battery sent level=${status.level} charging=${status.isCharging}")
         }
     }
 
     /** Storage goes only to peers displaying this phone, each behind its own 100 MiB dead-band. */
-    fun publishLocalStorage(force: Boolean = false) {
+    fun publishLocalStorage(force: Boolean = false, linkDue: Boolean = true) {
         if (telemetrySubscribers.isEmpty()) return
         val status = currentAndroidStorageStatus(appContext) ?: return
         val payload = JSONObject().put("version", 1).put("storageUsedBytes", status.usedBytes)
             .put("storageTotalBytes", status.totalBytes).toString().toByteArray()
         telemetrySubscribers.deviceIds().forEach { deviceId ->
-            if (!telemetryAllowed(TelemetryMetric.STORAGE, deviceId)) return@forEach
+            if (!telemetryAllowed(TelemetryMetric.STORAGE, deviceId) || !telemetryDue(deviceId, linkDue)) return@forEach
             if (!force && !telemetrySubscribers.shouldSend(storage = status, to = deviceId)) return@forEach
-            if (send(deviceId, "telemetry.update", payload)) {
+            if (send(deviceId, "telemetry.update", payload, deliveryClass = DeliveryClass.SMALL_CONTROL)) {
                 telemetrySubscribers.sent(storage = status, to = deviceId)
                 android.util.Log.i("Bridgey", "PLUGIN storage sent usedBytes=${status.usedBytes} totalBytes=${status.totalBytes}")
             }
@@ -1018,15 +1058,15 @@ class PairingCoordinator(
     }
 
     /** Mirrors [publishLocalStorage]: same subscribers, same per-subscriber dead-band. */
-    fun publishLocalMemory(force: Boolean = false) {
+    fun publishLocalMemory(force: Boolean = false, linkDue: Boolean = true) {
         if (telemetrySubscribers.isEmpty()) return
         val status = currentAndroidMemoryStatus(appContext) ?: return
         val payload = JSONObject().put("version", 1).put("memoryUsedBytes", status.usedBytes)
             .put("memoryTotalBytes", status.totalBytes).toString().toByteArray()
         telemetrySubscribers.deviceIds().forEach { deviceId ->
-            if (!telemetryAllowed(TelemetryMetric.MEMORY, deviceId)) return@forEach
+            if (!telemetryAllowed(TelemetryMetric.MEMORY, deviceId) || !telemetryDue(deviceId, linkDue)) return@forEach
             if (!force && !telemetrySubscribers.shouldSend(memory = status, to = deviceId)) return@forEach
-            if (send(deviceId, "telemetry.update", payload)) {
+            if (send(deviceId, "telemetry.update", payload, deliveryClass = DeliveryClass.SMALL_CONTROL)) {
                 telemetrySubscribers.sent(memory = status, to = deviceId)
                 android.util.Log.i("Bridgey", "PLUGIN memory sent usedBytes=${status.usedBytes} totalBytes=${status.totalBytes}")
             }
@@ -1037,8 +1077,8 @@ class PairingCoordinator(
      * One /proc/stat sample per tick, shared by every subscriber. The first sample after the first
      * subscribe only seeds the baseline; a read failure sends an explicit `cpuUnavailable`.
      */
-    private fun publishLocalCpu() {
-        val targets = telemetrySubscribers.deviceIds().filter { telemetryAllowed(TelemetryMetric.CPU, it) }
+    private fun publishLocalCpu(linkDue: Boolean = true) {
+        val targets = telemetrySubscribers.deviceIds().filter { telemetryAllowed(TelemetryMetric.CPU, it) && telemetryDue(it, linkDue) }
         if (targets.isEmpty()) return
         val sample = readProcStatCpuSample()
         val previous = previousCpuSample
@@ -1054,13 +1094,13 @@ class PairingCoordinator(
             CpuStatus.Unavailable -> payload.put("cpuUnavailable", true)
         }
         val bytes = payload.toString().toByteArray()
-        targets.forEach { send(it, "telemetry.update", bytes) }
+        targets.forEach { send(it, "telemetry.update", bytes, deliveryClass = DeliveryClass.SMALL_CONTROL) }
         android.util.Log.i("Bridgey", "PLUGIN cpu sent $status")
     }
 
     /** Thermal state (plus best-effort Celsius) to every subscriber. */
-    fun publishLocalTemperature() {
-        val targets = telemetrySubscribers.deviceIds().filter { telemetryAllowed(TelemetryMetric.TEMPERATURE, it) }
+    fun publishLocalTemperature(linkDue: Boolean = true) {
+        val targets = telemetrySubscribers.deviceIds().filter { telemetryAllowed(TelemetryMetric.TEMPERATURE, it) && telemetryDue(it, linkDue) }
         if (targets.isEmpty()) return
         val status = currentAndroidTemperatureStatus(appContext)
         val payload = JSONObject().put("version", 1)
@@ -1072,7 +1112,7 @@ class PairingCoordinator(
             TemperatureStatus.Unavailable -> payload.put("temperatureUnavailable", true)
         }
         val bytes = payload.toString().toByteArray()
-        targets.forEach { send(it, "telemetry.update", bytes) }
+        targets.forEach { send(it, "telemetry.update", bytes, deliveryClass = DeliveryClass.SMALL_CONTROL) }
         android.util.Log.i("Bridgey", "PLUGIN temperature sent $status")
     }
 
@@ -1084,7 +1124,7 @@ class PairingCoordinator(
         // Decide and queue under the subscription's lock, so a concurrent sessionStarted cannot
         // reorder an unsubscribe and a subscribe on the wire.
         synchronized(telemetrySubscription) {
-            applyTelemetrySubscription(telemetrySubscription.show(deviceId) { peers.connectedSession(it) != null })
+            applyTelemetrySubscription(telemetrySubscription.show(deviceId) { peers.connectedSession(it) != null || transportState(it).linkReady })
         }
     }
 
@@ -1094,10 +1134,12 @@ class PairingCoordinator(
                 is TelemetrySubscription.Change.Subscribe -> change.deviceId to "telemetry.subscribe"
                 is TelemetrySubscription.Change.Unsubscribe -> change.deviceId to "telemetry.unsubscribe"
             }
-            peers.deliver(deviceId) { session ->
+            val viaSession = peers.deliver(deviceId) { session ->
                 session.outbox.enqueue { session.send(Message(kind = kind, sessionId = session.id)) }
                 true
             }
+            // BLE CONTROL PLANE: without a session the subscription goes over the device's link.
+            if (!viaSession) synchronized(bleLock) { blePeripheral }?.sendMessage(deviceId, kind, "{}".toByteArray())
         }
     }
 
@@ -1105,10 +1147,15 @@ class PairingCoordinator(
     private fun receiveTelemetrySubscribe(current: Session, message: Message) {
         val sender = peers.connectedDeviceId(current) ?: return
         if (message.sessionId != current.id) return
+        telemetrySubscribed(sender)
+    }
+
+    /** [sender] (over its session or its BLE link) shows this phone: join the sampling loop, send values now. */
+    private fun telemetrySubscribed(sender: String) {
         addTelemetrySubscriber(sender)
         publishBattery(sender, force = true)
-        publishLocalStorage()
-        publishLocalMemory()
+        publishLocalStorage(force = true)
+        publishLocalMemory(force = true)
     }
 
     private fun receiveTelemetryUnsubscribe(current: Session, message: Message) {
@@ -1116,6 +1163,9 @@ class PairingCoordinator(
         if (message.sessionId != current.id) return
         removeTelemetrySubscriber(sender)
     }
+
+    /** BLE CONTROL PLANE: a subscriber reachable only over its BLE link is sampled every 15 s, not every 3 s. */
+    private fun telemetryDue(deviceId: String, linkDue: Boolean): Boolean = linkDue || peers.connectedSession(deviceId) != null
 
     /** Guards the sampling job only (never held while sending or calling out). */
     private val telemetrySamplingLock = Any()
@@ -1134,11 +1184,13 @@ class PairingCoordinator(
         previousCpuSample = null
         telemetrySamplingJob?.cancel()
         telemetrySamplingJob = scope.launch {
+            var tick = 0L
             while (!telemetrySubscribers.isEmpty()) {
-                publishLocalStorage()
-                publishLocalMemory()
-                publishLocalCpu()
-                publishLocalTemperature()
+                val linkDue = tick++ % TELEMETRY_LINK_EVERY_TICKS == 0L
+                publishLocalStorage(linkDue = linkDue)
+                publishLocalMemory(linkDue = linkDue)
+                publishLocalCpu(linkDue)
+                publishLocalTemperature(linkDue)
                 delay(TELEMETRY_SAMPLING_INTERVAL_MILLIS)
             }
         }
@@ -1167,6 +1219,7 @@ class PairingCoordinator(
      * acknowledgement, timeout or disconnect never touches another device's request.
      */
     fun sendPing(deviceId: String) {
+        if (!requireNetwork(deviceId)) return // BLE CONTROL PLANE: ping needs the session
         val name = displayName(deviceId)
         if (applicability(FeatureApplicability.Feature.PING, deviceId, localIsSource = true) != FeatureApplicabilityResult.OFFERED) {
             mutablePingStatus.value = if (peers.connectedSession(deviceId) == null) "$name is not connected"
@@ -1362,11 +1415,9 @@ class PairingCoordinator(
         conversationId: String? = null,
         deviceId: String? = null,
     ) {
-        val connectedSession = notificationSession(deviceId) ?: return
+        val target = notificationRouteTarget(deviceId) ?: return
         scope.launch(notificationSendDispatcher) {
-            if (notificationSession(deviceId) !== connectedSession) return@launch
-            // BRIDGEY CONNECTIVITY CRASH FIX (2026-09-25): see sendBattery's identical guard for why.
-            val pairingKey = connectedSession.pairingKey ?: return@launch
+            if (notificationTargetId() != target) return@launch
             val payload = JSONObject()
                 .put("packageName", packageName.take(256))
                 .put("applicationName", applicationName.take(128))
@@ -1403,20 +1454,18 @@ class PairingCoordinator(
                 })
                 .toString()
                 .toByteArray()
-            val encrypted = Crypto.encrypt(pairingKey, payload)
-            if (connectedSession.send(
-                    Message(
-                        kind = "notifications.post",
-                        sessionId = connectedSession.id,
-                        messageId = UUID.randomUUID().toString(),
-                        nonce = encrypted.nonce,
-                        ciphertext = encrypted.ciphertext,
-                    ),
-                )
-            ) {
+            // BLE CONTROL PLANE: the session when connected, else the preferred Mac's BLE link (no icon,
+            // padded; a call keeps its actions and routes - NotificationBle.kt).
+            if (send(target, "notifications.post", payload, deliveryClass = DeliveryClass.SMALL_CONTROL)) {
                 android.util.Log.i("Bridgey", "PLUGIN notification sent package=$packageName")
             }
         }
+    }
+
+    /** The target an operation is pinned to: [deviceId] when given and still the target, else the target. */
+    private fun notificationRouteTarget(deviceId: String? = null): String? {
+        val target = notificationTargetId() ?: return null
+        return target.takeIf { deviceId == null || deviceId == it }
     }
 
     fun sendNotificationRemoved(notificationId: String) {
@@ -1465,15 +1514,18 @@ class PairingCoordinator(
                 .toString()
                 .toByteArray()
             val encrypted = Crypto.encrypt(pairingKey, payload)
-            connectedSession.send(
-                Message(
-                    kind = "notifications.sync",
-                    sessionId = connectedSession.id,
-                    messageId = UUID.randomUUID().toString(),
-                    nonce = encrypted.nonce,
-                    ciphertext = encrypted.ciphertext,
-                ),
-            )
+            // The session's own outbox, like posts and removes (send()): a sync never overtakes a post.
+            connectedSession.outbox.enqueue {
+                connectedSession.send(
+                    Message(
+                        kind = "notifications.sync",
+                        sessionId = connectedSession.id,
+                        messageId = UUID.randomUUID().toString(),
+                        nonce = encrypted.nonce,
+                        ciphertext = encrypted.ciphertext,
+                    ),
+                )
+            }
         }
         android.util.Log.i("Bridgey", "PLUGIN notification sync sent ids=${notificationIds.size} parts=${parts.size}")
     }
@@ -1507,10 +1559,22 @@ class PairingCoordinator(
      */
     private fun refreshNotificationTarget() {
         synchronized(notificationTargets) {
-            val eligible = notificationEligibleSessions()
-            val target = notificationTarget(settings.state.value.preferredDeviceId, activePeerId, eligible.keys.toList())
+            val overTcp = notificationEligibleSessions()
+            val preferred = settings.state.value.preferredDeviceId
+            // BLE CONTROL PLANE: the preferred Mac stays eligible over its authenticated BLE link alone.
+            val bleLinks = synchronized(bleLock) { blePeripheral }?.status()?.links?.mapValues { it.value.session }.orEmpty()
+            val sessions = peers.connectedInOrder().map { it.deviceId }.toSet()
+            rememberedNotificationMacs.update(overTcp.keys, sessions)
+            // Capabilities exist only with a session: over the link alone, "offered" = eligible over TCP
+            // earlier in this run and still granted here.
+            val overLink = notificationLinkCandidate(
+                preferred, bleLinks, sessions,
+                offered = { it in rememberedNotificationMacs && settings.isEnabled(BridgeyFeature.NOTIFICATIONS, it) },
+            )
+            val eligible: Map<String, Any> = overTcp + listOfNotNull(overLink?.let { (id, link) -> id to notificationLinkTokens.token(id, link) })
+            val target = notificationTarget(preferred, activePeerId, eligible.keys.toList())
             val step = notificationTargets.update(target, eligible)
-            step.clear.forEach { sendNotificationClear(it, eligible.getValue(it)) }
+            step.clear.forEach { id -> overTcp[id]?.let { sendNotificationClear(id, it) } }
             step.reconcile?.let(BridgeyNotificationListenerService::requestReconciliation)
             step.reconcile?.let { diagnostics.record("feature", "resync_requested", "notifications", peer = it) }
             if (step.reconcile != null || step.clear.isNotEmpty()) {
@@ -1608,25 +1672,16 @@ class PairingCoordinator(
 
     private fun sendNotificationReference(kind: String, notificationId: String) {
         if (notificationId.isBlank()) return
-        val connectedSession = notificationSession() ?: return
+        val target = notificationRouteTarget() ?: return
         scope.launch(notificationSendDispatcher) {
-            if (notificationSession() !== connectedSession) return@launch
-            // BRIDGEY CONNECTIVITY CRASH FIX (2026-09-25): see sendBattery's identical guard for why.
-            val pairingKey = connectedSession.pairingKey ?: return@launch
+            if (notificationTargetId() != target) return@launch
             val payload = JSONObject()
                 .put("notificationId", notificationId.take(512))
                 .toString()
                 .toByteArray()
-            val encrypted = Crypto.encrypt(pairingKey, payload)
-            connectedSession.send(
-                Message(
-                    kind = kind,
-                    sessionId = connectedSession.id,
-                    messageId = UUID.randomUUID().toString(),
-                    nonce = encrypted.nonce,
-                    ciphertext = encrypted.ciphertext,
-                ),
-            )
+            // BLE CONTROL PLANE: notifications.remove is on the BLE table; anything else stays on the session.
+            val deliveryClass = if (kind == "notifications.remove") DeliveryClass.SMALL_CONTROL else DeliveryClass.SESSION_ONLY
+            send(target, kind, payload, deliveryClass = deliveryClass)
         }
     }
 
@@ -1637,7 +1692,9 @@ class PairingCoordinator(
 
     /** MD-3: asks exactly [deviceId] to ring. */
     fun startFinding(deviceId: String): Boolean {
-        if (applicability(FeatureApplicability.Feature.FIND_DEVICE, deviceId, localIsSource = true) != FeatureApplicabilityResult.OFFERED) {
+        if (applicability(FeatureApplicability.Feature.FIND_DEVICE, deviceId, localIsSource = true) != FeatureApplicabilityResult.OFFERED &&
+            !offeredOverLink(BridgeyFeature.FIND_DEVICE, deviceId)
+        ) {
             return false
         }
         return sendFindCommand("find.start", deviceId)
@@ -1664,25 +1721,56 @@ class PairingCoordinator(
     }
 
     private fun sendFindCommand(kind: String, deviceId: String): Boolean =
-        send(deviceId, kind, JSONObject().put("alertId", "active").toString().toByteArray())
+        send(deviceId, kind, JSONObject().put("alertId", "active").toString().toByteArray(), deliveryClass = DeliveryClass.SMALL_CONTROL)
 
     /** MD-3: a device's session ended - drop only that device's Ping and Find state. */
     private fun deviceSessionEnded(deviceId: String) {
-        // MD-4c: only this peer's telemetry, subscription and dead-band state go away.
-        mutableTelemetry.update { DeviceTelemetryStore.remove(it, deviceId) }
         lastSentBattery.remove(deviceId)
-        removeTelemetrySubscriber(deviceId)
-        telemetrySubscription.sessionEnded(deviceId)
-        clipboardDeviceEnded(deviceId) // MD-5
+        // BLE CONTROL PLANE: telemetry, clipboard and Find continue over the device's BLE link; they end with it.
+        if (!transportState(deviceId).linkReady) deviceUnreachable(deviceId)
         endFileTransfers(deviceId) // MD-6
         quickActions.deviceEnded(deviceId) // MD-7
         if (pings.deviceEnded(deviceId)) mutablePingStatus.value = "${displayName(deviceId)} disconnected"
+        mutableDeviceDirectoryRevision.update { it + 1 }
+    }
+
+    /** No session and no BLE link to [deviceId] any more: its pending clipboard sends and Find state end. */
+    private fun deviceUnreachable(deviceId: String) {
+        // MD-4c: only this peer's telemetry, subscription and dead-band state go away.
+        mutableTelemetry.update { DeviceTelemetryStore.remove(it, deviceId) }
+        removeTelemetrySubscriber(deviceId)
+        telemetrySubscription.sessionEnded(deviceId)
+        clipboardDeviceEnded(deviceId) // MD-5
         synchronized(findLock) {
             if (find.deviceEnded(deviceId)) stopPhoneRinging()
             mutableRemoteRinging.value = find.remoteRinging()
         }
-        mutableDeviceDirectoryRevision.update { it + 1 }
     }
+
+    /** BLE CONTROL PLANE: a link that went away with no session ends that device's state; a new one gets the battery. */
+    private fun linksChanged() {
+        val now = synchronized(bleLock) { blePeripheral }?.status()?.links?.keys?.toSet().orEmpty()
+        val previous = lastLinkDevices
+        lastLinkDevices = now
+        mutableBluetoothLinkedDeviceIds.value = now
+        (previous - now).forEach { sessionSuspect.remove(it) } // the link that showed the session dead is gone
+        (previous - now).filter { peers.connectedSession(it) == null }.forEach(::deviceUnreachable)
+        (now - previous).filter { peers.connectedSession(it) == null }.forEach {
+            publishBattery(it, force = true)
+            synchronized(telemetrySubscription) {
+                telemetrySubscription.sessionEnded(it)
+                applyTelemetrySubscription(telemetrySubscription.sessionStarted(it))
+            }
+        }
+    }
+
+    /** BLE CONTROL PLANE: [feature] may use [deviceId]'s BLE link alone (BleControlPlane.kt linkOffered). */
+    private fun offeredOverLink(feature: BridgeyFeature, deviceId: String): Boolean = linkOffered(
+        sessionUp = peers.connectedSession(deviceId) != null,
+        linkReady = transportState(deviceId).linkReady,
+        peerTookFeature = linkCapabilities.has(deviceId, feature.key),
+        locallyAllowed = settings.isEnabled(feature, deviceId),
+    )
 
     /** MD-3: the local Find grant for this device was revoked - it may no longer make this phone ring. */
     private fun deviceAuthorizationChanged(deviceId: String) {
@@ -1697,10 +1785,22 @@ class PairingCoordinator(
     }
 
     /** Connected devices to which [feature] is offered from this device (MD-3 target picker). */
-    internal fun targets(feature: FeatureApplicability.Feature): List<DeviceDirectoryEntry> = deviceDirectory().filter {
-        it.connection == PeerConnectionState.CONNECTED &&
-            applicability(feature, it.deviceId, localIsSource = true) == FeatureApplicabilityResult.OFFERED
-    }
+    internal fun targets(feature: FeatureApplicability.Feature): List<DeviceDirectoryEntry> =
+        deviceDirectory().filter { offeredTo(feature, it) }
+
+    /**
+     * Whether [feature] is offered from this device to [deviceId] now. BLE CONTROL PLANE: a device
+     * reachable only over its BLE link keeps the features that work over the link (clipboard, find).
+     */
+    internal fun offeredTo(feature: FeatureApplicability.Feature, deviceId: String): Boolean =
+        deviceDirectory().firstOrNull { it.deviceId == deviceId }?.let { offeredTo(feature, it) } == true
+
+    private fun offeredTo(feature: FeatureApplicability.Feature, entry: DeviceDirectoryEntry): Boolean =
+        if (entry.connection == PeerConnectionState.CONNECTED) {
+            applicability(feature, entry.deviceId, localIsSource = true) == FeatureApplicabilityResult.OFFERED
+        } else {
+            LINK_FEATURES[feature]?.let { offeredOverLink(it, entry.deviceId) } == true
+        }
 
     private fun displayName(deviceId: String): String = device(deviceId)?.name ?: "The device"
 
@@ -1715,12 +1815,18 @@ class PairingCoordinator(
             message.nonce ?: return failSession(current, "Invalid encrypted find-device message"),
             message.ciphertext ?: return failSession(current, "Invalid encrypted find-device message"),
         ) ?: return failSession(current, "Invalid encrypted find-device message")
-        if (runCatching { JSONObject(plaintext.toString(Charsets.UTF_8)).getString("alertId") }.isFailure) {
-            return failSession(current, "Invalid find-device message")
-        }
+        if (findAlertId(plaintext) == null) return failSession(current, "Invalid find-device message")
+        handleFindCommand(sender, plaintext, start, session = current)
+    }
+
+    /** find.start / find.stop from [sender], over its [session] or (null) its BLE link. */
+    private fun handleFindCommand(sender: String, plaintext: ByteArray, start: Boolean, session: Session?) {
+        if (start && !settings.isEnabled(BridgeyFeature.FIND_DEVICE, sender)) return
+        if (findAlertId(plaintext) == null) return
         synchronized(findLock) {
-            // Re-checked under the lock: a session that ended meanwhile must not leave state behind.
-            if (peers.connectedSession(sender) !== current) return
+            // Re-checked under the lock: a session (or link) that ended meanwhile must not leave state behind.
+            if (session != null && peers.connectedSession(sender) !== session) return
+            if (session == null && !transportState(sender).linkReady) return
             if (start) {
                 if (find.localRingRequested(sender)) {
                     startPhoneRinging()
@@ -2554,6 +2660,8 @@ class PairingCoordinator(
     )
 
     private fun receive(current: Session, message: Message) {
+        // Anything over the session shows it reaches the Mac: no longer suspect.
+        peers.connectedDeviceId(current)?.let(sessionSuspect::remove)
         // QR Pairing v1 §7.1: a phone accepts qrpair.* only on its own QR dial (QrPairingInitiator),
         // never on a session of the v1 protocol.
         if (message.kind.startsWith("qrpair.")) {
@@ -2950,6 +3058,7 @@ class PairingCoordinator(
      * the ack goes back over that link. An invalid message is ignored (there is no session to fail).
      */
     private fun receiveBleMediaAction(sender: String, plaintext: ByteArray) {
+        peerReachedOverLink(sender)
         if (!acceptsMediaRemoteAction(sender, mediaTargets.target)) {
             diagnostics.record("media", "ble_message_ignored", outcome = "not_target", peer = sender)
             return
@@ -3020,6 +3129,105 @@ class PairingCoordinator(
         }
         videoChannel.receive(message.kind, payload)
     }
+
+    // region BLE CONTROL PLANE: messages from a Mac over its authenticated BLE link (no session envelope:
+    // the link's AEAD sequence already refuses replay and reordering). Same checks as over TCP.
+
+    private fun receiveBleControlMessage(sender: String, kind: String, plaintext: ByteArray) {
+        peerReachedOverLink(sender)
+        when (kind) {
+            "notifications.action" -> receiveLinkCallAction(sender, plaintext)
+            "clipboard.update", "clipboard.rich" -> receiveLinkClipboard(sender, plaintext, rich = kind == "clipboard.rich")
+            "clipboard.ack", "clipboard.rejected" -> {
+                val messageId = parseBleClipboard(plaintext)?.first ?: return
+                if (kind == "clipboard.ack") {
+                    finishClipboardSend(messageId, ClipboardSendResult.DELIVERED, "Delivered to ${displayName(sender)}") {
+                        clipboardSends.acknowledge(messageId, from = sender)
+                    }
+                } else {
+                    finishClipboardSend(messageId, ClipboardSendResult.DISABLED, "Clipboard is turned off on ${displayName(sender)}") {
+                        clipboardSends.reject(messageId, from = sender)
+                    }
+                }
+            }
+            "battery.update" -> receiveLinkBattery(sender, plaintext)
+            "telemetry.update" -> if (!applyTelemetryUpdate(sender, plaintext) { settings.isEnabled(it, sender) && linkCapabilities.has(sender, it.key) }) {
+                diagnostics.record("telemetry", "ble_message_ignored", outcome = "invalid", peer = sender)
+            }
+            "telemetry.subscribe" -> telemetrySubscribed(sender)
+            "telemetry.unsubscribe" -> removeTelemetrySubscriber(sender)
+            "find.start", "find.stop" -> handleFindCommand(sender, plaintext, start = kind == "find.start", session = null)
+            "find.started", "find.stopped" -> {
+                if (findAlertId(plaintext) != "active") return
+                synchronized(findLock) {
+                    find.remoteReported(sender, kind == "find.started")
+                    mutableRemoteRinging.value = find.remoteRinging()
+                }
+            }
+            else -> diagnostics.record("transport", "ble_message_ignored", outcome = "no_handler", peer = sender)
+        }
+    }
+
+    /** Over BLE only a call's own actions (answer / decline / hang up) - never any other notification action. */
+    private fun receiveLinkCallAction(sender: String, plaintext: ByteArray) {
+        // Identity-only log lines (never the notification's content): which gate refused a BLE call action.
+        fun ignored(reason: String) {
+            android.util.Log.i("Bridgey", "PLUGIN call action over BLE ignored reason=$reason peer=${sender.take(8)}")
+            diagnostics.record("notification", "ble_message_ignored", outcome = reason, peer = sender)
+        }
+        if (!settings.isEnabled(BridgeyFeature.NOTIFICATIONS, sender)) return ignored("not_granted")
+        if (!acceptsNotificationCommand(sender, notificationTargetId())) return ignored("not_target") // BCS-2 target rule, as over TCP
+        val payload = runCatching { JSONObject(plaintext.toString(Charsets.UTF_8)) }.getOrNull() ?: return ignored("invalid")
+        val notificationId = payload.optString("notificationId")
+        val actionToken = payload.optString("actionToken")
+        val route = payload.optString("route").takeIf { payload.has("route") }
+        if (payload.has("replyText") || !isValidNotificationActionPayload(notificationId, actionToken, null) || !isValidAudioRoute(route)) {
+            return ignored("invalid")
+        }
+        if (!BridgeyNotificationListenerService.isCallNotification(notificationId)) return ignored("not_a_call")
+        val performed = BridgeyNotificationListenerService.perform(notificationId, actionToken, null, route)
+        android.util.Log.i("Bridgey", "PLUGIN call action over BLE performed=$performed peer=${sender.take(8)}")
+        diagnostics.record("notification", "action_requested", outcome = if (performed) "ble" else "ble_not_performed", peer = sender)
+    }
+
+    private fun receiveLinkClipboard(sender: String, plaintext: ByteArray, rich: Boolean) {
+        val (messageId, body) = parseBleClipboard(plaintext) ?: return
+        val senderAccepted = device(sender)?.let { ClipboardReceiveAction.acceptsSender(it.profile, localProfile) } ?: false
+        if (!senderAccepted || !settings.isEnabled(BridgeyFeature.CLIPBOARD, sender)) {
+            send(sender, "clipboard.rejected", ByteArray(0), messageId, DeliveryClass.SMALL_CONTROL)
+            return
+        }
+        // A retry of a message already applied is acknowledged again, never applied twice.
+        if (!linkClipboardIds.accept(sender, messageId)) {
+            send(sender, "clipboard.ack", ByteArray(0), messageId, DeliveryClass.SMALL_CONTROL)
+            return
+        }
+        val clip = if (rich) {
+            val content = RichClipboardContent.decode(body) ?: return
+            ClipData.newHtmlText("Bridgey", content.text, content.html)
+        } else {
+            val text = body.toString(Charsets.UTF_8)
+            if (text.isEmpty() || !clipboardTextFits(text)) return
+            ClipData.newPlainText("Bridgey", text)
+        }
+        appContext.getSystemService(ClipboardManager::class.java).setPrimaryClip(clip)
+        diagnostics.record("clipboard", if (rich) "rich_received" else "text_received", outcome = "ble")
+        send(sender, "clipboard.ack", ByteArray(0), messageId, DeliveryClass.SMALL_CONTROL)
+    }
+
+    private fun receiveLinkBattery(sender: String, plaintext: ByteArray) {
+        if (!settings.isEnabled(BridgeyFeature.BATTERY, sender)) return
+        val payload = runCatching { JSONObject(plaintext.toString(Charsets.UTF_8)) }.getOrNull() ?: return
+        val level = payload.optInt("level", -1)
+        if (level !in 0..100 || payload.opt("isCharging") !is Boolean) return
+        val battery = RemoteBatteryStatus(level, payload.getBoolean("isCharging"))
+        mutableTelemetry.update { DeviceTelemetryStore.update(it, sender) { values -> values.copy(battery = battery) } }
+    }
+
+    private fun findAlertId(plaintext: ByteArray): String? =
+        runCatching { JSONObject(plaintext.toString(Charsets.UTF_8)).getString("alertId") }.getOrNull()
+
+    // endregion
 
     private fun receiveNotificationAction(current: Session, message: Message) {
         if (!settings.isEnabled(BridgeyFeature.NOTIFICATIONS, current.remoteDeviceId)) {
@@ -3792,9 +4000,52 @@ class PairingCoordinator(
         }
     }
 
+    /**
+     * UI: whether the card shows [feature] for [deviceId]. BLE CONTROL PLANE: a device reachable only
+     * over its BLE link keeps everything it took in its last session - nothing disappears; a feature
+     * that needs the session then asks for Wi-Fi ([requireNetwork]).
+     */
+    internal fun shownOnCard(feature: FeatureApplicability.Feature, deviceId: String): Boolean {
+        val peer = device(deviceId) ?: return false
+        val entry = if (peer.connection != PeerConnectionState.CONNECTED && transportState(deviceId).linkReady) {
+            peer.copy(capabilities = linkCapabilities.of(deviceId))
+        } else peer
+        return FeatureApplicability.evaluate(feature, localProfile, entry, localIsSource = true) { key ->
+            BridgeyFeature.entries.firstOrNull { it.key == key }?.let { settings.isEnabled(it, deviceId) } ?: true
+        } == FeatureApplicabilityResult.OFFERED
+    }
+
+    private val mutableWifiRequired = MutableStateFlow<String?>(null)
+    /** BLE CONTROL PLANE: the "connect to the same Wi-Fi" notice to show, or null. */
+    val wifiRequired: StateFlow<String?> = mutableWifiRequired.asStateFlow()
+
+    fun dismissWifiRequired() {
+        mutableWifiRequired.value = null
+    }
+
+    /**
+     * True when [deviceId] has a session (the feature may go ahead). With only its BLE link up, shows
+     * the Wi-Fi notice and returns false - the feature does nothing.
+     */
+    fun requireNetwork(deviceId: String?): Boolean {
+        if (deviceId == null || peers.connectedSession(deviceId) != null) return true
+        if (!transportState(deviceId).linkReady) return true // not reachable at all: the feature reports it itself
+        mutableWifiRequired.value = wifiRequiredNotice(displayName(deviceId))
+        return false
+    }
+
     /** The transport layer's view of one peer's routes: the only input [send] routes on. */
-    private fun transportState(to: String): PeerTransportState =
-        PeerTransportState(linkReady = synchronized(bleLock) { blePeripheral }?.status()?.links?.containsKey(to) == true)
+    private fun transportState(to: String): PeerTransportState = PeerTransportState(
+        linkReady = synchronized(bleLock) { blePeripheral }?.status()?.links?.containsKey(to) == true,
+        sessionSuspect = to in sessionSuspect,
+    )
+
+    /** The Mac just reached this phone over its BLE link: a session to it that still exists is suspect. */
+    private fun peerReachedOverLink(deviceId: String) {
+        if (peers.connectedSession(deviceId) != null && sessionSuspect.add(deviceId)) {
+            diagnostics.record("transport", "tcp_suspected", outcome = "mac_uses_ble", peer = deviceId)
+        }
+    }
 
     /**
      * Addressed messaging: queues an encrypted feature message on exactly this device's connected
@@ -3808,7 +4059,7 @@ class PairingCoordinator(
     ): Boolean = PeerDelivery.deliver(
         to, kind, deliveryClass, peers,
         transport = transportState(to),
-        viaSessionIndependent = { sendOverBle(to, kind, payload) },
+        viaSessionIndependent = { sendOverBle(to, kind, payload, messageId) },
     ) { session ->
         val key = session.pairingKey ?: return@deliver false
         session.outbox.enqueue {
@@ -3826,13 +4077,21 @@ class PairingCoordinator(
         true
     }
 
-    /** P5: an enabled media message over [to]'s BLE link; a state that does not fit drops only its artwork. */
-    private fun sendOverBle(to: String, kind: String, payload: ByteArray): Boolean {
-        val plaintext = bleMediaPlaintext(kind, payload) ?: run {
-            diagnostics.record("media", "ble_message_not_sent", outcome = "too_large", peer = to, data = mapOf("kind" to kind))
+    /**
+     * An enabled control message over [to]'s BLE link: a media state that does not fit drops only its
+     * artwork (P5); a notification post loses icon and actions and is padded (BLE CONTROL PLANE).
+     */
+    private fun sendOverBle(to: String, kind: String, payload: ByteArray, messageId: String): Boolean {
+        val category = kind.substringBefore('.')
+        val plaintext = when {
+            kind == "notifications.post" -> bleNotificationPlaintext(payload)
+            kind in BLE_CLIPBOARD_KINDS -> bleClipboardPlaintext(messageId, payload)
+            else -> bleMediaPlaintext(kind, payload)
+        } ?: run {
+            diagnostics.record(category, "ble_message_not_sent", outcome = "too_large", peer = to, data = mapOf("kind" to kind))
             return false
         }
-        if (plaintext !== payload) diagnostics.record("media", "ble_artwork_omitted", peer = to)
+        if (kind.startsWith("media.") && plaintext !== payload) diagnostics.record("media", "ble_artwork_omitted", peer = to)
         val deliver = {
             // A delayed (coalesced) state whose session came back meanwhile is not sent over BLE: the
             // session's own resync carries the current state, and a BLE message while the session is
@@ -3916,6 +4175,7 @@ class PairingCoordinator(
         val capabilities = received.mapKeys { it.key.key }
         val previousCapabilities = peers.capabilities(current.remoteDeviceId)
         peers.setCapabilities(capabilities, current)
+        linkCapabilities.record(current.remoteDeviceId, capabilities) // BLE CONTROL PLANE
         // Features: only the routed session's capabilities drive today's single-peer features.
         if (current === activeSession) applyRemoteFeatures(received)
         if (previousCapabilities != capabilities) peerLifecycle.authorizationChanged(setOf(current.remoteDeviceId))
@@ -3977,7 +4237,6 @@ class PairingCoordinator(
         // MD-4c: values belong to the sender.
         val sender = peers.connectedDeviceId(current) ?: return
         if (message.sessionId != current.id) return
-        fun store(change: (DeviceTelemetry) -> DeviceTelemetry) = mutableTelemetry.update { DeviceTelemetryStore.update(it, sender, change) }
         val messageId = message.messageId ?: return
         if (!current.acceptMessageId(messageId)) return
         val plaintext = Crypto.decrypt(
@@ -3985,50 +4244,59 @@ class PairingCoordinator(
             message.nonce ?: return failSession(current, "Invalid encrypted storage status"),
             message.ciphertext ?: return failSession(current, "Invalid encrypted storage status"),
         ) ?: return failSession(current, "Invalid encrypted storage status")
-        val payload = runCatching { JSONObject(plaintext.toString(Charsets.UTF_8)) }.getOrNull()
-            ?: return failSession(current, "Invalid storage status")
-        if (featureEnabled(BridgeyFeature.STORAGE, current) &&
+        if (!applyTelemetryUpdate(sender, plaintext) { featureEnabled(it, current) }) failSession(current, "Invalid telemetry status")
+    }
+
+    /**
+     * Applies one telemetry.update from [sender] (its session or, BLE CONTROL PLANE, its link) for the
+     * metrics [enabled] allows. False when the payload is invalid (the caller decides what that ends).
+     */
+    private fun applyTelemetryUpdate(sender: String, plaintext: ByteArray, enabled: (BridgeyFeature) -> Boolean): Boolean {
+        fun store(change: (DeviceTelemetry) -> DeviceTelemetry) = mutableTelemetry.update { DeviceTelemetryStore.update(it, sender, change) }
+        val payload = runCatching { JSONObject(plaintext.toString(Charsets.UTF_8)) }.getOrNull() ?: return false
+        if (enabled(BridgeyFeature.STORAGE) &&
             (payload.has("storageUsedBytes") || payload.has("storageTotalBytes"))
         ) {
             val usedBytes = payload.optLong("storageUsedBytes", -1)
             val totalBytes = payload.optLong("storageTotalBytes", -1)
-            if (usedBytes < 0 || totalBytes <= 0 || usedBytes > totalBytes) return failSession(current, "Invalid storage status")
+            if (usedBytes < 0 || totalBytes <= 0 || usedBytes > totalBytes) return false
             store { it.copy(storage = RemoteStorageStatus(usedBytes, totalBytes)) }
             android.util.Log.i("Bridgey", "PLUGIN storage received usedBytes=$usedBytes totalBytes=$totalBytes")
         }
-        if (featureEnabled(BridgeyFeature.MEMORY, current) &&
+        if (enabled(BridgeyFeature.MEMORY) &&
             (payload.has("memoryUsedBytes") || payload.has("memoryTotalBytes"))
         ) {
             val usedBytes = payload.optLong("memoryUsedBytes", -1)
             val totalBytes = payload.optLong("memoryTotalBytes", -1)
-            if (usedBytes < 0 || totalBytes <= 0 || usedBytes > totalBytes) return failSession(current, "Invalid memory status")
+            if (usedBytes < 0 || totalBytes <= 0 || usedBytes > totalBytes) return false
             store { it.copy(memory = RemoteMemoryStatus(usedBytes, totalBytes)) }
             android.util.Log.i("Bridgey", "PLUGIN memory received usedBytes=$usedBytes totalBytes=$totalBytes")
         }
-        if (featureEnabled(BridgeyFeature.CPU, current)) {
+        if (enabled(BridgeyFeature.CPU)) {
             if (payload.has("cpuUnavailable")) {
                 store { it.copy(cpu = RemoteCpuStatus.Unavailable) }
                 android.util.Log.i("Bridgey", "PLUGIN cpu received unavailable")
             } else if (payload.has("cpuPercent")) {
                 val percent = payload.optInt("cpuPercent", -1)
-                if (percent !in 0..100) return failSession(current, "Invalid cpu status")
+                if (percent !in 0..100) return false
                 store { it.copy(cpu = RemoteCpuStatus.Available(percent)) }
                 android.util.Log.i("Bridgey", "PLUGIN cpu received percent=$percent")
             }
         }
-        if (featureEnabled(BridgeyFeature.TEMPERATURE, current)) {
+        if (enabled(BridgeyFeature.TEMPERATURE)) {
             if (payload.has("temperatureUnavailable")) {
                 store { it.copy(temperature = RemoteTemperatureStatus.Unavailable) }
                 android.util.Log.i("Bridgey", "PLUGIN temperature received unavailable")
             } else if (payload.has("thermalState")) {
                 val state = payload.optString("thermalState", "")
-                if (state.isEmpty()) return failSession(current, "Invalid temperature status")
+                if (state.isEmpty()) return false
                 val celsius = if (payload.has("temperatureCelsius")) payload.optInt("temperatureCelsius", Int.MIN_VALUE) else null
-                if (celsius == Int.MIN_VALUE) return failSession(current, "Invalid temperature status")
+                if (celsius == Int.MIN_VALUE) return false
                 store { it.copy(temperature = RemoteTemperatureStatus.Known(state, celsius)) }
                 android.util.Log.i("Bridgey", "PLUGIN temperature received state=$state celsius=$celsius")
             }
         }
+        return true
     }
 
     /**
@@ -4117,6 +4385,8 @@ class PairingCoordinator(
         const val HANDSHAKE_WATCHDOG_TICK_MILLIS = 1_000L
         const val MAX_PENDING_SESSIONS = 16
         const val TELEMETRY_SAMPLING_INTERVAL_MILLIS = 3_000L
+        /** BLE CONTROL PLANE: over the BLE link alone telemetry goes every 5th tick (15 s). */
+        const val TELEMETRY_LINK_EVERY_TICKS = 5L
         const val STORAGE_CHANGE_THRESHOLD_BYTES = 100L * 1024 * 1024
         const val MEMORY_CHANGE_THRESHOLD_BYTES = 100L * 1024 * 1024
     }

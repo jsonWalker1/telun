@@ -164,12 +164,16 @@ final class BleTransportTests: XCTestCase {
         XCTAssertNil(BleWire.frame(Data(count: BleWire.maxFrame + 1)))
     }
 
-    func testTheLinkAllowlistStaysMediaOnly() {
-        // Security v2: no security upgrade may widen what travels over BLE (no KVM, files or video).
-        XCTAssertEqual(BleWire.macAcceptedMessageKinds, ["media.remote.state", "media.remote.action.ack"])
+    func testTheLinkAllowlistIsTheControlPlaneOnly() {
+        // Security v2 / BLE control plane: small control messages only - never KVM input, files or video.
+        XCTAssertEqual(BleWire.macAcceptedMessageKinds,
+                       ["media.remote.state", "media.remote.action.ack", "notifications.post", "notifications.remove",
+                       "clipboard.update", "clipboard.rich", "clipboard.ack", "clipboard.rejected", "battery.update",
+                       "telemetry.update", "telemetry.subscribe", "telemetry.unsubscribe",
+                       "find.start", "find.stop", "find.started", "find.stopped"])
         XCTAssertNotNil(BleWire.parseAppMessage(["t": "msg", "kind": "media.remote.state", "p": "{}"],
                                                 accepted: BleWire.macAcceptedMessageKinds))
-        for kind in ["input.offer", "video.offer", "files.offer", "files.chunk", "clipboard.update", "ping.request"] {
+        for kind in ["input.offer", "video.offer", "files.offer", "files.chunk", "ping.request", "notifications.action", "calls.request"] {
             let message: [String: Any] = ["t": "msg", "kind": kind, "p": "{}"]
             XCTAssertNil(BleWire.parseAppMessage(message, accepted: BleWire.macAcceptedMessageKinds), kind)
         }

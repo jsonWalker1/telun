@@ -57,6 +57,8 @@ struct BridgeyApp: App {
     private var menuBarSymbol: String {
         if pairing.fileTransferActive { return "arrow.up.arrow.down.circle.fill" }
         if case .connected = pairing.state { return "link.circle.fill" }
+        // BLE CONTROL PLANE: a phone reachable over its Bluetooth link alone is still connected.
+        if !pairing.bleLinkedDeviceIDs.isEmpty { return "link.circle.fill" }
         return "link.circle"
     }
 }
@@ -285,7 +287,9 @@ private struct BridgeyPanel: View {
     @ViewBuilder
     /// The selected peer's card. Its identity comes from the directory; `legacy` sections (state of
     /// features that still use the routed peer) appear only when this peer IS the routed peer.
-    private func connectedCard(device: DeviceListItem, legacy: Bool) -> some View {
+    private func connectedCard(device: DeviceListItem, legacy routedLegacy: Bool) -> some View {
+        // BLE CONTROL PLANE: a phone reachable only over Bluetooth keeps its whole card (nothing disappears).
+        let legacy = routedLegacy || device.bluetoothOnly
         // MD-4c: telemetry is this peer's own (per-device), shown whether or not it is routed.
         let deviceTelemetry = pairing.telemetry[device.deviceID]
         VStack(alignment: .leading, spacing: 14) {
@@ -389,6 +393,7 @@ private struct BridgeyPanel: View {
                                     .buttonStyle(.bordered)
                                     .lineLimit(1)
                                     .frame(maxWidth: .infinity)
+                                    .disabled(call.actionSent) // CALL-1: one action per call state
                             }
                         }
                     } else {
@@ -419,7 +424,9 @@ private struct BridgeyPanel: View {
                 }
                 // MD-6: files go to this peer, whichever peer legacy features use.
                 if isEligible(device, for: .files) {
-                    actionButton("Send Files…", icon: "paperplane") { pairing.chooseAndSendFiles(to: device.deviceID) }
+                    actionButton("Send Files…", icon: "paperplane") {
+                        if pairing.requireNetwork(device.deviceID) { pairing.chooseAndSendFiles(to: device.deviceID) }
+                    }
                         .help("Choose files to send to \(device.name)")
                 }
                 // MD-3/4b: Ping and Find act on this peer itself.
@@ -430,22 +437,30 @@ private struct BridgeyPanel: View {
                         .help("Ring \(device.name)")
                 }
                 if isEligible(device, for: .ping) {
-                    actionButton("Ping", icon: "wave.3.right") { pairing.sendPing(to: device.deviceID) }
+                    actionButton("Ping", icon: "wave.3.right") {
+                        if pairing.requireNetwork(device.deviceID) { pairing.sendPing(to: device.deviceID) }
+                    }
                         .help("Play a short alert on \(device.name)")
                 }
                 if legacy && pairing.isFeatureAvailable(.calls) {
-                    actionButton("Call", icon: "phone.arrow.up.right") { pairing.sendCallFromClipboard() }
+                    actionButton("Call", icon: "phone.arrow.up.right") {
+                        if pairing.requireNetwork(device.deviceID) { pairing.sendCallFromClipboard() }
+                    }
                         .help("Call the phone number currently in the clipboard")
                 }
                 // MD-7: the copied link goes to this peer, whichever peer legacy features use.
                 if isEligible(device, for: .linkToPhone) {
-                    actionButton("Link", icon: "link") { pairing.quickActions.sendClipboardLink(to: device.deviceID) }
+                    actionButton("Link", icon: "link") {
+                        if pairing.requireNetwork(device.deviceID) { pairing.quickActions.sendClipboardLink(to: device.deviceID) }
+                    }
                         .help("Send the copied link to \(device.name)")
                 }
                 // M2: no BridgeyFeature gate yet (that lands in M3, matching the video channel
                 // itself) - the window shows "waiting for stream" until Android actually starts one.
                 if legacy {
-                    actionButton("Screen", icon: "rectangle.on.rectangle") { pairing.showScreenShareWindow() }
+                    actionButton("Screen", icon: "rectangle.on.rectangle") {
+                        if pairing.requireNetwork(device.deviceID) { pairing.showScreenShareWindow() }
+                    }
                 }
             }
             if legacy &&
@@ -459,6 +474,13 @@ private struct BridgeyPanel: View {
                     .font(.caption).foregroundStyle(.secondary)
             }
 
+            if device.bluetoothOnly {
+                Label("Connected over Bluetooth. Notifications, calls, clipboard, battery and Ring work; connect the phone to the same Wi-Fi network for everything else.",
+                      systemImage: "dot.radiowaves.left.and.right")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
             if let status = pairing.clipboardStatus {
                 Label(status, systemImage: status.hasPrefix("Delivered") ? "checkmark.circle.fill" : "clock")
                     .font(.caption)
@@ -511,8 +533,10 @@ private struct BridgeyPanel: View {
     }
 
     /// Whether the feature is offered from this Mac to that peer (MD-2 applicability).
+    /// BLE CONTROL PLANE: a Bluetooth-only phone shows what it took in its last session (`shownOnCard`).
     private func isEligible(_ device: DeviceListItem, for feature: FeatureApplicability.Feature) -> Bool {
-        pairing.targets(for: feature).contains { $0.deviceID == device.deviceID }
+        pairing.targets(for: feature).contains { $0.deviceID == device.deviceID } ||
+            device.bluetoothOnly && pairing.shownOnCard(feature, device.deviceID)
     }
 
     private func actionButton(_ title: String, icon: String, action: @escaping () -> Void) -> some View {

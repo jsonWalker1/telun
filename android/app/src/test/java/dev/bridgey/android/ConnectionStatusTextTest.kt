@@ -19,6 +19,12 @@ class ConnectionStatusTextTest {
         assertEquals("Pairing confirmation required", connectionStatusText(PairingState.Verification("Mac", "123"), wifiAvailable = false, hasTrustedMac = true))
     }
 
+    @Test fun aBluetoothLinkedMacIsConnectedNotNoWifi() {
+        assertEquals(bluetoothOnlyStatus("Mac"), connectionStatusText(PairingState.Idle, wifiAvailable = false, hasTrustedMac = true, bluetoothMacName = "Mac"))
+        // A TCP session still says it plainly.
+        assertEquals("Connected to Mac", connectionStatusText(PairingState.Connected("id", "Mac"), wifiAvailable = true, hasTrustedMac = true, bluetoothMacName = "Mac"))
+    }
+
     @Test fun withWifiTheUsualStatusesStay() {
         assertEquals("Connecting to Mac…", connectionStatusText(PairingState.Connecting("Mac"), wifiAvailable = true, hasTrustedMac = true))
         assertEquals("Not connected", connectionStatusText(PairingState.Failed("x"), wifiAvailable = true, hasTrustedMac = true))

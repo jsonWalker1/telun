@@ -53,10 +53,10 @@ final class PeerDeliveryTests: XCTestCase {
     func testSmallControlAloneNeverLeavesTheSession() {
         // P5 enables the media kinds only: smallControl on any other kind still never leaves the session.
         let (peers, _) = manager(connected: [])
-        let result = deliver(peers, to: phoneA, kind: "telemetry.update", .smallControl, linkReady: true)
+        let result = deliver(peers, to: phoneA, kind: "ping.request", .smallControl, linkReady: true)
         XCTAssertFalse(result.sent, "no session and no enabled kind: not sent, not over BLE")
         XCTAssertTrue(result.sessions.isEmpty)
-        XCTAssertEqual(PeerDelivery.route(kind: "telemetry.update", deliveryClass: .smallControl, sessionConnected: false,
+        XCTAssertEqual(PeerDelivery.route(kind: "ping.request", deliveryClass: .smallControl, sessionConnected: false,
                                           sessionIndependentLinkReady: true), .unavailable)
         // Only an explicitly enabled kind, without a session, with a ready link would qualify (a later phase).
         XCTAssertEqual(PeerDelivery.route(kind: "media.remote.action", deliveryClass: .smallControl, sessionConnected: false,
@@ -99,8 +99,8 @@ final class PeerDeliveryTests: XCTestCase {
                                           sessionIndependentLinkReady: true, enabledKinds: ["media.remote.action"]), .session)
     }
 
-    func testBleOnOrOffDoesNotChangeNonMediaMessages() {
-        let kinds = ["clipboard.update", "telemetry.update", "notifications.dismiss", "files.offer"]
+    func testBleOnOrOffDoesNotChangeMessagesOffTheBleTables() {
+        let kinds = ["ping.request", "notifications.dismiss", "files.offer"]
         for kind in kinds {
             for deliveryClass in [DeliveryClass.sessionOnly, .smallControl] {
                 for connected in [true, false] {
@@ -112,14 +112,29 @@ final class PeerDeliveryTests: XCTestCase {
         }
     }
 
-    func testBleKindDirectionsAreDisjoint() {
-        XCTAssertTrue(PeerDelivery.bleKindsMacToPhone.isDisjoint(with: PeerDelivery.bleKindsPhoneToMac))
+    func testOnlyTheSymmetricControlKindsTravelBothWays() {
+        XCTAssertEqual(PeerDelivery.bleKindsMacToPhone.intersection(PeerDelivery.bleKindsPhoneToMac),
+                       ["clipboard.update", "clipboard.rich", "clipboard.ack", "clipboard.rejected", "battery.update",
+                       "telemetry.update", "telemetry.subscribe", "telemetry.unsubscribe",
+                       "find.start", "find.stop", "find.started", "find.stopped"])
     }
 
     func testEnabledKindsAreExactlyBothBleDirections() {
         XCTAssertEqual(PeerDelivery.enabledSessionIndependentKinds, PeerDelivery.bleKindsMacToPhone.union(PeerDelivery.bleKindsPhoneToMac))
-        XCTAssertEqual(PeerDelivery.bleKindsMacToPhone, ["media.remote.action"])
-        XCTAssertEqual(PeerDelivery.bleKindsPhoneToMac, ["media.remote.state", "media.remote.action.ack"])
+        XCTAssertEqual(PeerDelivery.bleKindsMacToPhone,
+                       ["media.remote.action", "notifications.action", "clipboard.update", "clipboard.rich", "clipboard.ack",
+                        "clipboard.rejected", "battery.update", "telemetry.update", "telemetry.subscribe", "telemetry.unsubscribe",
+                        "find.start", "find.stop", "find.started", "find.stopped"])
+        XCTAssertEqual(PeerDelivery.bleKindsPhoneToMac,
+                       ["media.remote.state", "media.remote.action.ack", "notifications.post", "notifications.remove",
+                       "clipboard.update", "clipboard.rich", "clipboard.ack", "clipboard.rejected", "battery.update",
+                       "telemetry.update", "telemetry.subscribe", "telemetry.unsubscribe",
+                       "find.start", "find.stop", "find.started", "find.stopped"])
+        // BLE CONTROL PLANE: never sync, dismiss, large data or session control.
+        for kind in ["notifications.sync", "notifications.dismiss", "notifications.dismissMany", "files.offer", "files.chunk",
+                     "video.offer", "input.offer", "calls.request", "features.update", "ping.request"] {
+            XCTAssertFalse(PeerDelivery.enabledSessionIndependentKinds.contains(kind), kind)
+        }
     }
 
     func testMacAcceptsExactlyThePhoneToMacDirection() {
@@ -128,7 +143,7 @@ final class PeerDeliveryTests: XCTestCase {
 
     func testTheMacSendsOnlyPhoneBoundKindsOverBle() {
         XCTAssertEqual(PeerDelivery.bleSendKinds, PeerDelivery.bleKindsMacToPhone)
-        for kind in PeerDelivery.bleKindsPhoneToMac {
+        for kind in PeerDelivery.bleKindsPhoneToMac.subtracting(PeerDelivery.bleKindsMacToPhone) {
             XCTAssertEqual(PeerDelivery.route(kind: kind, deliveryClass: .smallControl, sessionConnected: false,
                                               sessionIndependentLinkReady: true, enabledKinds: PeerDelivery.bleSendKinds), .unavailable, kind)
         }
@@ -142,7 +157,7 @@ final class PeerDeliveryTests: XCTestCase {
         XCTAssertTrue(PeerDelivery.sessionUsable(kind: action, deliveryClass: .smallControl, enabledKinds: ble, sessionSuspect: false))
         XCTAssertFalse(PeerDelivery.sessionUsable(kind: action, deliveryClass: .smallControl, enabledKinds: ble, sessionSuspect: true))
         // A smallControl kind the link may not carry has no other route: the suspect session is still tried.
-        XCTAssertTrue(PeerDelivery.sessionUsable(kind: "telemetry.update", deliveryClass: .smallControl, enabledKinds: ble, sessionSuspect: true))
+        XCTAssertTrue(PeerDelivery.sessionUsable(kind: "ping.request", deliveryClass: .smallControl, enabledKinds: ble, sessionSuspect: true))
         // Clipboard, files, KVM...: no other route, so a suspect session is still tried (unchanged).
         XCTAssertTrue(PeerDelivery.sessionUsable(kind: "clipboard.update", deliveryClass: .sessionOnly, enabledKinds: ble, sessionSuspect: true))
         XCTAssertTrue(PeerDelivery.sessionUsable(kind: action, deliveryClass: .sessionOnly, enabledKinds: ble, sessionSuspect: true))
@@ -180,7 +195,7 @@ final class PeerDeliveryTests: XCTestCase {
 
     func testTheLinkReceiveGateAcceptsExactlyThePhoneToMacTable() {
         for kind in PeerDelivery.bleKindsPhoneToMac { XCTAssertTrue(PeerDelivery.acceptsOverLink(kind: kind), kind) }
-        for kind in PeerDelivery.bleKindsMacToPhone.union(["clipboard.update", "files.offer", "input.offer", "pairing.request",
+        for kind in PeerDelivery.bleKindsMacToPhone.subtracting(PeerDelivery.bleKindsPhoneToMac).union(["files.offer", "input.offer", "pairing.request",
                                                            "media.remote.state ", "MEDIA.REMOTE.STATE", ""]) {
             XCTAssertFalse(PeerDelivery.acceptsOverLink(kind: kind), kind)
         }

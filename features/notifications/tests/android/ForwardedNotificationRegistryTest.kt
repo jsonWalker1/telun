@@ -116,7 +116,14 @@ class ForwardedNotificationRegistryTest {
         assertTrue(token.matches(Regex("[0-9a-f]{64}")))
         assertTrue(token == notificationToken("0|package|42|tag|uid"))
         assertFalse(token == notificationToken("different"))
-        assertFalse(notificationActionToken(token, 0) == notificationActionToken(token, 1))
+        assertFalse(notificationActionToken(token, 0, "Reply") == notificationActionToken(token, 1, "Reply"))
+        assertTrue(notificationActionToken(token, 0, "Reply") == notificationActionToken(token, 0, "Reply"))
+    }
+
+    // CALL-1: an incoming call's Decline (slot 0) pressed late must not become the ongoing call's Hang Up (slot 0).
+    @Test fun aStaleCallActionNeverMatchesTheNextPhasesActionInTheSameSlot() {
+        val id = notificationToken("0|com.samsung.android.incallui|1|null|1001")
+        assertFalse(notificationActionToken(id, 0, "Decline") == notificationActionToken(id, 0, "Hang Up"))
     }
 
     @Test fun ongoingCallsAreForwardedWhileOtherOngoingNotificationsAreIgnored() {

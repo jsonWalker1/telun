@@ -51,9 +51,9 @@ final class MediaContinuityBleTests: XCTestCase {
         XCTAssertEqual([r.tcp, r.ble], [0, 0])
     }
 
-    func testOnlyMediaKindsMayUseBleAndOnlyAsSmallControl() {
-        XCTAssertEqual(PeerDelivery.enabledSessionIndependentKinds, ["media.remote.action", "media.remote.action.ack", "media.remote.state"])
-        for kind in ["clipboard.update", "notifications.dismiss", "telemetry.update", "files.offer"] {
+    func testOnlyTableKindsMayUseBleAndOnlyAsSmallControl() {
+        XCTAssertEqual(PeerDelivery.enabledSessionIndependentKinds, PeerDelivery.bleKindsMacToPhone.union(PeerDelivery.bleKindsPhoneToMac))
+        for kind in ["notifications.dismiss", "files.offer", "ping.request"] {
             XCTAssertEqual(PeerDelivery.route(kind: kind, deliveryClass: .smallControl, sessionConnected: false, sessionIndependentLinkReady: true), .unavailable, kind)
         }
         XCTAssertEqual(PeerDelivery.route(kind: "media.remote.action", deliveryClass: .sessionOnly, sessionConnected: false, sessionIndependentLinkReady: true), .unavailable)

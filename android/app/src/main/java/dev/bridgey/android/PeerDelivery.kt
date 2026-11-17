@@ -29,17 +29,37 @@ internal enum class DeliveryRoute {
 /**
  * One peer's routes as the transport layer sees them right now (P4/P5). PairingCoordinator builds it in
  * one place (`transportState(to)`), so `send()` never reads the BLE link itself. Mirrors the Mac's
- * PeerTransportState without its suspect-session flag (the phone keeps no such state).
+ * PeerTransportState: [sessionSuspect] = the session still exists here but the Mac already talks over
+ * its BLE link (its side of the session is gone), so kinds the link carries skip that session.
  */
-internal data class PeerTransportState(val linkReady: Boolean = false)
+internal data class PeerTransportState(val linkReady: Boolean = false, val sessionSuspect: Boolean = false)
 
 internal object PeerDelivery {
     /**
      * The single source of truth for which kinds may travel over the BLE link, per direction. A new
      * kind is its own explicit, reviewed step (BleWire accepted kinds derive from these).
      */
-    val BLE_KINDS_MAC_TO_PHONE: Set<String> = setOf("media.remote.action")
-    val BLE_KINDS_PHONE_TO_MAC: Set<String> = setOf("media.remote.state", "media.remote.action.ack")
+    val BLE_KINDS_MAC_TO_PHONE: Set<String> = setOf(
+        "media.remote.action",
+        // BLE CONTROL PLANE (BleControlPlane.kt): call actions only (the phone refuses any other action),
+        // clipboard, battery, find. Both directions carry the same clipboard/battery/find kinds.
+        "notifications.action",
+        "clipboard.update", "clipboard.rich", "clipboard.ack", "clipboard.rejected",
+        "battery.update",
+        // Telemetry of the shown peer (subscribe/unsubscribe, small state values); both ways.
+        "telemetry.update", "telemetry.subscribe", "telemetry.unsubscribe",
+        "find.start", "find.stop", "find.started", "find.stopped",
+    )
+    val BLE_KINDS_PHONE_TO_MAC: Set<String> = setOf(
+        "media.remote.state", "media.remote.action.ack",
+        // BLE CONTROL PLANE: notification post/remove (incl. call posts) to the preferred Mac (NotificationBle.kt).
+        "notifications.post", "notifications.remove",
+        "clipboard.update", "clipboard.rich", "clipboard.ack", "clipboard.rejected",
+        "battery.update",
+        // Telemetry of the shown peer (subscribe/unsubscribe, small state values); both ways.
+        "telemetry.update", "telemetry.subscribe", "telemetry.unsubscribe",
+        "find.start", "find.stop", "find.started", "find.stopped",
+    )
 
     /**
      * What this phone itself may send over a BLE link: only the Mac-bound direction. `send()` in
@@ -84,9 +104,10 @@ internal object PeerDelivery {
         peers: PeerSessionManager<S>,
         sessionIndependentLinkReady: Boolean,
         enabledKinds: Set<String> = ENABLED_SESSION_INDEPENDENT_KINDS,
+        sessionUsable: Boolean = true,
         viaSessionIndependent: () -> Boolean = { false },
         viaSession: (S) -> Boolean,
-    ): Boolean = when (route(kind, deliveryClass, peers.connectedSession(deviceId) != null, sessionIndependentLinkReady, enabledKinds)) {
+    ): Boolean = when (route(kind, deliveryClass, peers.connectedSession(deviceId) != null && sessionUsable, sessionIndependentLinkReady, enabledKinds)) {
         DeliveryRoute.SESSION -> peers.deliver(deviceId, viaSession)
         DeliveryRoute.SESSION_INDEPENDENT -> viaSessionIndependent()
         DeliveryRoute.UNAVAILABLE -> false
@@ -103,6 +124,12 @@ internal object PeerDelivery {
         viaSessionIndependent: () -> Boolean = { false },
         viaSession: (S) -> Boolean,
     ): Boolean = deliver(
-        deviceId, kind, deliveryClass, peers, transport.linkReady, enabledKinds, viaSessionIndependent, viaSession
+        deviceId, kind, deliveryClass, peers, transport.linkReady, enabledKinds,
+        sessionUsable(kind, deliveryClass, enabledKinds, transport.sessionSuspect), viaSessionIndependent, viaSession,
     )
+
+    /** As on the Mac: only a smallControl kind the link may carry skips a suspect session; anything else
+     *  has no other route and still tries the session. */
+    fun sessionUsable(kind: String, deliveryClass: DeliveryClass, enabledKinds: Set<String>, sessionSuspect: Boolean): Boolean =
+        !(sessionSuspect && deliveryClass == DeliveryClass.SMALL_CONTROL && kind in enabledKinds)
 }

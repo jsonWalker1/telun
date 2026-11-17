@@ -78,6 +78,12 @@ class BridgeyConnectionService : Service() {
             }
         }
         serviceScope.launch {
+            bridgey.pairing.bluetoothLinkedDeviceIds.collect {
+                lastStatus = currentStatus()
+                notificationManager.notify(NOTIFICATION_ID, buildNotification(lastStatus))
+            }
+        }
+        serviceScope.launch {
             wifiAvailable.collect {
                 lastStatus = currentStatus()
                 notificationManager.notify(NOTIFICATION_ID, buildNotification(lastStatus))
@@ -201,7 +207,10 @@ class BridgeyConnectionService : Service() {
 
     private fun currentStatus(): String {
         val pairing = (application as BridgeyApplication).pairing
-        return connectionStatusText(pairing.state.value, wifiAvailable.value, pairing.trustedDevices.value.isNotEmpty())
+        val bluetoothMac = pairing.bluetoothLinkedDeviceIds.value.firstNotNullOfOrNull { id ->
+            pairing.deviceDirectory().firstOrNull { it.deviceId == id && it.connection != PeerConnectionState.CONNECTED }?.name
+        }
+        return connectionStatusText(pairing.state.value, wifiAvailable.value, pairing.trustedDevices.value.isNotEmpty(), bluetoothMac)
     }
 
     /** Event-driven (no polling): Wi-Fi networks appearing/disappearing, delivered on the main thread. */
@@ -381,12 +390,21 @@ class BridgeyConnectionService : Service() {
 
 internal const val NO_WIFI_STATUS = "No Wi-Fi · connect to the same Wi-Fi as your Mac"
 
+internal fun bluetoothOnlyStatus(macName: String) = "Connected to $macName over Bluetooth · same Wi-Fi needed for files"
+
 /** Status line of the persistent notification. "No Wi-Fi" wins over a plain "Not connected" only
- *  when there is a paired Mac to reach and no Wi-Fi network at all; a live session is never hidden. */
-internal fun connectionStatusText(state: PairingState, wifiAvailable: Boolean, hasTrustedMac: Boolean): String = when (state) {
+ *  when there is a paired Mac to reach and no Wi-Fi network at all; a live session is never hidden.
+ *  BLE CONTROL PLANE: a Mac reachable over its BLE link alone ([bluetoothMacName]) is still connected. */
+internal fun connectionStatusText(
+    state: PairingState,
+    wifiAvailable: Boolean,
+    hasTrustedMac: Boolean,
+    bluetoothMacName: String? = null,
+): String = when (state) {
     is PairingState.Connected -> "Connected to ${state.peerName}"
     is PairingState.Verification -> "Pairing confirmation required"
-    else -> if (!wifiAvailable && hasTrustedMac) NO_WIFI_STATUS else when (state) {
+    else -> if (bluetoothMacName != null) bluetoothOnlyStatus(bluetoothMacName)
+    else if (!wifiAvailable && hasTrustedMac) NO_WIFI_STATUS else when (state) {
         is PairingState.Connecting -> "Connecting to ${state.peerName}…"
         is PairingState.Failed -> "Not connected"
         else -> "Not connected · waiting for paired device"

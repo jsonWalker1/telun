@@ -56,6 +56,8 @@ class QuickActions(
     /** Whether the local grant still allows this peer's received link (also while it is offline). */
     private val granted: (String) -> Boolean,
     private val peerName: (String) -> String,
+    /** BLE CONTROL PLANE: false (after showing the Wi-Fi notice) when only the peer's BLE link is up. */
+    private val networkReady: (String) -> Boolean = { true },
 ) {
     private val mutableLinks = MutableStateFlow<Map<String, ReceivedLink>>(emptyMap())
     /** MD-7: received links, one per sending Mac. */
@@ -86,6 +88,7 @@ class QuickActions(
 
     /** Web link / book handoff to exactly [deviceId]. Returns true only when it was actually sent. */
     @Synchronized private fun requestTo(deviceId: String, action: String, value: String): Boolean {
+        if (!networkReady(deviceId)) return false
         if (!sendable(deviceId)) { linkStatus(deviceId, "Web links are unavailable on ${peerName(deviceId)}"); return false }
         return start(linksKey(deviceId), BridgeyFeature.LINKS.key, action, value, { linkStatus(deviceId, it) }) { kind, payload ->
             sendTo(kind, payload, deviceId)

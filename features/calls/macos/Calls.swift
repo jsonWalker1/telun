@@ -40,6 +40,10 @@ struct RemoteCallStatus: Equatable {
     // hardcoded - see CallsController.availableAudioRoutes on the Android side).
     var availableAudioRoutes: [String] = []
     var bluetoothRouteName: String? = nil
+    /// CALL-1: an action was sent from this card; its buttons stay locked until the phone sends the
+    /// call's next state (a new card) or `callActionLockSeconds` pass - never a second action on a
+    /// stale card (e.g. Decline right after Answer, while the "ongoing" update is still on its way).
+    var actionSent = false
     /// The Android app the call comes from (CALLS MVP A: per-app visibility, CallAppSettings).
     var packageName: String = ""
 }
@@ -108,6 +112,9 @@ func shouldUseSystemNotification(callType: String?) -> Bool {
 }
 
 // MARK: - Call action ordering (moved from CallOverlayWindow.swift)
+
+/// CALL-1: how long a card's buttons stay locked after an action when no new call state arrives.
+let callActionLockSeconds: TimeInterval = 4
 
 func orderedCallActions(_ actions: [RemoteCallAction]) -> [RemoteCallAction] {
     actions.enumerated().sorted { left, right in
@@ -247,7 +254,16 @@ func callOverlayIsCompact(callType: String?, hasFinishedCall: Bool, expanded: Bo
 
 extension PairingCoordinator {
     func performRemoteCallAction(_ action: RemoteCallAction, route: String? = nil) {
-        guard let call = remoteCall else { return }
+        guard let call = remoteCall, !call.actionSent else { return }
+        remoteCall?.actionSent = true
+        DispatchQueue.main.asyncAfter(deadline: .now() + callActionLockSeconds) { [weak self] in
+            // Only this card: a newer card from the phone already replaced it (and its lock).
+            guard let self, var current = self.remoteCall, current.actionSent,
+                  current.notificationID == call.notificationID, current.deviceID == call.deviceID,
+                  current.actions == call.actions else { return }
+            current.actionSent = false
+            self.remoteCall = current
+        }
         callPhases.noteAction(identity: callOverlayIdentity(call.notificationID, deviceID: call.deviceID), title: action.title)
         switch call.source {
         case .notification:
