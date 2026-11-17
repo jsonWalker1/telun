@@ -514,14 +514,14 @@ private fun BridgeyApp(
     showOnboarding: Boolean,
     onOnboardingComplete: () -> Unit,
 ) {
-    val peers by discovery.peers.collectAsStateWithLifecycle()
+    // Phase 2 state model: what the dashboard shows, projected from the core (docs/ui-state-model.md).
+    val appStateStore = remember(pairing, discovery, settings) { AppStateStore(pairing, discovery, settings) }
+    val appState by appStateStore.states.collectAsStateWithLifecycle(initialValue = remember(appStateStore) { appStateStore.current() })
     val pairingState by pairing.state.collectAsStateWithLifecycle()
-    val trustedIds by pairing.trustedDeviceIds.collectAsStateWithLifecycle()
     val clipboardStatus by pairing.clipboardStatus.collectAsStateWithLifecycle()
     val fileTransfers by pairing.fileTransfers.collectAsStateWithLifecycle()
     val phoneRinging by pairing.phoneRinging.collectAsStateWithLifecycle()
     val remoteRinging by pairing.remoteRinging.collectAsStateWithLifecycle()
-    val telemetry by pairing.telemetry.collectAsStateWithLifecycle()
     val pingStatus by pairing.pingStatus.collectAsStateWithLifecycle()
     val trustedDevices by pairing.trustedDevices.collectAsStateWithLifecycle()
     val remoteFeatures by pairing.remoteFeatures.collectAsStateWithLifecycle()
@@ -531,19 +531,8 @@ private fun BridgeyApp(
     val pingTargets = directoryRevision.let { pairing.targets(FeatureApplicability.Feature.PING).map { it.deviceId to it.name } }
     val findTargets = directoryRevision.let { pairing.targets(FeatureApplicability.Feature.FIND_DEVICE).map { it.deviceId to it.name } }
     // MD-4: every connected device, and the user's selection (UI state only, never routing).
-    val blockedDeviceIds by pairing.blockedDeviceIds.collectAsStateWithLifecycle()
     val forgottenThere by pairing.forgottenThereDeviceIds.collectAsStateWithLifecycle()
-    val peerIdentityLost by pairing.peerIdentityLostDeviceIds.collectAsStateWithLifecycle()
-    val bluetoothLinked by pairing.bluetoothLinkedDeviceIds.collectAsStateWithLifecycle()
-    val deviceItems = directoryRevision.let {
-        DeviceList.items(
-            pairing.deviceDirectory(),
-            bluetoothLinked = bluetoothLinked,
-            blocked = blockedDeviceIds,
-            forgottenThere = forgottenThere,
-            identityLostThere = peerIdentityLost,
-        )
-    }
+    val deviceItems = appState.devices.map { it.item }
     var selectedDeviceId by rememberSaveable { mutableStateOf<String?>(null) }
     val selection = DeviceList.reconcile(selectedDeviceId, deviceItems)
     LaunchedEffect(selection) { selectedDeviceId = selection }
@@ -636,9 +625,7 @@ private fun BridgeyApp(
             )
         } else {
             DeviceScreen(
-                peers = peers,
-                trustedIds = trustedIds,
-                pairingState = pairingState,
+                appState = appState,
                 clipboardStatus = clipboardStatus,
                 fileTransfers = fileTransfers,
                 phoneRinging = phoneRinging,
@@ -651,7 +638,6 @@ private fun BridgeyApp(
                 onSelectDevice = { selectedDeviceId = if (selection == it) null else it },
                 // Changes the legacy routed peer only; the selection is untouched.
                 onUseForFeatures = { settings.setPreferredDevice(it) },
-                telemetry = telemetry,
                 pingStatus = pingStatus,
                 enabledFeatures = BridgeyFeature.entries.associateWith { feature ->
                     settings.isEnabled(feature, (pairingState as? PairingState.Connected)?.deviceId) &&
@@ -705,8 +691,8 @@ private fun BridgeyApp(
             confirmButton = { TextButton(onClick = pairing::dismissWifiRequired) { Text("OK") } },
         )
     }
-    when (val state = pairingState) {
-        is PairingState.Verification -> AlertDialog(
+    when (val state = appState.pairingFlow) {
+        is PairingFlow.Verification -> AlertDialog(
             onDismissRequest = pairing::cancel,
             title = { Text("Check the code") },
             text = {
@@ -724,7 +710,7 @@ private fun BridgeyApp(
             confirmButton = { Button(onClick = pairing::confirm) { Text("Codes match") } },
             dismissButton = { TextButton(onClick = pairing::cancel) { Text("They're different") } },
         )
-        is PairingState.Failed -> AlertDialog(
+        is PairingFlow.Failed -> AlertDialog(
             onDismissRequest = pairing::cancel,
             title = { Text("Couldn’t connect") },
             text = { Text(state.message) },
@@ -1198,9 +1184,7 @@ private fun IdentityRecoveryCard(pairing: PairingCoordinator) {
 
 @Composable
 private fun DeviceScreen(
-    peers: List<DiscoveredPeer>,
-    trustedIds: Set<String>,
-    pairingState: PairingState,
+    appState: AppState,
     clipboardStatus: String?,
     fileTransfers: Map<String, FileTransferState>,
     phoneRinging: Boolean,
@@ -1212,7 +1196,6 @@ private fun DeviceScreen(
     preferredDeviceId: String?,
     onSelectDevice: (String) -> Unit,
     onUseForFeatures: (String) -> Unit,
-    telemetry: Map<String, DeviceTelemetry>,
     pingStatus: String?,
     enabledFeatures: Map<BridgeyFeature, Boolean>,
     pairing: PairingCoordinator,
@@ -1240,9 +1223,10 @@ private fun DeviceScreen(
     }
     val screenSharing by pairing.screenCapture.isActive.collectAsStateWithLifecycle()
     val receivedLinks by pairing.quickActions.receivedLinks.collectAsStateWithLifecycle()
-    val identityLost by pairing.identityLost.collectAsStateWithLifecycle()
-    val stillPairedThere by pairing.stillPairedThere.collectAsStateWithLifecycle()
-    val devicesToPairAgain by pairing.devicesToPairAgain.collectAsStateWithLifecycle()
+    val identityLost = appState.identityLost
+    val stillPairedThere = appState.stillPairedThere
+    val devicesToPairAgain = appState.devicesToPairAgain
+    val trustedIds = appState.trustedDeviceIds
     var forgetTarget by remember { mutableStateOf<Pair<String, String>?>(null) }
     // Connected devices apart from devices that only need attention (never shown as connected or hidden).
     val connectedItems = deviceItems.filter { it.isConnected }
@@ -1254,11 +1238,10 @@ private fun DeviceScreen(
     ) {
         // MD-4b device-centric shell: the peers, the selected peer's card, and where legacy single-peer
         // features currently go. The selected peer never shows another peer's feature state.
-        val directory = pairing.deviceDirectory()
         val context = SelectedDeviceContext.make(
             deviceItems,
             selectedDeviceId,
-            directory.firstOrNull { it.isRouted }?.deviceId,
+            appState.routedDeviceId,
             preferredDeviceId,
         )
         // BLE CONTROL PLANE: a Mac reachable only over Bluetooth keeps its whole card (nothing disappears).
@@ -1299,17 +1282,8 @@ private fun DeviceScreen(
                         pingEligible = pingTargets.any { it.first == selected.deviceId } ||
                             selected.bluetoothOnly && pairing.shownOnCard(FeatureApplicability.Feature.PING, selected.deviceId),
                         findEligible = findTargets.any { it.first == selected.deviceId },
-                        linkFeaturesKnown = pairing.linkCapabilitiesKnown(selected.deviceId),
                         // MD-4c: telemetry is this peer's own, whether or not it is the routed peer.
-                        remoteBattery = telemetry[selected.deviceId]?.battery,
-                        remoteStorage = telemetry[selected.deviceId]?.storage,
-                        remoteMemory = telemetry[selected.deviceId]?.memory,
-                        remoteCpu = telemetry[selected.deviceId]?.cpu,
-                        remoteTemperature = telemetry[selected.deviceId]?.temperature,
-                        storageEnabled = pairing.isTelemetryAvailable(TelemetryMetric.STORAGE, selected.deviceId),
-                        memoryEnabled = pairing.isTelemetryAvailable(TelemetryMetric.MEMORY, selected.deviceId),
-                        cpuEnabled = pairing.isTelemetryAvailable(TelemetryMetric.CPU, selected.deviceId),
-                        temperatureEnabled = pairing.isTelemetryAvailable(TelemetryMetric.TEMPERATURE, selected.deviceId),
+                        deviceState = appState.device(selected.deviceId),
                         pingStatus = pingStatus,
                         // MD-5: the clipboard goes to this peer, whichever peer legacy features use.
                         clipboardEnabled = pairing.offeredTo(FeatureApplicability.Feature.CLIPBOARD, selected.deviceId),
@@ -1345,7 +1319,7 @@ private fun DeviceScreen(
             context.selected?.takeIf { context.selectedStandsInForPreferred }?.let { selected ->
                 item {
                     PreferredDeviceOfflineRow(
-                        preferredName = directory.firstOrNull { it.deviceId == preferredDeviceId }?.name ?: "another device",
+                        preferredName = appState.knownDeviceNames[preferredDeviceId] ?: "another device",
                         selected = selected,
                         onUseForFeatures = onUseForFeatures,
                     )
@@ -1380,7 +1354,7 @@ private fun DeviceScreen(
                 }
             }
         } else if (attentionItems.isEmpty() && stillPairedThere.isEmpty() && !identityLost) {
-            item { DiscoveryHeader(pairingState, peers.isEmpty()) }
+            item { DiscoveryHeader(appState.pairingFlow, appState.nearby.isEmpty()) }
         }
         // QR Pairing v1 (§10.3): the entry for a new pairing.
         if (!identityLost) {
@@ -1393,7 +1367,7 @@ private fun DeviceScreen(
             items(attentionItems, key = { "attention-${it.deviceId}" }) { item ->
                 AttentionCard(
                     item,
-                    onRepair = if (pairing.canRepair(item.deviceId)) ({ pairing.startQrScan(item.deviceId) }) else null,
+                    onRepair = if (appState.device(item.deviceId)?.canRepair == true) ({ pairing.startQrScan(item.deviceId) }) else null,
                 )
             }
         }
@@ -1417,8 +1391,7 @@ private fun DeviceScreen(
             }
         }
 
-        val connectedIds = deviceItems.map { it.deviceId }.toSet()
-        val visiblePeers = peers.filter { it.deviceIdHint !in connectedIds }
+        val visiblePeers = appState.nearby
         if (visiblePeers.isNotEmpty()) {
             item { SectionTitle("Nearby") }
             items(visiblePeers, key = { it.key }) { peer ->
@@ -1560,17 +1533,8 @@ private fun ConnectedDeviceCard(
     remoteRinging: Set<String>,
     pingEligible: Boolean,
     findEligible: Boolean,
-    /** BLE CONTROL PLANE (D1): the Mac's last-session capabilities are known here. */
-    linkFeaturesKnown: Boolean,
-    remoteBattery: RemoteBatteryStatus?,
-    remoteStorage: RemoteStorageStatus?,
-    remoteMemory: RemoteMemoryStatus?,
-    remoteCpu: RemoteCpuStatus?,
-    remoteTemperature: RemoteTemperatureStatus?,
-    storageEnabled: Boolean,
-    memoryEnabled: Boolean,
-    cpuEnabled: Boolean,
-    temperatureEnabled: Boolean,
+    /** Telemetry and the BLE note of this device (state model); null only between two snapshots. */
+    deviceState: DeviceState?,
     pingStatus: String?,
     clipboardEnabled: Boolean,
     filesEnabled: Boolean,
@@ -1584,6 +1548,15 @@ private fun ConnectedDeviceCard(
 ) {
     var showingStorageDetails by remember { mutableStateOf(false) }
     val context = LocalContext.current
+    val remoteBattery = deviceState?.battery?.current
+    val remoteStorage = deviceState?.storage?.current
+    val remoteMemory = deviceState?.memory?.current
+    val remoteCpu = deviceState?.cpu?.current
+    val remoteTemperature = deviceState?.temperature?.current
+    val storageEnabled = deviceState?.storage?.isOff == false
+    val memoryEnabled = deviceState?.memory?.isOff == false
+    val cpuEnabled = deviceState?.cpu?.isOff == false
+    val temperatureEnabled = deviceState?.temperature?.isOff == false
     Card(
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer),
         shape = RoundedCornerShape(28.dp),
@@ -1684,7 +1657,7 @@ private fun ConnectedDeviceCard(
             // BLE CONTROL PLANE: still paired and connected, only the large features need the network.
             if (device.bluetoothOnly) {
                 Text(
-                    bluetoothOnlyNote(device.name, linkFeaturesKnown),
+                    deviceState?.bluetoothNote ?: bluetoothOnlyNote(device.name, capabilitiesKnown = false),
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = .72f),
                 )
@@ -1870,10 +1843,10 @@ private fun QuickAction(title: String, subtitle: String, modifier: Modifier, act
 }
 
 @Composable
-private fun DiscoveryHeader(state: PairingState, empty: Boolean) {
+private fun DiscoveryHeader(state: PairingFlow, empty: Boolean) {
     Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant), shape = RoundedCornerShape(24.dp), modifier = Modifier.fillMaxWidth()) {
         Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            Text(if (state is PairingState.Connecting) "Connecting…" else "Looking for your Mac", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
+            Text(if (state is PairingFlow.Connecting) "Connecting…" else "Looking for your Mac", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
             Text(if (empty) "Keep Bridgey open on both devices and use the same Wi‑Fi network." else "Choose a nearby device to connect securely.", color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
     }

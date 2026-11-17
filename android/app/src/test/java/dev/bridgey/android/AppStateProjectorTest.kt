@@ -1,0 +1,122 @@
+package dev.bridgey.android
+
+import dev.bridgey.core.discovery.DiscoveredPeer
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+/** Phase 2 state model (docs/ui-state-model.md): the projector shows exactly what the core says. */
+class AppStateProjectorTest {
+    private val mac = "20000000-0000-4000-8000-00000000000b"
+    private val air = "30000000-0000-4000-8000-00000000000c"
+
+    private fun entry(id: String, name: String, connected: Boolean = true, routed: Boolean = false) =
+        DeviceDirectoryEntry(
+            id, name, true, if (connected) PeerConnectionState.CONNECTED else PeerConnectionState.OFFLINE,
+            if (connected) mapOf("battery" to true) else null, DevicePlatform.MACOS, DeviceKind.COMPUTER, routed,
+        )
+
+    private fun peer(name: String, id: String?) = DiscoveredPeer(name, id, name, "macos", 1, "10.0.0.2", 42_458)
+
+    @Test
+    fun nothingKnownIsAnEmptyIdleState() {
+        val state = AppStateProjector.project(CoreSnapshot())
+        assertEquals(emptyList<DeviceState>(), state.devices)
+        assertEquals(PairingFlow.Idle, state.pairingFlow)
+        assertFalse(state.identityLost)
+    }
+
+    @Test
+    fun aTcpSessionIsConnectedAndRoutedWithoutABluetoothNote() {
+        val state = AppStateProjector.project(
+            CoreSnapshot(
+                directory = listOf(entry(mac, "Mac", routed = true)),
+                pairingState = PairingState.Connected(mac, "Mac"),
+            ),
+        )
+        assertEquals(listOf(mac), state.connectedDevices.map { it.id })
+        assertEquals(mac, state.routedDeviceId)
+        assertEquals("a connected session is a device, not a pairing flow", PairingFlow.Idle, state.pairingFlow)
+        assertNull(state.devices[0].bluetoothNote)
+    }
+
+    @Test
+    fun aBluetoothOnlyMacStaysConnectedWithItsNote() {
+        val core = CoreSnapshot(directory = listOf(entry(mac, "Mac", connected = false)), bluetoothLinked = setOf(mac))
+        val unknown = AppStateProjector.project(core).devices.single()
+        assertTrue(unknown.item.isConnected)
+        assertTrue(unknown.item.bluetoothOnly)
+        assertEquals(bluetoothOnlyNote("Mac", capabilitiesKnown = false), unknown.bluetoothNote)
+        val known = AppStateProjector.project(core.copy(linkCapabilitiesKnown = setOf(mac))).devices.single()
+        assertEquals(bluetoothOnlyNote("Mac", capabilitiesKnown = true), known.bluetoothNote)
+    }
+
+    @Test
+    fun devicesThatNeedAttentionAreNeverConnected() {
+        val state = AppStateProjector.project(
+            CoreSnapshot(
+                directory = listOf(entry(mac, "Mac", connected = false), entry(air, "Air", connected = false)),
+                forgottenThere = setOf(mac),
+                blocked = setOf(air),
+                repairable = setOf(mac),
+            ),
+        )
+        assertEquals(emptyList<DeviceState>(), state.connectedDevices)
+        assertEquals(setOf(mac, air), state.attentionDevices.map { it.id }.toSet())
+        assertEquals(true, state.device(mac)?.canRepair)
+        assertEquals(false, state.device(air)?.canRepair)
+    }
+
+    @Test
+    fun offlineDevicesKeepTheirNameForTheUi() {
+        val state = AppStateProjector.project(CoreSnapshot(directory = listOf(entry(mac, "Mac", connected = false))))
+        assertEquals(emptyList<DeviceState>(), state.devices)
+        assertEquals("Mac", state.knownDeviceNames[mac])
+    }
+
+    @Test
+    fun telemetryIsOffWaitingOrAValue() {
+        val battery = RemoteBatteryStatus(80, isCharging = false)
+        val device = AppStateProjector.project(
+            CoreSnapshot(
+                directory = listOf(entry(mac, "Mac")),
+                telemetry = mapOf(mac to DeviceTelemetry(battery = battery)),
+                telemetryAllowed = mapOf(mac to setOf(TelemetryMetric.STORAGE)),
+            ),
+        ).devices.single()
+        assertEquals("a received battery level shows as before", Metric.Value(battery), device.battery)
+        assertEquals(Metric.Waiting, device.storage)
+        assertEquals(Metric.Off, device.memory)
+        assertTrue(device.cpu.isOff)
+        assertNull(device.storage.current)
+    }
+
+    @Test
+    fun pairingFlowAndAttentionLists() {
+        val state = AppStateProjector.project(
+            CoreSnapshot(
+                pairingState = PairingState.Verification("Mac", "123456"),
+                identityLost = true,
+                devicesToPairAgain = listOf("Mac"),
+                stillPairedThere = mapOf(air to "Air"),
+            ),
+        )
+        assertEquals(PairingFlow.Verification("Mac", "123456"), state.pairingFlow)
+        assertTrue(state.identityLost)
+        assertEquals(listOf("Mac"), state.devicesToPairAgain)
+        assertEquals(listOf(StillPairedDevice(air, "Air")), state.stillPairedThere)
+    }
+
+    @Test
+    fun nearbyHidesDevicesAlreadyListed() {
+        val state = AppStateProjector.project(
+            CoreSnapshot(
+                directory = listOf(entry(mac, "Mac")),
+                discovered = listOf(peer("Mac", mac), peer("Other", null), peer("Air", air)),
+            ),
+        )
+        assertEquals(listOf("Other", "Air"), state.nearby.map { it.deviceNameHint })
+    }
+}

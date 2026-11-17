@@ -8,6 +8,8 @@ struct BridgeyApp: App {
     @StateObject private var discovery: BonjourDiscovery
     @StateObject private var pairing: PairingCoordinator
     @StateObject private var settings: BridgeySettings
+    /// Phase 2 state model: what the panel shows, projected from the core (docs/ui-state-model.md).
+    @StateObject private var appState: AppStateStore
     /// MD-4: which device the user selected in the panel's device list. UI state only.
     @StateObject private var deviceSelection = DeviceSelection()
     private let settingsWindow: SettingsWindowController
@@ -25,6 +27,7 @@ struct BridgeyApp: App {
         let pairing = PairingCoordinator(local: local, settings: settings)
         pairing.observe(discovery)
         _pairing = StateObject(wrappedValue: pairing)
+        _appState = StateObject(wrappedValue: AppStateStore(pairing: pairing, discovery: discovery, settings: settings))
         let callServiceProvider = CallServiceProvider { [weak pairing] number in pairing?.sendCallWhenConnected(number) }
         let settingsWindow = SettingsWindowController(discovery: discovery, pairing: pairing, settings: settings)
         self.settingsWindow = settingsWindow
@@ -42,10 +45,11 @@ struct BridgeyApp: App {
     }
 
     var body: some Scene {
-        MenuBarExtra("Bridgey", systemImage: menuBarSymbol) {
+        MenuBarExtra("Bridgey", systemImage: appState.state.summary.menuBarSymbol) {
             BridgeyPanel(
                 discovery: discovery,
                 pairing: pairing,
+                appState: appState,
                 settings: settings,
                 deviceSelection: deviceSelection,
                 onOpenSettings: settingsWindow.show
@@ -53,19 +57,12 @@ struct BridgeyApp: App {
         }
         .menuBarExtraStyle(.window)
     }
-
-    private var menuBarSymbol: String {
-        if pairing.fileTransferActive { return "arrow.up.arrow.down.circle.fill" }
-        if case .connected = pairing.state { return "link.circle.fill" }
-        // BLE CONTROL PLANE: a phone reachable over its Bluetooth link alone is still connected.
-        if !pairing.bleLinkedDeviceIDs.isEmpty { return "link.circle.fill" }
-        return "link.circle"
-    }
 }
 
 private struct BridgeyPanel: View {
     @ObservedObject var discovery: BonjourDiscovery
     @ObservedObject var pairing: PairingCoordinator
+    @ObservedObject var appState: AppStateStore
     @ObservedObject var settings: BridgeySettings
     @ObservedObject var deviceSelection: DeviceSelection
     let onOpenSettings: () -> Void
@@ -75,25 +72,22 @@ private struct BridgeyPanel: View {
     /// window's view can outlive its window, so onChange alone must not resubscribe a closed panel.
     @State private var panelVisible = false
 
-    /// MD-4: every connected peer from the directory.
-    private var deviceItems: [DeviceListItem] {
-        // P5: a phone without a TCP session stays listed (marked Bluetooth-only) while its BLE link is
-        // up or its held player waits, unreachable, for the grace.
-        DeviceList.items(pairing.deviceDirectory, bluetoothLinked: pairing.devicesKeptWithoutSession,
-                         blocked: pairing.blockedDeviceIDs, forgottenThere: pairing.forgottenThereDeviceIDs,
-                         identityLostThere: pairing.peerIdentityLostDeviceIDs)
-    }
+    private var state: AppState { appState.state }
+
+    /// MD-4: every connected peer from the directory. P5: a phone without a TCP session stays listed
+    /// (marked Bluetooth-only) while its BLE link is up or its held player waits for the grace.
+    private var deviceItems: [DeviceListItem] { state.devices.map(\.item) }
 
     /// Connected devices, and devices that only need attention (never shown as connected).
-    private var connectedItems: [DeviceListItem] { DeviceList.partition(deviceItems).connected }
-    private var attentionItems: [DeviceListItem] { DeviceList.partition(deviceItems).attention }
+    private var connectedItems: [DeviceListItem] { state.connectedDevices.map(\.item) }
+    private var attentionItems: [DeviceListItem] { state.attentionDevices.map(\.item) }
 
     /// MD-4b: the selected peer, kept apart from the peer legacy features are routed through.
     private var context: SelectedDeviceContext {
         SelectedDeviceContext.make(
             items: connectedItems,
             selectedDeviceID: deviceSelection.selectedDeviceID,
-            routedDeviceID: pairing.deviceDirectory.first(where: \.isRouted)?.deviceID
+            routedDeviceID: state.routedDeviceID
         )
     }
 
@@ -103,6 +97,7 @@ private struct BridgeyPanel: View {
         }
         .onAppear {
             panelVisible = true
+            appState.panelVisible(true)
             pairing.refreshNotificationAuthorization()
             deviceSelection.reconcile(with: deviceItems)
             showSelectedTelemetry()
@@ -110,20 +105,13 @@ private struct BridgeyPanel: View {
         // MD-4c: telemetry is subscribed only while the panel is open, and only for the shown peer.
         .onDisappear {
             panelVisible = false
+            appState.panelVisible(false)
             pairing.showTelemetry(for: nil)
         }
         .onChange(of: isConnected) { connected in
             if !connected { showingDeviceDetails = false }
         }
-        .onChange(of: pairing.deviceDirectoryRevision) { _ in
-            deviceSelection.reconcile(with: deviceItems)
-            showSelectedTelemetry()
-        }
-        .onChange(of: pairing.state) { _ in
-            deviceSelection.reconcile(with: deviceItems)
-            showSelectedTelemetry()
-        }
-        .onChange(of: pairing.devicesKeptWithoutSession) { _ in
+        .onChange(of: deviceItems) { _ in
             deviceSelection.reconcile(with: deviceItems)
             showSelectedTelemetry()
         }
@@ -158,20 +146,20 @@ private struct BridgeyPanel: View {
             if !settings.hasCompletedOnboarding {
                 welcomeCard
             } else {
-                if let reason = pairing.identityRecovery {
+                if let reason = state.identityRecovery {
                     identityRecoveryCard(reason)
                 }
-                if !pairing.devicesToPairAgain.isEmpty {
-                    pairAgainCard(pairing.devicesToPairAgain)
+                if !state.devicesToPairAgain.isEmpty {
+                    pairAgainCard(state.devicesToPairAgain)
                 }
-                ForEach(pairing.stillPairedThere.sorted(by: { $0.key < $1.key }), id: \.key) { id, name in
-                    stillPairedCard(deviceID: id, name: name)
+                ForEach(state.stillPairedThere, id: \.deviceID) { device in
+                    stillPairedCard(deviceID: device.deviceID, name: device.name)
                 }
-                switch pairing.state {
+                switch state.pairingFlow {
                 case let .verification(name, code): verificationCard(name: name, code: code)
                 case let .connecting(name): statusCard(title: "Connecting to \(name)", detail: "Establishing a secure session…", progress: true)
                 case let .failed(message): failureCard(message)
-                case .connected, .idle: EmptyView()
+                case .idle: EmptyView()
                 }
                 if !connectedItems.isEmpty { deviceShell }
                 if !attentionItems.isEmpty { attentionSection }
@@ -199,7 +187,7 @@ private struct BridgeyPanel: View {
                 // QR Pairing v1 (§10.3): the entry for a new pairing.
                 Button("Pair New Phone…") { pairing.showQrPairingWindow() }
                     .buttonStyle(.plain)
-                    .disabled(pairing.identityRecovery != nil)
+                    .disabled(state.identityRecovery != nil)
                 Spacer()
                 Button("Quit Bridgey") { NSApplication.shared.terminate(nil) }
                     .buttonStyle(.plain)
@@ -211,27 +199,9 @@ private struct BridgeyPanel: View {
     }
 
     /// Any peer connected (peer-centric: no single "connected device"); attention items are not.
-    private var isConnected: Bool { !connectedItems.isEmpty }
+    private var isConnected: Bool { state.summary.isConnected }
 
-    private var headerSubtitle: String {
-        if pairing.identityRecovery != nil { return "Not connected · action needed on this Mac" }
-        let connected = connectedItems
-        switch connected.count {
-        case 0:
-            switch attentionItems.count {
-            case 0: return "Ready on your local network"
-            case 1: return "Not connected · 1 device needs attention"
-            default: return "Not connected · \(attentionItems.count) devices need attention"
-            }
-        case 1:
-            if pairing.mediaUnreachable == connected[0].deviceID && !pairing.bleLinkedDeviceIDs.contains(connected[0].deviceID) {
-                return "Phone unreachable"
-            }
-            return connected[0].bluetoothOnly ? "Connected over Bluetooth" : "Connected securely"
-        default:
-            return "\(connected.count) devices connected"
-        }
-    }
+    private var headerSubtitle: String { state.summary.headerSubtitle }
 
     /// MD-4b device-centric shell: the peers, the selected peer's card, and where legacy
     /// single-peer features currently go. The selected peer never shows another peer's state.
@@ -291,7 +261,7 @@ private struct BridgeyPanel: View {
         // BLE CONTROL PLANE: a phone reachable only over Bluetooth keeps its whole card (nothing disappears).
         let legacy = routedLegacy || device.bluetoothOnly
         // MD-4c: telemetry is this peer's own (per-device), shown whether or not it is routed.
-        let deviceTelemetry = pairing.telemetry[device.deviceID]
+        let deviceState = state.device(device.deviceID)
         VStack(alignment: .leading, spacing: 14) {
             HStack(spacing: 12) {
                 ZStack {
@@ -309,17 +279,14 @@ private struct BridgeyPanel: View {
                     }
                     // P5: TCP and Bluetooth, each on its own line (only while BLE is on; without it the
                     // card exists only with a TCP session). From PeerReachability, refreshed every 5 s.
-                    if pairing.bleTransportRunning {
-                        TimelineView(.periodic(from: .now, by: 5)) { _ in
-                            let status = pairing.connectionStatus(for: device.deviceID)
-                            VStack(alignment: .leading, spacing: 1) {
-                                statusLine(status.tcp)
-                                if let ble = status.ble { statusLine(ble) }
-                            }
+                    if let status = deviceState?.transport {
+                        VStack(alignment: .leading, spacing: 1) {
+                            statusLine(status.tcp)
+                            if let ble = status.ble { statusLine(ble) }
                         }
                     }
-                    if pairing.isTelemetryAvailable(.battery, for: device.deviceID) {
-                        if let battery = deviceTelemetry?.battery {
+                    if let battery = deviceState?.battery, !battery.isOff {
+                        if let battery = battery.current {
                             Label(
                                 "\(battery.level)%\(battery.isCharging ? " · Charging" : "")",
                                 systemImage: battery.isCharging ? "battery.100percent.bolt" : batterySymbol(battery.level)
@@ -330,8 +297,8 @@ private struct BridgeyPanel: View {
                             Text("Waiting for battery status…").font(.caption).foregroundStyle(.secondary)
                         }
                     }
-                    if pairing.isTelemetryAvailable(.storage, for: device.deviceID) {
-                        if let storage = deviceTelemetry?.storage {
+                    if let storage = deviceState?.storage, !storage.isOff {
+                        if let storage = storage.current {
                             let freeBytes = max(storage.totalBytes - storage.usedBytes, 0)
                             Label(
                                 "\(formattedByteCount(freeBytes)) free",
@@ -343,18 +310,18 @@ private struct BridgeyPanel: View {
                             Text("Waiting for storage status…").font(.caption).foregroundStyle(.secondary)
                         }
                     }
-                    if pairing.isTelemetryAvailable(.memory, for: device.deviceID), let memory = deviceTelemetry?.memory {
+                    if let memory = deviceState?.memory.current {
                         let freeBytes = max(memory.totalBytes - memory.usedBytes, 0)
                         Text("🧠 \(formattedByteCount(freeBytes)) free")
                             .font(.caption)
                             .foregroundStyle(.secondary)
                     }
-                    if pairing.isTelemetryAvailable(.cpu, for: device.deviceID), case .available(let percent) = deviceTelemetry?.cpu {
+                    if case .available(let percent) = deviceState?.cpu.current {
                         Text("⚙ \(percent)% CPU")
                             .font(.caption)
                             .foregroundStyle(.secondary)
                     }
-                    if pairing.isTelemetryAvailable(.temperature, for: device.deviceID), case .known(let thermalState, let celsius) = deviceTelemetry?.temperature {
+                    if case .known(let thermalState, let celsius) = deviceState?.temperature.current {
                         let (label, _) = thermalDisplayLabel(thermalState)
                         Text(celsius.map { "🌡 \($0)°C" } ?? "🌡 \(label)")
                             .font(.caption)
@@ -409,11 +376,9 @@ private struct BridgeyPanel: View {
             if pairing.mediaRemote.deviceID == device.deviceID {
                 MediaRemoteCard(media: pairing.mediaRemote)
                 // P5: whether the shown state is live on the path in use, or only the last known one.
-                if pairing.bleTransportRunning { TimelineView(.periodic(from: .now, by: 5)) { _ in
-                    if let media = pairing.connectionStatus(for: device.deviceID).media {
-                        statusLine(media)
-                    }
-                } }
+                if let media = deviceState?.transport?.media {
+                    statusLine(media)
+                }
             }
 
             LazyVGrid(columns: quickActionColumns, spacing: 8) {
@@ -474,9 +439,8 @@ private struct BridgeyPanel: View {
                     .font(.caption).foregroundStyle(.secondary)
             }
 
-            if device.bluetoothOnly {
-                Label(bluetoothOnlyNote(capabilitiesKnown: pairing.linkCapabilitiesKnown(device.deviceID)),
-                      systemImage: "dot.radiowaves.left.and.right")
+            if let note = deviceState?.bluetoothNote {
+                Label(note, systemImage: "dot.radiowaves.left.and.right")
                     .font(.caption)
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
@@ -558,7 +522,7 @@ private struct BridgeyPanel: View {
     /// MD-4c: details of the selected peer's own telemetry.
     @ViewBuilder
     private func deviceDetailsView(device: DeviceListItem) -> some View {
-        let deviceTelemetry = pairing.telemetry[device.deviceID]
+        let deviceState = state.device(device.deviceID)
         VStack(alignment: .leading, spacing: 14) {
             HStack(spacing: 8) {
                 Button { showingDeviceDetails = false } label: {
@@ -570,10 +534,10 @@ private struct BridgeyPanel: View {
                 Spacer()
             }
 
-            if pairing.isTelemetryAvailable(.storage, for: device.deviceID) {
+            if let storage = deviceState?.storage, !storage.isOff {
                 VStack(alignment: .leading, spacing: 6) {
                     Text("Storage").font(.subheadline.weight(.semibold))
-                    if let storage = deviceTelemetry?.storage {
+                    if let storage = storage.current {
                         ProgressView(value: Double(storage.usedBytes), total: Double(max(storage.totalBytes, 1)))
                         Text("\(formattedByteCount(storage.usedBytes)) used of \(formattedByteCount(storage.totalBytes))")
                             .font(.caption)
@@ -586,10 +550,10 @@ private struct BridgeyPanel: View {
                 }
             }
 
-            if pairing.isTelemetryAvailable(.memory, for: device.deviceID) {
+            if let memory = deviceState?.memory, !memory.isOff {
                 VStack(alignment: .leading, spacing: 6) {
                     Text("Memory").font(.subheadline.weight(.semibold))
-                    if let memory = deviceTelemetry?.memory {
+                    if let memory = memory.current {
                         ProgressView(value: Double(memory.usedBytes), total: Double(max(memory.totalBytes, 1)))
                         Text("\(formattedByteCount(memory.usedBytes)) used of \(formattedByteCount(memory.totalBytes))")
                             .font(.caption)
@@ -602,10 +566,10 @@ private struct BridgeyPanel: View {
                 }
             }
 
-            if pairing.isTelemetryAvailable(.cpu, for: device.deviceID) {
+            if let cpu = deviceState?.cpu, !cpu.isOff {
                 VStack(alignment: .leading, spacing: 6) {
                     Text("CPU").font(.subheadline.weight(.semibold))
-                    switch deviceTelemetry?.cpu {
+                    switch cpu.current {
                     case .available(let percent):
                         ProgressView(value: Double(percent), total: 100)
                         Text("\(percent)%").font(.caption)
@@ -617,10 +581,10 @@ private struct BridgeyPanel: View {
                 }
             }
 
-            if pairing.isTelemetryAvailable(.temperature, for: device.deviceID) {
+            if let temperature = deviceState?.temperature, !temperature.isOff {
                 VStack(alignment: .leading, spacing: 6) {
                     Text("Temperature").font(.subheadline.weight(.semibold))
-                    switch deviceTelemetry?.temperature {
+                    switch temperature.current {
                     case .known(let thermalState, let celsius):
                         let (label, _) = thermalDisplayLabel(thermalState)
                         Text(celsius.map { "🌡 \($0)°C" } ?? "🌡 \(label)").font(.caption)
@@ -643,10 +607,7 @@ private struct BridgeyPanel: View {
 
     @ViewBuilder
     /// Discovered devices that are neither connected nor listed under Needs attention.
-    private var nearbyPeers: [DiscoveredPeer] {
-        let shown = Set(deviceItems.map(\.deviceID))
-        return discovery.peers.filter { peer in peer.deviceIDHint.map { !shown.contains($0) } ?? true }
-    }
+    private var nearbyPeers: [DiscoveredPeer] { state.nearby }
 
     private var nearbyDevices: some View {
         VStack(alignment: .leading, spacing: 9) {
@@ -672,7 +633,7 @@ private struct BridgeyPanel: View {
                             Image(systemName: "smartphone").frame(width: 24)
                             VStack(alignment: .leading, spacing: 1) {
                                 Text(peer.deviceNameHint).lineLimit(1)
-                                Text(peer.deviceIDHint.map(pairing.trustedDeviceIDs.contains) == true ? "Paired · click to reconnect" : "Click to pair")
+                                Text(peer.deviceIDHint.map(state.trustedDeviceIDs.contains) == true ? "Paired · click to reconnect" : "Click to pair")
                                     .font(.caption).foregroundStyle(.secondary)
                             }
                             Spacer()
@@ -683,8 +644,8 @@ private struct BridgeyPanel: View {
                     .buttonStyle(.plain)
                     .padding(.vertical, 4)
                     // Without its own key this Mac cannot pair or reconnect (the recovery card explains).
-                    .disabled(pairing.identityRecovery != nil)
-                    .help(pairing.identityRecovery != nil ? "Reset this Mac's identity first." : "")
+                    .disabled(state.identityRecovery != nil)
+                    .help(state.identityRecovery != nil ? "Reset this Mac's identity first." : "")
                 }
             }
         }
@@ -707,7 +668,7 @@ private struct BridgeyPanel: View {
                     Text(item.blocked
                          ? "Bridgey stopped a connection from a device using this name because it couldn't confirm it's the \(item.name) you paired. Nothing was shared and your settings are unchanged."
                          : item.forgottenThere
-                            ? (pairing.canRepair(item.deviceID)
+                            ? (state.device(item.deviceID)?.canRepair == true
                                ? "\(item.name) may no longer be paired with this Mac. If so, click Re-pair \(item.name)… and scan the code with it."
                                : "\(item.name) may no longer be paired with this Mac, so it can't connect right now.")
                          : "Open Bridgey on \(item.name) and follow the steps there. Nothing to do on this Mac yet.")
@@ -715,7 +676,7 @@ private struct BridgeyPanel: View {
                         .fixedSize(horizontal: false, vertical: true)
                     // A blocked device is never offered Forget here: anyone on the network can cause that mark.
                     // QR R2: a hint may show the local Re-pair entry of a pinned phone, never open it itself.
-                    if pairing.canRepair(item.deviceID) {
+                    if state.device(item.deviceID)?.canRepair == true {
                         Button("Re-pair \(item.name)…") { pairing.showQrPairingWindow(repair: item.deviceID) }
                             .buttonStyle(.borderedProminent)
                     }

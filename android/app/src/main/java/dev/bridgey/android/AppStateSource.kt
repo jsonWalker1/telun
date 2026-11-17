@@ -1,0 +1,27 @@
+package dev.bridgey.android
+
+import dev.bridgey.core.discovery.DiscoveredPeer
+
+// APP STATE MODEL: the core's read port (docs/ui-state-model.md). Only getters PairingCoordinator
+// already offers the UI; nothing here changes or decides anything.
+internal fun PairingCoordinator.appStateSnapshot(discovered: List<DiscoveredPeer>): CoreSnapshot {
+    val directory = deviceDirectory()
+    val ids = directory.map { it.deviceId }
+    return CoreSnapshot(
+        directory = directory,
+        bluetoothLinked = bluetoothLinkedDeviceIds.value,
+        blocked = blockedDeviceIds.value,
+        forgottenThere = forgottenThereDeviceIds.value,
+        identityLostThere = peerIdentityLostDeviceIds.value,
+        identityLost = identityLost.value,
+        pairingState = state.value,
+        devicesToPairAgain = devicesToPairAgain.value,
+        stillPairedThere = stillPairedThere.value,
+        trustedDeviceIds = trustedDeviceIds.value,
+        repairable = ids.filter(::canRepair).toSet(),
+        linkCapabilitiesKnown = ids.filter(::linkCapabilitiesKnown).toSet(),
+        telemetry = telemetry.value,
+        telemetryAllowed = ids.associateWith { id -> TelemetryMetric.entries.filter { isTelemetryAvailable(it, id) }.toSet() },
+        discovered = discovered,
+    )
+}

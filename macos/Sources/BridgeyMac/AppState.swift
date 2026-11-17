@@ -1,0 +1,245 @@
+import Combine
+import Foundation
+
+// APP STATE MODEL (roadmap phase 2, docs/ui-state-model.md)
+//
+// One read-only snapshot of what the panel shows, projected from what PairingCoordinator already
+// computes. It owns no pairing, crypto, handshake or transport logic and decides no routing: the
+// projector only combines the core's own answers. Step 1: devices, connection, telemetry, attention
+// and the panel summary. Features, notices, transfers, calls and QR follow in later steps.
+
+/// A telemetry value as the panel shows it: not offered, offered but not received yet, or received.
+enum Metric<Value: Equatable>: Equatable {
+    case off
+    case waiting
+    case value(Value)
+
+    var current: Value? {
+        if case let .value(value) = self { return value }
+        return nil
+    }
+
+    var isOff: Bool { self == .off }
+}
+
+struct DeviceState: Equatable, Identifiable {
+    /// Identity, platform and connection as the device list shows them (directory + link + trust marks).
+    let item: DeviceListItem
+    let canRepair: Bool
+    let isRouted: Bool
+    /// TCP / Bluetooth / player lines; nil while the BLE transport is off on this Mac.
+    let transport: DeviceConnectionStatus?
+    /// The card's Bluetooth note; nil unless the device is reachable over its BLE link alone.
+    let bluetoothNote: String?
+    let battery: Metric<RemoteBatteryStatus>
+    let storage: Metric<RemoteStorageStatus>
+    let memory: Metric<RemoteMemoryStatus>
+    let cpu: Metric<RemoteCpuStatus>
+    let temperature: Metric<RemoteTemperatureStatus>
+
+    var id: String { item.deviceID }
+}
+
+struct AppSummary: Equatable {
+    let isConnected: Bool
+    let headerSubtitle: String
+    let menuBarSymbol: String
+}
+
+enum PairingFlow: Equatable {
+    case idle
+    case connecting(peerName: String)
+    case verification(peerName: String, code: String)
+    case failed(String)
+}
+
+struct StillPairedDevice: Equatable {
+    let deviceID: String
+    let name: String
+}
+
+struct AppState: Equatable {
+    /// Set while this Mac's own key is lost or unusable (Reset Identity is the way out).
+    var identityRecovery: MacIdentity.Status?
+    var pairingFlow: PairingFlow = .idle
+    /// Connected devices first, then those that need attention (DeviceList order).
+    var devices: [DeviceState] = []
+    /// Names to pair again after Reset Identity.
+    var devicesToPairAgain: [String] = []
+    /// Devices that still list this Mac from an old pairing, by deviceID.
+    var stillPairedThere: [StillPairedDevice] = []
+    /// Discovered devices that are neither connected nor listed under Needs attention.
+    var nearby: [DiscoveredPeer] = []
+    var trustedDeviceIDs: Set<String> = []
+    var summary = AppSummary(isConnected: false, headerSubtitle: "Ready on your local network", menuBarSymbol: "link.circle")
+
+    var connectedDevices: [DeviceState] { devices.filter { $0.item.isConnected } }
+    var attentionDevices: [DeviceState] { devices.filter { !$0.item.isConnected && $0.item.needsAttention } }
+    var routedDeviceID: String? { devices.first(where: \.isRouted)?.id }
+
+    func device(_ deviceID: String) -> DeviceState? { devices.first { $0.id == deviceID } }
+}
+
+/// Everything the projector reads, as plain values taken from the core at one moment.
+struct CoreSnapshot {
+    var directory: [DeviceDirectoryEntry] = []
+    var keptWithoutSession: Set<String> = []
+    var bleLinked: Set<String> = []
+    var blocked: Set<String> = []
+    var forgottenThere: Set<String> = []
+    var identityLostThere: Set<String> = []
+    var identityRecovery: MacIdentity.Status?
+    var pairingState: PairingState = .idle
+    var devicesToPairAgain: [String] = []
+    var stillPairedThere: [String: String] = [:]
+    var trustedDeviceIDs: Set<String> = []
+    var repairable: Set<String> = []
+    var linkCapabilitiesKnown: Set<String> = []
+    var telemetry = DeviceTelemetryStore()
+    /// deviceID -> metrics this Mac may show for it (PairingCoordinator.isTelemetryAvailable).
+    var telemetryAllowed: [String: Set<TelemetryMetric>] = [:]
+    var bleTransportRunning = false
+    /// deviceID -> PairingCoordinator.connectionStatus(for:), taken only while BLE runs.
+    var transport: [String: DeviceConnectionStatus] = [:]
+    var fileTransferActive = false
+    var mediaUnreachable: String?
+    var discovered: [DiscoveredPeer] = []
+}
+
+enum AppStateProjector {
+    static func project(_ core: CoreSnapshot) -> AppState {
+        let items = DeviceList.items(core.directory, bluetoothLinked: core.keptWithoutSession, blocked: core.blocked,
+                                     forgottenThere: core.forgottenThere, identityLostThere: core.identityLostThere)
+        let routed = core.directory.first(where: \.isRouted)?.deviceID
+        let devices = items.map { item in
+            device(item, core: core, isRouted: item.deviceID == routed)
+        }
+        let shown = Set(items.map(\.deviceID))
+        var state = AppState()
+        state.identityRecovery = core.identityRecovery
+        state.pairingFlow = switch core.pairingState {
+        case .idle, .connected: .idle
+        case let .connecting(name): .connecting(peerName: name)
+        case let .verification(name, code): .verification(peerName: name, code: code)
+        case let .failed(message): .failed(message)
+        }
+        state.devices = devices
+        state.devicesToPairAgain = core.devicesToPairAgain
+        state.stillPairedThere = core.stillPairedThere.sorted { $0.key < $1.key }.map { StillPairedDevice(deviceID: $0.key, name: $0.value) }
+        state.nearby = core.discovered.filter { peer in peer.deviceIDHint.map { !shown.contains($0) } ?? true }
+        state.trustedDeviceIDs = core.trustedDeviceIDs
+        state.summary = summary(core, connected: state.connectedDevices.map(\.item),
+                                attentionCount: state.attentionDevices.count)
+        return state
+    }
+
+    private static func device(_ item: DeviceListItem, core: CoreSnapshot, isRouted: Bool) -> DeviceState {
+        let allowed = core.telemetryAllowed[item.deviceID] ?? []
+        let values = core.telemetry[item.deviceID]
+        func metric<Value>(_ kind: TelemetryMetric, _ value: Value?) -> Metric<Value> {
+            guard allowed.contains(kind) else { return .off }
+            return value.map(Metric.value) ?? .waiting
+        }
+        return DeviceState(
+            item: item,
+            canRepair: core.repairable.contains(item.deviceID),
+            isRouted: isRouted,
+            transport: core.bleTransportRunning ? core.transport[item.deviceID] : nil,
+            bluetoothNote: item.bluetoothOnly
+                ? bluetoothOnlyNote(capabilitiesKnown: core.linkCapabilitiesKnown.contains(item.deviceID)) : nil,
+            battery: metric(.battery, values?.battery),
+            storage: metric(.storage, values?.storage),
+            memory: metric(.memory, values?.memory),
+            cpu: metric(.cpu, values?.cpu),
+            temperature: metric(.temperature, values?.temperature)
+        )
+    }
+
+    private static func summary(_ core: CoreSnapshot, connected: [DeviceListItem], attentionCount: Int) -> AppSummary {
+        let subtitle: String
+        if core.identityRecovery != nil {
+            subtitle = "Not connected · action needed on this Mac"
+        } else {
+            switch connected.count {
+            case 0:
+                switch attentionCount {
+                case 0: subtitle = "Ready on your local network"
+                case 1: subtitle = "Not connected · 1 device needs attention"
+                default: subtitle = "Not connected · \(attentionCount) devices need attention"
+                }
+            case 1:
+                if core.mediaUnreachable == connected[0].deviceID && !core.bleLinked.contains(connected[0].deviceID) {
+                    subtitle = "Phone unreachable"
+                } else {
+                    subtitle = connected[0].bluetoothOnly ? "Connected over Bluetooth" : "Connected securely"
+                }
+            default:
+                subtitle = "\(connected.count) devices connected"
+            }
+        }
+        let symbol: String
+        if core.fileTransferActive {
+            symbol = "arrow.up.arrow.down.circle.fill"
+        } else if case .connected = core.pairingState {
+            symbol = "link.circle.fill"
+        } else if !core.bleLinked.isEmpty {
+            // BLE CONTROL PLANE: a phone reachable over its Bluetooth link alone is still connected.
+            symbol = "link.circle.fill"
+        } else {
+            symbol = "link.circle"
+        }
+        return AppSummary(isConnected: !connected.isEmpty, headerSubtitle: subtitle, menuBarSymbol: symbol)
+    }
+}
+
+/// Publishes the AppState of a PairingCoordinator. Recomputes after any change of the core, the
+/// discovery or the settings (coalesced to one recompute per run-loop turn) and, while the panel is
+/// visible and BLE runs, every 5 s for the time-based connection lines. Publishes only a changed state.
+@MainActor
+final class AppStateStore: ObservableObject {
+    @Published private(set) var state = AppState()
+
+    private let snapshot: () -> CoreSnapshot
+    private var cancellables: Set<AnyCancellable> = []
+    private var refreshScheduled = false
+    private var tick: Timer?
+
+    init(pairing: PairingCoordinator, discovery: BonjourDiscovery, settings: BridgeySettings) {
+        snapshot = { [weak pairing, weak discovery] in
+            guard let pairing else { return CoreSnapshot() }
+            return pairing.appStateSnapshot(discovered: discovery?.peers ?? [])
+        }
+        for publisher in [pairing.objectWillChange.map { _ in () }.eraseToAnyPublisher(),
+                          discovery.objectWillChange.map { _ in () }.eraseToAnyPublisher(),
+                          settings.objectWillChange.map { _ in () }.eraseToAnyPublisher()] {
+            publisher.sink { [weak self] in self?.scheduleRefresh() }.store(in: &cancellables)
+        }
+        refresh()
+    }
+
+    /// objectWillChange fires before the change: read the core on the next run-loop turn.
+    private func scheduleRefresh() {
+        guard !refreshScheduled else { return }
+        refreshScheduled = true
+        DispatchQueue.main.async { [weak self] in
+            self?.refreshScheduled = false
+            self?.refresh()
+        }
+    }
+
+    func refresh() {
+        let next = AppStateProjector.project(snapshot())
+        if next != state { state = next }
+    }
+
+    /// The connection lines age with time (PeerReachability): refresh them while the panel shows them.
+    func panelVisible(_ visible: Bool) {
+        tick?.invalidate()
+        tick = nil
+        guard visible else { return }
+        refresh()
+        tick = Timer.scheduledTimer(withTimeInterval: 5, repeats: true) { [weak self] _ in
+            Task { @MainActor in self?.refresh() }
+        }
+    }
+}
