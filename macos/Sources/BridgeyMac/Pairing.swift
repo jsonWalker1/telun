@@ -253,6 +253,11 @@ private final class NotificationPresenter: NSObject, UNUserNotificationCenterDel
             if response.actionIdentifier == UNNotificationDefaultActionIdentifier { onQrOpen?() }
             return
         }
+        if let files = ReceivedFilesBatch.existingFiles(from: response.notification.request.content.userInfo) {
+            let action = response.actionIdentifier
+            DispatchQueue.main.async { ReceivedFilesBatch.handle(actionIdentifier: action, files: files) }
+            return
+        }
         guard let notificationID = response.notification.request.content.userInfo["androidNotificationId"] as? String,
               let deviceID = response.notification.request.content.userInfo["androidDeviceId"] as? String else { return }
         if response.actionIdentifier == UNNotificationDismissActionIdentifier {
@@ -404,6 +409,8 @@ final class PairingCoordinator: ObservableObject {
     // MD-6: every transfer belongs to one peer and is keyed (deviceId, transferId).
     private var incomingFiles = FileTransferTable<IncomingFileTransfer>()
     private var incomingSyncAssets: [FileTransferKey: (assetKey: String, isVideo: Bool)] = [:]
+    /// M1: the latest received-files notification, extended while files keep arriving from one device.
+    private var receivedFilesBatch: ReceivedFilesBatch?
     private var outgoingFiles = FileTransferTable<OutgoingFileTransfer>()
     /// The source of each outgoing transfer, kept for Retry (to the same peer).
     private var outgoingFileSources: [FileTransferKey: URL] = [:]
@@ -517,6 +524,7 @@ final class PairingCoordinator: ObservableObject {
             options: [.customDismissAction]
         )
         remoteNotificationCategories[remoteNotificationCategory.identifier] = remoteNotificationCategory
+        for category in ReceivedFilesBatch.categories { remoteNotificationCategories[category.identifier] = category }
         UNUserNotificationCenter.current().setNotificationCategories(Set(remoteNotificationCategories.values))
         UNUserNotificationCenter.current().delegate = notificationPresenter
         refreshNotificationAuthorization()
@@ -1822,6 +1830,21 @@ final class PairingCoordinator: ObservableObject {
         let directory = DiagnosticLog.defaultDirectory
         try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         NSWorkspace.shared.activateFileViewerSelecting([directory])
+    }
+
+    /// M1: a received file is announced with a notification (Show in Finder / Open) instead of
+    /// opening Finder and taking focus.
+    private func notifyReceivedFile(_ url: URL, from deviceID: String) {
+        guard let file = ReceivedFilesBatch.File(url) else { return }
+        let batch = ReceivedFilesBatch.adding(file, deviceID: deviceID, at: ProcessInfo.processInfo.systemUptime, to: receivedFilesBatch)
+        receivedFilesBatch = batch
+        let content = UNMutableNotificationContent()
+        content.title = batch.title
+        content.body = batch.body(deviceName: displayName(deviceID))
+        content.categoryIdentifier = batch.categoryIdentifier
+        content.userInfo = batch.userInfo
+        content.sound = .default
+        UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: batch.identifier, content: content, trigger: nil))
     }
 
     /// P2 PEER REACHABILITY (read-only): every trusted or connected peer across TCP, BLE, discovery
@@ -3771,7 +3794,7 @@ final class PairingCoordinator: ObservableObject {
                     ))
                     return
                 }
-                let transfer = try IncomingFileTransfer(offer: offer, directoryAccess: directoryAccess)
+                let transfer = try IncomingFileTransfer(offer: offer, directoryAccess: directoryAccess, origin: displayName(senderID))
                 incomingFiles.insert(transfer, for: key)
                 if let assetKey = offer.assetKey {
                     incomingSyncAssets[key] = (assetKey, offer.mimeType.hasPrefix("video/"))
@@ -3859,7 +3882,7 @@ final class PairingCoordinator: ObservableObject {
                         sessionId: current.id,
                         transferId: completion.transferId
                     ))
-                    if syncAsset == nil { NSWorkspace.shared.activateFileViewerSelecting([destination]) }
+                    if syncAsset == nil { notifyReceivedFile(destination, from: senderID) }
                     NSLog("PLUGIN file received name=%@ from=%@", transfer.displayName, String(senderID.prefix(8)))
                 } catch {
                     transfer.cancel()
@@ -5434,7 +5457,8 @@ private final class IncomingFileTransfer {
     private var lastProgressBytes: Int64 = 0
     private var smoothedBytesPerSecond = 0.0
 
-    init(offer: FileOfferPayload, directoryAccess: ReceiveDirectoryAccess) throws {
+    /// `origin` is the sender's display name, written into the file's Where from (M1).
+    init(offer: FileOfferPayload, directoryAccess: ReceiveDirectoryAccess, origin: String) throws {
         expectedSize = offer.size
         expectedHash = offer.sha256
         self.directoryAccess = directoryAccess
@@ -5445,6 +5469,13 @@ private final class IncomingFileTransfer {
         finalURL = Self.uniqueURL(directory.appendingPathComponent(sanitized))
         partialURL = finalURL.appendingPathExtension("bridgey-part")
         FileManager.default.createFile(atPath: partialURL.path, contents: nil)
+        // M1: quarantined before the first byte; the attributes stay with the file through the rename.
+        do {
+            try ReceivedFileMetadata.mark(partialURL, from: origin)
+        } catch {
+            try? FileManager.default.removeItem(at: partialURL)
+            throw error
+        }
         handle = try FileHandle(forWritingTo: partialURL)
     }
 
@@ -5494,11 +5525,9 @@ private final class IncomingFileTransfer {
         try? FileManager.default.removeItem(at: partialURL)
     }
 
+    /// M1: one clean line (no bidi or control characters hiding the extension), within NAME_MAX.
     private static func sanitize(_ name: String) -> String {
-        let leaf = (name as NSString).lastPathComponent
-            .replacingOccurrences(of: "/", with: "_")
-            .replacingOccurrences(of: ":", with: "_")
-        return String(leaf.prefix(255)).isEmpty ? "file" : String(leaf.prefix(255))
+        PeerText.fileName(name)
     }
 
     private static func uniqueURL(_ requested: URL) -> URL {
