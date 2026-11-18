@@ -31,6 +31,14 @@ extension PairingCoordinator {
         core.fileTransferActive = fileTransferActive
         core.mediaUnreachable = mediaUnreachable
         core.discovered = discovered
+        let cardFeatures: [FeatureApplicability.Feature] = [.clipboard, .files, .findDevice, .ping, .linkToPhone]
+        core.targets = Dictionary(uniqueKeysWithValues: cardFeatures.map { feature in
+            (feature, Set(targets(for: feature).map(\.deviceID)))
+        })
+        core.shownOnCard = Dictionary(ids.map { id in (id, Set(cardFeatures.filter { shownOnCard($0, id) })) },
+                                      uniquingKeysWith: { first, _ in first })
+        core.ringing = Set(ids.filter(find.isRinging))
+        core.callsAvailable = isFeatureAvailable(.calls)
         return core
     }
 }

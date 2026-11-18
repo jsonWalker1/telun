@@ -52,6 +52,7 @@ struct BridgeyApp: App {
                 appState: appState,
                 settings: settings,
                 deviceSelection: deviceSelection,
+                actions: PairingActions(pairing: pairing),
                 onOpenSettings: settingsWindow.show
             )
         }
@@ -65,6 +66,7 @@ private struct BridgeyPanel: View {
     @ObservedObject var appState: AppStateStore
     @ObservedObject var settings: BridgeySettings
     @ObservedObject var deviceSelection: DeviceSelection
+    let actions: AppActions
     let onOpenSettings: () -> Void
     @State private var showingDeviceDetails = false
     @State private var confirmingIdentityReset = false
@@ -335,7 +337,7 @@ private struct BridgeyPanel: View {
                 .buttonStyle(.plain)
                 .help("\(device.name) details")
                 if !device.bluetoothOnly { // no TCP session to disconnect
-                    Button { pairing.disconnect(deviceID: device.deviceID) } label: { Image(systemName: "xmark.circle.fill") }
+                    Button { actions.disconnect(device.deviceID) } label: { Image(systemName: "xmark.circle.fill") }
                         .buttonStyle(.plain)
                         .foregroundStyle(.secondary)
                         .disabled(legacy && pairing.fileTransferActive)
@@ -382,59 +384,15 @@ private struct BridgeyPanel: View {
             }
 
             LazyVGrid(columns: quickActionColumns, spacing: 8) {
-                // MD-5: the clipboard goes to this peer, whichever peer legacy features use.
-                if isEligible(device, for: .clipboard) {
-                    actionButton("Clipboard", icon: "doc.on.clipboard") { pairing.sendClipboard(to: device.deviceID) }
-                        .help("Send the clipboard to \(device.name)")
-                }
-                // MD-6: files go to this peer, whichever peer legacy features use.
-                if isEligible(device, for: .files) {
-                    actionButton("Send Files…", icon: "paperplane") {
-                        if pairing.requireNetwork(device.deviceID) { pairing.chooseAndSendFiles(to: device.deviceID) }
-                    }
-                        .help("Choose files to send to \(device.name)")
-                }
-                // MD-3/4b: Ping and Find act on this peer itself.
-                if pairing.find.isRinging(device.deviceID) {
-                    actionButton("Stop", icon: "stop.circle") { pairing.stopFinding(device.deviceID) }
-                } else if isEligible(device, for: .findDevice) {
-                    actionButton("Ring", icon: "bell") { pairing.startFinding(device.deviceID) }
-                        .help("Ring \(device.name)")
-                }
-                if isEligible(device, for: .ping) {
-                    actionButton("Ping", icon: "wave.3.right") {
-                        if pairing.requireNetwork(device.deviceID) { pairing.sendPing(to: device.deviceID) }
-                    }
-                        .help("Play a short alert on \(device.name)")
-                }
-                if legacy && pairing.isFeatureAvailable(.calls) {
-                    actionButton("Call", icon: "phone.arrow.up.right") {
-                        if pairing.requireNetwork(device.deviceID) { pairing.sendCallFromClipboard() }
-                    }
-                        .help("Call the phone number currently in the clipboard")
-                }
-                // MD-7: the copied link goes to this peer, whichever peer legacy features use.
-                if isEligible(device, for: .linkToPhone) {
-                    actionButton("Link", icon: "link") {
-                        if pairing.requireNetwork(device.deviceID) { pairing.quickActions.sendClipboardLink(to: device.deviceID) }
-                    }
-                        .help("Send the copied link to \(device.name)")
-                }
-                // M2: no BridgeyFeature gate yet (that lands in M3, matching the video channel
-                // itself) - the window shows "waiting for stream" until Android actually starts one.
-                if legacy {
-                    actionButton("Screen", icon: "rectangle.on.rectangle") {
-                        if pairing.requireNetwork(device.deviceID) { pairing.showScreenShareWindow() }
-                    }
+                // MD-5/6/7: clipboard, files and links go to this peer, whichever peer legacy features
+                // use; MD-3/4b: Ping and Find act on this peer itself. The model decides which show.
+                ForEach(deviceState?.commands ?? [], id: \.self) { command in
+                    let look = commandLook(command, deviceName: device.name)
+                    actionButton(look.title, icon: look.icon) { actions.perform(command, on: device.deviceID) }
+                        .help(look.help)
                 }
             }
-            if legacy &&
-                !isEligible(device, for: .clipboard) &&
-                !isEligible(device, for: .files) &&
-                !isEligible(device, for: .findDevice) &&
-                !isEligible(device, for: .ping) &&
-                !isEligible(device, for: .linkToPhone) &&
-                !pairing.isFeatureAvailable(.calls) {
+            if deviceState?.quickActionsTurnedOff == true {
                 Text("Quick actions are turned off in Settings on one of your devices.")
                     .font(.caption).foregroundStyle(.secondary)
             }
@@ -496,11 +454,17 @@ private struct BridgeyPanel: View {
         .background(.quaternary.opacity(0.55), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
     }
 
-    /// Whether the feature is offered from this Mac to that peer (MD-2 applicability).
-    /// BLE CONTROL PLANE: a Bluetooth-only phone shows what it took in its last session (`shownOnCard`).
-    private func isEligible(_ device: DeviceListItem, for feature: FeatureApplicability.Feature) -> Bool {
-        pairing.targets(for: feature).contains { $0.deviceID == device.deviceID } ||
-            device.bluetoothOnly && pairing.shownOnCard(feature, device.deviceID)
+    private func commandLook(_ command: DeviceCommand, deviceName: String) -> (title: String, icon: String, help: String) {
+        switch command {
+        case .clipboard: ("Clipboard", "doc.on.clipboard", "Send the clipboard to \(deviceName)")
+        case .sendFiles: ("Send Files…", "paperplane", "Choose files to send to \(deviceName)")
+        case .ring: ("Ring", "bell", "Ring \(deviceName)")
+        case .stopRing: ("Stop", "stop.circle", "")
+        case .ping: ("Ping", "wave.3.right", "Play a short alert on \(deviceName)")
+        case .callFromClipboard: ("Call", "phone.arrow.up.right", "Call the phone number currently in the clipboard")
+        case .linkToPhone: ("Link", "link", "Send the copied link to \(deviceName)")
+        case .screenShare: ("Screen", "rectangle.on.rectangle", "")
+        }
     }
 
     private func actionButton(_ title: String, icon: String, action: @escaping () -> Void) -> some View {

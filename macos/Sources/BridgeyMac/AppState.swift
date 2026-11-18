@@ -6,7 +6,12 @@ import Foundation
 // One read-only snapshot of what the panel shows, projected from what PairingCoordinator already
 // computes. It owns no pairing, crypto, handshake or transport logic and decides no routing: the
 // projector only combines the core's own answers. Step 1: devices, connection, telemetry, attention
-// and the panel summary. Features, notices, transfers, calls and QR follow in later steps.
+// and the panel summary. Step 2: the card's commands. Notices, transfers, calls and QR follow later.
+
+/// A command on one device's card, in the card's order. What it does is AppActions' job.
+enum DeviceCommand: Equatable, CaseIterable {
+    case clipboard, sendFiles, ring, stopRing, ping, callFromClipboard, linkToPhone, screenShare
+}
 
 /// A telemetry value as the panel shows it: not offered, offered but not received yet, or received.
 enum Metric<Value: Equatable>: Equatable {
@@ -36,6 +41,13 @@ struct DeviceState: Equatable, Identifiable {
     let memory: Metric<RemoteMemoryStatus>
     let cpu: Metric<RemoteCpuStatus>
     let temperature: Metric<RemoteTemperatureStatus>
+    /// Features that still use the routed peer (calls, files state, screen share) belong to this card:
+    /// it is the connected routed peer, or (BLE CONTROL PLANE) reachable over its BLE link alone.
+    let carriesLegacyFeatures: Bool
+    /// The card's commands, in order (applicability, BLE link features, grants and ringing applied).
+    let commands: [DeviceCommand]
+    /// Legacy card with none of its features offered: say they are turned off somewhere.
+    let quickActionsTurnedOff: Bool
 
     var id: String { item.deviceID }
 }
@@ -103,6 +115,14 @@ struct CoreSnapshot {
     var transport: [String: DeviceConnectionStatus] = [:]
     var fileTransferActive = false
     var mediaUnreachable: String?
+    /// feature -> devices it is offered to now (PairingCoordinator.targets(for:)).
+    var targets: [FeatureApplicability.Feature: Set<String>] = [:]
+    /// deviceID -> features its card shows over the BLE link alone (PairingCoordinator.shownOnCard).
+    var shownOnCard: [String: Set<FeatureApplicability.Feature>] = [:]
+    /// Devices Find is ringing now.
+    var ringing: Set<String> = []
+    /// Calls are on here and on the phone (PairingCoordinator.isFeatureAvailable(.calls)).
+    var callsAvailable = false
     var discovered: [DiscoveredPeer] = []
 }
 
@@ -140,6 +160,22 @@ enum AppStateProjector {
             guard allowed.contains(kind) else { return .off }
             return value.map(Metric.value) ?? .waiting
         }
+        // Before: the panel's isEligible = a target now, or Bluetooth-only and shown from its last session.
+        func eligible(_ feature: FeatureApplicability.Feature) -> Bool {
+            core.targets[feature]?.contains(item.deviceID) == true ||
+                item.bluetoothOnly && core.shownOnCard[item.deviceID]?.contains(feature) == true
+        }
+        let legacy = item.isConnected && (isRouted || item.bluetoothOnly)
+        var commands: [DeviceCommand] = []
+        if eligible(.clipboard) { commands.append(.clipboard) }
+        if eligible(.files) { commands.append(.sendFiles) }
+        if core.ringing.contains(item.deviceID) { commands.append(.stopRing) } else if eligible(.findDevice) { commands.append(.ring) }
+        if eligible(.ping) { commands.append(.ping) }
+        if legacy && core.callsAvailable { commands.append(.callFromClipboard) }
+        if eligible(.linkToPhone) { commands.append(.linkToPhone) }
+        // M2: no BridgeyFeature gate yet; the window waits for a stream until Android starts one.
+        if legacy { commands.append(.screenShare) }
+        let offered: [FeatureApplicability.Feature] = [.clipboard, .files, .findDevice, .ping, .linkToPhone]
         return DeviceState(
             item: item,
             canRepair: core.repairable.contains(item.deviceID),
@@ -151,7 +187,10 @@ enum AppStateProjector {
             storage: metric(.storage, values?.storage),
             memory: metric(.memory, values?.memory),
             cpu: metric(.cpu, values?.cpu),
-            temperature: metric(.temperature, values?.temperature)
+            temperature: metric(.temperature, values?.temperature),
+            carriesLegacyFeatures: legacy,
+            commands: commands,
+            quickActionsTurnedOff: legacy && !offered.contains(where: eligible) && !core.callsAvailable
         )
     }
 
@@ -242,4 +281,33 @@ final class AppStateStore: ObservableObject {
             Task { @MainActor in self?.refresh() }
         }
     }
+}
+
+/// What the UI may ask of the core (docs/ui-state-model.md "Actions"). Step 2: the card's commands.
+@MainActor
+protocol AppActions {
+    func perform(_ command: DeviceCommand, on deviceID: String)
+    func disconnect(_ deviceID: String)
+}
+
+/// AppActions over today's PairingCoordinator, 1:1. A command that needs the TCP session keeps the
+/// core's Wi-Fi alert when only the BLE link is up (`requireNetwork`), exactly as the card did.
+@MainActor
+struct PairingActions: AppActions {
+    let pairing: PairingCoordinator
+
+    func perform(_ command: DeviceCommand, on deviceID: String) {
+        switch command {
+        case .clipboard: pairing.sendClipboard(to: deviceID)
+        case .sendFiles: if pairing.requireNetwork(deviceID) { pairing.chooseAndSendFiles(to: deviceID) }
+        case .ring: pairing.startFinding(deviceID)
+        case .stopRing: pairing.stopFinding(deviceID)
+        case .ping: if pairing.requireNetwork(deviceID) { pairing.sendPing(to: deviceID) }
+        case .callFromClipboard: if pairing.requireNetwork(deviceID) { pairing.sendCallFromClipboard() }
+        case .linkToPhone: if pairing.requireNetwork(deviceID) { pairing.quickActions.sendClipboardLink(to: deviceID) }
+        case .screenShare: if pairing.requireNetwork(deviceID) { pairing.showScreenShareWindow() }
+        }
+    }
+
+    func disconnect(_ deviceID: String) { pairing.disconnect(deviceID: deviceID) }
 }

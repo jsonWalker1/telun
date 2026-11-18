@@ -138,4 +138,56 @@ final class AppStateProjectorTests: XCTestCase {
         core.fileTransferActive = true
         XCTAssertEqual(AppStateProjector.project(core).summary.menuBarSymbol, "arrow.up.arrow.down.circle.fill")
     }
+
+    // MARK: - Step 2: the card's commands
+
+    func testTheRoutedPhoneShowsItsOfferedCommandsInCardOrder() {
+        var core = CoreSnapshot()
+        core.directory = [entry(phone, "S23", routed: true)]
+        core.targets = [.clipboard: [phone], .files: [phone], .findDevice: [phone], .ping: [phone], .linkToPhone: [phone]]
+        core.callsAvailable = true
+        let device = AppStateProjector.project(core).devices[0]
+        XCTAssertTrue(device.carriesLegacyFeatures)
+        XCTAssertEqual(device.commands, [.clipboard, .sendFiles, .ring, .ping, .callFromClipboard, .linkToPhone, .screenShare])
+        XCTAssertFalse(device.quickActionsTurnedOff)
+    }
+
+    func testANonRoutedPhoneGetsNoLegacyCommands() {
+        var core = CoreSnapshot()
+        core.directory = [entry(phone, "S23", routed: false), entry(tablet, "Tab", routed: true)]
+        core.targets = [.clipboard: [phone, tablet]]
+        core.callsAvailable = true
+        let device = AppStateProjector.project(core).device(phone)!
+        XCTAssertFalse(device.carriesLegacyFeatures)
+        XCTAssertEqual(device.commands, [.clipboard])
+        XCTAssertFalse(device.quickActionsTurnedOff, "the hint is for the legacy card only")
+    }
+
+    func testRingingShowsStopInsteadOfRing() {
+        var core = CoreSnapshot()
+        core.directory = [entry(phone, "S23")]
+        core.targets = [.findDevice: [phone]]
+        core.ringing = [phone]
+        XCTAssertEqual(AppStateProjector.project(core).devices[0].commands, [.stopRing])
+    }
+
+    func testABluetoothOnlyPhoneKeepsWhatItTookInItsLastSession() {
+        var core = CoreSnapshot()
+        core.directory = [entry(phone, "S23", connected: false)]
+        core.keptWithoutSession = [phone]
+        core.targets = [.clipboard: [phone]]
+        core.shownOnCard = [phone: [.files, .ping]]
+        let device = AppStateProjector.project(core).devices[0]
+        XCTAssertTrue(device.carriesLegacyFeatures)
+        XCTAssertEqual(device.commands, [.clipboard, .sendFiles, .ping, .screenShare])
+    }
+
+    func testShownOnCardAloneDoesNotOfferToAConnectedPhone() {
+        var core = CoreSnapshot()
+        core.directory = [entry(phone, "S23", routed: true)]
+        core.shownOnCard = [phone: [.files]]
+        let device = AppStateProjector.project(core).devices[0]
+        XCTAssertEqual(device.commands, [.screenShare])
+        XCTAssertTrue(device.quickActionsTurnedOff)
+    }
 }

@@ -521,15 +521,9 @@ private fun BridgeyApp(
     val clipboardStatus by pairing.clipboardStatus.collectAsStateWithLifecycle()
     val fileTransfers by pairing.fileTransfers.collectAsStateWithLifecycle()
     val phoneRinging by pairing.phoneRinging.collectAsStateWithLifecycle()
-    val remoteRinging by pairing.remoteRinging.collectAsStateWithLifecycle()
     val pingStatus by pairing.pingStatus.collectAsStateWithLifecycle()
     val trustedDevices by pairing.trustedDevices.collectAsStateWithLifecycle()
     val remoteFeatures by pairing.remoteFeatures.collectAsStateWithLifecycle()
-    // MD-3: Ping/Find targets are explicit connected devices (display names from the directory).
-    // Reading the directory revision recomposes on any device's session, capability or grant change.
-    val directoryRevision by pairing.deviceDirectoryRevision.collectAsStateWithLifecycle()
-    val pingTargets = directoryRevision.let { pairing.targets(FeatureApplicability.Feature.PING).map { it.deviceId to it.name } }
-    val findTargets = directoryRevision.let { pairing.targets(FeatureApplicability.Feature.FIND_DEVICE).map { it.deviceId to it.name } }
     // MD-4: every connected device, and the user's selection (UI state only, never routing).
     val forgottenThere by pairing.forgottenThereDeviceIds.collectAsStateWithLifecycle()
     val deviceItems = appState.devices.map { it.item }
@@ -629,9 +623,6 @@ private fun BridgeyApp(
                 clipboardStatus = clipboardStatus,
                 fileTransfers = fileTransfers,
                 phoneRinging = phoneRinging,
-                remoteRinging = remoteRinging,
-                pingTargets = pingTargets,
-                findTargets = findTargets,
                 deviceItems = deviceItems,
                 selectedDeviceId = selection,
                 preferredDeviceId = settingsState.preferredDeviceId,
@@ -644,6 +635,7 @@ private fun BridgeyApp(
                         remoteFeatures[feature] != false
                 },
                 pairing = pairing,
+                actions = remember(pairing) { PairingActions(pairing) },
                 appNotificationsEnabled = appNotificationsEnabled,
                 notificationAccessEnabled = notificationAccessEnabled,
                 backgroundUnrestricted = backgroundUnrestricted,
@@ -1188,9 +1180,6 @@ private fun DeviceScreen(
     clipboardStatus: String?,
     fileTransfers: Map<String, FileTransferState>,
     phoneRinging: Boolean,
-    remoteRinging: Set<String>,
-    pingTargets: List<Pair<String, String>>,
-    findTargets: List<Pair<String, String>>,
     deviceItems: List<DeviceListItem>,
     selectedDeviceId: String?,
     preferredDeviceId: String?,
@@ -1199,6 +1188,7 @@ private fun DeviceScreen(
     pingStatus: String?,
     enabledFeatures: Map<BridgeyFeature, Boolean>,
     pairing: PairingCoordinator,
+    actions: AppActions,
     appNotificationsEnabled: Boolean,
     notificationAccessEnabled: Boolean,
     backgroundUnrestricted: Boolean,
@@ -1219,7 +1209,7 @@ private fun DeviceScreen(
     val filePicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         val target = fileTarget
         fileTarget = null
-        if (uri != null && target != null) pairing.sendFile(target, uri)
+        if (uri != null && target != null) actions.sendFile(target, uri)
     }
     val screenSharing by pairing.screenCapture.isActive.collectAsStateWithLifecycle()
     val receivedLinks by pairing.quickActions.receivedLinks.collectAsStateWithLifecycle()
@@ -1278,29 +1268,20 @@ private fun DeviceScreen(
                         legacy = legacy,
                         clipboardStatus = clipboardStatus,
                         phoneRinging = phoneRinging,
-                        remoteRinging = remoteRinging,
-                        pingEligible = pingTargets.any { it.first == selected.deviceId } ||
-                            selected.bluetoothOnly && pairing.shownOnCard(FeatureApplicability.Feature.PING, selected.deviceId),
-                        findEligible = findTargets.any { it.first == selected.deviceId },
                         // MD-4c: telemetry is this peer's own, whether or not it is the routed peer.
+                        // MD-5/6: clipboard and files go to this peer, whichever peer legacy features use.
                         deviceState = appState.device(selected.deviceId),
                         pingStatus = pingStatus,
-                        // MD-5: the clipboard goes to this peer, whichever peer legacy features use.
-                        clipboardEnabled = pairing.offeredTo(FeatureApplicability.Feature.CLIPBOARD, selected.deviceId),
-                        // MD-6: files go to this peer, whichever peer legacy features use.
-                        filesEnabled = pairing.shownOnCard(FeatureApplicability.Feature.FILES, selected.deviceId),
-                        onClipboard = { pairing.sendClipboard(selected.deviceId) },
-                        onFile = {
-                            if (pairing.requireNetwork(selected.deviceId)) {
+                        onCommand = { command ->
+                            if (command != DeviceCommand.SEND_FILE) {
+                                actions.perform(command, selected.deviceId)
+                            } else if (actions.canSendFiles(selected.deviceId)) {
                                 fileTarget = selected.deviceId
                                 filePicker.launch(arrayOf("*/*"))
                             }
                         },
-                        onRing = { pairing.startFinding(it) },
-                        onStopRing = { pairing.stopFinding(it) },
                         onSilenceThisPhone = pairing::stopLocalRinging,
-                        onPing = { pairing.sendPing(it) },
-                        onDisconnect = { pairing.disconnect(it) },
+                        onDisconnect = actions::disconnect,
                     )
                 }
             }
@@ -1530,20 +1511,11 @@ private fun ConnectedDeviceCard(
     legacy: Boolean,
     clipboardStatus: String?,
     phoneRinging: Boolean,
-    remoteRinging: Set<String>,
-    pingEligible: Boolean,
-    findEligible: Boolean,
-    /** Telemetry and the BLE note of this device (state model); null only between two snapshots. */
+    /** Telemetry, commands and the BLE note of this device (state model); null only between two snapshots. */
     deviceState: DeviceState?,
     pingStatus: String?,
-    clipboardEnabled: Boolean,
-    filesEnabled: Boolean,
-    onClipboard: () -> Unit,
-    onFile: () -> Unit,
-    onRing: (String) -> Unit,
-    onStopRing: (String) -> Unit,
+    onCommand: (DeviceCommand) -> Unit,
     onSilenceThisPhone: () -> Unit,
-    onPing: (String) -> Unit,
     onDisconnect: (String) -> Unit,
 ) {
     var showingStorageDetails by remember { mutableStateOf(false) }
@@ -1631,25 +1603,28 @@ private fun ConnectedDeviceCard(
                 }
                 Text("›", style = MaterialTheme.typography.headlineSmall, color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = .72f))
             }
+            val commands = deviceState?.commands.orEmpty()
+            val clipboardEnabled = DeviceCommand.CLIPBOARD in commands
+            val filesEnabled = DeviceCommand.SEND_FILE in commands
             if (clipboardEnabled || filesEnabled) Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                if (clipboardEnabled) QuickAction("Clipboard", "To ${device.name}", Modifier.weight(1f), onClipboard)
-                if (filesEnabled) QuickAction("File", "To ${device.name}", Modifier.weight(1f), onFile)
+                if (clipboardEnabled) QuickAction("Clipboard", "To ${device.name}", Modifier.weight(1f)) { onCommand(DeviceCommand.CLIPBOARD) }
+                if (filesEnabled) QuickAction("File", "To ${device.name}", Modifier.weight(1f)) { onCommand(DeviceCommand.SEND_FILE) }
                 if (clipboardEnabled.xor(filesEnabled)) Spacer(Modifier.weight(1f))
             }
             // MD-3/4b: Ping and Ring act on this peer itself.
-            val ringing = device.deviceId in remoteRinging
-            val pingEnabled = pingEligible
-            val findEnabled = findEligible || ringing
+            val ringing = DeviceCommand.STOP_RING in commands
+            val pingEnabled = DeviceCommand.PING in commands
+            val findEnabled = DeviceCommand.RING in commands || ringing
             if (pingEnabled || findEnabled) Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                if (pingEnabled) QuickAction("Ping", device.name, Modifier.weight(1f)) { onPing(device.deviceId) }
+                if (pingEnabled) QuickAction("Ping", device.name, Modifier.weight(1f)) { onCommand(DeviceCommand.PING) }
                 if (findEnabled) {
-                    if (ringing) QuickAction("Stop", device.name, Modifier.weight(1f)) { onStopRing(device.deviceId) }
-                    else QuickAction("Ring", device.name, Modifier.weight(1f)) { onRing(device.deviceId) }
+                    if (ringing) QuickAction("Stop", device.name, Modifier.weight(1f)) { onCommand(DeviceCommand.STOP_RING) }
+                    else QuickAction("Ring", device.name, Modifier.weight(1f)) { onCommand(DeviceCommand.RING) }
                 }
                 if (pingEnabled.xor(findEnabled)) Spacer(Modifier.weight(1f))
             }
             if (phoneRinging) QuickAction("Silence", "This phone", Modifier.fillMaxWidth(), onSilenceThisPhone)
-            if (legacy && !clipboardEnabled && !filesEnabled && !findEnabled && !pingEnabled) {
+            if (deviceState?.quickActionsTurnedOff == true) {
                 Text("Quick actions are turned off in Settings on one of your devices.", style = MaterialTheme.typography.bodySmall)
             }
             clipboardStatus?.let { Text(it, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = .72f)) }

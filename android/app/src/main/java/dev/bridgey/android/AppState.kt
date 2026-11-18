@@ -13,7 +13,10 @@ import kotlinx.coroutines.flow.merge
 // One read-only snapshot of what the dashboard shows, projected from what PairingCoordinator already
 // computes. It owns no pairing, crypto, handshake or transport logic and decides no routing: the
 // projector only combines the core's own answers. Step 1: devices, connection, telemetry, attention
-// and nearby devices. Features, notices, transfers, calls and QR follow in later steps.
+// and nearby devices. Step 2: the card's commands. Notices, transfers, calls and QR follow later.
+
+/** A command on one device's card. What it does is [AppActions]' job. */
+internal enum class DeviceCommand { CLIPBOARD, SEND_FILE, PING, RING, STOP_RING }
 
 /** A telemetry value as the dashboard shows it: not offered, offered but not received yet, or received. */
 internal sealed interface Metric<out T> {
@@ -37,6 +40,15 @@ internal data class DeviceState(
     val memory: Metric<RemoteMemoryStatus>,
     val cpu: Metric<RemoteCpuStatus>,
     val temperature: Metric<RemoteTemperatureStatus>,
+    /**
+     * Features that still use the routed peer belong to this card: it is the connected routed peer,
+     * or (BLE CONTROL PLANE) reachable over its BLE link alone.
+     */
+    val carriesLegacyFeatures: Boolean = false,
+    /** The card's commands (applicability, BLE link features, grants and ringing applied). */
+    val commands: Set<DeviceCommand> = emptySet(),
+    /** Legacy card with none of its commands offered: say they are turned off somewhere. */
+    val quickActionsTurnedOff: Boolean = false,
 ) {
     val id: String get() = item.deviceId
 }
@@ -90,6 +102,17 @@ internal data class CoreSnapshot(
     val telemetry: Map<String, DeviceTelemetry> = emptyMap(),
     /** deviceId -> metrics this phone may show for it (PairingCoordinator.isTelemetryAvailable). */
     val telemetryAllowed: Map<String, Set<TelemetryMetric>> = emptyMap(),
+    /** PairingCoordinator.offeredTo(CLIPBOARD, id). */
+    val clipboardOffered: Set<String> = emptySet(),
+    /** PairingCoordinator.shownOnCard(FILES, id). */
+    val filesShown: Set<String> = emptySet(),
+    /** PairingCoordinator.targets(PING) / targets(FIND_DEVICE). */
+    val pingTargets: Set<String> = emptySet(),
+    val findTargets: Set<String> = emptySet(),
+    /** PairingCoordinator.shownOnCard(PING, id): a Bluetooth-only Mac keeps Ping from its last session. */
+    val pingShown: Set<String> = emptySet(),
+    /** Macs Find is ringing now. */
+    val remoteRinging: Set<String> = emptySet(),
     val discovered: List<DiscoveredPeer> = emptyList(),
 )
 
@@ -129,6 +152,15 @@ internal object AppStateProjector {
             value != null -> Metric.Value(value)
             else -> Metric.Waiting
         }
+        val id = item.deviceId
+        val ringing = id in core.remoteRinging
+        val commands = buildSet {
+            if (id in core.clipboardOffered) add(DeviceCommand.CLIPBOARD)
+            if (id in core.filesShown) add(DeviceCommand.SEND_FILE)
+            if (id in core.pingTargets || item.bluetoothOnly && id in core.pingShown) add(DeviceCommand.PING)
+            if (ringing) add(DeviceCommand.STOP_RING) else if (id in core.findTargets) add(DeviceCommand.RING)
+        }
+        val legacy = item.isConnected && (isRouted || item.bluetoothOnly)
         return DeviceState(
             item = item,
             canRepair = item.deviceId in core.repairable,
@@ -145,6 +177,9 @@ internal object AppStateProjector {
             memory = metric(TelemetryMetric.MEMORY, values?.memory),
             cpu = metric(TelemetryMetric.CPU, values?.cpu),
             temperature = metric(TelemetryMetric.TEMPERATURE, values?.temperature),
+            carriesLegacyFeatures = legacy,
+            commands = commands,
+            quickActionsTurnedOff = legacy && commands.isEmpty(),
         )
     }
 }
@@ -163,10 +198,42 @@ internal class AppStateStore(
         pairing.state, pairing.identityLost, pairing.blockedDeviceIds, pairing.peerIdentityLostDeviceIds,
         pairing.forgottenThereDeviceIds, pairing.stillPairedThere, pairing.devicesToPairAgain,
         pairing.bluetoothLinkedDeviceIds, pairing.trustedDeviceIds, pairing.telemetry,
-        pairing.deviceDirectoryRevision, pairing.remoteFeatures, settings.state, discovery.peers,
+        pairing.deviceDirectoryRevision, pairing.remoteFeatures, pairing.remoteRinging, settings.state, discovery.peers,
     )
 
     fun current(): AppState = AppStateProjector.project(pairing.appStateSnapshot(discovery.peers.value))
 
     val states: Flow<AppState> = merge(*triggers.toTypedArray()).conflate().map { current() }.distinctUntilChanged()
+}
+
+/** What the UI may ask of the core (docs/ui-state-model.md "Actions"). Step 2: the card's commands. */
+internal interface AppActions {
+    /** [DeviceCommand.SEND_FILE] goes through the file picker: see [canSendFiles] and [sendFile]. */
+    fun perform(command: DeviceCommand, deviceId: String)
+
+    /** True when [deviceId] can take files now; with only its BLE link up the Wi-Fi notice shows instead. */
+    fun canSendFiles(deviceId: String): Boolean
+
+    fun sendFile(deviceId: String, uri: android.net.Uri)
+
+    fun disconnect(deviceId: String)
+}
+
+/** [AppActions] over today's PairingCoordinator, 1:1 (the card's former callbacks). */
+internal class PairingActions(private val pairing: PairingCoordinator) : AppActions {
+    override fun perform(command: DeviceCommand, deviceId: String) {
+        when (command) {
+            DeviceCommand.CLIPBOARD -> pairing.sendClipboard(deviceId)
+            DeviceCommand.SEND_FILE -> Unit // the UI opens the picker after canSendFiles
+            DeviceCommand.PING -> pairing.sendPing(deviceId)
+            DeviceCommand.RING -> pairing.startFinding(deviceId)
+            DeviceCommand.STOP_RING -> pairing.stopFinding(deviceId)
+        }
+    }
+
+    override fun canSendFiles(deviceId: String): Boolean = pairing.requireNetwork(deviceId)
+
+    override fun sendFile(deviceId: String, uri: android.net.Uri) = pairing.sendFile(deviceId, uri)
+
+    override fun disconnect(deviceId: String) = pairing.disconnect(deviceId)
 }

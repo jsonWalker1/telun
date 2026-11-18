@@ -22,6 +22,12 @@ internal fun PairingCoordinator.appStateSnapshot(discovered: List<DiscoveredPeer
         linkCapabilitiesKnown = ids.filter(::linkCapabilitiesKnown).toSet(),
         telemetry = telemetry.value,
         telemetryAllowed = ids.associateWith { id -> TelemetryMetric.entries.filter { isTelemetryAvailable(it, id) }.toSet() },
+        clipboardOffered = ids.filter { offeredTo(FeatureApplicability.Feature.CLIPBOARD, it) }.toSet(),
+        filesShown = ids.filter { shownOnCard(FeatureApplicability.Feature.FILES, it) }.toSet(),
+        pingTargets = targets(FeatureApplicability.Feature.PING).map { it.deviceId }.toSet(),
+        findTargets = targets(FeatureApplicability.Feature.FIND_DEVICE).map { it.deviceId }.toSet(),
+        pingShown = ids.filter { shownOnCard(FeatureApplicability.Feature.PING, it) }.toSet(),
+        remoteRinging = remoteRinging.value,
         discovered = discovered,
     )
 }

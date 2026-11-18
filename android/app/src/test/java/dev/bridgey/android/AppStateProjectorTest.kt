@@ -119,4 +119,49 @@ class AppStateProjectorTest {
         )
         assertEquals(listOf("Other", "Air"), state.nearby.map { it.deviceNameHint })
     }
+
+    // Step 2: the card's commands
+
+    @Test
+    fun theRoutedMacShowsItsOfferedCommands() {
+        val device = AppStateProjector.project(
+            CoreSnapshot(
+                directory = listOf(entry(mac, "Mac", routed = true)),
+                clipboardOffered = setOf(mac), filesShown = setOf(mac), pingTargets = setOf(mac), findTargets = setOf(mac),
+            ),
+        ).devices.single()
+        assertTrue(device.carriesLegacyFeatures)
+        assertEquals(setOf(DeviceCommand.CLIPBOARD, DeviceCommand.SEND_FILE, DeviceCommand.PING, DeviceCommand.RING), device.commands)
+        assertFalse(device.quickActionsTurnedOff)
+    }
+
+    @Test
+    fun ringingShowsStopInsteadOfRingEvenWithoutAFindTarget() {
+        val device = AppStateProjector.project(
+            CoreSnapshot(directory = listOf(entry(mac, "Mac")), remoteRinging = setOf(mac)),
+        ).devices.single()
+        assertEquals(setOf(DeviceCommand.STOP_RING), device.commands)
+    }
+
+    @Test
+    fun pingFromTheLastSessionOnlyForABluetoothOnlyMac() {
+        val connected = AppStateProjector.project(
+            CoreSnapshot(directory = listOf(entry(mac, "Mac")), pingShown = setOf(mac)),
+        ).devices.single()
+        assertEquals(emptySet<DeviceCommand>(), connected.commands)
+        val linked = AppStateProjector.project(
+            CoreSnapshot(directory = listOf(entry(mac, "Mac", connected = false)), bluetoothLinked = setOf(mac), pingShown = setOf(mac)),
+        ).devices.single()
+        assertEquals(setOf(DeviceCommand.PING), linked.commands)
+        assertTrue(linked.carriesLegacyFeatures)
+    }
+
+    @Test
+    fun theTurnedOffHintIsForTheLegacyCardOnly() {
+        val state = AppStateProjector.project(
+            CoreSnapshot(directory = listOf(entry(mac, "Mac", routed = true), entry(air, "Air"))),
+        )
+        assertTrue(state.device(mac)!!.quickActionsTurnedOff)
+        assertFalse(state.device(air)!!.quickActionsTurnedOff)
+    }
 }
