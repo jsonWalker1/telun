@@ -193,4 +193,37 @@ class AppStateProjectorTest {
         assertTrue(state.device(mac)!!.takesWebLinks)
         assertFalse(state.device(air)!!.takesWebLinks)
     }
+
+    // Step 4: Settings, share sheet, screen sharing
+
+    @Test
+    fun pairedDevicesCarryRepairAndTheSessionsRemoteGrants() {
+        val state = AppStateProjector.project(
+            CoreSnapshot(
+                trustedDevices = listOf(TrustedDevice(mac, "Mac"), TrustedDevice(air, "Air")),
+                repairable = setOf(mac),
+                pairingState = PairingState.Connected(mac, "Mac"),
+                remoteFeatures = mapOf(BridgeyFeature.CLIPBOARD to false, BridgeyFeature.BATTERY to true),
+            ),
+        )
+        assertEquals(listOf(mac, air), state.pairedDevices.map { it.id })
+        assertTrue(state.pairedDevices[0].canRepair)
+        assertEquals(setOf(BridgeyFeature.CLIPBOARD), state.pairedDevices[0].offRemotely)
+        assertEquals("remote grants belong to the connected session only", emptySet<BridgeyFeature>(), state.pairedDevices[1].offRemotely)
+        assertEquals(mac, state.sessionDeviceId)
+        assertEquals(setOf(BridgeyFeature.CLIPBOARD), state.sessionRemoteOff)
+    }
+
+    @Test
+    fun shareTargetsAndScreenSharingPassThrough() {
+        val files = listOf(ShareTarget(mac, "Mac"))
+        val state = AppStateProjector.project(
+            CoreSnapshot(fileTargets = files, textTargets = emptyList(), webHandoffTargets = setOf(mac), screenSharing = true),
+        )
+        assertEquals(files, state.fileTargets)
+        assertEquals(emptyList<ShareTarget>(), state.textTargets)
+        assertEquals(setOf(mac), state.webHandoffTargets)
+        assertTrue(state.screenSharing)
+        assertNull("no session", state.sessionDeviceId)
+    }
 }

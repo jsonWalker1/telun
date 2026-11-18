@@ -14,8 +14,9 @@ import kotlinx.coroutines.flow.merge
 // computes. It owns no pairing, crypto, handshake or transport logic and decides no routing: the
 // projector only combines the core's own answers. Step 1: devices, connection, telemetry, attention
 // and nearby devices. Step 2: the card's commands. Step 3: transfers, this phone's ringing and
-// one-off notices. The QR pairing screen keeps reading the core's QR flow (as the Mac's QR window).
-// OS permissions are the activity's own state, not the core's, and stay there.
+// one-off notices. Step 4: Settings (paired devices), the share sheet's recipients and screen
+// sharing. The QR pairing screen keeps reading the core's QR flow (as the Mac's QR window). OS
+// permissions are the activity's own state, not the core's, and stay there.
 
 /** A command on one device's card. What it does is [AppActions]' job. */
 internal enum class DeviceCommand { CLIPBOARD, SEND_FILE, PING, RING, STOP_RING }
@@ -66,6 +67,19 @@ internal sealed interface PairingFlow {
 
 internal data class StillPairedDevice(val deviceId: String, val name: String)
 
+/** A paired device as Settings lists it. */
+internal data class PairedDevice(
+    val id: String,
+    val name: String,
+    /** QR Pairing v1 R1: "Re-pair <Mac>" is offered for this pin. */
+    val canRepair: Boolean,
+    /** Features the connected Mac turned off on its side. */
+    val offRemotely: Set<BridgeyFeature>,
+)
+
+/** A device the share sheet can send to now. */
+internal data class ShareTarget(val deviceId: String, val name: String)
+
 /** Short status lines after a user action and the Bluetooth-only Wi-Fi notice (the core words them). */
 internal data class Notices(
     val clipboard: String? = null,
@@ -94,6 +108,17 @@ internal data class AppState(
     /** A Mac asked this phone to ring (Find). */
     val phoneRinging: Boolean = false,
     val notices: Notices = Notices(),
+    val pairedDevices: List<PairedDevice> = emptyList(),
+    /** The device of today's single connected session (features routed by settings). */
+    val sessionDeviceId: String? = null,
+    /** Features the session's Mac turned off on its side. */
+    val sessionRemoteOff: Set<BridgeyFeature> = emptySet(),
+    /** Share sheet recipients: devices that take files / text now, and those that take a web link. */
+    val fileTargets: List<ShareTarget> = emptyList(),
+    val textTargets: List<ShareTarget> = emptyList(),
+    val webHandoffTargets: Set<String> = emptySet(),
+    /** This phone's screen is being shared now. */
+    val screenSharing: Boolean = false,
 ) {
     val transferActive: Boolean get() = transfers.any { it.active }
 
@@ -136,6 +161,12 @@ internal data class CoreSnapshot(
     val fileTransfers: Map<String, FileTransferState> = emptyMap(),
     val phoneRinging: Boolean = false,
     val notices: Notices = Notices(),
+    val trustedDevices: List<TrustedDevice> = emptyList(),
+    val remoteFeatures: Map<BridgeyFeature, Boolean> = emptyMap(),
+    val fileTargets: List<ShareTarget> = emptyList(),
+    val textTargets: List<ShareTarget> = emptyList(),
+    val webHandoffTargets: Set<String> = emptySet(),
+    val screenSharing: Boolean = false,
     val discovered: List<DiscoveredPeer> = emptyList(),
 )
 
@@ -167,8 +198,24 @@ internal object AppStateProjector {
             transfers = core.fileTransfers.values.sortedByDescending(FileTransferState::startedAtMillis),
             phoneRinging = core.phoneRinging,
             notices = core.notices,
+            pairedDevices = core.trustedDevices.map { device ->
+                PairedDevice(
+                    device.id, device.name, canRepair = device.id in core.repairable,
+                    offRemotely = if (device.id == sessionDeviceId(core)) remoteOff(core) else emptySet(),
+                )
+            },
+            sessionDeviceId = sessionDeviceId(core),
+            sessionRemoteOff = remoteOff(core),
+            fileTargets = core.fileTargets,
+            textTargets = core.textTargets,
+            webHandoffTargets = core.webHandoffTargets,
+            screenSharing = core.screenSharing,
         )
     }
+
+    private fun sessionDeviceId(core: CoreSnapshot): String? = (core.pairingState as? PairingState.Connected)?.deviceId
+
+    private fun remoteOff(core: CoreSnapshot): Set<BridgeyFeature> = core.remoteFeatures.filterValues { !it }.keys
 
     private fun device(item: DeviceListItem, core: CoreSnapshot, isRouted: Boolean): DeviceState {
         val allowed = core.telemetryAllowed[item.deviceId].orEmpty()
@@ -226,7 +273,8 @@ internal class AppStateStore(
         pairing.forgottenThereDeviceIds, pairing.stillPairedThere, pairing.devicesToPairAgain,
         pairing.bluetoothLinkedDeviceIds, pairing.trustedDeviceIds, pairing.telemetry,
         pairing.deviceDirectoryRevision, pairing.remoteFeatures, pairing.remoteRinging, pairing.fileTransfers,
-        pairing.phoneRinging, pairing.clipboardStatus, pairing.pingStatus, pairing.wifiRequired, settings.state, discovery.peers,
+        pairing.phoneRinging, pairing.clipboardStatus, pairing.pingStatus, pairing.wifiRequired, pairing.trustedDevices,
+        pairing.screenCapture.isActive, settings.state, discovery.peers,
     )
 
     fun current(): AppState = AppStateProjector.project(pairing.appStateSnapshot(discovery.peers.value))
@@ -272,6 +320,18 @@ internal interface AppActions {
     fun retryTransfer(id: String)
 
     fun clearTransferHistory()
+
+    /** Stops Find on one Mac, or on every Mac (null) when Find is turned off. */
+    fun stopFinding(deviceId: String?)
+
+    fun pair(peer: DiscoveredPeer)
+
+    fun resetIdentity()
+
+    /** The share sheet's text to [deviceId] (clipboard). */
+    fun sendText(deviceId: String, text: String)
+
+    fun closeQr()
 }
 
 /** [AppActions] over today's PairingCoordinator, 1:1 (the card's former callbacks). */
@@ -317,4 +377,22 @@ internal class PairingActions(private val pairing: PairingCoordinator) : AppActi
     override fun retryTransfer(id: String) = pairing.retryFileTransfer(id)
 
     override fun clearTransferHistory() = pairing.clearTransferHistory()
+
+    override fun stopFinding(deviceId: String?) {
+        if (deviceId == null) pairing.stopFinding() else pairing.stopFinding(deviceId)
+    }
+
+    override fun pair(peer: DiscoveredPeer) {
+        peer.host?.let { pairing.pair(it, peer.port ?: 42_458, peer.deviceNameHint, peer.deviceIdHint) }
+    }
+
+    override fun resetIdentity() = pairing.resetIdentity()
+
+    override fun sendText(deviceId: String, text: String) {
+        pairing.sendText(deviceId, text)
+    }
+
+    override fun closeQr() {
+        pairing.closeQr()
+    }
 }

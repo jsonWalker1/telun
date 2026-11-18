@@ -27,9 +27,11 @@ struct BridgeyApp: App {
         let pairing = PairingCoordinator(local: local, settings: settings)
         pairing.observe(discovery)
         _pairing = StateObject(wrappedValue: pairing)
-        _appState = StateObject(wrappedValue: AppStateStore(pairing: pairing, discovery: discovery, settings: settings))
         let callServiceProvider = CallServiceProvider { [weak pairing] number in pairing?.sendCallWhenConnected(number) }
-        let settingsWindow = SettingsWindowController(discovery: discovery, pairing: pairing, settings: settings)
+        let appState = AppStateStore(pairing: pairing, discovery: discovery, settings: settings)
+        _appState = StateObject(wrappedValue: appState)
+        let settingsWindow = SettingsWindowController(discovery: discovery, appState: appState, settings: settings,
+                                                      actions: PairingActions(pairing: pairing), features: pairing.featureSurfaces)
         self.settingsWindow = settingsWindow
         services = BridgeyServices(
             call: callServiceProvider,
@@ -47,12 +49,12 @@ struct BridgeyApp: App {
     var body: some Scene {
         MenuBarExtra("Bridgey", systemImage: appState.state.summary.menuBarSymbol) {
             BridgeyPanel(
-                discovery: discovery,
-                pairing: pairing,
                 appState: appState,
+                mediaRemote: pairing.mediaRemote,
                 settings: settings,
                 deviceSelection: deviceSelection,
                 actions: PairingActions(pairing: pairing),
+                features: pairing.featureSurfaces,
                 onOpenSettings: settingsWindow.show
             )
         }
@@ -61,12 +63,13 @@ struct BridgeyApp: App {
 }
 
 private struct BridgeyPanel: View {
-    @ObservedObject var discovery: BonjourDiscovery
-    @ObservedObject var pairing: PairingCoordinator
     @ObservedObject var appState: AppStateStore
+    /// MD-10: the player card follows the phone the player belongs to.
+    @ObservedObject var mediaRemote: MediaRemoteController
     @ObservedObject var settings: BridgeySettings
     @ObservedObject var deviceSelection: DeviceSelection
     let actions: AppActions
+    let features: FeatureSurfaces
     let onOpenSettings: () -> Void
     @State private var showingDeviceDetails = false
     @State private var confirmingIdentityReset = false
@@ -169,7 +172,7 @@ private struct BridgeyPanel: View {
                 if connectedItems.isEmpty || !nearbyPeers.isEmpty { nearbyDevices }
                 // MD-7: handoff cards from every peer, each naming its sender - also after the
                 // sender disconnected (opening a link or a book needs no connection).
-                QuickActionsPanel(actions: pairing.quickActions)
+                QuickActionsPanel(actions: features.quickActions)
             }
 
             if state.fileTransferCount > 0 {
@@ -375,8 +378,8 @@ private struct BridgeyPanel: View {
             }
 
             // MD-10: the player belongs to the phone it came from, not to the routed peer.
-            if pairing.mediaRemote.deviceID == device.deviceID {
-                MediaRemoteCard(media: pairing.mediaRemote)
+            if mediaRemote.deviceID == device.deviceID {
+                MediaRemoteCard(media: mediaRemote)
                 // P5: whether the shown state is live on the path in use, or only the last known one.
                 if let media = deviceState?.transport?.media {
                     statusLine(media)
@@ -762,19 +765,25 @@ private struct BridgeyPanel: View {
 @MainActor
 private final class SettingsWindowController {
     private let discovery: BonjourDiscovery
-    private let pairing: PairingCoordinator
+    private let appState: AppStateStore
     private let settings: BridgeySettings
+    private let actions: AppActions
+    private let features: FeatureSurfaces
     private var window: NSWindow?
 
-    init(discovery: BonjourDiscovery, pairing: PairingCoordinator, settings: BridgeySettings) {
+    init(discovery: BonjourDiscovery, appState: AppStateStore, settings: BridgeySettings, actions: AppActions,
+         features: FeatureSurfaces) {
         self.discovery = discovery
-        self.pairing = pairing
+        self.appState = appState
         self.settings = settings
+        self.actions = actions
+        self.features = features
     }
 
     func show() {
         if window == nil {
-            let content = SettingsView(discovery: discovery, pairing: pairing, settings: settings)
+            let content = SettingsView(discovery: discovery, appState: appState, settings: settings, actions: actions,
+                                       features: features)
             let created = NSWindow(contentViewController: NSHostingController(rootView: content))
             created.title = "Bridgey Settings"
             created.styleMask = [.titled, .closable, .miniaturizable]
@@ -791,22 +800,26 @@ private final class SettingsWindowController {
 
 private struct SettingsView: View {
     @ObservedObject var discovery: BonjourDiscovery
-    @ObservedObject var pairing: PairingCoordinator
+    @ObservedObject var appState: AppStateStore
     @ObservedObject var settings: BridgeySettings
+    let actions: AppActions
+    let features: FeatureSurfaces
     @State private var editedName = ""
-    @State private var forgetTarget: TrustedDeviceInfo?
+    @State private var forgetTarget: PairedDevice?
     @State private var phoneLinkStatus: String?
 
-    private func pairedDeviceRow(_ device: TrustedDeviceInfo) -> some View {
+    private var state: AppState { appState.state }
+
+    private func pairedDeviceRow(_ device: PairedDevice) -> some View {
         DisclosureGroup(device.name) {
             Text("Choose what this Mac may use with this device.")
                 .font(.caption).foregroundStyle(.secondary)
             ForEach(BridgeyFeature.allCases) { feature in featureToggle(feature, device: device) }
             // QR Pairing v1 R4a / E5: Re-pair only for a phone this Mac authenticated over QR.
-            if pairing.canRepair(device.id) {
-                Button("Re-pair \(device.name)…") { pairing.showQrPairingWindow(repair: device.id) }
+            if device.canRepair {
+                Button("Re-pair \(device.name)…") { actions.showQrPairing(repair: device.id) }
             } else {
-                Text(pairing.isMacPin(device.id)
+                Text(device.isMacPin
                      ? "\(device.name) can't be re-paired in this version."
                      : "To pair \(device.name) again, forget it here, then pair it as a new phone.")
                     .font(.caption).foregroundStyle(.secondary)
@@ -815,15 +828,15 @@ private struct SettingsView: View {
         }
     }
 
-    private func featureToggle(_ feature: BridgeyFeature, device: TrustedDeviceInfo) -> some View {
+    private func featureToggle(_ feature: BridgeyFeature, device: PairedDevice) -> some View {
         let binding = Binding<Bool>(
             get: { settings.globalFeatures[feature] != false && settings.deviceFeatures[device.id]?[feature] != false },
             set: {
                 settings.setForDevice(device.id, feature: feature, enabled: $0)
-                if feature == .findDevice && !$0 { pairing.stopFinding(device.id) }
+                if feature == .findDevice && !$0 { actions.stopFinding(device.id) }
             }
         )
-        let offRemotely = connectedDeviceID == device.id && pairing.remoteFeatures[feature] == false
+        let offRemotely = device.offRemotely.contains(feature)
         return Toggle(isOn: binding) {
             VStack(alignment: .leading, spacing: 1) {
                 Text(feature.title)
@@ -837,15 +850,15 @@ private struct SettingsView: View {
     /// confirmation.
     private var pairedDevicesSection: some View {
         Section("Paired devices") {
-            if pairing.trustedDevices.isEmpty { Text("No paired devices").foregroundStyle(.secondary) }
-            Button("Pair New Phone…") { pairing.showQrPairingWindow() }
-                .disabled(pairing.identityRecovery != nil)
-            ForEach(pairing.trustedDevices) { device in pairedDeviceRow(device) }
+            if state.pairedDevices.isEmpty { Text("No paired devices").foregroundStyle(.secondary) }
+            Button("Pair New Phone…") { actions.showQrPairing(repair: nil) }
+                .disabled(state.identityRecovery != nil)
+            ForEach(state.pairedDevices) { device in pairedDeviceRow(device) }
         }
         .alert("Forget “\(forgetTarget?.name ?? "")”?",
                isPresented: Binding(get: { forgetTarget != nil }, set: { if !$0 { forgetTarget = nil } }),
                presenting: forgetTarget) { device in
-            Button("Forget", role: .destructive) { pairing.forget(deviceID: device.id) }
+            Button("Forget", role: .destructive) { actions.forget(device.id) }
             Button("Cancel", role: .cancel) {}
         } message: { device in
             Text("This Mac stops connecting to \(device.name) and removes its settings. To use it again, pair them again by scanning a new code. \(device.name) keeps listing this Mac until you forget it there too.")
@@ -859,7 +872,7 @@ private struct SettingsView: View {
                     TextField("Device name", text: $editedName)
                     Button("Save") {
                         settings.setDeviceName(editedName)
-                        pairing.updateDeviceName(settings.deviceName)
+                        actions.announceDeviceName(settings.deviceName)
                         discovery.updateDeviceName(settings.deviceName)
                     }
                     .disabled(editedName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || editedName == settings.deviceName)
@@ -901,13 +914,13 @@ private struct SettingsView: View {
                         get: { settings.globalFeatures[feature] != false },
                         set: {
                             settings.setGlobal(feature, enabled: $0)
-                            if feature == .findDevice && !$0 { pairing.stopFinding() }
+                            if feature == .findDevice && !$0 { actions.stopFinding(nil) }
                         }
                     ))
                 }
-                if settings.globalFeatures[.notifications] != false && !pairing.notificationsAuthorized {
-                    Button(pairing.notificationPermissionDetermined ? "Open notification settings" : "Enable Mac notifications") {
-                        pairing.enableNotifications()
+                if settings.globalFeatures[.notifications] != false && !state.notificationsAuthorized {
+                    Button(state.notificationPermissionDetermined ? "Open notification settings" : "Enable Mac notifications") {
+                        actions.enableNotifications()
                     }
                 }
             }
@@ -921,10 +934,10 @@ private struct SettingsView: View {
                         .foregroundStyle(phoneLinkStatus.hasPrefix("Could not") ? .red : .secondary)
                 }
             }
-            CallAppSettingsView(calls: pairing.callApps, notificationApps: pairing.notificationActions,
-                                changed: { pairing.applyCallAppVisibility() })
-            MediaSettingsView(media: pairing.mediaController)
-            ShortcutSettingsView(shortcuts: pairing.shortcuts)
+            CallAppSettingsView(calls: features.callApps, notificationApps: features.notificationActions,
+                                changed: { actions.applyCallAppVisibility() })
+            MediaSettingsView(media: features.mediaController)
+            ShortcutSettingsView(shortcuts: features.shortcuts)
             Section("Notification history") {
                 Toggle("Keep a private local history", isOn: Binding(
                     get: { settings.notificationHistoryEnabled },
@@ -933,10 +946,10 @@ private struct SettingsView: View {
                 Text("Off by default. When enabled, Bridgey keeps at most 200 notifications for 7 days on this Mac. Turning it off deletes the history.")
                     .font(.caption).foregroundStyle(.secondary)
                 if settings.notificationHistoryEnabled {
-                    if pairing.notificationHistory.isEmpty {
+                    if state.notificationHistory.isEmpty {
                         Text("No forwarded notifications yet.").foregroundStyle(.secondary)
                     } else {
-                        ForEach(Array(pairing.notificationHistory.prefix(20))) { item in
+                        ForEach(Array(state.notificationHistory.prefix(20))) { item in
                             VStack(alignment: .leading, spacing: 2) {
                                 HStack {
                                     Text(item.applicationName).font(.headline)
@@ -951,21 +964,21 @@ private struct SettingsView: View {
                             }
                             .textSelection(.enabled)
                         }
-                        Button("Clear history", role: .destructive) { pairing.clearNotificationHistory() }
+                        Button("Clear history", role: .destructive) { actions.clearNotificationHistory() }
                     }
                 }
             }
-            NotificationActionSettingsView(actions: pairing.notificationActions)
+            NotificationActionSettingsView(actions: features.notificationActions)
             pairedDevicesSection
             Section("Diagnostics") {
                 Text("Exports a bounded event log without clipboard text, notification content, file names, or addresses; devices appear only as short identifier prefixes.")
                     .font(.caption).foregroundStyle(.secondary)
                 Text("The connection history is kept only on this Mac (about 1 MB) and is included in the export.")
                     .font(.caption).foregroundStyle(.secondary)
-                Button("Export Diagnostics…") { pairing.exportDiagnostics() }
-                Button("Show Diagnostics Log Folder") { pairing.revealDiagnosticsFolder() }
-                if pairing.bleTransportRunning {
-                    Button("Test BLE Link") { pairing.testBleLinks() }
+                Button("Export Diagnostics…") { actions.exportDiagnostics() }
+                Button("Show Diagnostics Log Folder") { actions.revealDiagnostics() }
+                if state.bluetoothRunning {
+                    Button("Test BLE Link") { actions.testBleLinks() }
                 }
             }
             Text("Bridgey communicates directly over your local network. Clipboard, files, and notification content are encrypted in transit.")
@@ -976,14 +989,9 @@ private struct SettingsView: View {
         .frame(width: 560, height: 620)
         .onAppear {
             editedName = settings.deviceName
-            pairing.refreshNotificationAuthorization()
+            actions.refreshNotificationAuthorization()
             settings.refreshLoginItemStatus()
         }
-    }
-
-    private var connectedDeviceID: String? {
-        if case let .connected(deviceID, _) = pairing.state { return deviceID }
-        return nil
     }
 
     private func makeDefaultPhoneLinkHandler() {

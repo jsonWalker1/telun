@@ -7,6 +7,7 @@ import dev.bridgey.core.discovery.DiscoveredPeer
 internal fun PairingCoordinator.appStateSnapshot(discovered: List<DiscoveredPeer>): CoreSnapshot {
     val directory = deviceDirectory()
     val ids = directory.map { it.deviceId }
+    val trusted = trustedDevices.value.map { it.id }
     return CoreSnapshot(
         directory = directory,
         bluetoothLinked = bluetoothLinkedDeviceIds.value,
@@ -18,7 +19,7 @@ internal fun PairingCoordinator.appStateSnapshot(discovered: List<DiscoveredPeer
         devicesToPairAgain = devicesToPairAgain.value,
         stillPairedThere = stillPairedThere.value,
         trustedDeviceIds = trustedDeviceIds.value,
-        repairable = ids.filter(::canRepair).toSet(),
+        repairable = (ids + trusted).filter(::canRepair).toSet(),
         linkCapabilitiesKnown = ids.filter(::linkCapabilitiesKnown).toSet(),
         telemetry = telemetry.value,
         telemetryAllowed = ids.associateWith { id -> TelemetryMetric.entries.filter { isTelemetryAvailable(it, id) }.toSet() },
@@ -32,6 +33,19 @@ internal fun PairingCoordinator.appStateSnapshot(discovered: List<DiscoveredPeer
         fileTransfers = fileTransfers.value,
         phoneRinging = phoneRinging.value,
         notices = Notices(clipboard = clipboardStatus.value, ping = pingStatus.value, wifiRequired = wifiRequired.value),
+        trustedDevices = trustedDevices.value,
+        remoteFeatures = remoteFeatures.value,
+        fileTargets = targets(FeatureApplicability.Feature.FILES).map { ShareTarget(it.deviceId, it.name) },
+        textTargets = targets(FeatureApplicability.Feature.CLIPBOARD).map { ShareTarget(it.deviceId, it.name) },
+        webHandoffTargets = ids.filter {
+            applicability(FeatureApplicability.Feature.WEB_HANDOFF, it, localIsSource = true) == FeatureApplicabilityResult.OFFERED
+        }.toSet(),
+        screenSharing = screenCapture.isActive.value,
         discovered = discovered,
     )
 }
+
+/** The feature objects the UI binds to directly (their own cards), handed over without the coordinator. */
+internal class FeatureSurfaces(val quickActions: QuickActions)
+
+internal val PairingCoordinator.featureSurfaces: FeatureSurfaces get() = FeatureSurfaces(quickActions)

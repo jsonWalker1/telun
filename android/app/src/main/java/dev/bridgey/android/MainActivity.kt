@@ -517,12 +517,9 @@ private fun BridgeyApp(
     // Phase 2 state model: what the dashboard shows, projected from the core (docs/ui-state-model.md).
     val appStateStore = remember(pairing, discovery, settings) { AppStateStore(pairing, discovery, settings) }
     val appState by appStateStore.states.collectAsStateWithLifecycle(initialValue = remember(appStateStore) { appStateStore.current() })
-    val pairingState by pairing.state.collectAsStateWithLifecycle()
     val actions: AppActions = remember(pairing) { PairingActions(pairing) }
-    val trustedDevices by pairing.trustedDevices.collectAsStateWithLifecycle()
-    val remoteFeatures by pairing.remoteFeatures.collectAsStateWithLifecycle()
+    val features = remember(pairing) { pairing.featureSurfaces }
     // MD-4: every connected device, and the user's selection (UI state only, never routing).
-    val forgottenThere by pairing.forgottenThereDeviceIds.collectAsStateWithLifecycle()
     val deviceItems = appState.devices.map { it.item }
     var selectedDeviceId by rememberSaveable { mutableStateOf<String?>(null) }
     val selection = DeviceList.reconcile(selectedDeviceId, deviceItems)
@@ -561,14 +558,12 @@ private fun BridgeyApp(
     ) { padding ->
         if (qrState !is QrPhoneState.Idle) {
             // QR Pairing v1: the scanner and its states replace the screen until Cancel / Done.
-            androidx.activity.compose.BackHandler { pairing.closeQr() }
+            androidx.activity.compose.BackHandler { actions.closeQr() }
             QrPairingScreen(pairing, qrState, Modifier.padding(padding))
         } else if (showingSettings) {
             SettingsScreen(
                 state = settingsState,
-                trustedDevices = trustedDevices,
-                connectedDeviceId = (pairingState as? PairingState.Connected)?.deviceId,
-                remoteFeatures = remoteFeatures,
+                pairedDevices = appState.pairedDevices,
                 onDeviceNameChanged = onDeviceNameChanged,
                 onGlobalFeatureChanged = { feature, enabled ->
                     if (feature == BridgeyFeature.PHOTO_SYNC && enabled && !mediaPermissionGranted) {
@@ -579,7 +574,7 @@ private fun BridgeyApp(
                         onRequestKvmInput(enabled)
                     } else {
                         settings.setGlobal(feature, enabled)
-                        if (feature == BridgeyFeature.FIND_DEVICE && !enabled) pairing.stopFinding()
+                        if (feature == BridgeyFeature.FIND_DEVICE && !enabled) actions.stopFinding(null)
                         if (feature == BridgeyFeature.CALLS && !enabled) {
                             settings.setDirectCallsEnabled(false)
                             BridgeyNotificationListenerService.callPermissionsChanged()
@@ -588,7 +583,7 @@ private fun BridgeyApp(
                 },
                 onDeviceFeatureChanged = { deviceId, feature, enabled ->
                     settings.setForDevice(deviceId, feature, enabled)
-                    if (feature == BridgeyFeature.FIND_DEVICE && !enabled) pairing.stopFinding(deviceId)
+                    if (feature == BridgeyFeature.FIND_DEVICE && !enabled) actions.stopFinding(deviceId)
                 },
                 onNotificationApplicationChanged = { packageName, enabled ->
                     settings.setNotificationApplicationEnabled(packageName, enabled)
@@ -606,11 +601,9 @@ private fun BridgeyApp(
                 onAutoPocketDetectionChanged = settings::setAutoPocketDetectionEnabled,
                 onOpenKvmAccessibilitySettings = onOpenKvmAccessibilitySettings,
                 kvmAccessibilityEnabled = kvmAccessibilityEnabled,
-                onForget = pairing::forget,
-                canRepair = pairing::canRepair,
-                onRepair = { pairing.startQrScan(it) },
-                onScanPairingCode = { pairing.startQrScan() },
-                forgottenThere = forgottenThere,
+                onForget = actions::forget,
+                onRepair = { actions.scanPairingCode(repair = it) },
+                onScanPairingCode = { actions.scanPairingCode() },
                 onExportDiagnostics = onExportDiagnostics,
                 modifier = Modifier.padding(padding),
             )
@@ -624,11 +617,10 @@ private fun BridgeyApp(
                 // Changes the legacy routed peer only; the selection is untouched.
                 onUseForFeatures = { settings.setPreferredDevice(it) },
                 enabledFeatures = BridgeyFeature.entries.associateWith { feature ->
-                    settings.isEnabled(feature, (pairingState as? PairingState.Connected)?.deviceId) &&
-                        remoteFeatures[feature] != false
+                    settings.isEnabled(feature, appState.sessionDeviceId) && feature !in appState.sessionRemoteOff
                 },
-                pairing = pairing,
                 actions = actions,
+                features = features,
                 appNotificationsEnabled = appNotificationsEnabled,
                 notificationAccessEnabled = notificationAccessEnabled,
                 backgroundUnrestricted = backgroundUnrestricted,
@@ -747,8 +739,7 @@ private fun BridgeyApp(
     sharedContent?.let { content ->
         // MD-6: the recipient is explicit. The selected peer is preselected when it can receive
         // this content, a single eligible peer is chosen automatically; never a routed fallback.
-        val feature = if (content.files.isNotEmpty()) FeatureApplicability.Feature.FILES else FeatureApplicability.Feature.CLIPBOARD
-        val recipients = pairing.targets(feature)
+        val recipients = if (content.files.isNotEmpty()) appState.fileTargets else appState.textTargets
         var recipient by remember(content) { mutableStateOf(FileTransferTarget.initial(selection, recipients.map { it.deviceId })) }
         val chosen = recipient?.takeIf { id -> recipients.any { it.deviceId == id } }
         val summary = when {
@@ -793,8 +784,8 @@ private fun BridgeyApp(
                     onClick = {
                         // The recipient is captured now; later selection/routing changes do not move it.
                         val target = chosen ?: return@Button
-                        content.text?.let { pairing.sendText(target, it) }
-                        content.files.forEach { pairing.sendFile(target, it) }
+                        content.text?.let { actions.sendText(target, it) }
+                        content.files.forEach { actions.sendFile(target, it) }
                         onSharedContentHandled()
                     },
                 ) { Text("Send") }
@@ -803,10 +794,9 @@ private fun BridgeyApp(
                 Row {
                     // MD-7: the link goes to the recipient chosen above, never another Mac.
                     if (content.files.isEmpty() && content.text?.let(::validatedWebLink) != null && chosen != null &&
-                        pairing.applicability(FeatureApplicability.Feature.WEB_HANDOFF, chosen, localIsSource = true) ==
-                        FeatureApplicabilityResult.OFFERED) {
+                        chosen in appState.webHandoffTargets) {
                         TextButton(onClick = {
-                            pairing.quickActions.sendLink(chosen, content.text.orEmpty())
+                            features.quickActions.sendLink(chosen, content.text.orEmpty())
                             onSharedContentHandled()
                         }) { Text("Send as link") }
                     }
@@ -820,9 +810,7 @@ private fun BridgeyApp(
 @Composable
 private fun SettingsScreen(
     state: BridgeySettingsState,
-    trustedDevices: List<TrustedDevice>,
-    connectedDeviceId: String?,
-    remoteFeatures: Map<BridgeyFeature, Boolean>,
+    pairedDevices: List<PairedDevice>,
     onDeviceNameChanged: (String) -> Unit,
     onGlobalFeatureChanged: (BridgeyFeature, Boolean) -> Unit,
     onDeviceFeatureChanged: (String, BridgeyFeature, Boolean) -> Unit,
@@ -834,10 +822,8 @@ private fun SettingsScreen(
     onOpenKvmAccessibilitySettings: () -> Unit,
     kvmAccessibilityEnabled: Boolean,
     onForget: (String) -> Unit,
-    canRepair: (String) -> Boolean,
     onRepair: (String) -> Unit,
     onScanPairingCode: () -> Unit,
-    forgottenThere: Set<String>,
     onExportDiagnostics: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -1059,10 +1045,10 @@ private fun SettingsScreen(
         }
 
         item { SectionTitle("Paired devices") }
-        if (trustedDevices.isEmpty()) {
+        if (pairedDevices.isEmpty()) {
             item { Text("No paired devices", color = MaterialTheme.colorScheme.onSurfaceVariant) }
         }
-        items(trustedDevices, key = { it.id }) { device ->
+        items(pairedDevices, key = { it.id }) { device ->
             Card(shape = RoundedCornerShape(20.dp), modifier = Modifier.fillMaxWidth()) {
                 Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text(device.name, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
@@ -1070,7 +1056,7 @@ private fun SettingsScreen(
                     Text("Choose what this phone may use with this device.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     BridgeyFeature.entries.forEach { feature ->
                         val globallyEnabled = state.globalFeatures[feature] != false
-                        val disabledRemotely = device.id == connectedDeviceId && remoteFeatures[feature] == false
+                        val disabledRemotely = feature in device.offRemotely
                         Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
                             Column(Modifier.weight(1f)) {
                                 Text(feature.title, color = if (globallyEnabled) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant)
@@ -1086,7 +1072,7 @@ private fun SettingsScreen(
                         }
                     }
                     // QR Pairing v1 R1: "Re-pair <Mac>" on that Mac's row, a local choice only.
-                    if (canRepair(device.id)) {
+                    if (device.canRepair) {
                         TextButton(onClick = { onRepair(device.id) }) { Text("Re-pair ${device.name}") }
                     }
                     TextButton(onClick = { settingsForget = device.id to device.name }) { Text("Forget device", color = MaterialTheme.colorScheme.error) }
@@ -1138,7 +1124,7 @@ private fun FeatureToggle(title: String, enabled: Boolean, onChanged: (Boolean) 
 
 /** Shown only while this phone's own security key is lost; Reset identity is the only recovery. */
 @Composable
-private fun IdentityRecoveryCard(pairing: PairingCoordinator) {
+private fun IdentityRecoveryCard(onResetIdentity: () -> Unit) {
     var confirming by rememberSaveable { mutableStateOf(false) }
     Card(shape = RoundedCornerShape(20.dp), modifier = Modifier.fillMaxWidth()) {
         Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -1157,7 +1143,7 @@ private fun IdentityRecoveryCard(pairing: PairingCoordinator) {
             title = { Text("Forget all Macs on this phone?") },
             text = { Text("They can't connect to this phone now anyway. Next, you pair each one again with a code.") },
             confirmButton = {
-                TextButton(onClick = { confirming = false; pairing.resetIdentity() }) {
+                TextButton(onClick = { confirming = false; onResetIdentity() }) {
                     Text("Forget all", color = MaterialTheme.colorScheme.error)
                 }
             },
@@ -1175,8 +1161,8 @@ private fun DeviceScreen(
     onSelectDevice: (String) -> Unit,
     onUseForFeatures: (String) -> Unit,
     enabledFeatures: Map<BridgeyFeature, Boolean>,
-    pairing: PairingCoordinator,
     actions: AppActions,
+    features: FeatureSurfaces,
     appNotificationsEnabled: Boolean,
     notificationAccessEnabled: Boolean,
     backgroundUnrestricted: Boolean,
@@ -1199,8 +1185,8 @@ private fun DeviceScreen(
         fileTarget = null
         if (uri != null && target != null) actions.sendFile(target, uri)
     }
-    val screenSharing by pairing.screenCapture.isActive.collectAsStateWithLifecycle()
-    val receivedLinks by pairing.quickActions.receivedLinks.collectAsStateWithLifecycle()
+    val screenSharing = appState.screenSharing
+    val receivedLinks by features.quickActions.receivedLinks.collectAsStateWithLifecycle()
     val identityLost = appState.identityLost
     val stillPairedThere = appState.stillPairedThere
     val devicesToPairAgain = appState.devicesToPairAgain
@@ -1225,7 +1211,7 @@ private fun DeviceScreen(
         // BLE CONTROL PLANE: a Mac reachable only over Bluetooth keeps its whole card (nothing disappears).
         val legacy = context.legacyFeaturesApply || context.selected?.bluetoothOnly == true
         // Only while this phone's own key is lost (never because of a peer).
-        if (identityLost) item(key = "identity-recovery") { IdentityRecoveryCard(pairing) }
+        if (identityLost) item(key = "identity-recovery") { IdentityRecoveryCard(actions::resetIdentity) }
         if (devicesToPairAgain.isNotEmpty()) item(key = "pair-again") {
             NoticeCard(
                 title = "Pair your Macs again",
@@ -1243,7 +1229,7 @@ private fun DeviceScreen(
             }
         }
         // MD-7: links from every Mac, each naming its sender (also after it disconnected).
-        if (receivedLinks.isNotEmpty()) item { ReceivedLinksCard(pairing.quickActions) }
+        if (receivedLinks.isNotEmpty()) item { ReceivedLinksCard(features.quickActions) }
         if (connectedItems.isNotEmpty()) {
             if (connectedItems.size > 1) item { DeviceListSection(connectedItems, selectedDeviceId, onSelectDevice) }
             val selected = context.selected
@@ -1298,7 +1284,7 @@ private fun DeviceScreen(
             val linkTarget = context.selected?.takeIf { appState.device(it.deviceId)?.takesWebLinks == true }
             val mediaEnabled = legacy && enabledFeatures[BridgeyFeature.MEDIA] == true
             if (linkTarget != null || mediaEnabled) {
-                item { QuickActionsCard(pairing.quickActions, linkTarget, mediaEnabled) }
+                item { QuickActionsCard(features.quickActions, linkTarget, mediaEnabled) }
             }
             if (legacy) item {
                 ServiceCard(
@@ -1364,7 +1350,7 @@ private fun DeviceScreen(
         if (visiblePeers.isNotEmpty()) {
             item { SectionTitle("Nearby") }
             items(visiblePeers, key = { it.key }) { peer ->
-                PeerCard(peer, peer.deviceIdHint in trustedIds, pairing, enabled = !identityLost)
+                PeerCard(peer, peer.deviceIdHint in trustedIds, onPair = { actions.pair(peer) }, enabled = !identityLost)
             }
         }
 
@@ -1816,9 +1802,9 @@ private fun DiscoveryHeader(state: PairingFlow, empty: Boolean) {
 }
 
 @Composable
-private fun PeerCard(peer: DiscoveredPeer, trusted: Boolean, pairing: PairingCoordinator, enabled: Boolean = true) {
+private fun PeerCard(peer: DiscoveredPeer, trusted: Boolean, onPair: () -> Unit, enabled: Boolean = true) {
     Card(
-        onClick = { peer.host?.let { pairing.pair(it, peer.port ?: 42_458, peer.deviceNameHint, peer.deviceIdHint) } },
+        onClick = onPair,
         enabled = enabled,
         shape = RoundedCornerShape(20.dp),
         modifier = Modifier.fillMaxWidth(),

@@ -147,6 +147,11 @@ actions) are handed to their views directly as their own objects, not through `p
 
 Step 4 ends with an `rg` check: no `pairing.` left in UI files, except where the store is built.
 
+Status 2026-11-18: steps 1–4 done (`ccc4bd1`, `6fc6281`, `fe8fdcd`, step 4). The `rg` check leaves
+`pairing.` only where the store, the actions and the feature objects are built (`BridgeyApp` on
+both platforms) and in the QR exception (`QrPairingWindow.swift`, `QrPairingScreen.kt` and the
+QR state the Android root reads). Feature objects reach the views as `FeatureSurfaces`.
+
 Each step ends with:
 - the tests,
 - an HW smoke test: the phone with both Macs, plus Wi-Fi off and on for BLE.

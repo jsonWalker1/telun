@@ -46,6 +46,31 @@ extension PairingCoordinator {
         core.remoteCall = remoteCall
         core.macRinging = macRinging
         core.notices = CardNotices(clipboard: clipboardStatus, ping: pingStatus, call: callStatus)
+        core.trustedDevices = trustedDevices
+        let pairedIDs = trustedDevices.map(\.id)
+        core.repairable.formUnion(pairedIDs.filter(canRepair))
+        core.macPins = Set(pairedIDs.filter(isMacPin))
+        core.remoteFeatures = remoteFeatures
+        core.notificationHistory = notificationHistory
         return core
+    }
+}
+
+/// The feature objects the UI binds to directly (their own settings and cards). They belong to the
+/// features, not to the core's state, so the views get them without the PairingCoordinator.
+@MainActor
+struct FeatureSurfaces {
+    let quickActions: QuickActions
+    let mediaRemote: MediaRemoteController
+    let mediaController: MediaController
+    let shortcuts: ShortcutSettings
+    let notificationActions: NotificationActionSettings
+    let callApps: CallAppSettings
+}
+
+extension PairingCoordinator {
+    var featureSurfaces: FeatureSurfaces {
+        FeatureSurfaces(quickActions: quickActions, mediaRemote: mediaRemote, mediaController: mediaController,
+                        shortcuts: shortcuts, notificationActions: notificationActions, callApps: callApps)
     }
 }

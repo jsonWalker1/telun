@@ -5,8 +5,8 @@ Order agreed on 2026-11-17. Each phase leaves both apps working and deployable.
 | # | Phase | State |
 |---|---|---|
 | 1 | Release 0.6.0 on the current code | rc.3 on `main` (`4a81f08`), on both Macs and the phone; in daily use as the soak test |
-| 2 | UI state model: one model between the core and the UI, on both platforms | **in progress** |
-| 3 | Reskin (Telun, dark Ink) on top of the state model | not started |
+| 2 | UI state model: one model between the core and the UI, on both platforms | done 2026-11-18 (steps 1–4) |
+| 3 | Reskin (Telun, dark Ink) on top of the state model | **next** |
 | 4 | Core rewrite (strangler): new core beside the old one, features moved one by one | not started |
 
 ## 1. Release 0.6.0

@@ -7,8 +7,9 @@ import Foundation
 // computes. It owns no pairing, crypto, handshake or transport logic and decides no routing: the
 // projector only combines the core's own answers. Step 1: devices, connection, telemetry, attention
 // and the panel summary. Step 2: the card's commands. Step 3: notifications, transfers, the call,
-// the Mac's own ringing and one-off notices. Windows the core opens itself (QR pairing, file
-// transfers, screen share) keep reading the core until the new core replaces them.
+// the Mac's own ringing and one-off notices. Step 4: Settings (paired devices, notification
+// history, diagnostics). Windows the core opens itself (QR pairing, file transfers, screen share)
+// keep reading the core until the new core replaces them.
 
 /// A command on one device's card, in the card's order. What it does is AppActions' job.
 enum DeviceCommand: Equatable, CaseIterable {
@@ -82,6 +83,18 @@ struct CardNotices: Equatable {
     var call: String?
 }
 
+/// A paired device as Settings lists it.
+struct PairedDevice: Equatable, Identifiable {
+    let id: String
+    let name: String
+    /// QR Pairing v1 R4a / E5: Re-pair only for a phone this Mac authenticated over QR.
+    let canRepair: Bool
+    /// Another Mac (Mac-to-Mac pin): it cannot be re-paired in this version.
+    let isMacPin: Bool
+    /// Features the connected device turned off on its side.
+    let offRemotely: Set<BridgeyFeature>
+}
+
 struct StillPairedDevice: Equatable {
     let deviceID: String
     let name: String
@@ -109,6 +122,12 @@ struct AppState: Equatable {
     /// A phone asked this Mac to ring (Find).
     var macRinging = false
     var notices = CardNotices()
+    var pairedDevices: [PairedDevice] = []
+    var notificationsAuthorized = false
+    var notificationPermissionDetermined = false
+    var notificationHistory: [NotificationHistoryItem] = []
+    /// The BLE transport is on in this Mac's settings.
+    var bluetoothRunning = false
     var summary = AppSummary(isConnected: false, headerSubtitle: "Ready on your local network", menuBarSymbol: "link.circle")
 
     var connectedDevices: [DeviceState] { devices.filter { $0.item.isConnected } }
@@ -156,6 +175,10 @@ struct CoreSnapshot {
     var remoteCall: RemoteCallStatus?
     var macRinging = false
     var notices = CardNotices()
+    var trustedDevices: [TrustedDeviceInfo] = []
+    var macPins: Set<String> = []
+    var remoteFeatures: [BridgeyFeature: Bool] = [:]
+    var notificationHistory: [NotificationHistoryItem] = []
     var discovered: [DiscoveredPeer] = []
 }
 
@@ -189,6 +212,18 @@ enum AppStateProjector {
         state.remoteCall = core.remoteCall
         state.macRinging = core.macRinging
         state.notices = core.notices
+        state.notificationsAuthorized = core.notificationsAuthorized
+        state.notificationPermissionDetermined = core.notificationPermissionDetermined
+        state.notificationHistory = core.notificationHistory
+        state.bluetoothRunning = core.bleTransportRunning
+        // The remote grants are those of today's single connected session (as Settings showed them).
+        let sessionDeviceID: String? = if case let .connected(deviceID, _) = core.pairingState { deviceID } else { nil }
+        state.pairedDevices = core.trustedDevices.map { device in
+            PairedDevice(id: device.id, name: device.name, canRepair: core.repairable.contains(device.id),
+                         isMacPin: core.macPins.contains(device.id),
+                         offRemotely: device.id == sessionDeviceID
+                            ? Set(core.remoteFeatures.filter { !$0.value }.keys) : [])
+        }
         state.summary = summary(core, connected: state.connectedDevices.map(\.item),
                                 attentionCount: state.attentionDevices.count)
         return state
@@ -285,13 +320,16 @@ final class AppStateStore: ObservableObject {
     private var tick: Timer?
 
     init(pairing: PairingCoordinator, discovery: BonjourDiscovery, settings: BridgeySettings) {
+        // The player's own state decides the card's player line (DeviceConnectionStatus.media).
+        let mediaRemote = pairing.mediaRemote
         snapshot = { [weak pairing, weak discovery] in
             guard let pairing else { return CoreSnapshot() }
             return pairing.appStateSnapshot(discovered: discovery?.peers ?? [])
         }
         for publisher in [pairing.objectWillChange.map { _ in () }.eraseToAnyPublisher(),
                           discovery.objectWillChange.map { _ in () }.eraseToAnyPublisher(),
-                          settings.objectWillChange.map { _ in () }.eraseToAnyPublisher()] {
+                          settings.objectWillChange.map { _ in () }.eraseToAnyPublisher(),
+                          mediaRemote.objectWillChange.map { _ in () }.eraseToAnyPublisher()] {
             publisher.sink { [weak self] in self?.scheduleRefresh() }.store(in: &cancellables)
         }
         refresh()
@@ -342,6 +380,15 @@ protocol AppActions {
     func showQrPairing(repair deviceID: String?)
     func dismissPairAgain()
     func resetIdentity()
+    /// Stops Find on one device, or on every device (nil) when Find is turned off.
+    func stopFinding(_ deviceID: String?)
+    func forget(_ deviceID: String)
+    func announceDeviceName(_ name: String)
+    func applyCallAppVisibility()
+    func clearNotificationHistory()
+    func exportDiagnostics()
+    func revealDiagnostics()
+    func testBleLinks()
 }
 
 /// AppActions over today's PairingCoordinator, 1:1. A command that needs the TCP session keeps the
@@ -381,4 +428,16 @@ struct PairingActions: AppActions {
     func showQrPairing(repair deviceID: String?) { pairing.showQrPairingWindow(repair: deviceID) }
     func dismissPairAgain() { pairing.dismissDevicesToPairAgain() }
     func resetIdentity() { pairing.resetIdentity() }
+
+    func stopFinding(_ deviceID: String?) {
+        if let deviceID { pairing.stopFinding(deviceID) } else { pairing.stopFinding() }
+    }
+
+    func forget(_ deviceID: String) { pairing.forget(deviceID: deviceID) }
+    func announceDeviceName(_ name: String) { pairing.updateDeviceName(name) }
+    func applyCallAppVisibility() { pairing.applyCallAppVisibility() }
+    func clearNotificationHistory() { pairing.clearNotificationHistory() }
+    func exportDiagnostics() { pairing.exportDiagnostics() }
+    func revealDiagnostics() { pairing.revealDiagnosticsFolder() }
+    func testBleLinks() { pairing.testBleLinks() }
 }

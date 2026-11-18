@@ -217,4 +217,21 @@ final class AppStateProjectorTests: XCTestCase {
         XCTAssertNil(state.remoteCall)
         XCTAssertEqual(state.notices, CardNotices(clipboard: "Delivered", ping: nil, call: "Calling…"))
     }
+
+    // MARK: - Step 4: Settings
+
+    func testPairedDevicesCarryRepairMacPinAndRemoteGrantsOfTheSession() {
+        var core = CoreSnapshot()
+        core.trustedDevices = [TrustedDeviceInfo(id: phone, name: "S23"), TrustedDeviceInfo(id: tablet, name: "Air")]
+        core.repairable = [phone]
+        core.macPins = [tablet]
+        core.pairingState = .connected(deviceID: phone, peerName: "S23")
+        core.remoteFeatures = [.clipboard: false, .battery: true]
+        let state = AppStateProjector.project(core)
+        XCTAssertEqual(state.pairedDevices.map(\.id), [phone, tablet])
+        XCTAssertEqual(state.pairedDevices[0].canRepair, true)
+        XCTAssertEqual(state.pairedDevices[0].offRemotely, [.clipboard])
+        XCTAssertEqual(state.pairedDevices[1].isMacPin, true)
+        XCTAssertEqual(state.pairedDevices[1].offRemotely, [], "remote grants belong to the connected session only")
+    }
 }
