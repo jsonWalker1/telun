@@ -190,4 +190,31 @@ final class AppStateProjectorTests: XCTestCase {
         XCTAssertEqual(device.commands, [.screenShare])
         XCTAssertTrue(device.quickActionsTurnedOff)
     }
+
+    // MARK: - Step 3: notifications, transfers, call, ringing, notices
+
+    func testTheNotificationPromptOnlyWhileWantedAndNotAuthorized() {
+        var core = CoreSnapshot()
+        XCTAssertNil(AppStateProjector.project(core).notificationPrompt, "feature off: no prompt")
+        core.notificationsAvailable = true
+        XCTAssertEqual(AppStateProjector.project(core).notificationPrompt, .enable)
+        core.notificationPermissionDetermined = true
+        XCTAssertEqual(AppStateProjector.project(core).notificationPrompt, .openSettings)
+        core.notificationsAuthorized = true
+        XCTAssertNil(AppStateProjector.project(core).notificationPrompt)
+    }
+
+    func testTransfersCallRingingAndNoticesPassThrough() {
+        var core = CoreSnapshot()
+        core.fileTransferCount = 2
+        core.fileTransferActive = true
+        core.macRinging = true
+        core.notices = CardNotices(clipboard: "Delivered", ping: nil, call: "Calling…")
+        let state = AppStateProjector.project(core)
+        XCTAssertEqual(state.fileTransferCount, 2)
+        XCTAssertTrue(state.fileTransferActive)
+        XCTAssertTrue(state.macRinging)
+        XCTAssertNil(state.remoteCall)
+        XCTAssertEqual(state.notices, CardNotices(clipboard: "Delivered", ping: nil, call: "Calling…"))
+    }
 }

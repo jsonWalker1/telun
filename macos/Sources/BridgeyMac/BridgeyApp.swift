@@ -100,7 +100,7 @@ private struct BridgeyPanel: View {
         .onAppear {
             panelVisible = true
             appState.panelVisible(true)
-            pairing.refreshNotificationAuthorization()
+            actions.refreshNotificationAuthorization()
             deviceSelection.reconcile(with: deviceItems)
             showSelectedTelemetry()
         }
@@ -108,7 +108,7 @@ private struct BridgeyPanel: View {
         .onDisappear {
             panelVisible = false
             appState.panelVisible(false)
-            pairing.showTelemetry(for: nil)
+            actions.panelShows(nil)
         }
         .onChange(of: isConnected) { connected in
             if !connected { showingDeviceDetails = false }
@@ -125,7 +125,7 @@ private struct BridgeyPanel: View {
 
     /// The panel shows the selected peer's telemetry (nothing when no peer is selected).
     private func showSelectedTelemetry() {
-        pairing.showTelemetry(for: panelVisible ? context.selected?.deviceID : nil)
+        actions.panelShows(panelVisible ? context.selected?.deviceID : nil)
     }
 
     private var panelContent: some View {
@@ -172,10 +172,10 @@ private struct BridgeyPanel: View {
                 QuickActionsPanel(actions: pairing.quickActions)
             }
 
-            if !pairing.fileTransfers.isEmpty {
+            if state.fileTransferCount > 0 {
                 Divider()
-                FileTransfersSummaryButton(count: pairing.fileTransfers.count) {
-                    pairing.showFileTransferWindow()
+                FileTransfersSummaryButton(count: state.fileTransferCount) {
+                    actions.showFileTransfers()
                 }
             }
 
@@ -187,7 +187,7 @@ private struct BridgeyPanel: View {
                 .buttonStyle(.plain)
                 .help("Settings")
                 // QR Pairing v1 (§10.3): the entry for a new pairing.
-                Button("Pair New Phone…") { pairing.showQrPairingWindow() }
+                Button("Pair New Phone…") { actions.showQrPairing(repair: nil) }
                     .buttonStyle(.plain)
                     .disabled(state.identityRecovery != nil)
                 Spacer()
@@ -223,8 +223,8 @@ private struct BridgeyPanel: View {
             Text("Select a device to see it and act on it.")
                 .font(.caption).foregroundStyle(.secondary)
         }
-        if pairing.macRinging {
-            Button { pairing.stopLocalRinging() } label: { Label("Silence this Mac", systemImage: "speaker.slash") }
+        if state.macRinging {
+            Button { actions.stopLocalRinging() } label: { Label("Silence this Mac", systemImage: "speaker.slash") }
                 .buttonStyle(.plain).font(.caption).foregroundStyle(Color.accentColor)
         }
         if let routed = context.legacyFeaturesUseOtherPeer {
@@ -241,7 +241,7 @@ private struct BridgeyPanel: View {
             if let selected {
                 Button("Use \(selected.name) for these features") { settings.setPreferredDevice(selected.deviceID) }
                     .buttonStyle(.plain).font(.caption).foregroundStyle(Color.accentColor)
-                if pairing.fileTransferActive {
+                if state.fileTransferActive {
                     Text("Switching stops the file transfer in progress.")
                         .font(.caption2).foregroundStyle(.secondary)
                 }
@@ -340,12 +340,12 @@ private struct BridgeyPanel: View {
                     Button { actions.disconnect(device.deviceID) } label: { Image(systemName: "xmark.circle.fill") }
                         .buttonStyle(.plain)
                         .foregroundStyle(.secondary)
-                        .disabled(legacy && pairing.fileTransferActive)
+                        .disabled(legacy && state.fileTransferActive)
                         .help("Disconnect \(device.name)")
                 }
             }
 
-            if legacy, let call = pairing.remoteCall {
+            if legacy, let call = state.remoteCall {
                 VStack(alignment: .leading, spacing: 8) {
                     Label(remoteCallStatusTitle(call.type), systemImage: "phone.arrow.down.left.fill")
                         .font(.headline)
@@ -358,7 +358,7 @@ private struct BridgeyPanel: View {
                     if !call.actions.isEmpty {
                         HStack(spacing: 6) {
                             ForEach(Array(call.actions.prefix(3))) { action in
-                                Button(action.title) { pairing.performRemoteCallAction(action) }
+                                Button(action.title) { actions.callAction(action) }
                                     .buttonStyle(.bordered)
                                     .lineLimit(1)
                                     .frame(maxWidth: .infinity)
@@ -403,25 +403,25 @@ private struct BridgeyPanel: View {
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
             }
-            if let status = pairing.clipboardStatus {
+            if let status = state.notices.clipboard {
                 Label(status, systemImage: status.hasPrefix("Delivered") ? "checkmark.circle.fill" : "clock")
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }
-            if legacy, let status = pairing.callStatus {
+            if legacy, let status = state.notices.call {
                 Label(status, systemImage: status == "Call started on Android" ? "phone.fill" : "phone.badge.clock")
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }
-            if let status = pairing.pingStatus {
+            if let status = state.notices.ping {
                 Label(status, systemImage: status.hasPrefix("Ping delivered") ? "checkmark.circle.fill" : "wave.3.right")
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }
-            if pairing.isFeatureAvailable(.notifications) && !pairing.notificationsAuthorized {
-                Button { pairing.enableNotifications() } label: {
+            if let prompt = state.notificationPrompt {
+                Button { actions.enableNotifications() } label: {
                     Label(
-                        pairing.notificationPermissionDetermined ? "Open notification settings" : "Enable Mac notifications",
+                        prompt == .openSettings ? "Open notification settings" : "Enable Mac notifications",
                         systemImage: "bell.badge"
                     )
                 }
@@ -589,9 +589,7 @@ private struct BridgeyPanel: View {
             } else {
                 ForEach(nearbyPeers) { peer in
                     Button {
-                        if let host = peer.host, let port = peer.port {
-                            pairing.pair(host: host, port: port, peerName: peer.deviceNameHint, deviceID: peer.deviceIDHint)
-                        }
+                        actions.pair(peer)
                     } label: {
                         HStack(spacing: 10) {
                             Image(systemName: "smartphone").frame(width: 24)
@@ -641,7 +639,7 @@ private struct BridgeyPanel: View {
                     // A blocked device is never offered Forget here: anyone on the network can cause that mark.
                     // QR R2: a hint may show the local Re-pair entry of a pinned phone, never open it itself.
                     if state.device(item.deviceID)?.canRepair == true {
-                        Button("Re-pair \(item.name)…") { pairing.showQrPairingWindow(repair: item.deviceID) }
+                        Button("Re-pair \(item.name)…") { actions.showQrPairing(repair: item.deviceID) }
                             .buttonStyle(.borderedProminent)
                     }
                 }
@@ -670,7 +668,7 @@ private struct BridgeyPanel: View {
             Text("Pair your devices again").fontWeight(.medium)
             Text("Pair \(names.joined(separator: ", ")) again: click Pair New Phone… and scan the code with each phone.")
                 .font(.caption).foregroundStyle(.secondary)
-            Button("Done") { pairing.dismissDevicesToPairAgain() }
+            Button("Done") { actions.dismissPairAgain() }
         }
         .padding(14).frame(maxWidth: .infinity, alignment: .leading)
         .background(.quaternary.opacity(0.55), in: RoundedRectangle(cornerRadius: 14))
@@ -702,7 +700,7 @@ private struct BridgeyPanel: View {
         .padding(14).frame(maxWidth: .infinity, alignment: .leading)
         .background(.quaternary.opacity(0.55), in: RoundedRectangle(cornerRadius: 14))
         .alert("Forget all devices on this Mac?", isPresented: $confirmingIdentityReset) {
-            Button("Forget All Devices", role: .destructive) { pairing.resetIdentity() }
+            Button("Forget All Devices", role: .destructive) { actions.resetIdentity() }
             Button("Cancel", role: .cancel) {}
         } message: {
             Text("They can't connect to this Mac now anyway. Next, you pair each one again with a code.")
@@ -722,8 +720,8 @@ private struct BridgeyPanel: View {
                 .accessibilityLabel("Code \(code.map(String.init).joined(separator: " "))")
             Text("This makes sure you're pairing with your own device.").font(.caption).foregroundStyle(.secondary)
             HStack {
-                Button("Codes Match") { pairing.confirm() }.buttonStyle(.borderedProminent)
-                Button("They're Different") { pairing.cancel() }.keyboardShortcut(.cancelAction)
+                Button("Codes Match") { actions.confirmPairing() }.buttonStyle(.borderedProminent)
+                Button("They're Different") { actions.cancelPairing() }.keyboardShortcut(.cancelAction)
             }
         }
         .padding(14).background(.quaternary.opacity(0.55), in: RoundedRectangle(cornerRadius: 14))
@@ -739,7 +737,7 @@ private struct BridgeyPanel: View {
                         NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_LocalNetwork")!)
                     }
                 }
-                Button("Dismiss") { pairing.cancel() }
+                Button("Dismiss") { actions.cancelPairing() }
             }
         }
         .padding(14).frame(maxWidth: .infinity, alignment: .leading)

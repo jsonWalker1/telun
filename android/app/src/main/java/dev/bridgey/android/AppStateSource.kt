@@ -28,6 +28,10 @@ internal fun PairingCoordinator.appStateSnapshot(discovered: List<DiscoveredPeer
         findTargets = targets(FeatureApplicability.Feature.FIND_DEVICE).map { it.deviceId }.toSet(),
         pingShown = ids.filter { shownOnCard(FeatureApplicability.Feature.PING, it) }.toSet(),
         remoteRinging = remoteRinging.value,
+        webLinksShown = ids.filter { shownOnCard(FeatureApplicability.Feature.WEB_HANDOFF, it) }.toSet(),
+        fileTransfers = fileTransfers.value,
+        phoneRinging = phoneRinging.value,
+        notices = Notices(clipboard = clipboardStatus.value, ping = pingStatus.value, wifiRequired = wifiRequired.value),
         discovered = discovered,
     )
 }

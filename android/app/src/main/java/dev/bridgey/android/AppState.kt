@@ -13,7 +13,9 @@ import kotlinx.coroutines.flow.merge
 // One read-only snapshot of what the dashboard shows, projected from what PairingCoordinator already
 // computes. It owns no pairing, crypto, handshake or transport logic and decides no routing: the
 // projector only combines the core's own answers. Step 1: devices, connection, telemetry, attention
-// and nearby devices. Step 2: the card's commands. Notices, transfers, calls and QR follow later.
+// and nearby devices. Step 2: the card's commands. Step 3: transfers, this phone's ringing and
+// one-off notices. The QR pairing screen keeps reading the core's QR flow (as the Mac's QR window).
+// OS permissions are the activity's own state, not the core's, and stay there.
 
 /** A command on one device's card. What it does is [AppActions]' job. */
 internal enum class DeviceCommand { CLIPBOARD, SEND_FILE, PING, RING, STOP_RING }
@@ -49,6 +51,8 @@ internal data class DeviceState(
     val commands: Set<DeviceCommand> = emptySet(),
     /** Legacy card with none of its commands offered: say they are turned off somewhere. */
     val quickActionsTurnedOff: Boolean = false,
+    /** "Send copied link" goes to this Mac (PairingCoordinator.shownOnCard(WEB_HANDOFF)). */
+    val takesWebLinks: Boolean = false,
 ) {
     val id: String get() = item.deviceId
 }
@@ -61,6 +65,14 @@ internal sealed interface PairingFlow {
 }
 
 internal data class StillPairedDevice(val deviceId: String, val name: String)
+
+/** Short status lines after a user action and the Bluetooth-only Wi-Fi notice (the core words them). */
+internal data class Notices(
+    val clipboard: String? = null,
+    val ping: String? = null,
+    /** A feature that needs the network was used while only the BLE link is up. */
+    val wifiRequired: String? = null,
+)
 
 internal data class AppState(
     /** This phone's own key is lost (Reset identity is the way out). */
@@ -77,7 +89,14 @@ internal data class AppState(
     val trustedDeviceIds: Set<String> = emptySet(),
     /** Names of every device in the directory, also offline ones (e.g. the preferred Mac). */
     val knownDeviceNames: Map<String, String> = emptyMap(),
+    /** File transfers, newest first. */
+    val transfers: List<FileTransferState> = emptyList(),
+    /** A Mac asked this phone to ring (Find). */
+    val phoneRinging: Boolean = false,
+    val notices: Notices = Notices(),
 ) {
+    val transferActive: Boolean get() = transfers.any { it.active }
+
     val connectedDevices: List<DeviceState> get() = devices.filter { it.item.isConnected }
     val attentionDevices: List<DeviceState> get() = devices.filter { !it.item.isConnected && it.item.needsAttention }
     val routedDeviceId: String? get() = devices.firstOrNull { it.isRouted }?.id
@@ -113,6 +132,10 @@ internal data class CoreSnapshot(
     val pingShown: Set<String> = emptySet(),
     /** Macs Find is ringing now. */
     val remoteRinging: Set<String> = emptySet(),
+    val webLinksShown: Set<String> = emptySet(),
+    val fileTransfers: Map<String, FileTransferState> = emptyMap(),
+    val phoneRinging: Boolean = false,
+    val notices: Notices = Notices(),
     val discovered: List<DiscoveredPeer> = emptyList(),
 )
 
@@ -141,6 +164,9 @@ internal object AppStateProjector {
             nearby = core.discovered.filter { it.deviceIdHint !in shown },
             trustedDeviceIds = core.trustedDeviceIds,
             knownDeviceNames = core.directory.associate { it.deviceId to it.name },
+            transfers = core.fileTransfers.values.sortedByDescending(FileTransferState::startedAtMillis),
+            phoneRinging = core.phoneRinging,
+            notices = core.notices,
         )
     }
 
@@ -180,6 +206,7 @@ internal object AppStateProjector {
             carriesLegacyFeatures = legacy,
             commands = commands,
             quickActionsTurnedOff = legacy && commands.isEmpty(),
+            takesWebLinks = id in core.webLinksShown,
         )
     }
 }
@@ -198,7 +225,8 @@ internal class AppStateStore(
         pairing.state, pairing.identityLost, pairing.blockedDeviceIds, pairing.peerIdentityLostDeviceIds,
         pairing.forgottenThereDeviceIds, pairing.stillPairedThere, pairing.devicesToPairAgain,
         pairing.bluetoothLinkedDeviceIds, pairing.trustedDeviceIds, pairing.telemetry,
-        pairing.deviceDirectoryRevision, pairing.remoteFeatures, pairing.remoteRinging, settings.state, discovery.peers,
+        pairing.deviceDirectoryRevision, pairing.remoteFeatures, pairing.remoteRinging, pairing.fileTransfers,
+        pairing.phoneRinging, pairing.clipboardStatus, pairing.pingStatus, pairing.wifiRequired, settings.state, discovery.peers,
     )
 
     fun current(): AppState = AppStateProjector.project(pairing.appStateSnapshot(discovery.peers.value))
@@ -208,15 +236,42 @@ internal class AppStateStore(
 
 /** What the UI may ask of the core (docs/ui-state-model.md "Actions"). Step 2: the card's commands. */
 internal interface AppActions {
-    /** [DeviceCommand.SEND_FILE] goes through the file picker: see [canSendFiles] and [sendFile]. */
+    /** [DeviceCommand.SEND_FILE] goes through the file picker: see [networkReady] and [sendFile]. */
     fun perform(command: DeviceCommand, deviceId: String)
 
-    /** True when [deviceId] can take files now; with only its BLE link up the Wi-Fi notice shows instead. */
-    fun canSendFiles(deviceId: String): Boolean
+    /**
+     * True when [deviceId] has a session, so a feature that needs the network may go ahead (files,
+     * screen share); with only its BLE link up the Wi-Fi notice shows instead.
+     */
+    fun networkReady(deviceId: String?): Boolean
 
     fun sendFile(deviceId: String, uri: android.net.Uri)
 
     fun disconnect(deviceId: String)
+
+    fun forget(deviceId: String)
+
+    /** Telemetry is sampled only for the device the visible screen shows (null: none). */
+    fun screenShows(deviceId: String?)
+
+    fun dismissWifiRequired()
+
+    fun confirmPairing()
+
+    fun cancelPairing()
+
+    /** "Scan pairing code" (null) or "Re-pair" a pinned Mac. */
+    fun scanPairingCode(repair: String? = null)
+
+    fun dismissPairAgain()
+
+    fun stopLocalRinging()
+
+    fun cancelTransfer(id: String)
+
+    fun retryTransfer(id: String)
+
+    fun clearTransferHistory()
 }
 
 /** [AppActions] over today's PairingCoordinator, 1:1 (the card's former callbacks). */
@@ -224,16 +279,42 @@ internal class PairingActions(private val pairing: PairingCoordinator) : AppActi
     override fun perform(command: DeviceCommand, deviceId: String) {
         when (command) {
             DeviceCommand.CLIPBOARD -> pairing.sendClipboard(deviceId)
-            DeviceCommand.SEND_FILE -> Unit // the UI opens the picker after canSendFiles
+            DeviceCommand.SEND_FILE -> Unit // the UI opens the picker after networkReady
             DeviceCommand.PING -> pairing.sendPing(deviceId)
             DeviceCommand.RING -> pairing.startFinding(deviceId)
             DeviceCommand.STOP_RING -> pairing.stopFinding(deviceId)
         }
     }
 
-    override fun canSendFiles(deviceId: String): Boolean = pairing.requireNetwork(deviceId)
+    override fun networkReady(deviceId: String?): Boolean = pairing.requireNetwork(deviceId)
 
     override fun sendFile(deviceId: String, uri: android.net.Uri) = pairing.sendFile(deviceId, uri)
 
     override fun disconnect(deviceId: String) = pairing.disconnect(deviceId)
+
+    override fun forget(deviceId: String) = pairing.forget(deviceId)
+
+    override fun screenShows(deviceId: String?) = pairing.showTelemetry(deviceId)
+
+    override fun dismissWifiRequired() = pairing.dismissWifiRequired()
+
+    override fun confirmPairing() = pairing.confirm()
+
+    override fun cancelPairing() = pairing.cancel()
+
+    override fun scanPairingCode(repair: String?) {
+        if (repair == null) pairing.startQrScan() else pairing.startQrScan(repair)
+    }
+
+    override fun dismissPairAgain() = pairing.dismissDevicesToPairAgain()
+
+    override fun stopLocalRinging() {
+        pairing.stopLocalRinging()
+    }
+
+    override fun cancelTransfer(id: String) = pairing.cancelFileTransfer(id)
+
+    override fun retryTransfer(id: String) = pairing.retryFileTransfer(id)
+
+    override fun clearTransferHistory() = pairing.clearTransferHistory()
 }

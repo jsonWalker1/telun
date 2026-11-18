@@ -6,7 +6,9 @@ import Foundation
 // One read-only snapshot of what the panel shows, projected from what PairingCoordinator already
 // computes. It owns no pairing, crypto, handshake or transport logic and decides no routing: the
 // projector only combines the core's own answers. Step 1: devices, connection, telemetry, attention
-// and the panel summary. Step 2: the card's commands. Notices, transfers, calls and QR follow later.
+// and the panel summary. Step 2: the card's commands. Step 3: notifications, transfers, the call,
+// the Mac's own ringing and one-off notices. Windows the core opens itself (QR pairing, file
+// transfers, screen share) keep reading the core until the new core replaces them.
 
 /// A command on one device's card, in the card's order. What it does is AppActions' job.
 enum DeviceCommand: Equatable, CaseIterable {
@@ -65,6 +67,21 @@ enum PairingFlow: Equatable {
     case failed(String)
 }
 
+enum NotificationPrompt: Equatable {
+    /// macOS never asked yet.
+    case enable
+    /// Asked and denied: only System Settings can change it.
+    case openSettings
+}
+
+/// Short status lines the card shows after a user action (the core words them).
+struct CardNotices: Equatable {
+    var clipboard: String?
+    var ping: String?
+    /// Belongs to the routed phone's card (legacy single-peer calls).
+    var call: String?
+}
+
 struct StillPairedDevice: Equatable {
     let deviceID: String
     let name: String
@@ -83,6 +100,15 @@ struct AppState: Equatable {
     /// Discovered devices that are neither connected nor listed under Needs attention.
     var nearby: [DiscoveredPeer] = []
     var trustedDeviceIDs: Set<String> = []
+    /// Mac notifications are wanted (feature on here and on the phone) but not authorized.
+    var notificationPrompt: NotificationPrompt?
+    var fileTransferCount = 0
+    var fileTransferActive = false
+    /// The routed phone's call (legacy single-peer); the card shows it only when it carries legacy features.
+    var remoteCall: RemoteCallStatus?
+    /// A phone asked this Mac to ring (Find).
+    var macRinging = false
+    var notices = CardNotices()
     var summary = AppSummary(isConnected: false, headerSubtitle: "Ready on your local network", menuBarSymbol: "link.circle")
 
     var connectedDevices: [DeviceState] { devices.filter { $0.item.isConnected } }
@@ -123,6 +149,13 @@ struct CoreSnapshot {
     var ringing: Set<String> = []
     /// Calls are on here and on the phone (PairingCoordinator.isFeatureAvailable(.calls)).
     var callsAvailable = false
+    var notificationsAvailable = false
+    var notificationsAuthorized = false
+    var notificationPermissionDetermined = false
+    var fileTransferCount = 0
+    var remoteCall: RemoteCallStatus?
+    var macRinging = false
+    var notices = CardNotices()
     var discovered: [DiscoveredPeer] = []
 }
 
@@ -148,6 +181,14 @@ enum AppStateProjector {
         state.stillPairedThere = core.stillPairedThere.sorted { $0.key < $1.key }.map { StillPairedDevice(deviceID: $0.key, name: $0.value) }
         state.nearby = core.discovered.filter { peer in peer.deviceIDHint.map { !shown.contains($0) } ?? true }
         state.trustedDeviceIDs = core.trustedDeviceIDs
+        if core.notificationsAvailable && !core.notificationsAuthorized {
+            state.notificationPrompt = core.notificationPermissionDetermined ? .openSettings : .enable
+        }
+        state.fileTransferCount = core.fileTransferCount
+        state.fileTransferActive = core.fileTransferActive
+        state.remoteCall = core.remoteCall
+        state.macRinging = core.macRinging
+        state.notices = core.notices
         state.summary = summary(core, connected: state.connectedDevices.map(\.item),
                                 attentionCount: state.attentionDevices.count)
         return state
@@ -288,6 +329,19 @@ final class AppStateStore: ObservableObject {
 protocol AppActions {
     func perform(_ command: DeviceCommand, on deviceID: String)
     func disconnect(_ deviceID: String)
+    /// Telemetry is sampled only for the device the open panel shows (nil: none).
+    func panelShows(_ deviceID: String?)
+    func refreshNotificationAuthorization()
+    func enableNotifications()
+    func callAction(_ action: RemoteCallAction)
+    func stopLocalRinging()
+    func showFileTransfers()
+    func pair(_ peer: DiscoveredPeer)
+    func confirmPairing()
+    func cancelPairing()
+    func showQrPairing(repair deviceID: String?)
+    func dismissPairAgain()
+    func resetIdentity()
 }
 
 /// AppActions over today's PairingCoordinator, 1:1. A command that needs the TCP session keeps the
@@ -310,4 +364,21 @@ struct PairingActions: AppActions {
     }
 
     func disconnect(_ deviceID: String) { pairing.disconnect(deviceID: deviceID) }
+    func panelShows(_ deviceID: String?) { pairing.showTelemetry(for: deviceID) }
+    func refreshNotificationAuthorization() { pairing.refreshNotificationAuthorization() }
+    func enableNotifications() { pairing.enableNotifications() }
+    func callAction(_ action: RemoteCallAction) { pairing.performRemoteCallAction(action) }
+    func stopLocalRinging() { pairing.stopLocalRinging() }
+    func showFileTransfers() { pairing.showFileTransferWindow() }
+
+    func pair(_ peer: DiscoveredPeer) {
+        guard let host = peer.host, let port = peer.port else { return }
+        pairing.pair(host: host, port: port, peerName: peer.deviceNameHint, deviceID: peer.deviceIDHint)
+    }
+
+    func confirmPairing() { pairing.confirm() }
+    func cancelPairing() { pairing.cancel() }
+    func showQrPairing(repair deviceID: String?) { pairing.showQrPairingWindow(repair: deviceID) }
+    func dismissPairAgain() { pairing.dismissDevicesToPairAgain() }
+    func resetIdentity() { pairing.resetIdentity() }
 }

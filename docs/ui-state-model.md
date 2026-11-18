@@ -126,6 +126,16 @@ actions) are handed to their views directly as their own objects, not through `p
 - **Diagnostics and logs.**
 - **Local UI state:** card selection, open dialogs.
 
+## Exceptions (decided in step 3)
+
+- **Windows the core opens itself:** the QR pairing window, file transfers and screen share on the
+  Mac, and the QR pairing screen on Android. They are created by `PairingCoordinator` with a
+  reference to it. Moving them would change the core's body and the QR flow, which this phase
+  excludes. They move with the new core (phase 4).
+- **Android OS permissions:** notification access, app notifications, media, accessibility,
+  background and Nearby devices are the activity's own state, not the core's. They stay in the
+  activity. There is no `OsPermissions` flow.
+
 ## Steps
 
 | Step | Content | Estimate |

@@ -164,4 +164,33 @@ class AppStateProjectorTest {
         assertTrue(state.device(mac)!!.quickActionsTurnedOff)
         assertFalse(state.device(air)!!.quickActionsTurnedOff)
     }
+
+    // Step 3: transfers, ringing, notices, web links
+
+    @Test
+    fun transfersAreNewestFirstAndActiveIsDerived() {
+        val old = FileTransferState("a", "a.txt", "Sent", active = false, progressPercent = null, startedAtMillis = 1)
+        val new = FileTransferState("b", "b.txt", "Sending", active = true, progressPercent = 10, startedAtMillis = 2)
+        val state = AppStateProjector.project(CoreSnapshot(fileTransfers = mapOf("a" to old, "b" to new)))
+        assertEquals(listOf("b", "a"), state.transfers.map { it.id })
+        assertTrue(state.transferActive)
+        assertFalse(AppStateProjector.project(CoreSnapshot(fileTransfers = mapOf("a" to old))).transferActive)
+    }
+
+    @Test
+    fun ringingNoticesAndWebLinksPassThrough() {
+        val notices = Notices(clipboard = "Delivered", ping = null, wifiRequired = wifiRequiredNotice("Mac"))
+        val state = AppStateProjector.project(
+            CoreSnapshot(
+                directory = listOf(entry(mac, "Mac"), entry(air, "Air")),
+                webLinksShown = setOf(mac),
+                phoneRinging = true,
+                notices = notices,
+            ),
+        )
+        assertTrue(state.phoneRinging)
+        assertEquals(notices, state.notices)
+        assertTrue(state.device(mac)!!.takesWebLinks)
+        assertFalse(state.device(air)!!.takesWebLinks)
+    }
 }

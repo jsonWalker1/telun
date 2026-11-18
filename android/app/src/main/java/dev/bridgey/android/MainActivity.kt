@@ -518,10 +518,7 @@ private fun BridgeyApp(
     val appStateStore = remember(pairing, discovery, settings) { AppStateStore(pairing, discovery, settings) }
     val appState by appStateStore.states.collectAsStateWithLifecycle(initialValue = remember(appStateStore) { appStateStore.current() })
     val pairingState by pairing.state.collectAsStateWithLifecycle()
-    val clipboardStatus by pairing.clipboardStatus.collectAsStateWithLifecycle()
-    val fileTransfers by pairing.fileTransfers.collectAsStateWithLifecycle()
-    val phoneRinging by pairing.phoneRinging.collectAsStateWithLifecycle()
-    val pingStatus by pairing.pingStatus.collectAsStateWithLifecycle()
+    val actions: AppActions = remember(pairing) { PairingActions(pairing) }
     val trustedDevices by pairing.trustedDevices.collectAsStateWithLifecycle()
     val remoteFeatures by pairing.remoteFeatures.collectAsStateWithLifecycle()
     // MD-4: every connected device, and the user's selection (UI state only, never routing).
@@ -539,8 +536,8 @@ private fun BridgeyApp(
     // actually visible - opening the app subscribes, backgrounding it unsubscribes immediately.
     // MD-4c: the subscription is for the selected peer only, and follows the selection.
     LifecycleStartEffect(selection) {
-        pairing.showTelemetry(selection)
-        onStopOrDispose { pairing.showTelemetry(null) }
+        actions.screenShows(selection)
+        onStopOrDispose { actions.screenShows(null) }
     }
 
     Scaffold(
@@ -620,22 +617,18 @@ private fun BridgeyApp(
         } else {
             DeviceScreen(
                 appState = appState,
-                clipboardStatus = clipboardStatus,
-                fileTransfers = fileTransfers,
-                phoneRinging = phoneRinging,
                 deviceItems = deviceItems,
                 selectedDeviceId = selection,
                 preferredDeviceId = settingsState.preferredDeviceId,
                 onSelectDevice = { selectedDeviceId = if (selection == it) null else it },
                 // Changes the legacy routed peer only; the selection is untouched.
                 onUseForFeatures = { settings.setPreferredDevice(it) },
-                pingStatus = pingStatus,
                 enabledFeatures = BridgeyFeature.entries.associateWith { feature ->
                     settings.isEnabled(feature, (pairingState as? PairingState.Connected)?.deviceId) &&
                         remoteFeatures[feature] != false
                 },
                 pairing = pairing,
-                actions = remember(pairing) { PairingActions(pairing) },
+                actions = actions,
                 appNotificationsEnabled = appNotificationsEnabled,
                 notificationAccessEnabled = notificationAccessEnabled,
                 backgroundUnrestricted = backgroundUnrestricted,
@@ -674,18 +667,17 @@ private fun BridgeyApp(
     }
 
     // BLE CONTROL PLANE: a feature that needs the network was used while only Bluetooth is up.
-    val wifiRequired by pairing.wifiRequired.collectAsStateWithLifecycle()
-    wifiRequired?.let { notice ->
+    appState.notices.wifiRequired?.let { notice ->
         AlertDialog(
-            onDismissRequest = pairing::dismissWifiRequired,
+            onDismissRequest = actions::dismissWifiRequired,
             title = { Text("Connected over Bluetooth") },
             text = { Text(notice) },
-            confirmButton = { TextButton(onClick = pairing::dismissWifiRequired) { Text("OK") } },
+            confirmButton = { TextButton(onClick = actions::dismissWifiRequired) { Text("OK") } },
         )
     }
     when (val state = appState.pairingFlow) {
         is PairingFlow.Verification -> AlertDialog(
-            onDismissRequest = pairing::cancel,
+            onDismissRequest = actions::cancelPairing,
             title = { Text("Check the code") },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -699,14 +691,14 @@ private fun BridgeyApp(
                     Text("This makes sure you're pairing with your own Mac.", style = MaterialTheme.typography.bodySmall)
                 }
             },
-            confirmButton = { Button(onClick = pairing::confirm) { Text("Codes match") } },
-            dismissButton = { TextButton(onClick = pairing::cancel) { Text("They're different") } },
+            confirmButton = { Button(onClick = actions::confirmPairing) { Text("Codes match") } },
+            dismissButton = { TextButton(onClick = actions::cancelPairing) { Text("They're different") } },
         )
         is PairingFlow.Failed -> AlertDialog(
-            onDismissRequest = pairing::cancel,
+            onDismissRequest = actions::cancelPairing,
             title = { Text("Couldn’t connect") },
             text = { Text(state.message) },
-            confirmButton = { Button(onClick = pairing::cancel) { Text("OK") } },
+            confirmButton = { Button(onClick = actions::cancelPairing) { Text("OK") } },
         )
         else -> Unit
     }
@@ -1177,15 +1169,11 @@ private fun IdentityRecoveryCard(pairing: PairingCoordinator) {
 @Composable
 private fun DeviceScreen(
     appState: AppState,
-    clipboardStatus: String?,
-    fileTransfers: Map<String, FileTransferState>,
-    phoneRinging: Boolean,
     deviceItems: List<DeviceListItem>,
     selectedDeviceId: String?,
     preferredDeviceId: String?,
     onSelectDevice: (String) -> Unit,
     onUseForFeatures: (String) -> Unit,
-    pingStatus: String?,
     enabledFeatures: Map<BridgeyFeature, Boolean>,
     pairing: PairingCoordinator,
     actions: AppActions,
@@ -1242,7 +1230,7 @@ private fun DeviceScreen(
             NoticeCard(
                 title = "Pair your Macs again",
                 detail = "Pair ${devicesToPairAgain.joinToString(", ")} again: on each Mac click Pair New Phone…, then tap Scan pairing code here.",
-                action = "Done" to pairing::dismissDevicesToPairAgain,
+                action = "Done" to actions::dismissPairAgain,
             )
         }
         stillPairedThere.forEach { (id, name) ->
@@ -1250,7 +1238,7 @@ private fun DeviceScreen(
                 NoticeCard(
                     title = "Waiting for $name",
                     detail = "$name still lists this phone. To pair them, click Pair New Phone… on $name and scan the code here.",
-                    action = "Scan pairing code" to { pairing.startQrScan() },
+                    action = "Scan pairing code" to { actions.scanPairingCode() },
                 )
             }
         }
@@ -1266,21 +1254,21 @@ private fun DeviceScreen(
                     ConnectedDeviceCard(
                         device = selected,
                         legacy = legacy,
-                        clipboardStatus = clipboardStatus,
-                        phoneRinging = phoneRinging,
+                        clipboardStatus = appState.notices.clipboard,
+                        phoneRinging = appState.phoneRinging,
                         // MD-4c: telemetry is this peer's own, whether or not it is the routed peer.
                         // MD-5/6: clipboard and files go to this peer, whichever peer legacy features use.
                         deviceState = appState.device(selected.deviceId),
-                        pingStatus = pingStatus,
+                        pingStatus = appState.notices.ping,
                         onCommand = { command ->
                             if (command != DeviceCommand.SEND_FILE) {
                                 actions.perform(command, selected.deviceId)
-                            } else if (actions.canSendFiles(selected.deviceId)) {
+                            } else if (actions.networkReady(selected.deviceId)) {
                                 fileTarget = selected.deviceId
                                 filePicker.launch(arrayOf("*/*"))
                             }
                         },
-                        onSilenceThisPhone = pairing::stopLocalRinging,
+                        onSilenceThisPhone = actions::stopLocalRinging,
                         onDisconnect = actions::disconnect,
                     )
                 }
@@ -1290,7 +1278,7 @@ private fun DeviceScreen(
                     LegacyRoutingRow(
                         routedName = routed.name,
                         selected = context.selected,
-                        transferActive = fileTransfers.values.any { it.active },
+                        transferActive = appState.transferActive,
                         onUseForFeatures = onUseForFeatures,
                     )
                 }
@@ -1307,7 +1295,7 @@ private fun DeviceScreen(
                 }
             }
             // MD-7: "Send copied link" goes to the selected Mac; Mac media stays with the routed peer.
-            val linkTarget = context.selected?.takeIf { pairing.shownOnCard(FeatureApplicability.Feature.WEB_HANDOFF, it.deviceId) }
+            val linkTarget = context.selected?.takeIf { appState.device(it.deviceId)?.takesWebLinks == true }
             val mediaEnabled = legacy && enabledFeatures[BridgeyFeature.MEDIA] == true
             if (linkTarget != null || mediaEnabled) {
                 item { QuickActionsCard(pairing.quickActions, linkTarget, mediaEnabled) }
@@ -1319,7 +1307,7 @@ private fun DeviceScreen(
                     detail = if (screenSharing) "Streaming this screen to your Mac" else "Show this phone's screen on your Mac",
                     action = if (screenSharing) "Stop" else "Start",
                     onClick = if (screenSharing) onStopScreenShare else {
-                        { if (pairing.requireNetwork(context.selected?.deviceId)) onRequestScreenShare() }
+                        { if (actions.networkReady(context.selected?.deviceId)) onRequestScreenShare() }
                     },
                 )
             }
@@ -1340,7 +1328,7 @@ private fun DeviceScreen(
         // QR Pairing v1 (§10.3): the entry for a new pairing.
         if (!identityLost) {
             item {
-                OutlinedButton(onClick = { pairing.startQrScan() }, modifier = Modifier.fillMaxWidth()) { Text("Scan pairing code") }
+                OutlinedButton(onClick = { actions.scanPairingCode() }, modifier = Modifier.fillMaxWidth()) { Text("Scan pairing code") }
             }
         }
         if (attentionItems.isNotEmpty()) {
@@ -1348,26 +1336,26 @@ private fun DeviceScreen(
             items(attentionItems, key = { "attention-${it.deviceId}" }) { item ->
                 AttentionCard(
                     item,
-                    onRepair = if (appState.device(item.deviceId)?.canRepair == true) ({ pairing.startQrScan(item.deviceId) }) else null,
+                    onRepair = if (appState.device(item.deviceId)?.canRepair == true) ({ actions.scanPairingCode(repair = item.deviceId) }) else null,
                 )
             }
         }
 
-        if (fileTransfers.isNotEmpty()) {
+        if (appState.transfers.isNotEmpty()) {
             item {
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                     SectionTitle("Recent transfers")
                     Spacer(Modifier.weight(1f))
-                    if (fileTransfers.values.any { !it.active }) {
-                        TextButton(onClick = pairing::clearTransferHistory) { Text("Clear") }
+                    if (appState.transfers.any { !it.active }) {
+                        TextButton(onClick = actions::clearTransferHistory) { Text("Clear") }
                     }
                 }
             }
-            items(fileTransfers.values.sortedByDescending(FileTransferState::startedAtMillis), key = { it.id }) { transfer ->
+            items(appState.transfers, key = { it.id }) { transfer ->
                 TransferCard(
                     transfer = transfer,
-                    cancel = { pairing.cancelFileTransfer(transfer.id) },
-                    retry = { pairing.retryFileTransfer(transfer.id) },
+                    cancel = { actions.cancelTransfer(transfer.id) },
+                    retry = { actions.retryTransfer(transfer.id) },
                 )
             }
         }
@@ -1440,7 +1428,7 @@ private fun DeviceScreen(
         item { Spacer(Modifier.height(12.dp)) }
     }
     forgetTarget?.let { (id, name) ->
-        ForgetDialog(name, onConfirm = { pairing.forget(id) }, onDismiss = { forgetTarget = null })
+        ForgetDialog(name, onConfirm = { actions.forget(id) }, onDismiss = { forgetTarget = null })
     }
 }
 

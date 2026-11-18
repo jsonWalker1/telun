@@ -39,6 +39,13 @@ extension PairingCoordinator {
                                       uniquingKeysWith: { first, _ in first })
         core.ringing = Set(ids.filter(find.isRinging))
         core.callsAvailable = isFeatureAvailable(.calls)
+        core.notificationsAvailable = isFeatureAvailable(.notifications)
+        core.notificationsAuthorized = notificationsAuthorized
+        core.notificationPermissionDetermined = notificationPermissionDetermined
+        core.fileTransferCount = fileTransfers.count
+        core.remoteCall = remoteCall
+        core.macRinging = macRinging
+        core.notices = CardNotices(clipboard: clipboardStatus, ping: pingStatus, call: callStatus)
         return core
     }
 }
