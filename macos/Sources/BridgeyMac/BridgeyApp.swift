@@ -19,6 +19,7 @@ struct BridgeyApp: App {
 
     init() {
         LegacyPreferences.migrateIfNeeded()
+        Ink.applyAppearance()
         let settings = BridgeySettings()
         _settings = StateObject(wrappedValue: settings)
         let local = LocalDevice.load(name: settings.deviceName)

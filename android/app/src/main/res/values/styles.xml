@@ -1,9 +1,11 @@
 <resources>
-    <style name="Theme.Bridgey" parent="android:style/Theme.Material.Light.NoActionBar">
+    <!-- Reskin: Ink, always dark (docs/reskin.md §3). -->
+    <style name="Theme.Bridgey" parent="android:style/Theme.Material.NoActionBar">
         <item name="android:fontFamily">sans</item>
-        <item name="android:windowLightStatusBar">true</item>
-        <item name="android:statusBarColor">#FAF8FF</item>
-        <item name="android:navigationBarColor">#FAF8FF</item>
+        <item name="android:windowLightStatusBar">false</item>
+        <item name="android:windowBackground">@color/ink_paper</item>
+        <item name="android:statusBarColor">@color/ink_paper</item>
+        <item name="android:navigationBarColor">@color/ink_paper</item>
         <item name="android:windowActionModeOverlay">true</item>
     </style>
     <style name="Theme.Bridgey.Transparent" parent="android:style/Theme.Material.Light.NoActionBar">

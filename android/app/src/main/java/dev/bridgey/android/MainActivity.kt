@@ -82,24 +82,6 @@ import dev.bridgey.core.discovery.DiscoveredPeer
 import dev.bridgey.core.discovery.NsdDiscoveryService
 import java.io.File
 
-private val BridgeyPurple = Color(0xFF6046B6)
-private val BridgeyPurpleDark = Color(0xFFD0BCFF)
-private val BridgeyLightScheme = lightColorScheme(
-    primary = BridgeyPurple,
-    onPrimary = Color.White,
-    primaryContainer = Color(0xFFE9DDFF),
-    onPrimaryContainer = Color(0xFF24105A),
-    secondaryContainer = Color(0xFFE8E2F1),
-    surface = Color(0xFFFFFBFF),
-    surfaceVariant = Color(0xFFF2EDF5),
-    background = Color(0xFFFAF8FF),
-)
-private val BridgeyDarkScheme = darkColorScheme(
-    primary = BridgeyPurpleDark,
-    primaryContainer = Color(0xFF493092),
-    secondaryContainer = Color(0xFF49454F),
-)
-
 private enum class PermissionPrompt {
     BridgeyNotifications,
     NotificationForwarding,
@@ -464,12 +446,7 @@ class MainActivity : ComponentActivity() {
 }
 
 @Composable
-private fun BridgeyTheme(content: @Composable () -> Unit) {
-    MaterialTheme(
-        colorScheme = if (androidx.compose.foundation.isSystemInDarkTheme()) BridgeyDarkScheme else BridgeyLightScheme,
-        content = content,
-    )
-}
+private fun BridgeyTheme(content: @Composable () -> Unit) = InkTheme(content)
 
 @Composable
 private fun UnsupportedProfile() = Surface(Modifier.fillMaxSize()) {
@@ -1407,7 +1384,7 @@ private fun DeviceScreen(
             }
         }
         item {
-            OutlinedButton(onClick = onTurnOff, modifier = Modifier.fillMaxWidth(), colors = ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.error)) {
+            OutlinedButton(onClick = onTurnOff, modifier = Modifier.fillMaxWidth()) {
                 Text("Turn off Bridgey")
             }
         }
@@ -1514,13 +1491,13 @@ private fun ConnectedDeviceCard(
                 horizontalArrangement = Arrangement.spacedBy(12.dp),
                 modifier = Modifier.clickable { showingStorageDetails = true },
             ) {
-                Surface(shape = RoundedCornerShape(16.dp), color = MaterialTheme.colorScheme.primary, modifier = Modifier.size(52.dp)) {
-                    Box(contentAlignment = Alignment.Center) { Text("⌘", color = MaterialTheme.colorScheme.onPrimary, style = MaterialTheme.typography.headlineSmall) }
+                Surface(shape = RoundedCornerShape(12.dp), color = Ink.chip, modifier = Modifier.size(52.dp)) {
+                    Box(contentAlignment = Alignment.Center) { Text("⌘", color = Ink.ink, style = MaterialTheme.typography.headlineSmall) }
                 }
                 Column(Modifier.weight(1f)) {
                     Text(device.name, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        Box(Modifier.size(8.dp).background(Color(0xFF2EAD69), CircleShape))
+                        InkStatusDot(InkStatus.CONNECTED)
                         Text(
                             listOf(device.detail, if (device.bluetoothOnly) "Connected over Bluetooth" else "Connected securely").filter { it.isNotEmpty() }.joinToString(" · "),
                             style = MaterialTheme.typography.bodyMedium,
@@ -1538,7 +1515,7 @@ private fun ConnectedDeviceCard(
                         if (remoteStorage != null) {
                             val freeBytes = (remoteStorage.totalBytes - remoteStorage.usedBytes).coerceAtLeast(0)
                             Text(
-                                "▣ ${formattedByteCount(context, freeBytes)} free",
+                                "Storage ${formattedByteCount(context, freeBytes)} free",
                                 style = MaterialTheme.typography.labelMedium,
                                 color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = .72f),
                             )
@@ -1553,21 +1530,21 @@ private fun ConnectedDeviceCard(
                     if (memoryEnabled && remoteMemory != null) {
                         val freeBytes = (remoteMemory.totalBytes - remoteMemory.usedBytes).coerceAtLeast(0)
                         Text(
-                            "🧠 ${formattedByteCount(context, freeBytes)} free",
+                            "Memory ${formattedByteCount(context, freeBytes)} free",
                             style = MaterialTheme.typography.labelMedium,
                             color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = .72f),
                         )
                     }
                     if (cpuEnabled && remoteCpu is RemoteCpuStatus.Available) {
                         Text(
-                            "⚙ ${remoteCpu.percent}% CPU",
+                            "CPU ${remoteCpu.percent}%",
                             style = MaterialTheme.typography.labelMedium,
                             color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = .72f),
                         )
                     }
                     if (temperatureEnabled && remoteTemperature is RemoteTemperatureStatus.Known) {
                         val (label, _) = thermalDisplayLabel(remoteTemperature.thermalState)
-                        val text = remoteTemperature.celsius?.let { "🌡 $it°C" } ?: "🌡 $label"
+                        val text = remoteTemperature.celsius?.let { "Temperature $it°C" } ?: "Temperature $label"
                         Text(
                             text,
                             style = MaterialTheme.typography.labelMedium,
@@ -1690,7 +1667,7 @@ private fun ConnectedDeviceCard(
                         is RemoteTemperatureStatus.Known -> {
                             val (label, _) = thermalDisplayLabel(remoteTemperature.thermalState)
                             Text(
-                                remoteTemperature.celsius?.let { "🌡 $it°C" } ?: "🌡 $label",
+                                remoteTemperature.celsius?.let { "Temperature $it°C" } ?: "Temperature $label",
                                 style = MaterialTheme.typography.bodyMedium,
                             )
                             if (remoteTemperature.celsius != null) {
@@ -1872,7 +1849,7 @@ private fun compactTransferStatus(transfer: FileTransferState): String = transfe
 private fun ServiceCard(enabled: Boolean, title: String, detail: String, action: String, onClick: () -> Unit) {
     Card(shape = RoundedCornerShape(20.dp), modifier = Modifier.fillMaxWidth()) {
         Row(Modifier.padding(18.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            Box(Modifier.size(10.dp).background(if (enabled) Color(0xFF2EAD69) else MaterialTheme.colorScheme.outline, CircleShape))
+            InkStatusDot(if (enabled) InkStatus.CONNECTED else InkStatus.NOT_CONNECTED)
             Column(Modifier.weight(1f)) {
                 Text(title, fontWeight = FontWeight.Medium)
                 Text(detail, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
