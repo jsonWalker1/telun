@@ -134,9 +134,9 @@ internal fun bookOutcomeMessage(status: String?, plan: BookPlan): String {
     val what = listOfNotNull("book", "page".takeIf { plan.hasPosition }, "quote".takeIf { plan.hasQuote }).joinToString(" + ")
     return when {
         status == null -> "Mac did not confirm — try again"
-        status.startsWith("Link delivered") -> "Sent $what — continue from Bridgey on your Mac"
+        status.startsWith("Link delivered") -> "Sent $what — continue from ${ProductName.DISPLAY} on your Mac"
         // An older Mac app declines the unknown "book" action as well.
-        status.startsWith("Link declined") -> "Mac declined — dismiss the previous item in Bridgey on the Mac (or update Bridgey there)"
+        status.startsWith("Link declined") -> "Mac declined — dismiss the previous item in ${ProductName.DISPLAY} on the Mac (or update ${ProductName.DISPLAY} there)"
         else -> status
     }
 }

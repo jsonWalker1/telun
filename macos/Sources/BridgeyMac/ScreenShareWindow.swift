@@ -70,7 +70,7 @@ final class ScreenShareWindowController: NSWindowController, NSWindowDelegate {
             captureViewBox.view = view
         }
         let window = NSWindow(contentViewController: NSHostingController(rootView: root))
-        window.title = "Bridgey Screen Mirror"
+        window.title = "\(ProductName.display) Screen Mirror"
         window.styleMask = [.titled, .closable, .miniaturizable, .resizable]
         window.setContentSize(ScreenShareWindowController.windowSize(forLandscape: false))
         window.minSize = NSSize(width: 240, height: 420)

@@ -48,7 +48,7 @@ private const val TAG = "SmbPoc"
  * requiring root defeats the point of this feasibility question).
  */
 internal object SmbPocServer {
-    const val SHARE_NAME = "Bridgey"
+    const val SHARE_NAME = "Telun"
     const val SERVER_NAME = "BRIDGEY-S23"
     const val USERNAME = "bridgey"
     const val PASSWORD = "bridgey123"

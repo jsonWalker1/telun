@@ -440,7 +440,7 @@ class MediaContinuityManager(
         val includeArtwork = snapshot.artworkHash != null && snapshot.artworkHash != lastSentArtworkHash
         if (includeArtwork) lastSentArtworkHash = snapshot.artworkHash
         android.util.Log.i(
-            "Bridgey",
+            "${ProductName.DISPLAY}",
             "MEDIA state sent hasSession=${snapshot.hasSession} package=${snapshot.packageName} " +
                 "title=${snapshot.title} artist=${snapshot.artist} playing=${snapshot.playing} " +
                 "position=${snapshot.position} duration=${snapshot.duration} generation=$generation sequence=$sequence " +

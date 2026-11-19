@@ -112,10 +112,10 @@ internal object FileTransferText {
     fun notAccepted(peer: String) = "$peer did not accept the file"
     fun notConfirmed(peer: String) = "$peer did not confirm the saved file"
     fun receiving(file: String, peer: String, progress: String) = "Receiving $file ← $peer: $progress"
-    fun received(file: String, peer: String) = "$file from $peer saved to Download/Bridgey"
+    fun received(file: String, peer: String) = "$file from $peer saved to Download/${ProductName.DISPLAY}"
     fun turnedOff(peer: String) = "File transfer is turned off on $peer"
     fun cancelledBy(peer: String) = "Transfer cancelled by $peer"
     fun notConnected(peer: String) = "$peer is not connected — file was not sent"
     fun reconnectToRetry(peer: String) = "Reconnect $peer to retry"
-    const val CHOOSE_DEVICE = "Choose a device in Bridgey to send files"
+    const val CHOOSE_DEVICE = "Choose a device in Telun to send files"
 }

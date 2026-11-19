@@ -50,7 +50,7 @@ private fun SmbPocScreen(shareDirPath: String, onStart: () -> Unit, onStop: () -
         modifier = Modifier.fillMaxSize().padding(24.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        Text("Bridgey SMB POC", style = MaterialTheme.typography.headlineSmall)
+        Text("${ProductName.DISPLAY} SMB POC", style = MaterialTheme.typography.headlineSmall)
         Text("Feasibility spike only - not a shipping feature.")
         Text("Share: \\\\${SmbPocServer.SERVER_NAME}:${SmbPocServer.SMB_PORT}\\${SmbPocServer.SHARE_NAME}")
         Text("User: ${SmbPocServer.USERNAME}  Pass: ${SmbPocServer.PASSWORD}")

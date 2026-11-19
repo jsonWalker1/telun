@@ -1,22 +1,18 @@
 <?xml version="1.0" encoding="utf-8"?>
+<!-- Telun: the Thread mark (design/telun-brand-study/v2-seam), launcher foreground. -->
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
-    xmlns:aapt="http://schemas.android.com/aapt"
     android:width="108dp"
     android:height="108dp"
     android:viewportWidth="108"
     android:viewportHeight="108">
     <path
-        android:fillType="evenOdd"
-        android:pathData="M28,26H57C72,26 81,34 81,45C81,52 77,57 71,60C79,63 84,69 84,77C84,90 74,97 57,97H28ZM41,38V54H56C64,54 68,51 68,46C68,41 64,38 56,38ZM41,66V85H58C66,85 71,81 71,75C71,69 66,66 58,66Z">
-        <aapt:attr name="android:fillColor">
-            <gradient
-                android:endColor="#176BFF"
-                android:endX="56"
-                android:endY="97"
-                android:startColor="#18E1E7"
-                android:startX="56"
-                android:startY="26"
-                android:type="linear" />
-        </aapt:attr>
-    </path>
+        android:pathData="M32.44,52.00 L46.75,52.00 Q48.20,52.00 48.20,53.45 L48.20,57.80 Q48.20,59.54 49.94,59.54 L58.06,59.54 Q59.80,59.54 59.80,57.80 L59.80,53.45 Q59.80,52.00 61.25,52.00 L75.56,52.00"
+        android:strokeColor="#F1ECE2"
+        android:strokeWidth="1.71"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"
+        android:fillColor="#00000000" />
+    <path
+        android:pathData="M26.00,52.00 a6.44,6.44 0 1,0 12.89,0 a6.44,6.44 0 1,0 -12.89,0 Z M69.11,52.00 a6.44,6.44 0 1,0 12.89,0 a6.44,6.44 0 1,0 -12.89,0 Z"
+        android:fillColor="#F1ECE2" />
 </vector>

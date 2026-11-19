@@ -127,5 +127,5 @@ enum FileTransferText {
     static func cancelled(by peer: String) -> String { "Transfer cancelled by \(peer)" }
     static func notConnected(_ peer: String) -> String { "\(peer) is not connected — file was not sent" }
     static func reconnectToRetry(_ peer: String) -> String { "Reconnect \(peer) to retry" }
-    static let chooseDevice = "Choose a device in the Bridgey panel to send files"
+    static let chooseDevice = "Choose a device in the \(ProductName.display) panel to send files"
 }

@@ -89,7 +89,7 @@ internal fun resolvedNotificationCallType(notification: Notification, telephonyC
         telephonyCallType = telephonyCallType,
     )
     android.util.Log.d(
-        "Bridgey",
+        "${ProductName.DISPLAY}",
         "PLUGIN call state reported=$reportedType resolved=$resolvedType " +
             "phoneState=${telephonyCallType ?: "unavailable"} fullScreen=$hasFullScreenIntent " +
             "answer=$hasAnswer decline=$hasDecline hangUp=$hasHangUp",

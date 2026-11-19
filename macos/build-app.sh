@@ -4,7 +4,7 @@ set -eu
 SDK_PATH="${SDKROOT:-$(xcrun --sdk macosx --show-sdk-path)}"
 CACHE_ROOT="${TMPDIR:-/private/tmp}/bridgey-swift-build"
 CONFIGURATION="${CONFIGURATION:-debug}"
-APP_PATH=".build/$CONFIGURATION/Bridgey.app"
+APP_PATH=".build/$CONFIGURATION/Telun.app"
 # The SwiftPM package lives at the repository root (domain source tree); this script runs in macos/.
 PACKAGE_ROOT=".."
 
@@ -24,10 +24,10 @@ for localization in Resources/*.lproj; do
 done
 python3 ./create-icns.py \
   "Resources/AppIcon.iconset" \
-  "$APP_PATH/Contents/Resources/Bridgey.icns"
+  "$APP_PATH/Contents/Resources/Telun.icns"
 
 # macOS 26 prefers an app icon compiled into Assets.car, while older releases
-# still use Bridgey.icns. Build both from the same reviewed source images.
+# still use Telun.icns. Build both from the same reviewed source images.
 if xcrun --find actool >/dev/null 2>&1; then
   ASSET_CATALOG="$CACHE_ROOT/BridgeyAssets.xcassets"
   APP_ICON_SET="$ASSET_CATALOG/AppIcon.appiconset"

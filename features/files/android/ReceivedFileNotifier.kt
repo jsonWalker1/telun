@@ -21,7 +21,7 @@ object ReceivedFileNotifier {
         val manager = context.getSystemService(NotificationManager::class.java)
         manager.createNotificationChannel(
             NotificationChannel(CHANNEL_ID, "Received files", NotificationManager.IMPORTANCE_DEFAULT).apply {
-                description = "Files received from paired Bridgey devices"
+                description = "Files received from paired ${ProductName.DISPLAY} devices"
             },
         )
         val intent = Intent()
@@ -42,7 +42,7 @@ object ReceivedFileNotifier {
                 .setSmallIcon(dev.bridgey.android.R.drawable.ic_bridgey_notification)
                 .setContentTitle("File received from $from")
                 .setContentText(name)
-                .setSubText("Download/Bridgey")
+                .setSubText("Download/${ProductName.DISPLAY}")
                 .setContentIntent(pendingIntent)
                 .setAutoCancel(true)
                 .setCategory(Notification.CATEGORY_PROGRESS)
@@ -58,7 +58,7 @@ class OpenReceivedFileActivity : Activity() {
         val mimeType = intent?.getStringExtra(EXTRA_MIME_TYPE) ?: "application/octet-stream"
         val folderUri = DocumentsContract.buildDocumentUri(
             "com.android.externalstorage.documents",
-            "primary:Download/Bridgey",
+            "primary:Download/${ProductName.DISPLAY}",
         )
         val folderIntent = Intent(Intent.ACTION_VIEW).apply {
             setDataAndType(folderUri, DocumentsContract.Document.MIME_TYPE_DIR)
@@ -73,7 +73,7 @@ class OpenReceivedFileActivity : Activity() {
                 addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
             }
             if (runCatching { startActivity(fileIntent) }.isFailure) {
-                Toast.makeText(this, "File saved to Download/Bridgey", Toast.LENGTH_LONG).show()
+                Toast.makeText(this, "File saved to Download/${ProductName.DISPLAY}", Toast.LENGTH_LONG).show()
             }
         }
         finish()

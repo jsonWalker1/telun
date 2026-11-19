@@ -38,22 +38,22 @@ class BridgeyConnectionService : Service() {
         }
         notificationManager = getSystemService(NotificationManager::class.java)
         notificationManager.createNotificationChannel(
-            NotificationChannel(CHANNEL_ID, "Bridgey clipboard", NotificationManager.IMPORTANCE_DEFAULT).apply {
-                description = "Keeps paired Bridgey devices connected"
+            NotificationChannel(CHANNEL_ID, "${ProductName.DISPLAY} clipboard", NotificationManager.IMPORTANCE_DEFAULT).apply {
+                description = "Keeps paired ${ProductName.DISPLAY} devices connected"
                 setSound(null, null)
                 enableVibration(false)
             },
         )
         notificationManager.createNotificationChannel(
             NotificationChannel(TRANSFER_CHANNEL_ID, "File transfers", NotificationManager.IMPORTANCE_LOW).apply {
-                description = "Shows active Bridgey file transfers and cancellation"
+                description = "Shows active ${ProductName.DISPLAY} file transfers and cancellation"
                 setSound(null, null)
                 enableVibration(false)
             },
         )
         notificationManager.createNotificationChannel(
             NotificationChannel(FIND_CHANNEL_ID, "Find device", NotificationManager.IMPORTANCE_HIGH).apply {
-                description = "Shows when another Bridgey device is finding this phone"
+                description = "Shows when another ${ProductName.DISPLAY} device is finding this phone"
                 setSound(null, null)
                 enableVibration(false)
             },
@@ -279,7 +279,7 @@ class BridgeyConnectionService : Service() {
         )
         val notification = android.app.Notification.Builder(this, CHANNEL_ID)
             .setSmallIcon(dev.bridgey.android.R.drawable.ic_bridgey_notification)
-            .setContentTitle("Bridgey")
+            .setContentTitle("${ProductName.DISPLAY}")
             .setContentText(status)
             .setCategory(android.app.Notification.CATEGORY_SERVICE)
             .setVisibility(android.app.Notification.VISIBILITY_PUBLIC)
@@ -323,7 +323,7 @@ class BridgeyConnectionService : Service() {
         )
         return android.app.Notification.Builder(this, FIND_CHANNEL_ID)
             .setSmallIcon(dev.bridgey.android.R.drawable.ic_bridgey_notification)
-            .setContentTitle("Bridgey is finding this phone")
+            .setContentTitle("${ProductName.DISPLAY} is finding this phone")
             .setContentText("Your Mac requested a sound")
             .setCategory(android.app.Notification.CATEGORY_ALARM)
             .setVisibility(android.app.Notification.VISIBILITY_PUBLIC)

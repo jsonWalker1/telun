@@ -314,7 +314,7 @@ class BridgeyNotificationListenerService : NotificationListenerService() {
         }
         target?.let { bridgey.pairing.sendNotificationSync(snapshot.toList(), it) }
         android.util.Log.i(
-            "Bridgey",
+            "${ProductName.DISPLAY}",
             "PLUGIN notification reconcile reason=$reason repost=$repost target=${target != null} active=${active.size} synced=${snapshot.size}",
         )
     }
@@ -333,7 +333,7 @@ class BridgeyNotificationListenerService : NotificationListenerService() {
             @Suppress("DEPRECATION")
             val messageCount = extras.getParcelableArray(Notification.EXTRA_MESSAGES)?.size ?: 0
             android.util.Log.i(
-                "Bridgey",
+                "${ProductName.DISPLAY}",
                 "NOTIF_DIAG phase=$phase package=${sbn.packageName} id=${sbn.id} " +
                     "key=${notificationToken(sbn.key).take(12)} isGroupSummary=$isGroupSummary " +
                     "channelId=$channelId shortcutId=${shortcutId?.let { notificationToken(it).take(12) }} " +
@@ -467,7 +467,7 @@ class BridgeyNotificationListenerService : NotificationListenerService() {
             }
             if (succeeded) storedActions.remove(actionToken)
             android.util.Log.i(
-                "Bridgey",
+                "${ProductName.DISPLAY}",
                 "PLUGIN notification action performed system=${action.systemCallAction != null} success=$succeeded",
             )
             succeeded

@@ -37,7 +37,7 @@ class BridgeyInputMethodService : InputMethodService() {
             setPadding(24, 24, 24, 24)
             layoutParams = ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
         }
-        layout.addView(TextView(this).apply { text = "Bridgey KVM Keyboard active - typing is driven by the paired Mac." })
+        layout.addView(TextView(this).apply { text = "${ProductName.DISPLAY} KVM Keyboard active - typing is driven by the paired Mac." })
         layout.addView(
             Button(this).apply {
                 text = "Switch keyboard back"

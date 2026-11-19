@@ -91,7 +91,7 @@ class BooksHandoffAlphaTest {
     @Test fun outcomeNeverClaimsDeliveryWithoutConfirmation() {
         val plan = planBooksHandoff(BookSource(alice, page = 64, pages = 91))!!
         assertEquals("Mac did not confirm — try again", bookOutcomeMessage(null, plan))
-        assertEquals("Sent book + page — continue from Bridgey on your Mac",
+        assertEquals("Sent book + page — continue from Telun on your Mac",
             bookOutcomeMessage("Link delivered — waiting for the user to open it", plan))
         assertTrue(bookOutcomeMessage("Link declined — check settings or dismiss the previous link", plan).startsWith("Mac declined"))
     }

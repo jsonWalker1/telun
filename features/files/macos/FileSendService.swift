@@ -109,7 +109,7 @@ final class FileSendServiceProvider: NSObject {
         let request = FileSendRequest.partition(urls, isRegularReadableFile: Self.isRegularReadableFile)
         NSLog("FILES service request files=%d skipped=%d", request.files.count, request.rejected.count)
         guard !request.files.isEmpty else {
-            error.pointee = "Bridgey sends files only, not folders or unreadable items."
+            error.pointee = "\(ProductName.display) sends files only, not folders or unreadable items." as NSString
             return
         }
         DispatchQueue.main.async { [weak self] in
@@ -142,9 +142,9 @@ final class FileSendServiceProvider: NSObject {
         case .noDestination:
             let alert = NSAlert()
             alert.messageText = "No device can receive files"
-            alert.informativeText = "Bridgey is not connected to a device that accepts files from this Mac. Open Bridgey on the other device and make sure both are on the same network, or check the device's File transfer setting. Nothing was sent."
+            alert.informativeText = "\(ProductName.display) is not connected to a device that accepts files from this Mac. Open \(ProductName.display) on the other device and make sure both are on the same network, or check the device's File transfer setting. Nothing was sent."
             alert.addButton(withTitle: "OK")
-            alert.addButton(withTitle: "Open Bridgey Settings")
+            alert.addButton(withTitle: "Open \(ProductName.display) Settings")
             if alert.runModal() == .alertSecondButtonReturn { onOpenSettings() }
         case let .confirm(destination):
             let alert = NSAlert()

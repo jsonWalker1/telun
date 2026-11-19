@@ -11,21 +11,21 @@
     <key>CFBundleInfoDictionaryVersion</key>
     <string>6.0</string>
     <key>CFBundleName</key>
-    <string>Bridgey</string>
+    <string>Telun</string>
 	<key>CFBundleDisplayName</key>
-	<string>Bridgey</string>
+	<string>Telun</string>
 	<key>CFBundleIconFile</key>
-	<string>Bridgey.icns</string>
+	<string>Telun.icns</string>
     <key>CFBundleIconName</key>
     <string>AppIcon</string>
     <key>NSBluetoothAlwaysUsageDescription</key>
-    <string>Bridgey uses Bluetooth to stay connected to your paired phone when Wi-Fi is not available.</string>
+    <string>Telun uses Bluetooth to stay connected to your paired phone when Wi-Fi is not available.</string>
     <key>NSLocalNetworkUsageDescription</key>
-    <string>Bridgey discovers and connects to your paired Android devices on your local network.</string>
+    <string>Telun discovers and connects to your paired Android devices on your local network.</string>
     <key>NSAppleEventsUsageDescription</key>
-    <string>When you enable media controls, Bridgey controls your selected Music or Spotify player and shares now-playing information with your paired phone.</string>
+    <string>When you enable media controls, Telun controls your selected Music or Spotify player and shares now-playing information with your paired phone.</string>
     <key>NSPhotoLibraryAddUsageDescription</key>
-    <string>When you enable photo &amp; video sync, Bridgey adds photos and videos synced from your paired phone to your Photos library.</string>
+    <string>When you enable photo &amp; video sync, Telun adds photos and videos synced from your paired phone to your Photos library.</string>
     <key>NSBonjourServices</key>
     <array>
         <string>_bridgey._tcp</string>
@@ -57,7 +57,7 @@
     <array>
         <dict>
             <key>NSMenuItem</key>
-            <dict><key>default</key><string>Call with Bridgey</string></dict>
+            <dict><key>default</key><string>Call with Telun</string></dict>
             <key>NSMessage</key>
             <string>callWithBridgey</string>
             <key>NSPortName</key>
@@ -67,7 +67,7 @@
         </dict>
         <dict>
             <key>NSMenuItem</key>
-            <dict><key>default</key><string>Send to Bridgey…</string></dict>
+            <dict><key>default</key><string>Send with Telun…</string></dict>
             <key>NSMessage</key>
             <string>sendToBridgey</string>
             <key>NSPortName</key>

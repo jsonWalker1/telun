@@ -48,7 +48,7 @@ internal class RemoteCallRequest(private val context: Context) {
         if (!manager.areNotificationsEnabled()) return RemoteCallResult.REJECTED
         manager.createNotificationChannel(
             NotificationChannel(CHANNEL_ID, "Call requests", NotificationManager.IMPORTANCE_HIGH).apply {
-                description = "Calls requested from a trusted Bridgey device"
+                description = "Calls requested from a trusted ${ProductName.DISPLAY} device"
             },
         )
         val dialIntent = Intent()

@@ -123,7 +123,7 @@ internal class WebHandoffToolbarChip(
         val y = barBounds.centerY() - size / 2
         val view = chip ?: ImageView(service).apply {
             setImageResource(R.mipmap.ic_launcher_round)
-            contentDescription = "Continue on Mac with Bridgey"
+            contentDescription = "Continue on Mac with ${ProductName.DISPLAY}"
             setOnClickListener {
                 // A short tap-down scale gives immediate feedback; the result arrives as a toast.
                 animate().scaleX(0.85f).scaleY(0.85f).setDuration(90).withEndAction {

@@ -47,7 +47,7 @@ class BooksHandoffTileService : TileService() {
         val service = WebHandoffPocService.current?.get()
         val source = runCatching { service?.readerSource() }.getOrNull()
         if (service == null) {
-            BooksHandoff.toast(applicationContext, "Turn on Bridgey Web Handoff in Accessibility settings to continue reading")
+            BooksHandoff.toast(applicationContext, "Turn on ${ProductName.DISPLAY} Web Handoff in Accessibility settings to continue reading")
             return
         }
         // With several Macs the chooser opens; collapse the shade so it is not hidden behind it.

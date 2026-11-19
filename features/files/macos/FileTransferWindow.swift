@@ -6,7 +6,7 @@ final class FileTransferWindowController: NSWindowController {
     init(pairing: PairingCoordinator) {
         let root = FileTransferView(pairing: pairing)
         let window = NSWindow(contentViewController: NSHostingController(rootView: root))
-        window.title = "Bridgey File Transfer"
+        window.title = "\(ProductName.display) File Transfer"
         window.styleMask = [.titled, .closable, .miniaturizable]
         window.setContentSize(NSSize(width: 620, height: 360))
         window.minSize = NSSize(width: 520, height: 260)

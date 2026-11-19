@@ -39,8 +39,8 @@ internal data class QrPhoneCopy(val title: String, val detail: String? = null, v
         }
 
         fun hint(hint: QrScanHint, repairName: String?): String = when (hint) {
-            QrScanHint.NOT_BRIDGEY -> "This isn't a Bridgey pairing code."
-            QrScanHint.NEWER_VERSION -> "Update Bridgey on this phone to use this code."
+            QrScanHint.NOT_BRIDGEY -> "This isn't a ${ProductName.DISPLAY} pairing code."
+            QrScanHint.NEWER_VERSION -> "Update ${ProductName.DISPLAY} on this phone to use this code."
             QrScanHint.OTHER_MAC -> "This code is from another Mac. Scan the code on ${repairName ?: "your Mac"}."
         }
 
@@ -75,7 +75,7 @@ internal data class QrPhoneCopy(val title: String, val detail: String? = null, v
             QrPhoneOutcome.CANT_FIND -> QrPhoneCopy("Can't find your Mac",
                 "Make sure your phone and Mac are on the same Wi‑Fi network, then scan again.", "Scan again", "Close")
             QrPhoneOutcome.NO_REPLY -> QrPhoneCopy("Your Mac didn't respond",
-                "Make sure Bridgey is open and up to date on your Mac, then scan again.", "Scan again", "Close")
+                "Make sure ${ProductName.DISPLAY} is open and up to date on your Mac, then scan again.", "Scan again", "Close")
             QrPhoneOutcome.WRONG_MAC -> QrPhoneCopy("Couldn't confirm it's the Mac you scanned",
                 "Nothing was saved. Scan the code on your Mac again.", "Scan again", "Close")
             QrPhoneOutcome.DECLINED -> QrPhoneCopy("$mac declined the pairing", "Nothing was saved.", secondary = "Close")

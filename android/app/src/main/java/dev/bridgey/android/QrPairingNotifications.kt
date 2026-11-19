@@ -21,9 +21,9 @@ internal object QrPairingNotifications {
     /** Title and text for a background notification, or null for none (pure, tested). */
     fun text(state: QrPhoneState): Pair<String, String>? = when (state) {
         is QrPhoneState.CheckCode -> "Click Accept on ${state.macName}" to "${state.macName} is asking whether to pair with this phone."
-        is QrPhoneState.ConfirmReplace -> "Replace pairing with ${state.macName}?" to "Open Bridgey to finish re-pairing."
-        is QrPhoneState.Paired -> "Paired with ${state.macName}" to "Bridgey is connected."
-        is QrPhoneState.Failed -> QrPhoneCopy.make(state).title to "Open Bridgey for details."
+        is QrPhoneState.ConfirmReplace -> "Replace pairing with ${state.macName}?" to "Open ${ProductName.DISPLAY} to finish re-pairing."
+        is QrPhoneState.Paired -> "Paired with ${state.macName}" to "${ProductName.DISPLAY} is connected."
+        is QrPhoneState.Failed -> QrPhoneCopy.make(state).title to "Open ${ProductName.DISPLAY} for details."
         else -> null
     }
 
@@ -49,7 +49,7 @@ internal object QrPairingNotifications {
             .setCategory(Notification.CATEGORY_STATUS)
             .setVisibility(Notification.VISIBILITY_PRIVATE)
             .setPublicVersion(
-                Notification.Builder(context, CHANNEL_ID).setSmallIcon(R.drawable.ic_bridgey_notification).setContentTitle("Bridgey pairing").build(),
+                Notification.Builder(context, CHANNEL_ID).setSmallIcon(R.drawable.ic_bridgey_notification).setContentTitle("${ProductName.DISPLAY} pairing").build(),
             )
             .setContentIntent(open)
             .setAutoCancel(true)

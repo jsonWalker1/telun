@@ -10,7 +10,7 @@ import android.view.inputmethod.InputMethodManager
 private const val TAG = "KvmKeyboardSwitcher"
 private const val PREFS_NAME = "kvm_keyboard_switcher"
 private const val KEY_PREVIOUS_IME = "previous_ime"
-private const val BRIDGEY_IME_ID = "dev.bridgey.android/.BridgeyInputMethodService"
+private const val BRIDGEY_IME_ID = "dev.bridgey.android/.TelunInputMethodService"
 
 /**
  * BRIDGEY KVM KEYBOARD V1 (switch shortcut). Toggles the phone's active input method to/from

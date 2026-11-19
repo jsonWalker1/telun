@@ -927,7 +927,7 @@ class PairingCoordinator(
         val item = clipboard.primaryClip?.takeIf { it.itemCount > 0 }?.getItemAt(0)
         val text = item?.coerceToText(appContext)?.toString()
         if (text.isNullOrEmpty()) {
-            mutableClipboardStatus.value = "Clipboard unavailable. Copy text, return to Bridgey, and try again."
+            mutableClipboardStatus.value = "Clipboard unavailable. Copy text, return to ${ProductName.DISPLAY}, and try again."
         } else {
             sendClipboardContent(deviceId, text, item.htmlText)
         }
@@ -941,7 +941,7 @@ class PairingCoordinator(
         val deviceId = ClipboardTarget.forTargetlessSend(targets(FeatureApplicability.Feature.CLIPBOARD).map { it.deviceId })
         if (deviceId == null) {
             val anyConnected = peers.connectedInOrder().isNotEmpty()
-            mutableClipboardStatus.value = if (anyConnected) "Choose a device in Bridgey to send the clipboard" else "Not connected — clipboard was not sent"
+            mutableClipboardStatus.value = if (anyConnected) "Choose a device in ${ProductName.DISPLAY} to send the clipboard" else "Not connected — clipboard was not sent"
             onResult(if (anyConnected) ClipboardSendResult.NO_TARGET else ClipboardSendResult.NOT_CONNECTED)
             return
         }
@@ -1599,7 +1599,7 @@ class PairingCoordinator(
             step.reconcile?.let { diagnostics.record("feature", "resync_requested", "notifications", peer = it) }
             if (step.reconcile != null || step.clear.isNotEmpty()) {
                 android.util.Log.i(
-                    "Bridgey",
+                    "${ProductName.DISPLAY}",
                     "PLUGIN notification target=${target?.take(8) ?: "none"} reconcile=${step.reconcile != null} cleared=${step.clear.size}",
                 )
             }
@@ -1644,7 +1644,7 @@ class PairingCoordinator(
             }
             if (step.reconcile != null || step.clear.isNotEmpty()) {
                 android.util.Log.i(
-                    "Bridgey",
+                    "${ProductName.DISPLAY}",
                     "MEDIA target=${target?.take(8) ?: "none"} fresh=${step.reconcile != null} cleared=${step.clear.size}",
                 )
             }
@@ -2307,7 +2307,7 @@ class PairingCoordinator(
         if (qr != null) {
             if (!continueQrSession(current, qr)) return
         } else if (initiatedLocally) {
-            current.peerName = peerHint ?: "Bridgey device"
+            current.peerName = peerHint ?: "${ProductName.DISPLAY} device"
             current.keyPair = Crypto.generateKeyPair()
             current.localEphemeralKey = Crypto.encodePublicKey(current.keyPair!!)
             current.id = UUID.randomUUID().toString()
@@ -2356,7 +2356,7 @@ class PairingCoordinator(
                             )
                         ) {
                             android.util.Log.w(
-                                "Bridgey",
+                                "${ProductName.DISPLAY}",
                                 "CONNECTION lost: heartbeat timed out (sinceLastReceivedMs=$sinceLastReceivedMs)",
                             )
                             diagnostics.record(
@@ -2638,7 +2638,7 @@ class PairingCoordinator(
             ) { id ->
                 peers.isBusy(id) || outgoingDials.containsKey(id) || reconnectJobs.containsKey(id)
             }.forEach { (id, endpoint) ->
-                val name = registry.presence()[id]?.name ?: "Bridgey device"
+                val name = registry.presence()[id]?.name ?: "${ProductName.DISPLAY} device"
                 android.util.Log.i("Bridgey", "RECONNECT auto-pair match peer=$name")
                 dial(endpoint.host, endpoint.port, name, id, trigger)
             }
@@ -2745,7 +2745,7 @@ class PairingCoordinator(
                     return
                 }
                 current.id = message.sessionId
-                current.peerName = message.deviceName ?: "Bridgey device"
+                current.peerName = message.deviceName ?: "${ProductName.DISPLAY} device"
                 if (!identify(current, remoteId)) return
                 current.remoteDeviceId = remoteId
                 current.remoteEphemeralKey = message.publicKey!!
@@ -2959,7 +2959,7 @@ class PairingCoordinator(
             ?: return failSession(current, "Invalid notification command")
         val outcomes = ids.map(BridgeyNotificationListenerService::dismissFromMacClearAll)
         android.util.Log.i(
-            "Bridgey",
+            "${ProductName.DISPLAY}",
             "PLUGIN notification dismissMany received=${ids.size} " +
                 "dismissed=${outcomes.count { it == MacClearAllDismissOutcome.DISMISSED }} " +
                 "unknown=${outcomes.count { it == MacClearAllDismissOutcome.UNKNOWN }} " +
@@ -3118,7 +3118,7 @@ class PairingCoordinator(
             }
         }
         android.util.Log.i(
-            "Bridgey",
+            "${ProductName.DISPLAY}",
             "MEDIA action received action=${payload.optString("action")} accepted=$accepted reason=${reason ?: "-"}" +
                 if (result is MediaActionIdempotency.Result.Replayed) " (repeat, not executed)" else "",
         )
@@ -3239,7 +3239,7 @@ class PairingCoordinator(
             val ids = parseNotificationDismissManyPayload(text) ?: return ignored("invalid")
             val outcomes = ids.map(BridgeyNotificationListenerService::dismissFromMacClearAll)
             android.util.Log.i(
-                "Bridgey",
+                "${ProductName.DISPLAY}",
                 "PLUGIN notification dismissMany over BLE received=${ids.size} " +
                     "dismissed=${outcomes.count { it == MacClearAllDismissOutcome.DISMISSED }}",
             )
@@ -3267,11 +3267,11 @@ class PairingCoordinator(
         }
         val clip = if (rich) {
             val content = RichClipboardContent.decode(body) ?: return
-            ClipData.newHtmlText("Bridgey", content.text, content.html)
+            ClipData.newHtmlText("${ProductName.DISPLAY}", content.text, content.html)
         } else {
             val text = body.toString(Charsets.UTF_8)
             if (text.isEmpty() || !clipboardTextFits(text)) return
-            ClipData.newPlainText("Bridgey", text)
+            ClipData.newPlainText("${ProductName.DISPLAY}", text)
         }
         appContext.getSystemService(ClipboardManager::class.java).setPrimaryClip(clip)
         diagnostics.record("clipboard", if (rich) "rich_received" else "text_received", outcome = "ble")
@@ -3345,11 +3345,11 @@ class PairingCoordinator(
         val clip = if (rich) {
             val content = RichClipboardContent.decode(plaintext)
                 ?: return failSession(current, "Invalid rich clipboard message")
-            ClipData.newHtmlText("Bridgey", content.text, content.html)
+            ClipData.newHtmlText("${ProductName.DISPLAY}", content.text, content.html)
         } else {
             val text = plaintext.toString(Charsets.UTF_8)
             if (!clipboardTextFits(text)) return failSession(current, "Invalid clipboard message")
-            ClipData.newPlainText("Bridgey", text)
+            ClipData.newPlainText("${ProductName.DISPLAY}", text)
         }
         appContext.getSystemService(ClipboardManager::class.java).setPrimaryClip(clip)
         diagnostics.record("clipboard", if (rich) "rich_received" else "text_received")
@@ -4591,7 +4591,7 @@ private class IncomingFileTransfer(
         val values = ContentValues().apply {
             put(MediaStore.Downloads.DISPLAY_NAME, displayName)
             put(MediaStore.Downloads.MIME_TYPE, mimeType.take(255))
-            put(MediaStore.Downloads.RELATIVE_PATH, "${Environment.DIRECTORY_DOWNLOADS}/Bridgey")
+            put(MediaStore.Downloads.RELATIVE_PATH, "${Environment.DIRECTORY_DOWNLOADS}/${ProductName.DISPLAY}")
             put(MediaStore.Downloads.IS_PENDING, 1)
         }
         uri = resolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values)

@@ -987,7 +987,7 @@ final class PairingCoordinator: ObservableObject {
         callStatusClearWorkItem?.cancel()
         callStatusClearWorkItem = nil
         guard isFeatureAvailable(.calls) else {
-            setTransientCallStatus("Calls are turned off or require Bridgey alpha.5 on both devices")
+            setTransientCallStatus("Calls are turned off or require \(ProductName.display) alpha.5 on both devices")
             return
         }
         guard let number = normalizedPhoneNumber(value) else {
@@ -1144,7 +1144,7 @@ final class PairingCoordinator: ObservableObject {
     /// can receive the clipboard, and never falls back to the routed peer.
     func sendClipboardFromShortcut() {
         guard let deviceID = ClipboardTarget.forTargetlessSend(eligible: targets(for: .clipboard).map(\.deviceID)) else {
-            clipboardStatus = "Choose a device in the Bridgey panel to send the clipboard"
+            clipboardStatus = "Choose a device in the \(ProductName.display) panel to send the clipboard"
             return
         }
         sendClipboard(to: deviceID)
@@ -1324,7 +1324,7 @@ final class PairingCoordinator: ObservableObject {
     private func sendLinkFromShortcut() {
         switch HandoffTarget.resolve(eligible: targets(for: .linkToPhone).map(\.deviceID)) {
         case let .send(deviceID): quickActions.sendClipboardLink(to: deviceID)
-        case .choose: quickActions.report("Choose a device in the Bridgey panel to send the link")
+        case .choose: quickActions.report("Choose a device in the \(ProductName.display) panel to send the link")
         case .none: quickActions.report("No connected device can receive links")
         }
     }
@@ -3001,7 +3001,7 @@ final class PairingCoordinator: ObservableObject {
         // protection is then applied per deviceId, so it can never displace another device's session.
         NSLog("CONNECT accepting incoming connection")
         diagnostics.record(category: "connect", event: "incoming_accepted")
-        let current = Session(connection: connection, peerName: "Bridgey device")
+        let current = Session(connection: connection, peerName: "\(ProductName.display) device")
         current.remoteHost = Self.remoteHostString(connection)
         current.initiatedLocally = false
         admitIncoming(from: current.remoteHost)
@@ -3076,7 +3076,7 @@ final class PairingCoordinator: ObservableObject {
                     current.onFailure?()
                 case let .waiting(error) where localNetworkPermissionDenied(error):
                     guard self.peers.contains(current) else { return }
-                    self.failureMessage = "Local Network access is off. Enable Bridgey in System Settings → Privacy & Security → Local Network."
+                    self.failureMessage = "Local Network access is off. Enable \(ProductName.display) in System Settings → Privacy & Security → Local Network."
                     self.endSession(current, scheduleReconnect: false)
                     self.diagnostics.record(category: "transport", event: "local_network_denied", outcome: "permission_required")
                 case let .waiting(error):
@@ -3370,7 +3370,7 @@ final class PairingCoordinator: ObservableObject {
                     return
                 }
                 current.id = message.sessionId
-                current.peerName = message.deviceName ?? "Bridgey device"
+                current.peerName = message.deviceName ?? "\(ProductName.display) device"
                 guard identify(current, as: remoteDeviceID) else { return }
                 current.remoteDeviceID = remoteDeviceID
                 current.remoteEphemeralKey = publicKey
@@ -4335,7 +4335,7 @@ final class PairingCoordinator: ObservableObject {
             isBusy: { [peers, reconnectWork] in peers.isBusy($0) || reconnectWork[$0] != nil }
         )
         for target in targets {
-            let name = registry.presence[target.deviceID]?.name ?? "Bridgey device"
+            let name = registry.presence[target.deviceID]?.name ?? "\(ProductName.display) device"
             NSLog("RECONNECT discovery match peer=%@", name)
             dial(host: target.endpoint.host, port: target.endpoint.port, peerName: name, expectedDeviceID: target.deviceID, trigger: .presence)
         }
@@ -4414,7 +4414,7 @@ final class PairingCoordinator: ObservableObject {
         // colliding on every subsequent retry.
         let delay = reconnectDelay(attempt: attempt) + TimeInterval.random(in: 0..<1)
         reconnectAttempts[deviceID] = attempt + 1
-        let name = registry.device(deviceID)?.name ?? lastEndpoints[deviceID]?.name ?? "Bridgey device"
+        let name = registry.device(deviceID)?.name ?? lastEndpoints[deviceID]?.name ?? "\(ProductName.display) device"
         NSLog("RECONNECT scheduling attempt to peer=%@ %@:%d in %.1fs", String(deviceID.prefix(8)), endpoint.host, endpoint.port, delay)
         diagnostics.record(category: "reconnect", event: "scheduled", peer: deviceID, attempts: attempt,
                            data: ["delayMs": Int64(delay * 1000), "endpointKind": classifyEndpoint(endpoint.host)])
@@ -4543,7 +4543,7 @@ final class PairingCoordinator: ObservableObject {
         let appName = package.flatMap { notificationActions.seenApps[$0] } ?? content.title
         let alert = NSAlert()
         alert.messageText = "Open notification from \(appName)"
-        alert.informativeText = "Choose what Bridgey should do with this notification. Rules can be changed in Settings → Notification click actions."
+        alert.informativeText = "Choose what \(ProductName.display) should do with this notification. Rules can be changed in Settings → Notification click actions."
         alert.addButton(withTitle: "Choose Mac app…")
         if context.canOpenOnPhone { alert.addButton(withTitle: "Open on phone") }
         alert.addButton(withTitle: "Cancel")

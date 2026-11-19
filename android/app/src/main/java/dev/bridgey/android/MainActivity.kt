@@ -420,7 +420,7 @@ class MainActivity : ComponentActivity() {
                 val report = pairing.diagnosticsReport()
                 val diagnosticsDirectory = File(cacheDir, "diagnostics")
                 check(diagnosticsDirectory.exists() || diagnosticsDirectory.mkdirs())
-                File(diagnosticsDirectory, "Bridgey-Diagnostics.json").apply { writeText(report, Charsets.UTF_8) }
+                File(diagnosticsDirectory, "${ProductName.DISPLAY}-Diagnostics.json").apply { writeText(report, Charsets.UTF_8) }
             }.getOrNull()
             runOnUiThread {
                 if (isFinishing || isDestroyed) return@runOnUiThread
@@ -436,12 +436,12 @@ class MainActivity : ComponentActivity() {
                 startActivity(Intent.createChooser(
                     Intent(Intent.ACTION_SEND).apply {
                         type = "application/json"
-                        putExtra(Intent.EXTRA_SUBJECT, "Bridgey diagnostics")
+                        putExtra(Intent.EXTRA_SUBJECT, "${ProductName.DISPLAY} diagnostics")
                         putExtra(Intent.EXTRA_STREAM, reportUri)
-                        clipData = ClipData.newUri(contentResolver, "Bridgey diagnostics", reportUri)
+                        clipData = ClipData.newUri(contentResolver, "${ProductName.DISPLAY} diagnostics", reportUri)
                         addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
                     },
-                    "Export Bridgey diagnostics",
+                    "Export ${ProductName.DISPLAY} diagnostics",
                 ))
             }
         }, "bridgey-diagnostics-export").start()
@@ -458,9 +458,9 @@ private fun BridgeyTheme(content: @Composable () -> Unit) = InkTheme(content)
 @Composable
 private fun UnsupportedProfile() = Surface(Modifier.fillMaxSize()) {
     Column(Modifier.padding(28.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        Text("Bridgey", style = MaterialTheme.typography.headlineLarge, fontWeight = FontWeight.Bold)
+        Text("${ProductName.DISPLAY}", style = MaterialTheme.typography.headlineLarge, fontWeight = FontWeight.Bold)
         Text("Already active in the main phone profile", style = MaterialTheme.typography.titleLarge)
-        Text("Open Bridgey from the main profile to avoid showing this phone twice.", color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Text("Open ${ProductName.DISPLAY} from the main profile to avoid showing this phone twice.", color = MaterialTheme.colorScheme.onSurfaceVariant)
     }
 }
 
@@ -737,17 +737,17 @@ private fun BridgeyApp(
                         isForwarding -> "Forward Android notifications?"
                         isDirectCalls -> "Allow call status and controls?"
                         isPhotoSync -> "Allow photo & video sync?"
-                        else -> "Allow Bridgey notifications?"
+                        else -> "Allow ${ProductName.DISPLAY} notifications?"
                     },
                 )
             },
             text = {
                 Text(
                     when {
-                        isForwarding -> "This optional access lets Bridgey read notification titles and text and send them only to your paired Mac over the encrypted local connection."
-                        isDirectCalls -> "These optional Phone permissions let an authenticated paired Mac start calls, distinguish ringing from active calls, and answer, decline, or hang up. Bridgey does not read contacts or call history."
-                        isPhotoSync -> "This optional access lets Bridgey automatically send new photos and videos to your paired Mac over the encrypted local connection. Bridgey does not read any other files."
-                        else -> "Bridgey uses notifications to keep the connection visible and show file transfers, received files, and Find Device. It does not use notifications for advertising."
+                        isForwarding -> "This optional access lets ${ProductName.DISPLAY} read notification titles and text and send them only to your paired Mac over the encrypted local connection."
+                        isDirectCalls -> "These optional Phone permissions let an authenticated paired Mac start calls, distinguish ringing from active calls, and answer, decline, or hang up. ${ProductName.DISPLAY} does not read contacts or call history."
+                        isPhotoSync -> "This optional access lets ${ProductName.DISPLAY} automatically send new photos and videos to your paired Mac over the encrypted local connection. ${ProductName.DISPLAY} does not read any other files."
+                        else -> "${ProductName.DISPLAY} uses notifications to keep the connection visible and show file transfers, received files, and Find Device. It does not use notifications for advertising."
                     },
                 )
             },
@@ -779,7 +779,7 @@ private fun BridgeyApp(
         }
         AlertDialog(
             onDismissRequest = onSharedContentHandled,
-            title = { Text("Share with Bridgey") },
+            title = { Text("Share with ${ProductName.DISPLAY}") },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text(summary)
@@ -969,8 +969,7 @@ private fun SettingsScreen(
                         "Some phones (including Samsung's \"Sleeping apps\") pause apps in the background over long periods, which delays reconnecting and syncing. For reliable sync, exclude ${ProductName.DISPLAY} from battery optimization in Settings → Apps → Battery.",
                     )
                 }
-                // The tile's own label (AndroidManifest) is still "Bridgey clipboard" until the full rename.
-                item { SettingsNote("Quick Settings", "Edit the tiles in your notification shade and add ‘Bridgey clipboard’ to send copied text.") }
+                item { SettingsNote("Quick Settings", "Edit the tiles in your notification shade and add ‘${ProductName.DISPLAY} clipboard’ to send copied text.") }
                 item { HorizontalDivider(Modifier.padding(vertical = 12.dp)) }
                 item {
                     OutlinedButton(onClick = onTurnOff, modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp)) {
@@ -1235,7 +1234,7 @@ private fun IdentityRecoveryCard(onResetIdentity: () -> Unit) {
         Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Text("Pair your Macs again", fontWeight = FontWeight.Medium, color = MaterialTheme.colorScheme.tertiary, modifier = Modifier.semantics { heading() })
             Text(
-                "Bridgey on this phone can no longer recognise your Macs. To keep them safe, each Mac needs to be paired again with a code.",
+                "${ProductName.DISPLAY} on this phone can no longer recognise your Macs. To keep them safe, each Mac needs to be paired again with a code.",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
@@ -1535,10 +1534,10 @@ private fun AttentionCard(item: DeviceListItem, onRepair: (() -> Unit)? = null) 
                 Text(
                     when {
                         item.blocked ->
-                            "Bridgey stopped a connection from a device using this name because it couldn't confirm it's the ${item.name} you paired. " +
+                            "${ProductName.DISPLAY} stopped a connection from a device using this name because it couldn't confirm it's the ${item.name} you paired. " +
                                 "Nothing was shared and your settings are unchanged."
                         item.forgottenThere -> "${item.name} may no longer be paired with this phone. If so, tap Re-pair ${item.name}, then scan the code it shows."
-                        else -> "Open Bridgey on ${item.name} and follow the steps there. Nothing to do on this phone yet."
+                        else -> "Open ${ProductName.DISPLAY} on ${item.name} and follow the steps there. Nothing to do on this phone yet."
                     },
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -1877,7 +1876,7 @@ private fun DiscoveryHeader(state: PairingFlow, empty: Boolean) {
     Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant), shape = RoundedCornerShape(24.dp), modifier = Modifier.fillMaxWidth()) {
         Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
             Text(if (state is PairingFlow.Connecting) "Connecting…" else "Looking for your Mac", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
-            Text(if (empty) "Keep Bridgey open on both devices and use the same Wi‑Fi network." else "Choose a nearby device to connect securely.", color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Text(if (empty) "Keep ${ProductName.DISPLAY} open on both devices and use the same Wi‑Fi network." else "Choose a nearby device to connect securely.", color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
     }
 }

@@ -182,7 +182,7 @@ final class MediaController: ObservableObject {
                 """ + suffix
             let output = runMediaScript(source)
             let fields = output?.components(separatedBy: "\u{1f}") ?? []
-            var result = MediaSnapshot(detail: "Allow Bridgey in System Settings → Privacy & Security → Automation")
+            var result = MediaSnapshot(detail: "Allow \(ProductName.display) in System Settings → Privacy & Security → Automation")
             if fields.count == 6 {
                 result = MediaSnapshot(title: String(fields[0].prefix(256)), artist: String(fields[1].prefix(256)),
                     playing: fields[2] == "playing", position: min(max(Int(fields[3]) ?? 0, 0), 604800),

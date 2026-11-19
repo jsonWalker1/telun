@@ -53,10 +53,10 @@ struct QrPairingCopy: Equatable {
         switch phase {
         case .idle, .showing:
             return QrPairingCopy(title: target.map { "Scan this code with \($0)" } ?? "Scan this code with your phone",
-                                 detail: "1. Open Bridgey on your Android phone. 2. Tap \(target == nil ? "Scan pairing code" : "Re-pair next to this Mac"). 3. Point the camera at this code.",
+                                 detail: "1. Open \(ProductName.display) on your Android phone. 2. Tap \(target == nil ? "Scan pairing code" : "Re-pair next to this Mac"). 3. Point the camera at this code.",
                                  primary: "New Code", secondary: "Cancel")
         case .connecting:
-            return QrPairingCopy(title: "Connecting to a phone…", detail: "Keep Bridgey open on your phone.", secondary: "Cancel")
+            return QrPairingCopy(title: "Connecting to a phone…", detail: "Keep \(ProductName.display) open on your phone.", secondary: "Cancel")
         case let .confirm(prompt):
             switch prompt.kind {
             case .newPairing:
@@ -122,9 +122,9 @@ struct QrPairingCopy: Equatable {
     static func notification(_ phase: QrPairingResponder.Phase, target: String?) -> (title: String, body: String)? {
         switch phase {
         case .confirm:
-            return (make(phase, target: target).title, "Open Bridgey to accept or decline.")
+            return (make(phase, target: target).title, "Open \(ProductName.display) to accept or decline.")
         case let .paired(name):
-            return ("\(name) is paired", "Bridgey is connected.")
+            return ("\(name) is paired", "\(ProductName.display) is connected.")
         default:
             return nil
         }
@@ -151,7 +151,7 @@ private struct QrPairingView: View {
             if case let .showing(uri, expiresAt) = pairing.qrPhase {
                 QrCodeImage(text: uri)
                     .frame(width: 260, height: 260)
-                    .accessibilityLabel("Pairing code. Scan it with Bridgey on your phone.")
+                    .accessibilityLabel("Pairing code. Scan it with \(ProductName.display) on your phone.")
                 TimelineView(.periodic(from: .now, by: 1)) { _ in
                     let remaining = max(0, Int(expiresAt - QrPairingResponder.continuousNow()))
                     Text("Code expires in \(remaining / 60):\(String(format: "%02d", remaining % 60))")

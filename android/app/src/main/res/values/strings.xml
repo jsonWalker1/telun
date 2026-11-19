@@ -1,15 +1,15 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="app_name">Bridgey</string>
-    <string name="notification_forwarding_label">Bridgey notification forwarding</string>
-    <string name="kvm_accessibility_service_label">Bridgey KVM Input</string>
-    <string name="kvm_accessibility_service_description">Lets a trusted, paired Mac move the pointer and tap on this phone over Bridgey\'s existing encrypted connection. Only used while KVM Input is turned on in Bridgey\'s settings; does not read screen content.</string>
-    <string name="kvm_input_method_label">Bridgey KVM Keyboard</string>
-    <string name="welcome_title">Welcome to Bridgey</string>
+    <string name="app_name">Telun</string>
+    <string name="notification_forwarding_label">Telun notification forwarding</string>
+    <string name="kvm_accessibility_service_label">Telun Control from Mac</string>
+    <string name="kvm_accessibility_service_description">Lets a trusted, paired Mac move the pointer and tap on this phone over Telun\'s existing encrypted connection. Only used while KVM Input is turned on in Telun\'s settings; does not read screen content.</string>
+    <string name="kvm_input_method_label">Telun Keyboard</string>
+    <string name="welcome_title">Welcome to Telun</string>
     <string name="welcome_body">Keep your Mac and phone on the same local network. Choose the Mac, compare the pairing code, then confirm it on both devices. Optional permissions are requested only when you enable the related feature.</string>
     <string name="welcome_continue">Get started</string>
     <string name="web_handoff_share_label">Continue on Mac</string>
     <string name="books_handoff_tile_label">Continue reading on Mac</string>
-    <string name="web_handoff_poc_service_label">Bridgey Web Handoff (POC)</string>
+    <string name="web_handoff_poc_service_label">Telun Web Handoff (POC)</string>
     <string name="web_handoff_poc_service_description">Experimental: reads the page open in your browser (text, element ids, link targets; never password fields) so you can continue reading it on your Mac. Nothing is sent unless you trigger a handoff.</string>
 </resources>

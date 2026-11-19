@@ -119,8 +119,8 @@ internal fun outcomeMessage(status: String?, kind: WebHandoffKind): String {
     }
     return when {
         status == null -> "Mac did not confirm — try again"
-        status.startsWith("Link delivered") -> "Sent $what — open it from Bridgey on your Mac"
-        status.startsWith("Link declined") -> "Mac declined — dismiss the previous link in Bridgey on the Mac first"
+        status.startsWith("Link delivered") -> "Sent $what — open it from ${ProductName.DISPLAY} on your Mac"
+        status.startsWith("Link declined") -> "Mac declined — dismiss the previous link in ${ProductName.DISPLAY} on the Mac first"
         else -> status
     }
 }

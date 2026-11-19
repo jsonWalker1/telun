@@ -603,7 +603,7 @@ internal object DeviceDirectory {
             val hints = presence[id]
             DeviceDirectoryEntry(
                 deviceId = id,
-                name = connectedNames[id] ?: record?.name ?: hints?.name ?: "Bridgey device",
+                name = connectedNames[id] ?: record?.name ?: hints?.name ?: "${ProductName.DISPLAY} device",
                 isTrusted = record != null,
                 connection = state(id),
                 capabilities = capabilities(id),

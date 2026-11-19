@@ -131,10 +131,10 @@ private fun CameraGate(pairing: PairingCoordinator) {
     when {
         !hasCamera -> Notice("This phone has no camera", null, null)
         granted -> CameraPreview(onText = pairing::onQrScanned)
-        denied -> Notice("Camera access is off", "Bridgey uses the camera only to scan the pairing code on your Mac.", "Open settings") {
+        denied -> Notice("Camera access is off", "${ProductName.DISPLAY} uses the camera only to scan the pairing code on your Mac.", "Open settings") {
             context.startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.fromParts("package", context.packageName, null)))
         }
-        else -> Notice("Allow camera?", "Bridgey uses the camera only to scan the pairing code on your Mac. Nothing is recorded or sent.", "Continue") {
+        else -> Notice("Allow camera?", "${ProductName.DISPLAY} uses the camera only to scan the pairing code on your Mac. Nothing is recorded or sent.", "Continue") {
             launcher.launch(Manifest.permission.CAMERA)
         }
     }

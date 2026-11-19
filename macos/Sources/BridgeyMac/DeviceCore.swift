@@ -584,7 +584,7 @@ enum DeviceDirectory {
             let hints = presence[id]
             return DeviceDirectoryEntry(
                 deviceID: id,
-                name: connectedNames[id] ?? record?.name ?? hints?.name ?? "Bridgey device",
+                name: connectedNames[id] ?? record?.name ?? hints?.name ?? "\(ProductName.display) device",
                 isTrusted: record != nil,
                 connection: state(id),
                 capabilities: capabilities(id),

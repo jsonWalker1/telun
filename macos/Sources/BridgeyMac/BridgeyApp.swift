@@ -65,7 +65,7 @@ struct BridgeyApp: App {
     }
 
     var body: some Scene {
-        MenuBarExtra(ProductName.display, systemImage: appState.state.summary.menuBarSymbol) {
+        MenuBarExtra {
             BridgeyPanel(
                 appState: appState,
                 mediaRemote: pairing.mediaRemote,
@@ -75,6 +75,14 @@ struct BridgeyApp: App {
                 features: pairing.featureSurfaces,
                 onOpenSettings: settingsWindow.show
             )
+        } label: {
+            // The Thread mark as a template image; the transfer state keeps its arrows.
+            let symbol = appState.state.summary.menuBarSymbol
+            if symbol == "arrow.up.arrow.down.circle.fill" {
+                Image(systemName: symbol)
+            } else {
+                Image(nsImage: TelunMark.menuBarImage(symbol == "link.circle.fill" ? .connected : .off))
+            }
         }
         .menuBarExtraStyle(.window)
     }
@@ -407,7 +415,7 @@ private struct BridgeyPanel: View {
 
     private var welcomeCard: some View {
         VStack(alignment: .leading, spacing: 12) {
-            Label(L10n.text("welcome.title", fallback: "Welcome to Bridgey"), systemImage: "link.circle.fill")
+            Label(L10n.text("welcome.title", fallback: "Welcome to \(ProductName.display)"), systemImage: "link.circle.fill")
                 .font(.headline)
             Text(L10n.text(
                 "welcome.body",
@@ -626,12 +634,12 @@ private struct BridgeyPanel: View {
                         }
                     }
                     Text(item.blocked
-                         ? "Bridgey stopped a connection from a device using this name because it couldn't confirm it's the \(item.name) you paired. Nothing was shared and your settings are unchanged."
+                         ? "\(ProductName.display) stopped a connection from a device using this name because it couldn't confirm it's the \(item.name) you paired. Nothing was shared and your settings are unchanged."
                          : item.forgottenThere
                             ? (state.device(item.deviceID)?.canRepair == true
                                ? "\(item.name) may no longer be paired with this Mac. If so, click Re-pair \(item.name)… and scan the code with it."
                                : "\(item.name) may no longer be paired with this Mac, so it can't connect right now.")
-                         : "Open Bridgey on \(item.name) and follow the steps there. Nothing to do on this Mac yet.")
+                         : "Open \(ProductName.display) on \(item.name) and follow the steps there. Nothing to do on this Mac yet.")
                         .font(.caption).foregroundStyle(Ink.muted)
                         .fixedSize(horizontal: false, vertical: true)
                     // A blocked device is never offered Forget here: anyone on the network can cause that mark.
@@ -691,7 +699,7 @@ private struct BridgeyPanel: View {
             }
                 .fontWeight(.medium)
                 .accessibilityAddTraits(.isHeader)
-            Text("Bridgey on this Mac can no longer recognise your devices. To keep them safe, each one needs to be paired again with a code.")
+            Text("\(ProductName.display) on this Mac can no longer recognise your devices. To keep them safe, each one needs to be paired again with a code.")
                 .font(.caption).foregroundStyle(Ink.muted)
                 .fixedSize(horizontal: false, vertical: true)
             Button("Start Over…") { confirmingIdentityReset = true }.buttonStyle(InkPrimaryButtonStyle())

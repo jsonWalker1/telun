@@ -253,7 +253,7 @@ final class BridgeySettings: ObservableObject {
 
     func chooseReceiveFolder() {
         let panel = NSOpenPanel()
-        panel.title = "Choose where Bridgey saves received files"
+        panel.title = "Choose where \(ProductName.display) saves received files"
         panel.prompt = "Choose"
         panel.canChooseFiles = false
         panel.canChooseDirectories = true
@@ -288,7 +288,7 @@ final class BridgeySettings: ObservableObject {
 
     func chooseSyncFolder() {
         let panel = NSOpenPanel()
-        panel.title = "Choose where Bridgey saves synced photos & videos"
+        panel.title = "Choose where \(ProductName.display) saves synced photos & videos"
         panel.prompt = "Choose"
         panel.canChooseFiles = false
         panel.canChooseDirectories = true

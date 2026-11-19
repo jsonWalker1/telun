@@ -110,7 +110,7 @@ private struct CallOverlayView: View {
                                 .foregroundStyle(.secondary)
                         }
                         .buttonStyle(.plain)
-                        .help("Hide call controls; they remain available in Bridgey")
+                        .help("Hide call controls; they remain available in \(ProductName.display)")
                     }
 
                     if call.actions.isEmpty {

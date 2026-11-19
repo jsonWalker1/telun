@@ -84,7 +84,7 @@ internal class SmbPocService : Service() {
         val manager = getSystemService(NotificationManager::class.java)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && manager?.getNotificationChannel(CHANNEL_ID) == null) {
             manager?.createNotificationChannel(
-                NotificationChannel(CHANNEL_ID, "Bridgey SMB POC", NotificationManager.IMPORTANCE_LOW),
+                NotificationChannel(CHANNEL_ID, "${ProductName.DISPLAY} SMB POC", NotificationManager.IMPORTANCE_LOW),
             )
         }
         val stopIntent = Intent(this, SmbPocService::class.java).setAction(ACTION_STOP)
@@ -93,7 +93,7 @@ internal class SmbPocService : Service() {
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
         )
         return Notification.Builder(this, CHANNEL_ID)
-            .setContentTitle("Bridgey SMB POC")
+            .setContentTitle("${ProductName.DISPLAY} SMB POC")
             .setContentText(status)
             .setSmallIcon(R.drawable.ic_bridgey_notification)
             .setOngoing(true)

@@ -190,7 +190,7 @@ final class QuickActions: ObservableObject {
     func findInBooks(_ cardID: String) {
         guard let book = book(cardID), book.title != nil, book.quote != nil || book.chapter != nil, !findingInBooks else { return }
         guard accessibilityTrusted(true) else {
-            status = "Allow Bridgey in System Settings → Privacy & Security → Accessibility, then try again"
+            status = "Allow \(ProductName.display) in System Settings → Privacy & Security → Accessibility, then try again"
             return
         }
         findingInBooks = true

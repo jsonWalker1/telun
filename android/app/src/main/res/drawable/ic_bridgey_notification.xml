@@ -1,11 +1,18 @@
 <?xml version="1.0" encoding="utf-8"?>
+<!-- Telun: the Thread mark, small icon (notifications, Quick Settings, themed launcher). -->
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
     android:width="24dp"
     android:height="24dp"
-    android:viewportWidth="108"
-    android:viewportHeight="108">
+    android:viewportWidth="24"
+    android:viewportHeight="24">
     <path
-        android:fillColor="#FFFFFFFF"
-        android:fillType="evenOdd"
-        android:pathData="M28,26H57C72,26 81,34 81,45C81,52 77,57 71,60C79,63 84,69 84,77C84,90 74,97 57,97H28ZM41,38V54H56C64,54 68,51 68,46C68,41 64,38 56,38ZM41,66V85H58C66,85 71,81 71,75C71,69 66,66 58,66Z" />
+        android:pathData="M4.44,12.00 L9.25,12.00 Q9.80,12.00 9.80,12.55 L9.80,14.20 Q9.80,14.86 10.46,14.86 L13.54,14.86 Q14.20,14.86 14.20,14.20 L14.20,12.55 Q14.20,12.00 14.75,12.00 L19.56,12.00"
+        android:strokeColor="#FFFFFFFF"
+        android:strokeWidth="1.83"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"
+        android:fillColor="#00000000" />
+    <path
+        android:pathData="M2.00,12.00 a2.44,2.44 0 1,0 4.89,0 a2.44,2.44 0 1,0 -4.89,0 Z M17.11,12.00 a2.44,2.44 0 1,0 4.89,0 a2.44,2.44 0 1,0 -4.89,0 Z"
+        android:fillColor="#FFFFFFFF" />
 </vector>

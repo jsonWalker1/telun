@@ -53,7 +53,7 @@ struct BooksAutomation {
         // result whose snippet is the heading itself is the start of that chapter.
         let heading = quote.isEmpty ? chapter.flatMap(Self.chapterName) : nil
         guard !quote.isEmpty || heading != nil else { throw Stop(result: .failed("nothing to search: no quote and no chapter")) }
-        guard AXIsProcessTrusted() else { throw Stop(result: .failed("Bridgey has no Accessibility permission")) }
+        guard AXIsProcessTrusted() else { throw Stop(result: .failed("\(ProductName.display) has no Accessibility permission")) }
 
         status("Opening Books…")
         if booksApp() == nil {

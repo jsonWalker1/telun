@@ -169,7 +169,7 @@
             </intent-filter>
         </receiver>
         <service android:name=".ClipboardTileService" android:exported="true"
-            android:label="Bridgey clipboard" android:icon="@drawable/ic_bridgey_notification"
+            android:label="Telun clipboard" android:icon="@drawable/ic_bridgey_notification"
             android:permission="android.permission.BIND_QUICK_SETTINGS_TILE">
             <intent-filter><action android:name="android.service.quicksettings.action.QS_TILE" /></intent-filter>
         </service>
@@ -228,7 +228,7 @@
         <activity
             android:name=".SmbPocActivity"
             android:exported="true"
-            android:label="Bridgey SMB POC" />
+            android:label="Telun SMB POC" />
         <service
             android:name=".SmbPocService"
             android:exported="true"
