@@ -33,6 +33,10 @@ final class NotchIslandController {
         appState.$state
             .sink { [weak self] state in Task { @MainActor in self?.stateChanged(state) } }
             .store(in: &cancellables)
+        // R1: entering or leaving a full-screen Space moves the call between the notch and the overlay.
+        observers.append(NSWorkspace.shared.notificationCenter.addObserver(
+            forName: NSWorkspace.activeSpaceDidChangeNotification, object: nil, queue: .main
+        ) { [weak self] _ in Task { @MainActor in self?.onCallSurfaceChanged?() } })
         #if DEBUG
         // A silent demo of the call states, for checking the notch without a real call:
         // `notifyutil`-style post of "dev.bridgey.notch.demo" (debug builds only, UI only).
@@ -54,7 +58,10 @@ final class NotchIslandController {
         panel?.tearDown()
         panel = nil
         builtFor = nil
-        guard let target else { return }
+        guard let target else {
+            onCallSurfaceChanged?()
+            return
+        }
         let notch = target.notch
         let spec = NotchState.overview.spec
         let size = CGSize(width: spec.width * notch.width, height: spec.height * notch.height)
@@ -68,22 +75,31 @@ final class NotchIslandController {
         )
         created.setOverview(NSHostingView(rootView: view), size: size)
         created.setCallContent(actions: actions)
-        if let lastState { created.update(events: [], state: lastState) }
+        if let lastState { created.update(events: [], state: lastState, timing: callTiming) }
         created.orderFrontRegardless()
         panel = created
         builtFor = (target.screen.frame, target.notch)
+        onCallSurfaceChanged?()
     }
 
     /// N2: the short moments come from what changed between two states.
     private var lastState: AppState?
 
     private var demoRunning = false
+    private var callTiming = NotchCallTiming()
+    /// R1: who shows the call (notch or overlay) changed: the core re-decides (Calls.refreshCallSurface).
+    var onCallSurfaceChanged: (() -> Void)?
 
     private func stateChanged(_ state: AppState) {
-        if demoRunning { return }
+        if demoRunning {
+            // A real call ends the demo at once.
+            guard state.remoteCall != nil else { return }
+            demoRunning = false
+        }
         let events = NotchEvents.diff(from: lastState, to: state)
         lastState = state
-        panel?.update(events: events, state: state)
+        let announce = callTiming.observe(state.remoteCall, now: Date())
+        panel?.update(events: events, state: state, timing: callTiming, announceRinging: announce)
     }
 
     /// N3: the notch shows calls instead of the call overlay while it is on screen (not in a
@@ -94,7 +110,8 @@ final class NotchIslandController {
     /// Ringing → answered → expanded → ended, on made-up states; the core and the phone see nothing
     /// (the buttons reach AppActions, which ignore them without a real call).
     private func runCallDemo() {
-        guard let panel, !demoRunning else { return }
+        // Never over a real call: the demo's buttons do nothing, but it would hide the call.
+        guard let panel, !demoRunning, lastState?.remoteCall == nil else { return }
         demoRunning = true
         let base = lastState ?? AppState()
         let deviceID = base.connectedDevices.first?.id ?? "demo"
@@ -108,13 +125,28 @@ final class NotchIslandController {
         var ended = base
         ended.finishedCall = FinishedRemoteCall(identity: "demo", caller: "Jana Nováková", applicationName: "Phone", outcome: .ended)
         let steps: [(TimeInterval, () -> Void)] = [
-            (0, { panel.update(events: [], state: call("incoming", ["Decline", "Answer"])) }),
-            (5, { panel.update(events: [], state: call("ongoing", ["Speaker", "Hang up"])) }),
-            (9, { panel.collapse(); panel.expandForDemo() }),
-            (14, { panel.collapse(); panel.update(events: NotchEvents.diff(from: base, to: ended), state: ended) }),
+            (0, { [weak self] in
+                guard self?.demoRunning == true else { return }
+                panel.update(events: [], state: call("incoming", ["Decline", "Answer"]),
+                             timing: NotchCallTiming(identity: "demo", ringingSince: Date()), demo: true)
+            }),
+            (5, { [weak self] in
+                guard self?.demoRunning == true else { return }
+                panel.update(events: [], state: call("ongoing", ["Speaker", "Hang up"]),
+                             timing: NotchCallTiming(identity: "demo", activeSince: Date()), demo: true)
+            }),
+            (9, { [weak self] in
+                guard self?.demoRunning == true else { return }
+                panel.collapse(); panel.expandForDemo()
+            }),
+            (14, { [weak self] in
+                guard self?.demoRunning == true else { return }
+                panel.collapse(); panel.update(events: NotchEvents.diff(from: base, to: ended), state: ended, demo: true)
+            }),
             (17, { [weak self] in
-                self?.demoRunning = false
-                panel.update(events: [], state: self?.lastState ?? base)
+                guard let self, demoRunning else { return }
+                demoRunning = false
+                panel.update(events: [], state: lastState ?? base, timing: callTiming)
             }),
         ]
         for (delay, step) in steps { DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: step) }
@@ -266,21 +298,21 @@ final class NotchPanel: NSPanel {
     }
 
     /// N2: a running transfer is a state of its own; events become timed transients (the newest wins).
-    func update(events: [NotchEvent], state: AppState) {
+    func update(events: [NotchEvent], state: AppState, timing: NotchCallTiming = NotchCallTiming(),
+                announceRinging: Bool = false, demo: Bool = false) {
         let phase = NotchCall.phase(state.remoteCall)
+        callModel.demo = demo
         callModel.call = state.remoteCall
         callModel.deviceName = state.remoteCall.flatMap { state.device($0.deviceID)?.item.name } ?? ""
-        if phase == .active, callModel.activeSince == nil { callModel.activeSince = Date() }
-        if phase != .active { callModel.activeSince = nil }
-        if phase == .ringing, callModel.ringingSince == nil, let call = state.remoteCall {
-            callModel.ringingSince = Date()
+        callModel.ringingSince = timing.ringingSince
+        if callModel.activeSince != timing.activeSince { callModel.activeSince = timing.activeSince }
+        if announceRinging, let call = state.remoteCall {
             let who = call.caller.isEmpty ? call.applicationName : call.caller
             NSAccessibility.post(element: island, notification: .announcementRequested, userInfo: [
                 .announcement: "Incoming call from \(who) on \(callModel.deviceName)",
                 .priority: NSAccessibilityPriorityLevel.high.rawValue,
             ])
         }
-        if phase != .ringing { callModel.ringingSince = nil }
         island.setCall(phase)
         transferContent = state.activeTransfer.map {
             .transfer(name: $0.name, outgoing: $0.outgoing, percent: $0.percent)

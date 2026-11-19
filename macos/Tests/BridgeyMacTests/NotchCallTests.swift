@@ -25,6 +25,40 @@ final class NotchCallTests: XCTestCase {
         XCTAssertEqual(whatsapp.answer?.title, "Accept")
     }
 
+    func testTitlesInThePhonesLanguageFallBackToTheOrder() {
+        let czech = NotchCall.split(call("incoming", actions: ["Odmítnout", "Přijmout"]).actions)
+        XCTAssertEqual(czech.decline?.title, "Odmítnout")
+        XCTAssertEqual(czech.answer?.title, "Přijmout")
+        XCTAssertTrue(NotchCall.split(call("incoming", actions: ["Ztlumit"]).actions).answer == nil,
+                      "one unknown action is not guessed into a button")
+    }
+
+    func testANewRingingCallGetsItsOwnGuardAndAnnouncement() {
+        var timing = NotchCallTiming()
+        let t0 = Date(timeIntervalSince1970: 0)
+        XCTAssertTrue(timing.observe(call("incoming"), now: t0))
+        XCTAssertFalse(timing.observe(call("incoming"), now: t0.addingTimeInterval(1)), "the same call is announced once")
+        XCTAssertEqual(timing.ringingSince, t0)
+        var other = call("incoming")
+        other = RemoteCallStatus(notificationID: "m", deviceID: "q", applicationName: other.applicationName, caller: "Petr",
+                                 detail: "", type: "incoming", actions: [], source: .notification)
+        XCTAssertTrue(timing.observe(other, now: t0.addingTimeInterval(2)), "another call rings: announced again")
+        XCTAssertEqual(timing.ringingSince, t0.addingTimeInterval(2), "and its own 300 ms guard")
+    }
+
+    func testTheTimerSurvivesAndStartsWhenTheCallIsAnswered() {
+        var timing = NotchCallTiming()
+        let t0 = Date(timeIntervalSince1970: 0)
+        _ = timing.observe(call("incoming"), now: t0)
+        _ = timing.observe(call("ongoing"), now: t0.addingTimeInterval(5))
+        XCTAssertEqual(timing.activeSince, t0.addingTimeInterval(5))
+        XCTAssertNil(timing.ringingSince)
+        _ = timing.observe(call("ongoing"), now: t0.addingTimeInterval(60))
+        XCTAssertEqual(timing.activeSince, t0.addingTimeInterval(5), "updates of the same call keep the start")
+        _ = timing.observe(nil, now: t0.addingTimeInterval(61))
+        XCTAssertEqual(timing, NotchCallTiming())
+    }
+
     func testEndingActionsAreRed() {
         XCTAssertTrue(NotchCall.isEnd("Hang up"))
         XCTAssertTrue(NotchCall.isEnd("Decline"))

@@ -42,6 +42,7 @@ struct BridgeyApp: App {
                                            actions: PairingActions(pairing: pairing), onOpenSettings: settingsWindow.show)
         notchIsland = island
         pairing.callOverlayDeferredToNotch = { [weak island] in island?.showsCalls ?? false }
+        island.onCallSurfaceChanged = { [weak pairing] in pairing?.refreshCallSurface() }
         services = BridgeyServices(
             call: callServiceProvider,
             files: FileSendServiceProvider(pairing: pairing, onOpenSettings: settingsWindow.show)

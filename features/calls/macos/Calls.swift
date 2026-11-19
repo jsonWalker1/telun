@@ -413,6 +413,14 @@ extension PairingCoordinator {
         showCallOverlay()
     }
 
+    /// Reskin N3 (R1): the notch appeared, went away or changed Space: show or hide the overlay for
+    /// the call on screen now, so a call is never shown by neither (or by both).
+    func refreshCallSurface() {
+        guard remoteCall != nil || finishedRemoteCall != nil else { return }
+        if let call = remoteCall, hiddenCallOverlayIdentity == callOverlayIdentity(call.notificationID, deviceID: call.deviceID) { return }
+        showCallOverlay()
+    }
+
     func showCallOverlay() {
         // Reskin N3: the notch island shows the call on its screen instead of the overlay.
         if callOverlayDeferredToNotch?() == true {

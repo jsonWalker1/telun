@@ -15,9 +15,15 @@ enum NotchCall {
 
     /// The phone's actions sorted into the two ringing buttons and the rest (titles come from the
     /// phone, so they are matched by meaning, not by position).
+    /// Titles the phone sends in its own language ("Odmítnout", "Přijmout") match nothing: then
+    /// the order decides, as in Android's call style (decline first, answer last).
     static func split(_ actions: [RemoteCallAction]) -> (decline: RemoteCallAction?, answer: RemoteCallAction?, others: [RemoteCallAction]) {
-        let decline = actions.first { isDecline($0.title) }
-        let answer = actions.first { isAnswer($0.title) }
+        var decline = actions.first { isDecline($0.title) }
+        var answer = actions.first { isAnswer($0.title) }
+        if decline == nil, answer == nil, actions.count >= 2 {
+            decline = actions.first
+            answer = actions.last
+        }
         let others = orderedCallActions(actions).filter { $0 != decline && $0 != answer }
         return (decline, answer, others)
     }
@@ -51,6 +57,37 @@ enum NotchCall {
     }
 }
 
+/// When the current call started ringing and became active, kept per call identity in the
+/// controller (so a rebuilt panel keeps the timer, and a new ringing call gets its own 300 ms guard).
+struct NotchCallTiming: Equatable {
+    var identity: String?
+    var ringingSince: Date?
+    var activeSince: Date?
+
+    /// Returns true when a ringing call starts (it is announced to VoiceOver).
+    mutating func observe(_ call: RemoteCallStatus?, now: Date) -> Bool {
+        guard let call else {
+            self = NotchCallTiming()
+            return false
+        }
+        let id = "\(call.deviceID)/\(call.notificationID)"
+        if id != identity { self = NotchCallTiming(identity: id) }
+        switch NotchCall.phase(call) {
+        case .ringing:
+            if ringingSince == nil {
+                ringingSince = now
+                return true
+            }
+        case .active:
+            ringingSince = nil
+            if activeSince == nil { activeSince = now }
+        case .none:
+            ringingSince = nil
+        }
+        return false
+    }
+}
+
 @MainActor
 final class NotchCallModel: ObservableObject {
     @Published var call: RemoteCallStatus?
@@ -60,6 +97,8 @@ final class NotchCallModel: ObservableObject {
     @Published var activeSince: Date?
     /// When ringing started here (clicks in its first 300 ms are ignored).
     var ringingSince: Date?
+    /// DEBUG demo: the buttons do nothing (a real call's actions must never be touched).
+    var demo = false
 }
 
 struct NotchCallView: View {
@@ -135,7 +174,7 @@ struct NotchCallView: View {
                             label: String, edge: HorizontalAlignment) -> some View {
         Button {
             // A click already on its way when the ringing appeared never answers or declines.
-            guard NotchCall.acceptsClick(ringingSince: model.ringingSince, now: Date()) else { return }
+            guard !model.demo, NotchCall.acceptsClick(ringingSince: model.ringingSince, now: Date()) else { return }
             actions.callAction(action)
         } label: {
             Image(systemName: symbol)
@@ -207,7 +246,7 @@ struct NotchCallView: View {
                     Text("Use the phone to control this call.").font(.caption).foregroundStyle(Ink.muted)
                 }
                 ForEach(buttons) { action in
-                    Button(action.title) { actions.callAction(action) }
+                    Button(action.title) { if !model.demo { actions.callAction(action) } }
                         .buttonStyle(NotchCallButtonStyle(role: NotchCall.isEnd(action.title) ? .end : NotchCall.isAnswer(action.title) ? .answer : .other))
                         .disabled(locked)
                 }
