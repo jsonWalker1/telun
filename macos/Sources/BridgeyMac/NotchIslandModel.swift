@@ -38,9 +38,13 @@ enum NotchState: Equatable {
         case .arrive: (2.210, 1, 0.370)
         case .clipboard: (2.146, 1, 0.370)
         case .media: (1.561, 1, 0.370)
-        case .transfer, .ended: (2.019, 1, 0.370)
+        case .transfer: (2.019, 1, 0.370)
+        // Wider than the study: "Call ended" / "Missed call" and a name must fit.
+        case .ended: (2.400, 1, 0.370)
         case .sent: (1.764, 1, 0.370)
-        case .ringing: (2.675, 1, 0.407)
+        // Wider than the study (2.675): the 52 pt Decline / Accept hit strips (ux-designer variant A)
+        // must leave room for the caller and the device name.
+        case .ringing: (2.920, 1, 0.407)
         case .call: (1.917, 1, 0.370)
         case .dropReady: (1.382, 1, 0.370)
         case .drop: (2.548, 1, 0.407)

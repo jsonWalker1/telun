@@ -319,6 +319,8 @@ final class PairingCoordinator: ObservableObject {
     @Published var remoteCall: RemoteCallStatus?
     /// CALLS MVP A: the short "Call ended" / "Missed call" card (Calls.swift finishRemoteCall).
     @Published var finishedRemoteCall: FinishedRemoteCall?
+    /// Reskin N3: true while the notch island shows calls (then the call overlay stays hidden).
+    var callOverlayDeferredToNotch: (() -> Bool)?
     @Published var callOverlayExpanded = false
     @Published private(set) var callStatus: String?
     @Published private(set) var pingStatus: String?

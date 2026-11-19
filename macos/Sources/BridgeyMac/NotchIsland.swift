@@ -33,6 +33,13 @@ final class NotchIslandController {
         appState.$state
             .sink { [weak self] state in Task { @MainActor in self?.stateChanged(state) } }
             .store(in: &cancellables)
+        #if DEBUG
+        // A silent demo of the call states, for checking the notch without a real call:
+        // `notifyutil`-style post of "dev.bridgey.notch.demo" (debug builds only, UI only).
+        observers.append(DistributedNotificationCenter.default().addObserver(
+            forName: Notification.Name("dev.bridgey.notch.demo"), object: nil, queue: .main
+        ) { [weak self] _ in Task { @MainActor in self?.runCallDemo() } })
+        #endif
         observers.append(NotificationCenter.default.addObserver(
             forName: NSApplication.didChangeScreenParametersNotification, object: nil, queue: .main
         ) { [weak self] _ in Task { @MainActor in self?.rebuild() } })
@@ -60,6 +67,7 @@ final class NotchIslandController {
             onHeight: { [weak created] height in created?.setOverviewHeight(height) }
         )
         created.setOverview(NSHostingView(rootView: view), size: size)
+        created.setCallContent(actions: actions)
         if let lastState { created.update(events: [], state: lastState) }
         created.orderFrontRegardless()
         panel = created
@@ -69,11 +77,49 @@ final class NotchIslandController {
     /// N2: the short moments come from what changed between two states.
     private var lastState: AppState?
 
+    private var demoRunning = false
+
     private func stateChanged(_ state: AppState) {
+        if demoRunning { return }
         let events = NotchEvents.diff(from: lastState, to: state)
         lastState = state
         panel?.update(events: events, state: state)
     }
+
+    /// N3: the notch shows calls instead of the call overlay while it is on screen (not in a
+    /// full-screen Space, where the overlay keeps working).
+    var showsCalls: Bool { panel?.isOnActiveSpace == true }
+
+    #if DEBUG
+    /// Ringing → answered → expanded → ended, on made-up states; the core and the phone see nothing
+    /// (the buttons reach AppActions, which ignore them without a real call).
+    private func runCallDemo() {
+        guard let panel, !demoRunning else { return }
+        demoRunning = true
+        let base = lastState ?? AppState()
+        let deviceID = base.connectedDevices.first?.id ?? "demo"
+        func call(_ type: String, _ actions: [String]) -> AppState {
+            var state = base
+            state.remoteCall = RemoteCallStatus(notificationID: "demo", deviceID: deviceID, applicationName: "Phone",
+                                                caller: "Jana Nováková", detail: "mobile", type: type,
+                                                actions: actions.map { RemoteCallAction(id: $0, title: $0) }, source: .notification)
+            return state
+        }
+        var ended = base
+        ended.finishedCall = FinishedRemoteCall(identity: "demo", caller: "Jana Nováková", applicationName: "Phone", outcome: .ended)
+        let steps: [(TimeInterval, () -> Void)] = [
+            (0, { panel.update(events: [], state: call("incoming", ["Decline", "Answer"])) }),
+            (5, { panel.update(events: [], state: call("ongoing", ["Speaker", "Hang up"])) }),
+            (9, { panel.collapse(); panel.expandForDemo() }),
+            (14, { panel.collapse(); panel.update(events: NotchEvents.diff(from: base, to: ended), state: ended) }),
+            (17, { [weak self] in
+                self?.demoRunning = false
+                panel.update(events: [], state: self?.lastState ?? base)
+            }),
+        ]
+        for (delay, step) in steps { DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: step) }
+    }
+    #endif
 
     private static func notchedScreen() -> (screen: NSScreen, notch: NotchGeometry)? {
         for screen in NSScreen.screens {
@@ -96,6 +142,8 @@ final class NotchPanel: NSPanel {
     private var overviewHost: NSView?
     private let notch: NotchGeometry
     private let compactModel = NotchCompactModel()
+    private let callModel = NotchCallModel()
+    private var callHost: NSView?
     private var transientContent: NotchCompactContent?
     private var transferContent: NotchCompactContent?
     private var transientWork: DispatchWorkItem?
@@ -131,7 +179,6 @@ final class NotchPanel: NSPanel {
         island.onStateChange = { [weak self] _ in self?.refreshCompact() }
         island.onExpand = { [weak self] in
             guard let self else { return }
-            showOverview(true)
             makeKey()
             makeFirstResponder(island)
             // Esc also from elsewhere while the overview is open (fires only with Accessibility granted).
@@ -143,7 +190,6 @@ final class NotchPanel: NSPanel {
             guard let self else { return }
             if let escapeMonitor { NSEvent.removeMonitor(escapeMonitor) }
             escapeMonitor = nil
-            showOverview(false)
             giveBackKeyboard()
         }
 
@@ -183,6 +229,23 @@ final class NotchPanel: NSPanel {
 
     func collapse() { island.collapse() }
 
+    #if DEBUG
+    func expandForDemo() { island.expand() }
+    #endif
+
+    /// N3: the call's content, interactive (Decline / Accept / the expanded call's actions).
+    func setCallContent(actions: AppActions) {
+        let spec = NotchState.callExpanded.spec
+        let size = CGSize(width: max(spec.width, NotchState.ringing.spec.width) * notch.width, height: spec.height * notch.height)
+        let host = NSHostingView(rootView: NotchCallView(model: callModel, notch: notch, size: size, actions: actions,
+                                                         onExpand: { [weak self] in self?.island.expand() },
+                                                         onExpandedHeight: { [weak self] in self?.island.setCallExpandedHeight($0) }))
+        host.frame = CGRect(x: island.bounds.midX - size.width / 2, y: 0, width: size.width, height: size.height)
+        host.isHidden = true
+        island.addSubview(host)
+        callHost = host
+    }
+
     func setOverviewHeight(_ height: CGFloat) { island.setOverviewHeight(height) }
 
     private func showOverview(_ open: Bool) {
@@ -204,6 +267,21 @@ final class NotchPanel: NSPanel {
 
     /// N2: a running transfer is a state of its own; events become timed transients (the newest wins).
     func update(events: [NotchEvent], state: AppState) {
+        let phase = NotchCall.phase(state.remoteCall)
+        callModel.call = state.remoteCall
+        callModel.deviceName = state.remoteCall.flatMap { state.device($0.deviceID)?.item.name } ?? ""
+        if phase == .active, callModel.activeSince == nil { callModel.activeSince = Date() }
+        if phase != .active { callModel.activeSince = nil }
+        if phase == .ringing, callModel.ringingSince == nil, let call = state.remoteCall {
+            callModel.ringingSince = Date()
+            let who = call.caller.isEmpty ? call.applicationName : call.caller
+            NSAccessibility.post(element: island, notification: .announcementRequested, userInfo: [
+                .announcement: "Incoming call from \(who) on \(callModel.deviceName)",
+                .priority: NSAccessibilityPriorityLevel.high.rawValue,
+            ])
+        }
+        if phase != .ringing { callModel.ringingSince = nil }
+        island.setCall(phase)
         transferContent = state.activeTransfer.map {
             .transfer(name: $0.name, outgoing: $0.outgoing, percent: $0.percent)
         }
@@ -253,12 +331,15 @@ final class NotchPanel: NSPanel {
         let state = island.currentState
         let content: NotchCompactContent?
         switch state {
-        case .arrive, .clipboard, .sent: content = transientContent
+        case .arrive, .clipboard, .sent, .ended: content = transientContent
         case .transfer: content = transferContent
         default: content = nil
         }
         compactModel.width = state.spec.width * notch.width
         if compactModel.content != content { compactModel.content = content }
+        callModel.state = state
+        callHost?.isHidden = ![.ringing, .call, .callExpanded].contains(state)
+        if overviewModel.isOpen != (state == .overview) { showOverview(state == .overview) }
     }
 
     /// The controller's teardown; an AppKit-initiated close is not one.
@@ -308,8 +389,10 @@ final class NotchIslandView: NSView {
     private var timer: Timer?
     private var lastTick: TimeInterval = 0
     private var hoverWork: DispatchWorkItem?
+    private var breathPhase: TimeInterval = 0
     /// The overview's measured content height; the spec height is only its upper bound.
     private var overviewHeight: CGFloat?
+    private var callExpandedHeight: CGFloat?
 
     /// Hover is a hint only, after a short dwell: the pointer crosses the notch on every trip to a menu.
     static let hoverDwell: TimeInterval = 0.2
@@ -370,16 +453,35 @@ final class NotchIslandView: NSView {
         DispatchQueue.main.asyncAfter(deadline: .now() + Self.hoverDwell, execute: work)
     }
 
+    /// The overview, or the expanded call while a call is active; never during ringing.
+    var isOpen: Bool { inputs.overviewOpen || inputs.callExpanded }
+
     func expand() {
-        guard !inputs.overviewOpen else { return }
-        update { $0.overviewOpen = true }
+        guard !isOpen else { return }
+        switch inputs.call {
+        case .ringing: return
+        case .active: update { $0.callExpanded = true }
+        case .none: update { $0.overviewOpen = true }
+        }
         onExpand?()
     }
 
     func collapse() {
-        guard inputs.overviewOpen else { return }
-        update { $0.overviewOpen = false }
+        guard isOpen else { return }
+        update { $0.overviewOpen = false; $0.callExpanded = false }
         onCollapse?()
+    }
+
+    /// Ringing replaces an open overview; a call that is no longer active closes its expanded view.
+    func setCall(_ call: NotchInputs.Call) {
+        guard call != inputs.call else { return }
+        let wasOpen = isOpen
+        update {
+            $0.call = call
+            if call != .active { $0.callExpanded = false }
+            if call == .ringing { $0.overviewOpen = false }
+        }
+        if wasOpen && !isOpen { onCollapse?() }
     }
 
     func stop() {
@@ -390,7 +492,7 @@ final class NotchIslandView: NSView {
     }
 
     override func mouseDown(with event: NSEvent) {
-        if inputs.overviewOpen {
+        if isOpen {
             // The top band (notch height) closes the overview.
             if convert(event.locationInWindow, from: nil).y <= notch.height { collapse() }
             return
@@ -403,7 +505,7 @@ final class NotchIslandView: NSView {
     }
 
     override func accessibilityPerformPress() -> Bool {
-        inputs.overviewOpen ? collapse() : expand()
+        isOpen ? collapse() : expand()
         return true
     }
 
@@ -426,10 +528,17 @@ final class NotchIslandView: NSView {
         if state == .overview { animate() }
     }
 
+    func setCallExpandedHeight(_ height: CGFloat) {
+        guard height > 0, height != callExpandedHeight else { return }
+        callExpandedHeight = height
+        if state == .callExpanded { animate() }
+    }
+
     private func goal() -> (CGFloat, CGFloat, CGFloat) {
         let spec = state.spec
         var height = spec.height * notch.height
         if state == .overview, let overviewHeight { height = min(height, max(overviewHeight, notch.height * 2)) }
+        if state == .callExpanded, let callExpandedHeight { height = min(height, max(callExpandedHeight, notch.height * 2)) }
         return (spec.width * notch.width, height, spec.radius * notch.height)
     }
 
@@ -447,11 +556,15 @@ final class NotchIslandView: NSView {
         let dt = now - lastTick
         lastTick = now
         let (w, h, r) = goal()
-        width.step(toward: w, dt: dt)
+        // Ringing breathes ±4 pt in width at 1.1 Hz: the only lasting animation (none with Reduce Motion).
+        let breathing = state == .ringing && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+        if breathing { breathPhase += dt }
+        // Outward only (0…8 pt), so the Decline / Accept targets never move or get clipped.
+        width.step(toward: breathing ? w + 4 + 4 * sin(breathPhase * 2 * .pi * 1.1) : w, dt: dt)
         height.step(toward: h, dt: dt)
         radius.step(toward: r, dt: dt)
         redraw()
-        if width.isSettled(at: w), height.isSettled(at: h), radius.isSettled(at: r) {
+        if !breathing, width.isSettled(at: w), height.isSettled(at: h), radius.isSettled(at: r) {
             width.value = w; height.value = h; radius.value = r
             redraw()
             timer?.invalidate()

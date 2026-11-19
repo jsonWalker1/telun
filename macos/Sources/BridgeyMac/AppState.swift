@@ -143,6 +143,8 @@ struct AppState: Equatable {
     var fileTransferActive = false
     var activeTransfer: TransferSummary?
     var clipboardArrival: ClipboardArrival?
+    /// Notch N3: the call that just ended or was missed (shown briefly).
+    var finishedCall: FinishedRemoteCall?
     /// The routed phone's call (legacy single-peer); the card shows it only when it carries legacy features.
     var remoteCall: RemoteCallStatus?
     /// A phone asked this Mac to ring (Find).
@@ -200,6 +202,7 @@ struct CoreSnapshot {
     var fileTransferCount = 0
     var activeTransfer: TransferSummary?
     var clipboardArrival: ClipboardArrival?
+    var finishedCall: FinishedRemoteCall?
     var remoteCall: RemoteCallStatus?
     var macRinging = false
     var notices = CardNotices()
@@ -239,6 +242,7 @@ enum AppStateProjector {
         state.fileTransferActive = core.fileTransferActive
         state.activeTransfer = core.activeTransfer
         state.clipboardArrival = core.clipboardArrival
+        state.finishedCall = core.finishedCall
         state.remoteCall = core.remoteCall
         state.macRinging = core.macRinging
         state.notices = core.notices

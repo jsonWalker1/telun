@@ -414,6 +414,11 @@ extension PairingCoordinator {
     }
 
     func showCallOverlay() {
+        // Reskin N3: the notch island shows the call on its screen instead of the overlay.
+        if callOverlayDeferredToNotch?() == true {
+            callOverlayWindow.hide()
+            return
+        }
         callOverlayWindow.show(compact: callOverlayIsCompact(
             callType: remoteCall?.type, hasFinishedCall: finishedRemoteCall != nil, expanded: callOverlayExpanded
         ))

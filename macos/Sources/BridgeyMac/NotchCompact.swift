@@ -12,6 +12,8 @@ enum NotchEvent: Equatable {
     case clipboard(from: String)
     /// A transfer finished: sent (outgoing) or received.
     case finished(outgoing: Bool, name: String, peer: String)
+    /// A call ended or was missed: "Call ended" / "Missed call" and who.
+    case callEnded(title: String, who: String)
 }
 
 enum NotchEvents {
@@ -28,6 +30,10 @@ enum NotchEvents {
         }
         // A transfer that ended at full progress finished; a cancelled or failed one says nothing here
         // (the transfer window and notifications say it).
+        if let call = new.finishedCall, call != old.finishedCall {
+            events.append(.callEnded(title: finishedRemoteCallTitle(call.outcome),
+                                     who: call.caller.isEmpty ? call.applicationName : call.caller))
+        }
         if let ended = old.activeTransfer, new.activeTransfer?.id != ended.id, (ended.percent ?? 0) >= 99 {
             events.append(.finished(outgoing: ended.outgoing, name: ended.name, peer: ended.peerName))
         }
@@ -41,12 +47,14 @@ enum NotchCompactContent: Hashable {
     case clipboard(from: String)
     case transfer(name: String, outgoing: Bool, percent: Int?)
     case finished(outgoing: Bool, name: String, peer: String)
+    case callEnded(title: String, who: String)
 
     var transient: NotchTransient? {
         switch self {
         case .arrive: .arrive
         case .clipboard: .clipboard
         case .finished: .sent
+        case .callEnded: .ended
         case .transfer: nil
         }
     }
@@ -58,6 +66,7 @@ enum NotchCompactContent: Hashable {
         case let .clipboard(from): "Clipboard from \(from)"
         case let .transfer(name, outgoing, _): outgoing ? "Sending \(name)" : "Receiving \(name)"
         case let .finished(outgoing, name, peer): outgoing ? "\(name) sent to \(peer)" : "\(name) received from \(peer)"
+        case let .callEnded(title, who): "\(title), \(who)"
         }
     }
 
@@ -66,6 +75,7 @@ enum NotchCompactContent: Hashable {
         case let .arrive(name, battery): self = .arrive(name: name, battery: battery)
         case let .clipboard(from): self = .clipboard(from: from)
         case let .finished(outgoing, name, peer): self = .finished(outgoing: outgoing, name: name, peer: peer)
+        case let .callEnded(title, who): self = .callEnded(title: title, who: who)
         }
     }
 }
@@ -137,6 +147,8 @@ struct NotchCompactView: View {
             Label(name, systemImage: outgoing ? "arrow.up" : "arrow.down").truncationMode(.middle)
         case let .finished(outgoing, _, _):
             Label(outgoing ? "Sent" : "Received", systemImage: "checkmark")
+        case let .callEnded(title, _):
+            Label(title, systemImage: "phone.down")
         case nil:
             EmptyView()
         }
@@ -164,6 +176,8 @@ struct NotchCompactView: View {
             }
         case let .finished(_, name, _):
             Text(name).foregroundStyle(Ink.muted).truncationMode(.middle)
+        case let .callEnded(_, who):
+            Text(who).foregroundStyle(Ink.muted)
         case nil:
             EmptyView()
         }

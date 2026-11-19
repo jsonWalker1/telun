@@ -38,8 +38,10 @@ struct BridgeyApp: App {
         self.settingsWindow = settingsWindow
         let selection = DeviceSelection()
         _deviceSelection = StateObject(wrappedValue: selection)
-        notchIsland = NotchIslandController(settings: settings, appState: appState, selection: selection,
-                                            actions: PairingActions(pairing: pairing), onOpenSettings: settingsWindow.show)
+        let island = NotchIslandController(settings: settings, appState: appState, selection: selection,
+                                           actions: PairingActions(pairing: pairing), onOpenSettings: settingsWindow.show)
+        notchIsland = island
+        pairing.callOverlayDeferredToNotch = { [weak island] in island?.showsCalls ?? false }
         services = BridgeyServices(
             call: callServiceProvider,
             files: FileSendServiceProvider(pairing: pairing, onOpenSettings: settingsWindow.show)
