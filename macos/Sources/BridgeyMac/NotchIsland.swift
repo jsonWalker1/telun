@@ -1,5 +1,6 @@
 import AppKit
 import Combine
+import SwiftUI
 
 /// Notch island, step N0 (docs/reskin.md §4.1): one borderless, non-activating panel at the top of
 /// the screen with a notch. It draws one black shape continuous with the hardware notch and animates
@@ -8,14 +9,23 @@ import Combine
 @MainActor
 final class NotchIslandController {
     private let settings: BridgeySettings
+    private let appState: AppStateStore
+    private let selection: DeviceSelection
+    private let actions: AppActions
+    private let onOpenSettings: () -> Void
     private var panel: NotchPanel?
     /// What the current panel was built for; a screen change with the same notch keeps the panel.
     private var builtFor: (frame: CGRect, notch: NotchGeometry)?
     private var observers: [NSObjectProtocol] = []
     private var cancellables: Set<AnyCancellable> = []
 
-    init(settings: BridgeySettings) {
+    init(settings: BridgeySettings, appState: AppStateStore, selection: DeviceSelection, actions: AppActions,
+         onOpenSettings: @escaping () -> Void) {
         self.settings = settings
+        self.appState = appState
+        self.selection = selection
+        self.actions = actions
+        self.onOpenSettings = onOpenSettings
         settings.$notchIslandEnabled
             .removeDuplicates()
             .sink { [weak self] _ in Task { @MainActor in self?.rebuild() } }
@@ -35,7 +45,18 @@ final class NotchIslandController {
         panel = nil
         builtFor = nil
         guard let target else { return }
-        let created = NotchPanel(screen: target.screen, notch: target.notch)
+        let notch = target.notch
+        let spec = NotchState.overview.spec
+        let size = CGSize(width: spec.width * notch.width, height: spec.height * notch.height)
+        let model = NotchOverviewModel()
+        let created = NotchPanel(screen: target.screen, notch: notch, overview: model)
+        let view = NotchOverviewView(
+            model: model, appState: appState, selection: selection, notch: notch, size: size, actions: actions,
+            onClose: { [weak created] in created?.collapse() },
+            onOpenSettings: onOpenSettings,
+            onHeight: { [weak created] height in created?.setOverviewHeight(height) }
+        )
+        created.setOverview(NSHostingView(rootView: view), size: size)
         created.orderFrontRegardless()
         panel = created
         builtFor = (target.screen.frame, target.notch)
@@ -58,10 +79,13 @@ final class NotchIslandController {
 /// the current shape (mouse events are taken only while the pointer is over the shape).
 final class NotchPanel: NSPanel {
     private let island: NotchIslandView
+    private let overviewModel: NotchOverviewModel
+    private var overviewHost: NSView?
     private var monitors: [Any] = []
     private var escapeMonitor: Any?
 
-    init(screen: NSScreen, notch: NotchGeometry) {
+    init(screen: NSScreen, notch: NotchGeometry, overview: NotchOverviewModel) {
+        overviewModel = overview
         let widest = NotchState.largest.map { $0.spec.width * notch.width }.max() ?? notch.width
         let tallest = NotchState.largest.map { $0.spec.height * notch.height }.max() ?? notch.height
         let size = CGSize(width: ceil(widest + 2 * NotchOutline.maxFillet + 8), height: ceil(tallest + 8))
@@ -81,6 +105,7 @@ final class NotchPanel: NSPanel {
         contentView = island
         island.onExpand = { [weak self] in
             guard let self else { return }
+            showOverview(true)
             makeKey()
             makeFirstResponder(island)
             // Esc also from elsewhere while the overview is open (fires only with Accessibility granted).
@@ -92,6 +117,7 @@ final class NotchPanel: NSPanel {
             guard let self else { return }
             if let escapeMonitor { NSEvent.removeMonitor(escapeMonitor) }
             escapeMonitor = nil
+            showOverview(false)
             giveBackKeyboard()
         }
 
@@ -119,6 +145,31 @@ final class NotchPanel: NSPanel {
     }
 
     override var canBecomeKey: Bool { true }
+
+    /// The overview's content sits in the overview rect, top-centred; hidden while closed so it never
+    /// takes a click meant for the compact shape.
+    func setOverview(_ host: NSView, size: CGSize) {
+        host.frame = CGRect(x: island.bounds.midX - size.width / 2, y: 0, width: size.width, height: size.height)
+        host.isHidden = true
+        island.addSubview(host)
+        overviewHost = host
+    }
+
+    func collapse() { island.collapse() }
+
+    func setOverviewHeight(_ height: CGFloat) { island.setOverviewHeight(height) }
+
+    private func showOverview(_ open: Bool) {
+        overviewModel.isOpen = open
+        if open {
+            overviewHost?.isHidden = false
+        } else {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) { [weak self] in
+                guard let self, !overviewModel.isOpen else { return }
+                overviewHost?.isHidden = true
+            }
+        }
+    }
 
     /// Esc while the overview is key closes the overview, never the window.
     override func cancelOperation(_ sender: Any?) {
@@ -169,6 +220,8 @@ final class NotchIslandView: NSView {
     private var timer: Timer?
     private var lastTick: TimeInterval = 0
     private var hoverWork: DispatchWorkItem?
+    /// The overview's measured content height; the spec height is only its upper bound.
+    private var overviewHeight: CGFloat?
 
     /// Hover is a hint only, after a short dwell: the pointer crosses the notch on every trip to a menu.
     static let hoverDwell: TimeInterval = 0.2
@@ -274,9 +327,17 @@ final class NotchIslandView: NSView {
         setAccessibilityLabel(state == .overview ? "\(ProductName.display) overview" : "\(ProductName.display): open overview")
     }
 
+    func setOverviewHeight(_ height: CGFloat) {
+        guard height > 0, height != overviewHeight else { return }
+        overviewHeight = height
+        if state == .overview { animate() }
+    }
+
     private func goal() -> (CGFloat, CGFloat, CGFloat) {
         let spec = state.spec
-        return (spec.width * notch.width, spec.height * notch.height, spec.radius * notch.height)
+        var height = spec.height * notch.height
+        if state == .overview, let overviewHeight { height = min(height, max(overviewHeight, notch.height * 2)) }
+        return (spec.width * notch.width, height, spec.radius * notch.height)
     }
 
     /// Springs run on a timer only until they settle; at rest nothing is scheduled.

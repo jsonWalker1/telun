@@ -11,7 +11,7 @@ struct BridgeyApp: App {
     /// Phase 2 state model: what the panel shows, projected from the core (docs/ui-state-model.md).
     @StateObject private var appState: AppStateStore
     /// MD-4: which device the user selected in the panel's device list. UI state only.
-    @StateObject private var deviceSelection = DeviceSelection()
+    @StateObject private var deviceSelection: DeviceSelection
     private let settingsWindow: SettingsWindowController
     /// NSServices: "Call with Bridgey" and Finder's "Send to Bridgey…".
     private let services: BridgeyServices
@@ -24,7 +24,6 @@ struct BridgeyApp: App {
         Ink.applyAppearance()
         let settings = BridgeySettings()
         _settings = StateObject(wrappedValue: settings)
-        notchIsland = NotchIslandController(settings: settings)
         let local = LocalDevice.load(name: settings.deviceName)
         let discovery = BonjourDiscovery(local: local)
         _discovery = StateObject(wrappedValue: discovery)
@@ -37,6 +36,10 @@ struct BridgeyApp: App {
         let settingsWindow = SettingsWindowController(discovery: discovery, appState: appState, settings: settings,
                                                       actions: PairingActions(pairing: pairing), features: pairing.featureSurfaces)
         self.settingsWindow = settingsWindow
+        let selection = DeviceSelection()
+        _deviceSelection = StateObject(wrappedValue: selection)
+        notchIsland = NotchIslandController(settings: settings, appState: appState, selection: selection,
+                                            actions: PairingActions(pairing: pairing), onOpenSettings: settingsWindow.show)
         services = BridgeyServices(
             call: callServiceProvider,
             files: FileSendServiceProvider(pairing: pairing, onOpenSettings: settingsWindow.show)

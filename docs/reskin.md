@@ -43,8 +43,8 @@ Sources (untracked, `design/telun-brand-study/`), all read:
     End = system red. The active-call icon, voice bars and "Call ended" stay Ink.
 12. The menu bar icon stays also when the notch island is on (the panel is the only full entry point).
 13. Android: no "Activity" destination for now (Home + Settings). The ring's pending dot is static.
-14. Notch overview tiles = the study's set from the same command model as the panel; "Open
-    Bridgey…" is a footer link, not a tile.
+14. Notch overview tiles = the study's set from the same command model as the panel. No "Open
+    Bridgey…" link (2026-11-19); the overview's height fits its content.
 
 ## 3. Ink (both platforms)
 
@@ -150,7 +150,10 @@ progress; never opens anything.
 - Tiles from the same command model, order, symbols and labels as the panel (study set: Clipboard,
   Send files, Ring, Link, Screen; only what the selected device supports). Tiles act on the
   selected device.
-- Footer: one notice line, "Settings…" and "Open Bridgey…" (opens the panel).
+- Footer: one notice line and "Settings…". No "Open Bridgey…": MenuBarExtra cannot be opened
+  programmatically (tried 2026-11-19); the menu bar icon is the way to the panel.
+- The overview's height follows its content (short without a player, taller with one); the
+  table's overview height is only the upper bound.
 
 **Calls**:
 - Ringing: Decline on the outer edge of the left wing, Accept on the outer edge of the right wing;
