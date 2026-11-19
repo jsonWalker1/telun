@@ -43,7 +43,7 @@ if xcrun --find actool >/dev/null 2>&1; then
     --output-partial-info-plist "$CACHE_ROOT/BridgeyAppIcon.plist"
   test -f "$APP_PATH/Contents/Resources/Assets.car"
 else
-  echo "warning: actool is unavailable; keeping the compatible Bridgey.icns icon only" >&2
+  echo "warning: actool is unavailable; keeping the compatible Telun.icns icon only" >&2
 fi
 # Local development builds prefer a free "Apple Development" certificate when one exists in the
 # keychain (create it once in Xcode → Settings → Accounts → Manage Certificates). Its Team ID gives
