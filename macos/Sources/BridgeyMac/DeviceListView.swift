@@ -8,7 +8,7 @@ struct DeviceListSection: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
-            Text("Devices").font(.caption).foregroundStyle(.secondary)
+            Text("Devices").font(.caption).foregroundStyle(Ink.muted)
             ForEach(items) { item in
                 row(item)
             }
@@ -28,21 +28,23 @@ struct DeviceListSection: View {
                     Text(item.name).font(.callout).lineLimit(1)
                     Text([item.detail, item.statusText].filter { !$0.isEmpty }.joined(separator: " · "))
                         .font(.caption2)
-                        .foregroundStyle(item.needsAttention ? Color.orange : .secondary)
+                        .foregroundStyle(item.needsAttention ? Ink.ink : Ink.muted)
                 }
                 Spacer()
-                if item.needsAttention { Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.orange) }
-                if selected { Image(systemName: "checkmark").foregroundStyle(Color.accentColor) }
+                if item.needsAttention { Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(Color(nsColor: .systemOrange)) }
+                if selected { Image(systemName: "checkmark").foregroundStyle(Ink.filament) }
             }
             .padding(.vertical, 6)
             .padding(.horizontal, 8)
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .background(
-            selected ? Color.accentColor.opacity(0.14) : Color.secondary.opacity(0.06),
-            in: RoundedRectangle(cornerRadius: 9, style: .continuous)
-        )
+        .foregroundStyle(Ink.ink)
+        // Selected = chip fill + a 2 pt filament bar: shape, not only a fill that barely differs.
+        .background(selected ? Ink.chip : Ink.panel, in: RoundedRectangle(cornerRadius: Ink.Radius.tile, style: .continuous))
+        .overlay(alignment: .leading) {
+            if selected { Rectangle().fill(Ink.filament).frame(width: 2).padding(.vertical, 6) }
+        }
         .accessibilityLabel("\(item.name), \(item.detail), \(item.statusText)")
         .accessibilityAddTraits(selected ? .isSelected : [])
     }

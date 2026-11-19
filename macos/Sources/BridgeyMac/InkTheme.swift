@@ -173,3 +173,10 @@ struct InkCard: ViewModifier {
 extension View {
     func inkCard() -> some View { modifier(InkCard()) }
 }
+
+/// A 1 px separator in `line` (the panel's dividers).
+struct InkHairline: View {
+    var body: some View {
+        Rectangle().fill(Ink.line).frame(height: 1).accessibilityHidden(true)
+    }
+}

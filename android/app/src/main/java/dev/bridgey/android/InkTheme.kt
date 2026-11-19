@@ -19,7 +19,7 @@ import kotlin.math.pow
 
 /** The product name shown to the user. One constant, so a later rename is a one-line change. */
 object ProductName {
-    const val DISPLAY = "Bridgey"
+    const val DISPLAY = "Telun"
 }
 
 /** Reskin (docs/reskin.md §3): the Telun Ink palette, always dark. Every Bridgey colour comes from here. */

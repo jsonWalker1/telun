@@ -12,10 +12,12 @@ struct QuickActionsPanel: View {
                     Text("Link from \(card.peerName)").font(.headline)
                     Text(link).font(.caption).lineLimit(3).textSelection(.enabled)
                     HStack {
-                        Button("Open in browser") { actions.openLink(card.id) }
-                        Button("Dismiss") { actions.dismiss(card.id) }
+                        Button("Open in browser") { actions.openLink(card.id) }.buttonStyle(InkPrimaryButtonStyle())
+                        Button("Dismiss") { actions.dismiss(card.id) }.buttonStyle(InkChipButtonStyle())
                     }
                 }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .inkCard()
             case let .book(book):
                 VStack(alignment: .leading, spacing: 6) {
                     Text("Continue reading from \(card.peerName)").font(.headline)
@@ -23,7 +25,7 @@ struct QuickActionsPanel: View {
                     if let chapter = book.chapter { Text(chapter).font(.caption).lineLimit(2) }
                     if let page = book.page {
                         Text(book.pages.map { "Page \(page) of \($0) on the phone (\(page * 100 / $0) %)" } ?? "Page \(page) on the phone")
-                            .font(.caption).foregroundStyle(.secondary)
+                            .font(.caption).foregroundStyle(Ink.muted)
                     }
                     if let quote = book.quote { Text("“\(quote)”").font(.caption).italic().lineLimit(4).textSelection(.enabled) }
                     HStack {
@@ -38,9 +40,12 @@ struct QuickActionsPanel: View {
                         Button("Open in Google Play Books", action: actions.openInGooglePlayBooks)
                     }
                 }
+                .buttonStyle(InkChipButtonStyle())
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .inkCard()
             }
         }
-        if let status = actions.status { Text(status).font(.caption).foregroundStyle(.secondary) }
+        if let status = actions.status { Text(status).font(.caption).foregroundStyle(Ink.muted) }
     }
 }
 
@@ -50,28 +55,28 @@ struct MediaSettingsView: View {
     var body: some View {
         Section("Media") {
             Text("Enable Media controls above, then choose a player. macOS asks for Automation access to that app. Open the player on your Mac first.")
-                .font(.caption).foregroundStyle(.secondary)
+                .font(.caption).foregroundStyle(Ink.muted)
             Picker("Player", selection: $media.player) {
                 ForEach(MediaPlayer.allCases) { Text($0.title).tag($0) }
             }
             Toggle("Pause media during phone calls", isOn: $media.pauseForCalls)
             Text("Pauses the selected player when a call rings or becomes active. Playback stays paused after the call; resume it when ready.")
-                .font(.caption).foregroundStyle(.secondary)
-            if !media.snapshot.detail.isEmpty { Text(media.snapshot.detail).font(.caption).foregroundStyle(.secondary) }
+                .font(.caption).foregroundStyle(Ink.muted)
+            if !media.snapshot.detail.isEmpty { Text(media.snapshot.detail).font(.caption).foregroundStyle(Ink.muted) }
             Button("Refresh player", action: media.refresh)
             Text("Your keyboard's Play/Pause, Next, and Previous keys control whichever media - this Mac's or your phone's - is currently active.")
-                .font(.caption).foregroundStyle(.secondary)
+                .font(.caption).foregroundStyle(Ink.muted)
             if !hardwareKeyAccessGranted {
                 Button("Enable hardware media keys…") {
                     GlobalMediaCommandCenter.requestHardwareKeyAccess()
                     GlobalMediaCommandCenter.openInputMonitoringSettings()
                 }
                 Text("Needs Input Monitoring access (Privacy & Security) so Bridgey can see your keyboard's media keys. Bridgey never reads anything you type.")
-                    .font(.caption).foregroundStyle(.secondary)
+                    .font(.caption).foregroundStyle(Ink.muted)
             }
             if !AXIsProcessTrusted() {
                 Text("With Accessibility access (Privacy & Security), a media key meant for your phone no longer also opens or controls Music on this Mac. Other keys and this Mac's own playback are left to macOS.")
-                    .font(.caption).foregroundStyle(.secondary)
+                    .font(.caption).foregroundStyle(Ink.muted)
             }
         }
         .onAppear { hardwareKeyAccessGranted = GlobalMediaCommandCenter.hardwareKeyAccessGranted }

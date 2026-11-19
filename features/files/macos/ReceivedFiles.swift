@@ -6,7 +6,7 @@ import UserNotifications
 
 /// The product name shown to the user. One constant, so a later rename is a one-line change.
 enum ProductName {
-    static let display = "Bridgey"
+    static let display = "Telun"
 }
 
 /// Text chosen by the peer (a file name, a device name) shown on this Mac: one line, no control,

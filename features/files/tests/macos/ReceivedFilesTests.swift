@@ -14,9 +14,9 @@ final class ReceivedFilesTests: XCTestCase {
         return directory
     }
 
-    func testQuarantinePropertiesNameBridgeyAsAnOtherDownload() {
+    func testQuarantinePropertiesNameTheProductAsAnOtherDownload() {
         let properties = ReceivedFileMetadata.quarantineProperties()
-        XCTAssertEqual(properties[kLSQuarantineAgentNameKey as String] as? String, "Bridgey")
+        XCTAssertEqual(properties[kLSQuarantineAgentNameKey as String] as? String, ProductName.display)
         XCTAssertEqual(properties[kLSQuarantineTypeKey as String] as? String, kLSQuarantineTypeOtherDownload as String)
     }
 
@@ -24,7 +24,7 @@ final class ReceivedFilesTests: XCTestCase {
         let data = try ReceivedFileMetadata.whereFromsData(deviceName: "Galaxy S23")
         XCTAssertEqual(data.prefix(6), Data("bplist".utf8))
         let decoded = try PropertyListSerialization.propertyList(from: data, format: nil) as? [String]
-        XCTAssertEqual(decoded, ["Bridgey — Galaxy S23"])
+        XCTAssertEqual(decoded, ["\(ProductName.display) — Galaxy S23"])
     }
 
     func testQuarantineSurvivesTheRenameToTheFinalName() throws {
@@ -39,7 +39,7 @@ final class ReceivedFilesTests: XCTestCase {
         try FileManager.default.moveItem(at: partial, to: final)
 
         let values = try final.resourceValues(forKeys: [.quarantinePropertiesKey])
-        XCTAssertEqual(values.quarantineProperties?[kLSQuarantineAgentNameKey as String] as? String, "Bridgey")
+        XCTAssertEqual(values.quarantineProperties?[kLSQuarantineAgentNameKey as String] as? String, ProductName.display)
         XCTAssertGreaterThan(getxattr(final.path, ReceivedFileMetadata.whereFromsAttribute, nil, 0, 0, 0), 0)
     }
 
