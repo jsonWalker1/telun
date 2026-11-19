@@ -74,6 +74,10 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.foundation.selection.toggleable
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.ListItemDefaults
+import androidx.compose.material3.ListItem
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
@@ -508,6 +512,17 @@ private fun BridgeyApp(
     val qrState by pairing.qrState.collectAsStateWithLifecycle()
     var permissionPrompt by remember { mutableStateOf<PermissionPrompt?>(null) }
     var showingSettings by remember { mutableStateOf(false) }
+    // Reskin: Settings is a list of sections; each section (and a device) opens its own screen.
+    var settingsPage by rememberSaveable { mutableStateOf<String?>(null) }
+    val settingsBack = {
+        val page = settingsPage
+        when {
+            page == null -> showingSettings = false
+            page.startsWith("device:") -> settingsPage = SettingsPage.DEVICES
+            page == SettingsPage.APPS -> settingsPage = SettingsPage.FEATURES
+            else -> settingsPage = null
+        }
+    }
 
     // Battery-conscious: telemetry (storage/memory/CPU) is only sampled/sent while this screen is
     // actually visible - opening the app subscribes, backgrounding it unsubscribes immediately.
@@ -531,14 +546,14 @@ private fun BridgeyApp(
             TopAppBar(
                 navigationIcon = {
                     if (showingSettings) {
-                        TextButton(onClick = { showingSettings = false }, modifier = Modifier.semantics { contentDescription = "Back" }) {
+                        TextButton(onClick = settingsBack, modifier = Modifier.semantics { contentDescription = "Back" }) {
                             Text("‹", style = MaterialTheme.typography.headlineSmall)
                         }
                     }
                 },
                 title = {
                     if (showingSettings) {
-                        Text("Settings", fontWeight = FontWeight.SemiBold)
+                        Text(SettingsPage.title(settingsPage, appState.pairedDevices), fontWeight = FontWeight.SemiBold, maxLines = 1)
                     } else {
                         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             Text(ProductName.DISPLAY, fontWeight = FontWeight.Bold)
@@ -549,7 +564,7 @@ private fun BridgeyApp(
                     }
                 },
                 actions = {
-                    if (!showingSettings) TextButton(onClick = { showingSettings = true }) { Text("Settings") }
+                    if (!showingSettings) TextButton(onClick = { settingsPage = null; showingSettings = true }) { Text("Settings") }
                 },
                 colors = TopAppBarDefaults.topAppBarColors(containerColor = Color.Transparent),
             )
@@ -560,8 +575,11 @@ private fun BridgeyApp(
             androidx.activity.compose.BackHandler { actions.closeQr() }
             QrPairingScreen(pairing, qrState, Modifier.padding(padding))
         } else if (showingSettings) {
-            androidx.activity.compose.BackHandler { showingSettings = false }
+            androidx.activity.compose.BackHandler { settingsBack() }
             SettingsScreen(
+                page = settingsPage,
+                onNavigate = { settingsPage = it },
+                deviceStatus = { id -> appState.device(id)?.let(DeviceBand::statusLine) ?: "Not connected" },
                 state = settingsState,
                 pairedDevices = appState.pairedDevices,
                 onDeviceNameChanged = onDeviceNameChanged,
@@ -819,8 +837,58 @@ private fun BridgeyApp(
     }
 }
 
+/** The Settings screens (reskin §4.3a): the same sections, names and order as on the Mac. */
+internal object SettingsPage {
+    const val GENERAL = "general"
+    const val DEVICES = "devices"
+    const val FEATURES = "features"
+    const val APPS = "apps"
+    const val PRIVACY = "privacy"
+    const val LABS = "labs"
+
+    fun device(id: String) = "device:$id"
+
+    fun title(page: String?, devices: List<PairedDevice>): String = when {
+        page == null -> "Settings"
+        page.startsWith("device:") -> devices.firstOrNull { it.id == page.removePrefix("device:") }?.name ?: "Device"
+        page == GENERAL -> "General"
+        page == DEVICES -> "Devices"
+        page == FEATURES -> "Features"
+        page == APPS -> "Notification apps"
+        page == PRIVACY -> "Privacy"
+        page == LABS -> "Labs"
+        else -> "Settings"
+    }
+}
+
+/** One line under a feature's switch: what it does, in plain words (the Mac says the same). */
+internal val BridgeyFeature.settingsSubtitle: String
+    get() = when (this) {
+        BridgeyFeature.CLIPBOARD -> "Send and receive copied text."
+        BridgeyFeature.FILES -> "Send and receive files."
+        BridgeyFeature.NOTIFICATIONS -> "Show this phone's notifications on your Mac."
+        BridgeyFeature.BATTERY -> "Show a device's battery level."
+        BridgeyFeature.FIND_DEVICE -> "Ring a lost device, and let it ring this phone."
+        BridgeyFeature.PING -> "Play a short alert on a device."
+        BridgeyFeature.LINKS -> "Open a link from one device on the other."
+        BridgeyFeature.MEDIA -> "Control your Mac's music from this phone."
+        BridgeyFeature.CALLS -> "See calls on your Mac, answer them and place them."
+        BridgeyFeature.PHOTO_SYNC -> "Copy new photos and videos from this phone to your Mac."
+        BridgeyFeature.REMOTE_SCREEN_SHARE -> "Let a trusted Mac start showing this phone's screen."
+        BridgeyFeature.KVM_INPUT -> "Let a trusted Mac move the pointer and tap on this phone."
+        BridgeyFeature.STORAGE -> "Show how much storage a device has free."
+        BridgeyFeature.MEMORY -> "Show how much memory a device uses."
+        BridgeyFeature.CPU -> "Show how busy a device's processor is."
+        BridgeyFeature.TEMPERATURE -> "Show whether a device is running hot."
+    }
+
+private val LABS_FEATURES = setOf(BridgeyFeature.REMOTE_SCREEN_SHARE, BridgeyFeature.KVM_INPUT)
+
 @Composable
 private fun SettingsScreen(
+    page: String?,
+    onNavigate: (String?) -> Unit,
+    deviceStatus: (String) -> String,
     state: BridgeySettingsState,
     pairedDevices: List<PairedDevice>,
     onDeviceNameChanged: (String) -> Unit,
@@ -846,298 +914,289 @@ private fun SettingsScreen(
     modifier: Modifier = Modifier,
 ) {
     var editedName by remember(state.deviceName) { mutableStateOf(state.deviceName) }
-    var settingsForget by remember { mutableStateOf<Pair<String, String>?>(null) }
+    var forgetTarget by remember { mutableStateOf<Pair<String, String>?>(null) }
+    var appQuery by rememberSaveable { mutableStateOf("") }
+    val context = LocalContext.current
+    val global = { feature: BridgeyFeature -> state.globalFeatures[feature] != false }
     LazyColumn(
         modifier = modifier.fillMaxSize(),
-        contentPadding = PaddingValues(horizontal = 18.dp, vertical = 12.dp),
-        verticalArrangement = Arrangement.spacedBy(14.dp),
+        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 8.dp),
     ) {
-        item { SectionTitle("This phone") }
-        item {
-            Card(shape = RoundedCornerShape(20.dp), modifier = Modifier.fillMaxWidth()) {
-                Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    OutlinedTextField(
-                        value = editedName,
-                        onValueChange = { editedName = it.take(64) },
-                        label = { Text("Device name") },
-                        singleLine = true,
-                        modifier = Modifier.fillMaxWidth(),
+        when {
+            page == null -> {
+                val on = BridgeyFeature.entries.filterNot { it in LABS_FEATURES }
+                item { SettingsLink("General", "Name, notifications, background", onClick = { onNavigate(SettingsPage.GENERAL) }) }
+                item {
+                    SettingsLink("Devices", when (pairedDevices.size) { 0 -> "No paired devices"; 1 -> "1 paired device"; else -> "${pairedDevices.size} paired devices" },
+                                 onClick = { onNavigate(SettingsPage.DEVICES) })
+                }
+                item { SettingsLink("Features", "${on.count(global)} of ${on.size} on", onClick = { onNavigate(SettingsPage.FEATURES) }) }
+                item { SettingsLink("Privacy", "Diagnostics", onClick = { onNavigate(SettingsPage.PRIVACY) }) }
+                item { SettingsLink("Labs", "Early features", onClick = { onNavigate(SettingsPage.LABS) }) }
+            }
+
+            page == SettingsPage.GENERAL -> {
+                item { SettingsHeader("This phone") }
+                item {
+                    Column(Modifier.padding(horizontal = 16.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedTextField(
+                            value = editedName,
+                            onValueChange = { editedName = it.take(64) },
+                            label = { Text("Name") },
+                            singleLine = true,
+                            keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(imeAction = androidx.compose.ui.text.input.ImeAction.Done),
+                            keyboardActions = androidx.compose.foundation.text.KeyboardActions(onDone = {
+                                if (editedName.trim().isNotEmpty()) onDeviceNameChanged(editedName)
+                            }),
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                        if (editedName.trim().isNotEmpty() && editedName.trim() != state.deviceName) {
+                            Button(onClick = { onDeviceNameChanged(editedName) }) { Text("Save name") }
+                        }
+                    }
+                }
+                item {
+                    SettingsAction(
+                        "${ProductName.DISPLAY} notifications",
+                        if (appNotificationsEnabled) "Connection, transfer, and Find Device controls are visible" else "Optional, but recommended for background controls",
+                        if (appNotificationsEnabled) "Manage" else "Enable",
+                        onAppNotifications,
                     )
-                    Button(
-                        onClick = { onDeviceNameChanged(editedName) },
-                        enabled = editedName.trim().isNotEmpty() && editedName.trim() != state.deviceName,
-                    ) { Text("Save name") }
                 }
-            }
-        }
-
-        item { SectionTitle("Features on this phone") }
-        item {
-            Text(
-                "These switches control what this phone shares with every paired device. Changes appear on a connected device immediately.",
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                style = MaterialTheme.typography.bodySmall,
-            )
-        }
-        items(
-            BridgeyFeature.entries.filterNot { it == BridgeyFeature.REMOTE_SCREEN_SHARE || it == BridgeyFeature.KVM_INPUT },
-            key = { it.key },
-        ) { feature ->
-            FeatureToggle(
-                title = feature.title,
-                enabled = state.globalFeatures[feature] != false,
-                onChanged = { onGlobalFeatureChanged(feature, it) },
-            )
-        }
-
-        item { SectionTitle("Advanced Screen Continuity") }
-        item {
-            FeatureToggle(
-                title = "Remote Start from Trusted Mac",
-                subtitle = "Allow trusted Macs to start Screen Share without opening Bridgey.",
-                enabled = state.globalFeatures[BridgeyFeature.REMOTE_SCREEN_SHARE] != false,
-                onChanged = { onGlobalFeatureChanged(BridgeyFeature.REMOTE_SCREEN_SHARE, it) },
-            )
-        }
-        item {
-            FeatureToggle(
-                title = "Pocket Mode",
-                subtitle = "Blocks accidental touches while Screen Share is active. Automatically dims the " +
-                    "screen when triggered by the proximity sensor. Unlock: swipe down with two fingers.",
-                enabled = state.pocketModeEnabled,
-                onChanged = onPocketModeChanged,
-            )
-        }
-        if (state.pocketModeEnabled) {
-            item {
-                FeatureToggle(
-                    title = "Automatic Pocket Detection",
-                    subtitle = "Use the proximity sensor to enter Pocket Mode automatically after a short delay.",
-                    enabled = state.autoPocketDetectionEnabled,
-                    onChanged = onAutoPocketDetectionChanged,
-                )
-            }
-        }
-        item {
-            Text(
-                "True display-off streaming isn't supported: Android stops screen sharing the instant " +
-                    "the lock screen engages, to prevent apps from recording content you can't see.",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-        }
-
-        item { SectionTitle("Digital KVM (POC)") }
-        item {
-            FeatureToggle(
-                title = "KVM Input",
-                subtitle = "Let a trusted, paired Mac move the pointer and tap on this phone - " +
-                    "works with or without Screen Share running.",
-                enabled = state.globalFeatures[BridgeyFeature.KVM_INPUT] != false,
-                onChanged = { onGlobalFeatureChanged(BridgeyFeature.KVM_INPUT, it) },
-            )
-        }
-        if (state.globalFeatures[BridgeyFeature.KVM_INPUT] != false) {
-            item {
-                Card(shape = RoundedCornerShape(18.dp), modifier = Modifier.fillMaxWidth()) {
-                    Row(
-                        Modifier.padding(horizontal = 18.dp, vertical = 12.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                    ) {
-                        Column(Modifier.weight(1f)) {
-                            Text(
-                                if (kvmAccessibilityEnabled) "Accessibility Service: enabled" else "Accessibility Service: not enabled",
-                                style = MaterialTheme.typography.bodyMedium,
-                            )
-                            Text(
-                                "Required for KVM to actually move the pointer or tap. Bridgey never reads " +
-                                    "screen content - only dispatches gestures.",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                        }
-                        TextButton(onClick = onOpenKvmAccessibilitySettings) { Text("Open Settings") }
+                item {
+                    SettingsNote(
+                        "Background reliability",
+                        "Some phones (including Samsung's \"Sleeping apps\") pause apps in the background over long periods, which delays reconnecting and syncing. For reliable sync, exclude ${ProductName.DISPLAY} from battery optimization in Settings → Apps → Battery.",
+                    )
+                }
+                // The tile's own label (AndroidManifest) is still "Bridgey clipboard" until the full rename.
+                item { SettingsNote("Quick Settings", "Edit the tiles in your notification shade and add ‘Bridgey clipboard’ to send copied text.") }
+                item { HorizontalDivider(Modifier.padding(vertical = 12.dp)) }
+                item {
+                    OutlinedButton(onClick = onTurnOff, modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp)) {
+                        Text("Turn off ${ProductName.DISPLAY}")
                     }
                 }
             }
-        }
 
-        if (state.globalFeatures[BridgeyFeature.CALLS] != false) {
-            item {
-                Card(shape = RoundedCornerShape(18.dp), modifier = Modifier.fillMaxWidth()) {
-                    Row(
-                        Modifier.padding(horizontal = 18.dp, vertical = 12.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                            Text("Call status and controls", fontWeight = FontWeight.Medium)
-                            Text(
-                                "Allows your paired Mac to start, identify, answer, decline, and end cellular calls.",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
+            page == SettingsPage.DEVICES -> {
+                item {
+                    OutlinedButton(onClick = onScanPairingCode, modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp)) {
+                        Text("Scan pairing code")
+                    }
+                }
+                if (pairedDevices.isEmpty()) item { SettingsNote("No paired devices", "Scan the code a Mac shows under Pair New Phone….") }
+                items(pairedDevices, key = { it.id }) { device ->
+                    SettingsLink(device.name, deviceStatus(device.id), onClick = { onNavigate(SettingsPage.device(device.id)) })
+                }
+            }
+
+            page.startsWith("device:") -> {
+                val device = pairedDevices.firstOrNull { it.id == page.removePrefix("device:") }
+                if (device == null) {
+                    item { SettingsNote("Not paired", "This device is no longer paired.") }
+                } else {
+                    item { SettingsNote(deviceStatus(device.id), "Choose what this phone may use with ${device.name}.") }
+                    items(BridgeyFeature.entries.toList(), key = { "device.${it.key}" }) { feature ->
+                        val globallyOn = global(feature)
+                        val caption = when {
+                            !globallyOn -> "Turned off in Features"
+                            feature in device.offRemotely -> "Off on ${device.name}"
+                            else -> null
                         }
-                        Switch(
-                            checked = state.directCallsEnabled,
-                            onCheckedChange = onDirectCallsChanged,
+                        SettingsSwitch(
+                            title = feature.title,
+                            subtitle = caption,
+                            checked = globallyOn && state.deviceFeatures[device.id]?.get(feature) != false,
+                            enabled = globallyOn,
+                            onChanged = { onDeviceFeatureChanged(device.id, feature, it) },
                         )
                     }
-                }
-            }
-        }
-
-        if (state.globalFeatures[BridgeyFeature.PHOTO_SYNC] != false) {
-            item {
-                Card(shape = RoundedCornerShape(18.dp), modifier = Modifier.fillMaxWidth()) {
-                    Row(
-                        Modifier.padding(horizontal = 18.dp, vertical = 12.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                            Text("Sync existing photos & videos too", fontWeight = FontWeight.Medium)
-                            Text(
-                                "Off by default: only new photos and videos taken from now on are synced. Turn this on to also send your whole existing gallery once.",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                        }
-                        Switch(
-                            checked = state.syncExistingLibraryEnabled,
-                            onCheckedChange = onSyncExistingLibraryChanged,
-                        )
+                    // QR Pairing v1 R1: "Re-pair <Mac>" on that Mac's screen, a local choice only.
+                    if (device.canRepair) item {
+                        TextButton(onClick = { onRepair(device.id) }, modifier = Modifier.padding(horizontal = 8.dp)) { Text("Re-pair ${device.name}") }
                     }
-                }
-            }
-            item {
-                Card(shape = RoundedCornerShape(18.dp), modifier = Modifier.fillMaxWidth()) {
-                    Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        Text("Background reliability", fontWeight = FontWeight.Medium)
-                        Text(
-                            "Some phones (including Samsung's \"Sleeping apps\" battery feature) can pause Bridgey in the background over long periods away from your Mac, which delays reconnecting and syncing. For reliable sync — especially after a whole day out — exclude Bridgey from battery optimization in Settings → Apps → Bridgey → Battery.",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    }
-                }
-            }
-        }
-
-        if (state.globalFeatures[BridgeyFeature.NOTIFICATIONS] != false) {
-            item { SectionTitle("Notification applications") }
-            item {
-                Text(
-                    if (state.notificationApplications.isEmpty()) {
-                        "Applications appear here after they post a notification."
-                    } else {
-                        "Choose which applications may forward notifications to your paired Mac."
-                    },
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    style = MaterialTheme.typography.bodySmall,
-                )
-            }
-            items(
-                state.notificationApplications.entries.sortedBy { "${it.value.lowercase()}\u0000${it.key}" },
-                key = { "notification.${it.key}" },
-            ) { application ->
-                Card(shape = RoundedCornerShape(18.dp), modifier = Modifier.fillMaxWidth()) {
-                    Row(
-                        Modifier.padding(horizontal = 18.dp, vertical = 10.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Column(Modifier.weight(1f)) {
-                            Text(application.value, fontWeight = FontWeight.Medium)
-                            Text(
-                                application.key,
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                        }
-                        Switch(
-                            checked = application.key !in state.disabledNotificationPackages,
-                            onCheckedChange = { onNotificationApplicationChanged(application.key, it) },
-                        )
-                    }
-                }
-            }
-        }
-
-        item { SectionTitle("Paired devices") }
-        if (pairedDevices.isEmpty()) {
-            item { Text("No paired devices", color = MaterialTheme.colorScheme.onSurfaceVariant) }
-        }
-        items(pairedDevices, key = { it.id }) { device ->
-            Card(shape = RoundedCornerShape(20.dp), modifier = Modifier.fillMaxWidth()) {
-                Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text(device.name, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
-                    Text(device.id.take(8), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    Text("Choose what this phone may use with this device.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    BridgeyFeature.entries.forEach { feature ->
-                        val globallyEnabled = state.globalFeatures[feature] != false
-                        val disabledRemotely = feature in device.offRemotely
-                        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
-                            Column(Modifier.weight(1f)) {
-                                Text(feature.title, color = if (globallyEnabled) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant)
-                                if (disabledRemotely) {
-                                    Text("Off on ${device.name}", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.tertiary)
-                                }
-                            }
-                            Switch(
-                                checked = globallyEnabled && state.deviceFeatures[device.id]?.get(feature) != false,
-                                enabled = globallyEnabled,
-                                onCheckedChange = { onDeviceFeatureChanged(device.id, feature, it) },
-                            )
+                    item {
+                        TextButton(onClick = { forgetTarget = device.id to device.name }, modifier = Modifier.padding(horizontal = 8.dp)) {
+                            Text("Forget", color = MaterialTheme.colorScheme.error)
                         }
                     }
-                    // QR Pairing v1 R1: "Re-pair <Mac>" on that Mac's row, a local choice only.
-                    if (device.canRepair) {
-                        TextButton(onClick = { onRepair(device.id) }) { Text("Re-pair ${device.name}") }
+                }
+            }
+
+            page == SettingsPage.FEATURES -> {
+                item { SettingsNote(null, "Turn a feature off here to turn it off with every paired device. To turn it off with one device, use Devices.") }
+                BridgeyFeature.entries.filterNot { it in LABS_FEATURES }.forEach { feature ->
+                    item(key = "global.${feature.key}") {
+                        SettingsSwitch(feature.title, feature.settingsSubtitle, global(feature), true) { onGlobalFeatureChanged(feature, it) }
                     }
-                    TextButton(onClick = { settingsForget = device.id to device.name }) { Text("Forget device", color = MaterialTheme.colorScheme.error) }
+                    // Each feature's options sit right under its switch.
+                    if (feature == BridgeyFeature.NOTIFICATIONS && global(feature)) {
+                        item(key = "notifications.access") {
+                            SettingsAction(
+                                "Notification access",
+                                if (notificationAccessEnabled) "Android notifications appear on your Mac" else "Permission is required to forward notifications",
+                                if (notificationAccessEnabled) "Manage" else "Enable",
+                                onNotificationForwarding,
+                                indent = true,
+                            )
+                        }
+                        item(key = "notifications.apps") {
+                            val allowed = state.notificationApplications.keys.count { it !in state.disabledNotificationPackages }
+                            SettingsLink("Apps", "$allowed of ${state.notificationApplications.size} allowed", indent = true,
+                                         onClick = { onNavigate(SettingsPage.APPS) })
+                        }
+                    }
+                    if (feature == BridgeyFeature.CALLS && global(feature)) {
+                        item(key = "calls.controls") {
+                            SettingsSwitch("Call status and controls", "Lets your paired Mac start, identify, answer, decline, and end cellular calls.",
+                                           state.directCallsEnabled, true, indent = true, onChanged = onDirectCallsChanged)
+                        }
+                    }
+                    if (feature == BridgeyFeature.PHOTO_SYNC && global(feature)) {
+                        item(key = "photos.existing") {
+                            SettingsSwitch("Sync existing photos & videos too", "Off by default: only new photos and videos are synced. Turn this on to send your whole gallery once.",
+                                           state.syncExistingLibraryEnabled, true, indent = true, onChanged = onSyncExistingLibraryChanged)
+                        }
+                    }
+                }
+            }
+
+            page == SettingsPage.APPS -> {
+                item {
+                    OutlinedTextField(
+                        value = appQuery,
+                        onValueChange = { appQuery = it },
+                        label = { Text("Search apps") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
+                    )
+                }
+                if (state.notificationApplications.isEmpty()) {
+                    item { SettingsNote(null, "Apps appear here after they post a notification.") }
+                }
+                val apps = state.notificationApplications.entries
+                    .filter { appQuery.isBlank() || it.value.contains(appQuery.trim(), ignoreCase = true) }
+                    .sortedBy { "${it.value.lowercase()}\u0000${it.key}" }
+                val (allowed, blocked) = apps.partition { it.key !in state.disabledNotificationPackages }
+                if (allowed.isNotEmpty()) {
+                    item { SettingsHeader("Allowed") }
+                    items(allowed, key = { "allowed.${it.key}" }) { app ->
+                        SettingsSwitch(app.value, null, true, true) { onNotificationApplicationChanged(app.key, it) }
+                    }
+                }
+                if (blocked.isNotEmpty()) {
+                    item { SettingsHeader("Not allowed") }
+                    items(blocked, key = { "blocked.${it.key}" }) { app ->
+                        SettingsSwitch(app.value, null, false, true) { onNotificationApplicationChanged(app.key, it) }
+                    }
+                }
+            }
+
+            page == SettingsPage.PRIVACY -> {
+                item {
+                    SettingsNote("Diagnostics", "Export a bounded event log without clipboard text, notification content, file names, addresses, or device identifiers.")
+                }
+                item {
+                    OutlinedButton(onClick = onExportDiagnostics, modifier = Modifier.padding(horizontal = 16.dp)) { Text("Share diagnostics file") }
+                }
+                item {
+                    SettingsNote(null, "${ProductName.DISPLAY} connects your devices directly, over your local network or Bluetooth. Nothing goes through a server.")
+                }
+            }
+
+            page == SettingsPage.LABS -> {
+                item { SettingsNote(null, "Early features. They may change or go away.") }
+                item { SettingsHeader("Screen") }
+                item {
+                    SettingsSwitch("Remote Start · Beta", "Let a trusted Mac start showing this phone's screen without opening ${ProductName.DISPLAY}.",
+                                   global(BridgeyFeature.REMOTE_SCREEN_SHARE), true) { onGlobalFeatureChanged(BridgeyFeature.REMOTE_SCREEN_SHARE, it) }
+                }
+                item {
+                    SettingsSwitch("Pocket Mode · Beta", "Blocks accidental touches while the screen is shown on your Mac. Unlock: swipe down with two fingers.",
+                                   state.pocketModeEnabled, true, onChanged = onPocketModeChanged)
+                }
+                if (state.pocketModeEnabled) item {
+                    SettingsSwitch("Automatic Pocket Detection", "Use the proximity sensor to enter Pocket Mode after a short delay.",
+                                   state.autoPocketDetectionEnabled, true, indent = true, onChanged = onAutoPocketDetectionChanged)
+                }
+                item {
+                    SettingsNote(null, "Showing the screen stops when the phone locks: Android ends screen sharing the moment the lock screen comes up.")
+                }
+                item { SettingsHeader("Control from Mac") }
+                item {
+                    SettingsSwitch("Control from Mac · Beta", "Let a trusted Mac move the pointer and tap on this phone, with or without showing the screen.",
+                                   global(BridgeyFeature.KVM_INPUT), true) { onGlobalFeatureChanged(BridgeyFeature.KVM_INPUT, it) }
+                }
+                if (global(BridgeyFeature.KVM_INPUT)) item {
+                    SettingsAction(
+                        if (kvmAccessibilityEnabled) "Accessibility service is on" else "Accessibility service is off",
+                        "Needed to move the pointer or tap. ${ProductName.DISPLAY} never reads what is on the screen.",
+                        "Open",
+                        onOpenKvmAccessibilitySettings,
+                        indent = true,
+                    )
                 }
             }
         }
-        // Moved here from the home screen (reskin §5.2): services in their "Manage" state, and Turn off.
-        item { SectionTitle("Services") }
-        item {
-            ServiceCard(
-                enabled = appNotificationsEnabled,
-                title = "${ProductName.DISPLAY} notifications",
-                detail = if (appNotificationsEnabled) "Connection, transfer, and Find Device controls are visible" else "Optional, but recommended for background controls",
-                action = if (appNotificationsEnabled) "Manage" else "Enable",
-                onClick = onAppNotifications,
-            )
-        }
-        if (notificationsFeatureOn) item {
-            ServiceCard(
-                enabled = notificationAccessEnabled,
-                title = "Notification forwarding",
-                detail = if (notificationAccessEnabled) "Android notifications appear on your Mac" else "Permission is required to forward notifications",
-                action = if (notificationAccessEnabled) "Manage" else "Enable",
-                onClick = onNotificationForwarding,
-            )
-        }
-        // The tile's own label (AndroidManifest) is still "Bridgey clipboard" until the full rename.
-        item {
-            Text("Quick Settings: edit the tiles in your notification shade and add ‘Bridgey clipboard’ to send copied text.",
-                 style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        }
-        item { SectionTitle("Diagnostics") }
-        item {
-            Card(shape = RoundedCornerShape(20.dp), modifier = Modifier.fillMaxWidth()) {
-                Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text("Export a bounded event log without clipboard text, notification content, file names, addresses, or device identifiers.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    OutlinedButton(onClick = onExportDiagnostics) { Text("Share diagnostics file") }
-                }
-            }
-        }
-        item {
-            OutlinedButton(onClick = onTurnOff, modifier = Modifier.fillMaxWidth()) { Text("Turn off ${ProductName.DISPLAY}") }
-        }
-        item { Spacer(Modifier.height(12.dp)) }
+        item { Spacer(Modifier.height(16.dp)) }
     }
-    settingsForget?.let { (id, name) ->
-        ForgetDialog(name, onConfirm = { onForget(id) }, onDismiss = { settingsForget = null })
+    forgetTarget?.let { (id, name) ->
+        ForgetDialog(name, onConfirm = {
+            onForget(id)
+            onNavigate(SettingsPage.DEVICES)
+            android.widget.Toast.makeText(context, "$name forgotten", android.widget.Toast.LENGTH_SHORT).show()
+        }, onDismiss = { forgetTarget = null })
+    }
+}
+
+@Composable
+private fun SettingsHeader(title: String) {
+    Text(title, style = MaterialTheme.typography.labelLarge, color = Ink.muted,
+         modifier = Modifier.padding(start = 16.dp, top = 16.dp, bottom = 4.dp).semantics { heading() })
+}
+
+@Composable
+private fun SettingsLink(title: String, summary: String?, indent: Boolean = false, onClick: () -> Unit) {
+    ListItem(
+        headlineContent = { Text(title) },
+        supportingContent = summary?.let { { Text(it, color = Ink.muted) } },
+        trailingContent = { Text("›", style = MaterialTheme.typography.titleLarge, color = Ink.muted) },
+        colors = ListItemDefaults.colors(containerColor = Color.Transparent),
+        modifier = Modifier.clickable(onClick = onClick).padding(start = if (indent) 16.dp else 0.dp),
+    )
+}
+
+@Composable
+private fun SettingsSwitch(title: String, subtitle: String?, checked: Boolean, enabled: Boolean, indent: Boolean = false, onChanged: (Boolean) -> Unit) {
+    ListItem(
+        headlineContent = { Text(title, color = if (enabled) Ink.ink else Ink.muted) },
+        supportingContent = subtitle?.let { { Text(it, color = Ink.muted) } },
+        trailingContent = { Switch(checked = checked, onCheckedChange = null, enabled = enabled) },
+        colors = ListItemDefaults.colors(containerColor = Color.Transparent),
+        // One TalkBack element: title, caption and the switch's state.
+        modifier = Modifier
+            .toggleable(value = checked, enabled = enabled, role = Role.Switch, onValueChange = onChanged)
+            .padding(start = if (indent) 16.dp else 0.dp),
+    )
+}
+
+@Composable
+private fun SettingsAction(title: String, detail: String, action: String, onClick: () -> Unit, indent: Boolean = false) {
+    ListItem(
+        headlineContent = { Text(title) },
+        supportingContent = { Text(detail, color = Ink.muted) },
+        trailingContent = { TextButton(onClick = onClick) { Text(action) } },
+        colors = ListItemDefaults.colors(containerColor = Color.Transparent),
+        modifier = Modifier.padding(start = if (indent) 16.dp else 0.dp),
+    )
+}
+
+@Composable
+private fun SettingsNote(title: String?, detail: String) {
+    Column(Modifier.padding(horizontal = 16.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        title?.let { Text(it, style = MaterialTheme.typography.titleSmall) }
+        Text(detail, style = MaterialTheme.typography.bodySmall, color = Ink.muted)
     }
 }
 
@@ -1498,11 +1557,11 @@ private fun AttentionCard(item: DeviceListItem, onRepair: (() -> Unit)? = null) 
 private fun ForgetDialog(name: String, onConfirm: () -> Unit, onDismiss: () -> Unit) {
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("Forget $name?") },
+        title = { Text("Forget “$name”?") },
         text = {
             Text(
-                "This phone stops connecting to $name and removes its settings. To use it again, pair both devices again. " +
-                    "$name keeps listing this phone until you forget it there too.",
+                "This phone stops connecting to $name and deletes its settings. $name keeps listing this phone " +
+                    "until you forget it there too. To use them together again, pair them again.",
             )
         },
         confirmButton = { TextButton(onClick = { onDismiss(); onConfirm() }) { Text("Forget", color = MaterialTheme.colorScheme.error) } },

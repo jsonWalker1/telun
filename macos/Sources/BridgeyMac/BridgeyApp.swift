@@ -36,6 +36,14 @@ struct BridgeyApp: App {
         let settingsWindow = SettingsWindowController(discovery: discovery, appState: appState, settings: settings,
                                                       actions: PairingActions(pairing: pairing), features: pairing.featureSurfaces)
         self.settingsWindow = settingsWindow
+        #if DEBUG
+        // Opens Settings on a tab for checking it without the menu bar: post "dev.bridgey.settings.show"
+        // with object "0"…"4" (debug builds only).
+        DistributedNotificationCenter.default().addObserver(forName: Notification.Name("dev.bridgey.settings.show"), object: nil, queue: .main) { note in
+            let tab = (note.object as? String).flatMap(Int.init).flatMap(SettingsTab.init(rawValue:))
+            Task { @MainActor in settingsWindow.show(tab: tab) }
+        }
+        #endif
         let selection = DeviceSelection()
         _deviceSelection = StateObject(wrappedValue: selection)
         let island = NotchIslandController(settings: settings, appState: appState, selection: selection,
@@ -57,7 +65,7 @@ struct BridgeyApp: App {
     }
 
     var body: some Scene {
-        MenuBarExtra("Bridgey", systemImage: appState.state.summary.menuBarSymbol) {
+        MenuBarExtra(ProductName.display, systemImage: appState.state.summary.menuBarSymbol) {
             BridgeyPanel(
                 appState: appState,
                 mediaRemote: pairing.mediaRemote,
@@ -770,230 +778,439 @@ private final class SettingsWindowController {
         self.features = features
     }
 
-    func show() {
+    /// M3: a native tabbed settings window (toolbar tabs, like System apps); one instance, the
+    /// title follows the tab, the last tab and the position are remembered.
+    func show() { show(tab: nil) }
+
+    func show(tab: SettingsTab?) {
         if window == nil {
-            let content = SettingsView(discovery: discovery, appState: appState, settings: settings, actions: actions,
-                                       features: features)
-            let created = NSWindow(contentViewController: NSHostingController(rootView: content))
-            created.title = "Bridgey Settings"
-            created.styleMask = [.titled, .closable, .miniaturizable]
-            created.setContentSize(NSSize(width: 600, height: 680))
+            let tabs = SettingsTabsController()
+            for tab in SettingsTab.allCases {
+                let content = SettingsView(tab: tab, discovery: discovery, appState: appState, settings: settings,
+                                           actions: actions, features: features)
+                let controller = NSHostingController(rootView: content)
+                controller.title = tab.title
+                let item = NSTabViewItem(viewController: controller)
+                item.label = tab.title
+                item.image = NSImage(systemSymbolName: tab.symbol, accessibilityDescription: tab.title)
+                tabs.addTabViewItem(item)
+            }
+            tabs.tabStyle = .toolbar
+            tabs.canPropagateSelectedChildViewControllerTitle = true
+            tabs.selectedTabViewItemIndex = SettingsTab.remembered.rawValue
+            let created = NSWindow(contentViewController: tabs)
+            // Settings windows have no minimize (HIG); the tabs are fixed width, long panes scroll.
+            created.styleMask = [.titled, .closable]
+            created.setContentSize(NSSize(width: 640, height: 600))
             created.isReleasedWhenClosed = false
             created.setFrameAutosaveName("BridgeySettingsWindow")
-            created.center()
+            if created.frame.origin == .zero { created.center() }
             window = created
+        }
+        if let tab, let tabs = window?.contentViewController as? NSTabViewController {
+            tabs.selectedTabViewItemIndex = tab.rawValue
         }
         NSApp.activate(ignoringOtherApps: true)
         window?.makeKeyAndOrderFront(nil)
     }
 }
 
+enum SettingsTab: Int, CaseIterable {
+    case general, devices, features, privacy, labs
+
+    var title: String {
+        switch self {
+        case .general: "General"
+        case .devices: "Devices"
+        case .features: "Features"
+        case .privacy: "Privacy"
+        case .labs: "Labs"
+        }
+    }
+
+    var symbol: String {
+        switch self {
+        case .general: "gearshape"
+        case .devices: "laptopcomputer.and.iphone"
+        case .features: "switch.2"
+        case .privacy: "hand.raised"
+        case .labs: "flask"
+        }
+    }
+
+    static let defaultsKey = "settings.window.tab"
+
+    static var remembered: SettingsTab {
+        SettingsTab(rawValue: UserDefaults.standard.integer(forKey: defaultsKey)) ?? .general
+    }
+}
+
+/// Remembers the selected tab across launches.
+private final class SettingsTabsController: NSTabViewController {
+    override func tabView(_ tabView: NSTabView, didSelect tabViewItem: NSTabViewItem?) {
+        super.tabView(tabView, didSelect: tabViewItem)
+        UserDefaults.standard.set(selectedTabViewItemIndex, forKey: SettingsTab.defaultsKey)
+    }
+}
+
 private struct SettingsView: View {
+    let tab: SettingsTab
     @ObservedObject var discovery: BonjourDiscovery
     @ObservedObject var appState: AppStateStore
     @ObservedObject var settings: BridgeySettings
     let actions: AppActions
     let features: FeatureSurfaces
     @State private var editedName = ""
+    @FocusState private var nameFocused: Bool
     @State private var forgetTarget: PairedDevice?
+    @State private var selectedDeviceID: String?
     @State private var phoneLinkStatus: String?
+    @State private var showingHistory = false
 
     private var state: AppState { appState.state }
 
-    private func pairedDeviceRow(_ device: PairedDevice) -> some View {
-        DisclosureGroup(device.name) {
-            Text("Choose what this Mac may use with this device.")
-                .font(.caption).foregroundStyle(.secondary)
-            ForEach(BridgeyFeature.allCases) { feature in featureToggle(feature, device: device) }
-            // QR Pairing v1 R4a / E5: Re-pair only for a phone this Mac authenticated over QR.
-            if device.canRepair {
-                Button("Re-pair \(device.name)…") { actions.showQrPairing(repair: device.id) }
-            } else {
-                Text(device.isMacPin
-                     ? "\(device.name) can't be re-paired in this version."
-                     : "To pair \(device.name) again, forget it here, then pair it as a new phone.")
-                    .font(.caption).foregroundStyle(.secondary)
-            }
-            Button("Forget…", role: .destructive) { forgetTarget = device }
-        }
-    }
-
-    private func featureToggle(_ feature: BridgeyFeature, device: PairedDevice) -> some View {
-        let binding = Binding<Bool>(
-            get: { settings.globalFeatures[feature] != false && settings.deviceFeatures[device.id]?[feature] != false },
-            set: {
-                settings.setForDevice(device.id, feature: feature, enabled: $0)
-                if feature == .findDevice && !$0 { actions.stopFinding(device.id) }
-            }
-        )
-        let offRemotely = device.offRemotely.contains(feature)
-        return Toggle(isOn: binding) {
-            VStack(alignment: .leading, spacing: 1) {
-                Text(feature.title)
-                if offRemotely { Text("Off on \(device.name)").font(.caption2).foregroundStyle(.orange) }
+    var body: some View {
+        Group {
+            switch tab {
+            case .general: Form { general }.formStyle(.grouped)
+            case .devices: devices
+            case .features: Form { featureSections }.formStyle(.grouped)
+            case .privacy: Form { privacy }.formStyle(.grouped)
+            case .labs: Form { labs }.formStyle(.grouped)
             }
         }
-        .disabled(settings.globalFeatures[feature] == false)
-    }
-
-    /// Paired devices: each with its features, Re-pair where QR allows it (E5), and Forget behind a
-    /// confirmation.
-    private var pairedDevicesSection: some View {
-        Section("Paired devices") {
-            if state.pairedDevices.isEmpty { Text("No paired devices").foregroundStyle(.secondary) }
-            Button("Pair New Phone…") { actions.showQrPairing(repair: nil) }
-                .disabled(state.identityRecovery != nil)
-            ForEach(state.pairedDevices) { device in pairedDeviceRow(device) }
+        .frame(width: 640, height: 560)
+        .onAppear {
+            editedName = settings.deviceName
+            actions.refreshNotificationAuthorization()
+            settings.refreshLoginItemStatus()
         }
         .alert("Forget “\(forgetTarget?.name ?? "")”?",
                isPresented: Binding(get: { forgetTarget != nil }, set: { if !$0 { forgetTarget = nil } }),
                presenting: forgetTarget) { device in
             Button("Forget", role: .destructive) { actions.forget(device.id) }
-            Button("Cancel", role: .cancel) {}
+            // Return never forgets: Cancel is the default button.
+            Button("Cancel", role: .cancel) {}.keyboardShortcut(.defaultAction)
         } message: { device in
-            Text("This Mac stops connecting to \(device.name) and removes its settings. To use it again, pair them again by scanning a new code. \(device.name) keeps listing this Mac until you forget it there too.")
+            Text("This Mac stops connecting to \(device.name) and deletes its settings. \(device.name) keeps listing this Mac until you forget it there too. To use them together again, pair them again.")
         }
     }
 
-    var body: some View {
-        Form {
-            Section("Bridgey") {
-                HStack {
-                    TextField("Device name", text: $editedName)
-                    Button("Save") {
-                        settings.setDeviceName(editedName)
-                        actions.announceDeviceName(settings.deviceName)
-                        discovery.updateDeviceName(settings.deviceName)
-                    }
-                    .disabled(editedName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || editedName == settings.deviceName)
-                }
-                LabeledContent("Version", value: Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "Development")
-                Toggle("Launch at login", isOn: Binding(
-                    get: { settings.launchAtLogin },
-                    set: { settings.setLaunchAtLogin($0) }
-                ))
-                if let message = settings.loginItemMessage { Text(message).font(.caption).foregroundStyle(.red) }
-                HStack {
-                    LabeledContent("Received files", value: settings.receiveFolderPath)
-                    Button("Choose…") { settings.chooseReceiveFolder() }
-                }
-                Toggle("Notch island (beta)", isOn: Binding(
-                    get: { settings.notchIslandEnabled },
-                    set: { settings.setNotchIslandEnabled($0) }
-                ))
-                Text("On a Mac with a notch, Bridgey grows out of the notch. Other screens keep the menu bar icon.")
-                    .font(.caption).foregroundStyle(.secondary)
-                Toggle("Allow file transfers with other Macs", isOn: Binding(
-                    get: { settings.macToMacFilesEnabled },
-                    set: { settings.setMacToMacFilesEnabled($0) }
-                ))
-                Text("Off by default. When off, this Mac neither offers files to nor accepts files from other Macs. Android devices are not affected.")
-                    .font(.caption).foregroundStyle(.secondary)
-                HStack {
-                    LabeledContent("Synced photos & videos", value: settings.syncFolderPath)
-                    Button("Choose…") { settings.chooseSyncFolder() }
-                }
-                Picker("Save synced photos to", selection: Binding(
-                    get: { settings.syncDestination },
-                    set: { settings.setSyncDestination($0) }
-                )) {
-                    ForEach(PhotoSyncDestination.allCases) { destination in
-                        Text(destination.title).tag(destination)
-                    }
+    // MARK: General
+
+    @ViewBuilder private var general: some View {
+        Section("This Mac") {
+            TextField("Name", text: $editedName)
+                .focused($nameFocused)
+                .onSubmit(saveName)
+                .onChange(of: nameFocused) { focused in if !focused { saveName() } }
+            Toggle("Launch at login", isOn: Binding(
+                get: { settings.launchAtLogin },
+                set: { settings.setLaunchAtLogin($0) }
+            ))
+            if let message = settings.loginItemMessage { Text(message).font(.caption).foregroundStyle(.red) }
+        }
+        Section("Files and photos") {
+            folderRow("Received files", path: settings.receiveFolderPath) { settings.chooseReceiveFolder() }
+            Picker("Save synced photos to", selection: Binding(
+                get: { settings.syncDestination },
+                set: { settings.setSyncDestination($0) }
+            )) {
+                ForEach(PhotoSyncDestination.allCases) { destination in
+                    Text(destination.title).tag(destination)
                 }
             }
-            Section("Features") {
-                Text("These switches control what this Mac shares with every paired device. Changes appear on a connected device immediately.")
-                    .font(.caption).foregroundStyle(.secondary)
-                ForEach(BridgeyFeature.allCases) { feature in
-                    Toggle(feature.title, isOn: Binding(
-                        get: { settings.globalFeatures[feature] != false },
-                        set: {
-                            settings.setGlobal(feature, enabled: $0)
-                            if feature == .findDevice && !$0 { actions.stopFinding(nil) }
-                        }
-                    ))
-                }
-                if settings.globalFeatures[.notifications] != false && !state.notificationsAuthorized {
-                    Button(state.notificationPermissionDetermined ? "Open notification settings" : "Enable Mac notifications") {
-                        actions.enableNotifications()
-                    }
-                }
+            if settings.syncDestination.savesToFolder {
+                folderRow("Synced photos & videos", path: settings.syncFolderPath) { settings.chooseSyncFolder() }
             }
-            Section("Phone links") {
-                Text("Make Bridgey handle tel: links from browsers and other Mac applications. The browser still asks before opening Bridgey.")
+        }
+        Section("Phone links") {
+            if handlesPhoneLinks {
+                Label("\(ProductName.display) opens phone links", systemImage: "checkmark")
+            } else {
+                Text("Make \(ProductName.display) handle tel: links from browsers and other Mac applications. The browser still asks before opening it.")
                     .font(.caption).foregroundStyle(.secondary)
-                Button("Use Bridgey for phone links") { makeDefaultPhoneLinkHandler() }
-                if let phoneLinkStatus {
-                    Text(phoneLinkStatus)
-                        .font(.caption)
-                        .foregroundStyle(phoneLinkStatus.hasPrefix("Could not") ? .red : .secondary)
-                }
+                Button("Use \(ProductName.display) for phone links") { makeDefaultPhoneLinkHandler() }
             }
-            CallAppSettingsView(calls: features.callApps, notificationApps: features.notificationActions,
-                                changed: { actions.applyCallAppVisibility() })
-            MediaSettingsView(media: features.mediaController)
-            ShortcutSettingsView(shortcuts: features.shortcuts)
-            Section("Notification history") {
-                Toggle("Keep a private local history", isOn: Binding(
-                    get: { settings.notificationHistoryEnabled },
-                    set: { settings.setNotificationHistoryEnabled($0) }
-                ))
-                Text("Off by default. When enabled, Bridgey keeps at most 200 notifications for 7 days on this Mac. Turning it off deletes the history.")
-                    .font(.caption).foregroundStyle(.secondary)
-                if settings.notificationHistoryEnabled {
-                    if state.notificationHistory.isEmpty {
-                        Text("No forwarded notifications yet.").foregroundStyle(.secondary)
-                    } else {
-                        ForEach(Array(state.notificationHistory.prefix(20))) { item in
-                            VStack(alignment: .leading, spacing: 2) {
-                                HStack {
-                                    Text(item.applicationName).font(.headline)
-                                    Spacer()
-                                    Text(item.receivedAt, format: .dateTime.day().month().hour().minute())
-                                        .font(.caption).foregroundStyle(.secondary)
-                                }
-                                if !item.title.isEmpty { Text(item.title).fontWeight(.medium) }
-                                if !item.text.isEmpty {
-                                    Text(item.text).lineLimit(3).foregroundStyle(.secondary)
-                                }
-                            }
-                            .textSelection(.enabled)
-                        }
-                        Button("Clear history", role: .destructive) { actions.clearNotificationHistory() }
-                    }
-                }
+            if let phoneLinkStatus {
+                Text(phoneLinkStatus)
+                    .font(.caption)
+                    .foregroundStyle(phoneLinkStatus.hasPrefix("Could not") ? .red : .secondary)
             }
-            NotificationActionSettingsView(actions: features.notificationActions)
-            pairedDevicesSection
-            Section("Diagnostics") {
-                Text("Exports a bounded event log without clipboard text, notification content, file names, or addresses; devices appear only as short identifier prefixes.")
-                    .font(.caption).foregroundStyle(.secondary)
-                Text("The connection history is kept only on this Mac (about 1 MB) and is included in the export.")
-                    .font(.caption).foregroundStyle(.secondary)
-                Button("Export Diagnostics…") { actions.exportDiagnostics() }
-                Button("Show Diagnostics Log Folder") { actions.revealDiagnostics() }
-                if state.bluetoothRunning {
-                    Button("Test BLE Link") { actions.testBleLinks() }
-                }
-            }
-            Text("Bridgey communicates directly over your local network. Clipboard, files, and notification content are encrypted in transit.")
+        }
+        ShortcutSettingsView(shortcuts: features.shortcuts)
+        Section {} footer: {
+            Text("\(ProductName.display) \(Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "Development")")
                 .font(.caption).foregroundStyle(.secondary)
         }
+    }
+
+    private func saveName() {
+        let trimmed = editedName.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty, trimmed != settings.deviceName else { return }
+        settings.setDeviceName(trimmed)
+        actions.announceDeviceName(settings.deviceName)
+        discovery.updateDeviceName(settings.deviceName)
+        editedName = settings.deviceName
+    }
+
+    private func folderRow(_ title: String, path: String, choose: @escaping () -> Void) -> some View {
+        LabeledContent(title) {
+            HStack {
+                Text((path as NSString).abbreviatingWithTildeInPath)
+                    .lineLimit(1).truncationMode(.middle).foregroundStyle(.secondary)
+                Button("Choose…", action: choose)
+            }
+        }
+    }
+
+    private var handlesPhoneLinks: Bool {
+        guard let url = URL(string: "tel:1"), let handler = NSWorkspace.shared.urlForApplication(toOpen: url) else { return false }
+        return Bundle(url: handler)?.bundleIdentifier == Bundle.main.bundleIdentifier
+    }
+
+    // MARK: Devices: a list beside the selected device's detail
+
+    private var devices: some View {
+        HStack(spacing: 0) {
+            VStack(alignment: .leading, spacing: 8) {
+                Button("Pair New Phone…") { actions.showQrPairing(repair: nil) }
+                    .disabled(state.identityRecovery != nil)
+                if state.identityRecovery != nil {
+                    Text("Finish setting up this Mac again first.").font(.caption).foregroundStyle(.secondary)
+                }
+                List(state.pairedDevices, selection: $selectedDeviceID) { device in
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(device.name).lineLimit(1)
+                        Text(state.device(device.id)?.item.statusText ?? "Not connected")
+                            .font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                    }
+                    .tag(device.id)
+                    .accessibilityElement(children: .combine)
+                }
+                .listStyle(.sidebar)
+            }
+            .padding(12)
+            .frame(width: 220)
+            Divider()
+            Group {
+                if let device = state.pairedDevices.first(where: { $0.id == selectedDeviceID }) ?? state.pairedDevices.first {
+                    deviceDetail(device)
+                } else {
+                    Text("No paired devices").foregroundStyle(.secondary).frame(maxWidth: .infinity, maxHeight: .infinity)
+                }
+            }
+            .frame(maxWidth: .infinity)
+        }
+    }
+
+    private func deviceDetail(_ device: PairedDevice) -> some View {
+        Form {
+            Section {
+                Text("Choose what this Mac may use with \(device.name).")
+                    .font(.caption).foregroundStyle(.secondary)
+                ForEach(BridgeyFeature.allCases) { feature in featureToggle(feature, device: device) }
+            } header: {
+                Text(device.name)
+            }
+            Section {
+                if device.canRepair {
+                    Button("Re-pair \(device.name)…") { actions.showQrPairing(repair: device.id) }
+                } else {
+                    Text(device.isMacPin
+                         ? "\(device.name) can't be re-paired in this version."
+                         : "To pair \(device.name) again, forget it here, then pair it as a new phone.")
+                        .font(.caption).foregroundStyle(.secondary)
+                }
+                Button("Forget…", role: .destructive) { forgetTarget = device }
+            }
+        }
         .formStyle(.grouped)
-        .padding(10)
-        .frame(width: 560, height: 620)
-        .onAppear {
-            editedName = settings.deviceName
-            actions.refreshNotificationAuthorization()
-            settings.refreshLoginItemStatus()
+    }
+
+    /// The effective state of both sides at the switch: off here for all devices, or off on the device.
+    private func featureToggle(_ feature: BridgeyFeature, device: PairedDevice) -> some View {
+        let globallyOff = settings.globalFeatures[feature] == false
+        let binding = Binding<Bool>(
+            get: { !globallyOff && settings.deviceFeatures[device.id]?[feature] != false },
+            set: {
+                settings.setForDevice(device.id, feature: feature, enabled: $0)
+                if feature == .findDevice && !$0 { actions.stopFinding(device.id) }
+            }
+        )
+        let caption = globallyOff ? "Turned off in Features" : device.offRemotely.contains(feature) ? "Off on \(device.name)" : nil
+        return Toggle(isOn: binding) {
+            VStack(alignment: .leading, spacing: 1) {
+                Text(feature.title)
+                if let caption { Text(caption).font(.caption).foregroundStyle(.secondary) }
+            }
+        }
+        .disabled(globallyOff)
+        .accessibilityElement(children: .combine)
+    }
+
+    // MARK: Features: one switch per feature, its options right under it
+
+    @ViewBuilder private var featureSections: some View {
+        Section {
+            Text("Turn a feature off here to turn it off with every paired device. To turn it off with one device, use Devices.")
+                .font(.caption).foregroundStyle(.secondary)
+        }
+        Section {
+            globalToggle(.notifications)
+            if settings.globalFeatures[.notifications] != false && !state.notificationsAuthorized {
+                Text("Mac notifications are off for \(ProductName.display).").font(.caption).foregroundStyle(.secondary)
+                Button(state.notificationPermissionDetermined ? "Open notification settings" : "Enable Mac notifications") {
+                    actions.enableNotifications()
+                }
+            }
+        }
+        NotificationActionSettingsView(actions: features.notificationActions)
+        Section { globalToggle(.calls) }
+        CallAppSettingsView(calls: features.callApps, notificationApps: features.notificationActions,
+                            changed: { actions.applyCallAppVisibility() })
+        Section { globalToggle(.media) }
+        MediaSettingsView(media: features.mediaController)
+        Section {
+            globalToggle(.files)
+            Toggle(isOn: Binding(
+                get: { settings.macToMacFilesEnabled },
+                set: { settings.setMacToMacFilesEnabled($0) }
+            )) {
+                VStack(alignment: .leading, spacing: 1) {
+                    Text("Allow file transfers with other Macs")
+                    Text("Off by default. Android devices are not affected.").font(.caption).foregroundStyle(.secondary)
+                }
+            }
+        }
+        Section("More") {
+            ForEach(BridgeyFeature.allCases.filter { ![.notifications, .calls, .media, .files].contains($0) && !Self.labsFeatures.contains($0) }) { feature in
+                globalToggle(feature)
+            }
+        }
+    }
+
+    static let labsFeatures: Set<BridgeyFeature> = [.remoteScreenShare]
+
+    private func globalToggle(_ feature: BridgeyFeature) -> some View {
+        Toggle(isOn: Binding(
+            get: { settings.globalFeatures[feature] != false },
+            set: {
+                settings.setGlobal(feature, enabled: $0)
+                if feature == .findDevice && !$0 { actions.stopFinding(nil) }
+            }
+        )) {
+            VStack(alignment: .leading, spacing: 1) {
+                Text(feature.title)
+                Text(feature.settingsSubtitle).font(.caption).foregroundStyle(.secondary)
+            }
+        }
+        .accessibilityElement(children: .combine)
+    }
+
+    // MARK: Privacy
+
+    @ViewBuilder private var privacy: some View {
+        Section("Notification history") {
+            Toggle("Keep a private local history", isOn: Binding(
+                get: { settings.notificationHistoryEnabled },
+                set: { settings.setNotificationHistoryEnabled($0) }
+            ))
+            Text("Off by default. When on, \(ProductName.display) keeps at most 200 notifications for 7 days on this Mac. Turning it off deletes the history.")
+                .font(.caption).foregroundStyle(.secondary)
+            if settings.notificationHistoryEnabled {
+                HStack {
+                    Button("Show History…") { showingHistory = true }
+                    Button("Clear History", role: .destructive) { actions.clearNotificationHistory() }
+                        .disabled(state.notificationHistory.isEmpty)
+                }
+            }
+        }
+        .sheet(isPresented: $showingHistory) { historySheet }
+        Section("Diagnostics") {
+            Text("Exports a bounded event log without clipboard text, notification content, file names, or addresses; devices appear only as short identifier prefixes.")
+                .font(.caption).foregroundStyle(.secondary)
+            Text("The connection history is kept only on this Mac (about 1 MB) and is included in the export.")
+                .font(.caption).foregroundStyle(.secondary)
+            Button("Export Diagnostics…") { actions.exportDiagnostics() }
+            Button("Show Diagnostics Log Folder") { actions.revealDiagnostics() }
+            #if DEBUG
+            if state.bluetoothRunning {
+                Button("Test BLE Link") { actions.testBleLinks() }
+            }
+            #endif
+        }
+        Section {} footer: {
+            Text("\(ProductName.display) connects your devices directly, over your local network or Bluetooth. Nothing goes through a server.")
+                .font(.caption).foregroundStyle(.secondary)
+        }
+    }
+
+    private var historySheet: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text("Notification History").font(.headline)
+            if state.notificationHistory.isEmpty {
+                Text("No forwarded notifications yet.").foregroundStyle(.secondary)
+            } else {
+                List(Array(state.notificationHistory.prefix(200))) { item in
+                    VStack(alignment: .leading, spacing: 2) {
+                        HStack {
+                            Text(item.applicationName).font(.headline)
+                            Spacer()
+                            Text(item.receivedAt, format: .dateTime.day().month().hour().minute())
+                                .font(.caption).foregroundStyle(.secondary)
+                        }
+                        if !item.title.isEmpty { Text(item.title).fontWeight(.medium) }
+                        if !item.text.isEmpty { Text(item.text).lineLimit(3).foregroundStyle(.secondary) }
+                    }
+                    .textSelection(.enabled)
+                }
+            }
+            HStack {
+                Spacer()
+                Button("Done") { showingHistory = false }.keyboardShortcut(.defaultAction)
+            }
+        }
+        .padding(16)
+        .frame(width: 520, height: 460)
+    }
+
+    // MARK: Labs
+
+    @ViewBuilder private var labs: some View {
+        Section {
+            Text("Early features. They may change or go away.").font(.caption).foregroundStyle(.secondary)
+        }
+        Section {
+            Toggle(isOn: Binding(
+                get: { settings.notchIslandEnabled },
+                set: { settings.setNotchIslandEnabled($0) }
+            )) {
+                VStack(alignment: .leading, spacing: 1) {
+                    Text("Notch island · Beta")
+                    Text("On a Mac with a notch, \(ProductName.display) grows out of the notch: calls, transfers, clipboard and quick actions. Other screens keep the menu bar icon.")
+                        .font(.caption).foregroundStyle(.secondary)
+                }
+            }
+        }
+        Section {
+            Toggle(isOn: Binding(
+                get: { settings.globalFeatures[.remoteScreenShare] != false },
+                set: { settings.setGlobal(.remoteScreenShare, enabled: $0) }
+            )) {
+                VStack(alignment: .leading, spacing: 1) {
+                    Text("Remote Start · Beta")
+                    Text(BridgeyFeature.remoteScreenShare.settingsSubtitle).font(.caption).foregroundStyle(.secondary)
+                }
+            }
+            .accessibilityElement(children: .combine)
         }
     }
 
     private func makeDefaultPhoneLinkHandler() {
         let applicationURL = Bundle.main.bundleURL
         guard applicationURL.pathExtension == "app" else {
-            phoneLinkStatus = "Could not register: run the installed Bridgey.app bundle."
+            phoneLinkStatus = "Could not register: run the installed \(ProductName.display) app."
             return
         }
         NSWorkspace.shared.setDefaultApplication(
@@ -1001,8 +1218,7 @@ private struct SettingsView: View {
             toOpenURLsWithScheme: "tel"
         ) { error in
             DispatchQueue.main.async {
-                phoneLinkStatus = error.map { "Could not register Bridgey: \($0.localizedDescription)" }
-                    ?? "Bridgey will now open phone links."
+                phoneLinkStatus = error.map { "Could not register \(ProductName.display): \($0.localizedDescription)" }
             }
         }
     }

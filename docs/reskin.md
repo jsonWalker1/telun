@@ -243,6 +243,41 @@ From the ux-designer review:
 - QR pairing window, file transfer window, call overlay, screen-share chrome, onboarding: Ink tokens,
   no layout change.
 
+### 4.3a Settings on both platforms (ux-designer review, 2026-11-20)
+
+Decisions: five sections on both platforms, same names and order: **General, Devices, Features,
+Privacy, Labs** (Labs now). Mac Settings stays dark (Ink decision), system grouped Form inside,
+no Ink tokens there. KVM is called **Control from Mac**. Diagnostics file: `Telun-Diagnostics.json`.
+
+- **General.** Mac: This Mac (Name committed on Return / focus loss, Launch at login) · Files and
+  photos (received folder, photo destination, synced folder hidden for "Photos only"; paths with
+  "~", middle truncation, Choose… inside the row) · Phone links (shows "Telun opens phone links"
+  when it already does) · Keyboard shortcuts · version as a footer. Android: This phone (Name) ·
+  Telun notifications · Background reliability · Quick Settings tip · Turn off Telun last, under a
+  divider.
+- **Devices.** Mac: a list (≈200 pt) beside a detail Form (HStack, not NavigationSplitView), "Pair
+  New Phone…" on top (disabled with a reason during identity recovery). Android: list screen with
+  "Scan pairing code" on top → a device screen. Device detail: per-device switches with captions
+  `Turned off in Features` / `Off on {name}` (secondary colour, part of the accessibility value) ·
+  `Re-pair {name}…` (Android without …) · `Forget…` (Android `Forget`) last. No raw device ID.
+- **Features.** Intro: `Turn a feature off here to turn it off with every paired device. To turn it
+  off with one device, use Devices.` One switch per feature with a one-line subtitle; options right
+  under it: Notifications (permission, apps, actions), Calls (call apps / call controls), Media,
+  Files (Mac: other Macs), Photos (Android: existing library). Android: notification apps on their
+  own screen with search and Allowed / Not allowed groups, app name only.
+- **Privacy.** Mac: notification history switch + Show History… (a sheet) + Clear. Both:
+  Diagnostics; note `Telun connects your devices directly, over your local network or Bluetooth.
+  Nothing goes through a server.` No "Test BLE Link" in release builds.
+- **Labs** (each item "Beta"). Mac: Notch island · Remote Screen Share · KVM Input. Android: Remote
+  Start · Pocket Mode (+ automatic detection) · Control from Mac (+ accessibility service) · later
+  the camera ring.
+- **Forget** (both): title `Forget “{name}”?`, message `This Mac stops connecting to {name} and
+  deletes its settings. {name} keeps listing this Mac until you forget it there too. To use them
+  together again, pair them again.` (Android: "This phone" / "this phone"); buttons Forget
+  (destructive) and Cancel (default; Return never forgets). Android: Snackbar `{name} forgotten`.
+- Mac window: no minimize button, no extra padding around the Form.
+- Open: whether "encrypted in transit" is accurate (security-reviewer, only if asked).
+
 ### 4.4 Mac integration (behaviour, from the brief; not the look)
 
 | Item | State / place in the order |

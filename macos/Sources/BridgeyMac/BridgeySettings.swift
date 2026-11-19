@@ -20,6 +20,27 @@ enum BridgeyFeature: String, CaseIterable, Identifiable {
     case temperature
 
     var id: String { rawValue }
+    /// One line under the switch in Settings: what the feature does, in plain words.
+    var settingsSubtitle: String {
+        switch self {
+        case .clipboard: "Send and receive copied text."
+        case .files: "Send and receive files."
+        case .notifications: "Show your phone's notifications on this Mac."
+        case .battery: "Show a device's battery level."
+        case .findDevice: "Ring a lost device, and let it ring this Mac."
+        case .ping: "Play a short alert on a device."
+        case .links: "Open a link from one device on the other."
+        case .media: "Control your phone's music from this Mac."
+        case .calls: "See calls on this Mac, answer them and place them."
+        case .photoSync: "Copy new photos and videos from your phone to this Mac."
+        case .remoteScreenShare: "Let a trusted Mac start showing your phone's screen."
+        case .storage: "Show how much storage a device has free."
+        case .memory: "Show how much memory a device uses."
+        case .cpu: "Show how busy a device's processor is."
+        case .temperature: "Show whether a device is running hot."
+        }
+    }
+
     var title: String {
         switch self {
         case .clipboard: "Clipboard"

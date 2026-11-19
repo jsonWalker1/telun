@@ -1821,8 +1821,8 @@ final class PairingCoordinator: ObservableObject {
 
     private static func saveDiagnostics(_ report: Data) {
         let panel = NSSavePanel()
-        panel.title = "Export Bridgey Diagnostics"
-        panel.nameFieldStringValue = "Bridgey-Diagnostics.json"
+        panel.title = "Export \(ProductName.display) Diagnostics"
+        panel.nameFieldStringValue = "\(ProductName.display)-Diagnostics.json"
         panel.allowedContentTypes = [.json]
         NSApp.activate(ignoringOtherApps: true)
         guard panel.runModal() == .OK, let url = panel.url else { return }

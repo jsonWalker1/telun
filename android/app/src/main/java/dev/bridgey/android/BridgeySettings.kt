@@ -18,7 +18,7 @@ enum class BridgeyFeature(val key: String, val title: String) {
     CALLS("calls", "Calls from Mac"),
     PHOTO_SYNC("photo_sync", "Photo & video sync"),
     REMOTE_SCREEN_SHARE("remote_screen_share", "Remote Start from Trusted Mac"),
-    KVM_INPUT("kvm_input", "KVM Input (mouse & keyboard from Mac)"),
+    KVM_INPUT("kvm_input", "Control from Mac"),
     STORAGE("storage", "Storage information"),
     MEMORY("memory", "Memory (RAM) information"),
     CPU("cpu", "CPU usage"),

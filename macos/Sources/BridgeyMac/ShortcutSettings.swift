@@ -31,7 +31,7 @@ final class ShortcutSettings: ObservableObject {
     func setKey(_ key: String, for action: ShortcutAction) {
         guard key == "Off" || Self.keys.contains(where: { $0.0 == key }) else { return }
         guard key == "Off" || !keys.contains(where: { $0.key != action && $0.value == key }) else {
-            error = "That shortcut is already assigned to another Bridgey action"; return
+            error = "That shortcut is already assigned to another \(ProductName.display) action"; return
         }
         keys[action] = key
         UserDefaults.standard.set(key, forKey: "shortcuts.\(action.rawValue)")

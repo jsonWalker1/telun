@@ -71,7 +71,7 @@ struct MediaSettingsView: View {
                     GlobalMediaCommandCenter.requestHardwareKeyAccess()
                     GlobalMediaCommandCenter.openInputMonitoringSettings()
                 }
-                Text("Needs Input Monitoring access (Privacy & Security) so Bridgey can see your keyboard's media keys. Bridgey never reads anything you type.")
+                Text("Needs Input Monitoring access (Privacy & Security) so \(ProductName.display) can see your keyboard's media keys. \(ProductName.display) never reads anything you type.")
                     .font(.caption).foregroundStyle(Ink.muted)
             }
             if !AXIsProcessTrusted() {
