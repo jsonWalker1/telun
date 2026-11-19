@@ -127,13 +127,13 @@ final class CallsTests: XCTestCase {
     }
 
     func testAudioRouteLabelsUseAGenericBluetoothLabelWhenNoDeviceNameIsReported() {
-        XCTAssertEqual(audioRouteLabel("EARPIECE", bluetoothName: nil), "📱 Phone")
-        XCTAssertEqual(audioRouteLabel("SPEAKER", bluetoothName: nil), "🔊 Speaker")
-        XCTAssertEqual(audioRouteLabel("BLUETOOTH", bluetoothName: nil), "🎧 Bluetooth")
+        XCTAssertEqual(audioRouteLabel("EARPIECE", bluetoothName: nil), "Phone")
+        XCTAssertEqual(audioRouteLabel("SPEAKER", bluetoothName: nil), "Speaker")
+        XCTAssertEqual(audioRouteLabel("BLUETOOTH", bluetoothName: nil), "Bluetooth")
     }
 
     func testAudioRouteLabelUsesTheReportedBluetoothDeviceNameWhenAvailable() {
-        XCTAssertEqual(audioRouteLabel("BLUETOOTH", bluetoothName: "Galaxy Buds"), "🎧 Galaxy Buds")
+        XCTAssertEqual(audioRouteLabel("BLUETOOTH", bluetoothName: "Galaxy Buds"), "Galaxy Buds")
     }
 
     func testRemoteCallStatusDefaultsToNoAudioRoutesForBackwardCompatibility() {

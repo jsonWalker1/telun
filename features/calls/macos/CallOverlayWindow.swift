@@ -166,7 +166,7 @@ private struct CallOverlayView: View {
                 HStack(spacing: 12) {
                     Image(systemName: finished.outcome == .missed ? "phone.arrow.down.left" : "phone.down.fill")
                         .font(.title2)
-                        .foregroundStyle(finished.outcome == .missed ? .red : .secondary)
+                        .foregroundStyle(Ink.muted)
                         .frame(width: 32)
                     VStack(alignment: .leading, spacing: 1) {
                         Text(finishedRemoteCallTitle(finished.outcome))
@@ -182,11 +182,13 @@ private struct CallOverlayView: View {
             }
         }
         .frame(width: callOverlayWidth, height: isCompact ? callOverlayCompactHeight : callOverlayFullHeight)
-        .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
+        // Reskin: an opaque Ink card with a hairline, like the panel's cards.
+        .background(Ink.panel, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
         .overlay {
             RoundedRectangle(cornerRadius: 20, style: .continuous)
-                .strokeBorder(.white.opacity(0.18))
+                .strokeBorder(Ink.line)
         }
+        .foregroundStyle(Ink.ink)
     }
 
     /// One line for a call in progress: who, expand, and its first action (Hang Up).
@@ -195,7 +197,7 @@ private struct CallOverlayView: View {
         HStack(spacing: 12) {
             Image(systemName: "phone.fill")
                 .font(.title3)
-                .foregroundStyle(.green)
+                .foregroundStyle(Ink.ink)
                 .frame(width: 32)
             VStack(alignment: .leading, spacing: 1) {
                 Text(remoteCallStatusTitle(call.type))
@@ -227,17 +229,20 @@ private struct CallOverlayView: View {
         .padding(.horizontal, 16)
     }
 
+    /// Call colours, the one exception to "no green": answer green, end red, everything else Ink.
     private func callActionColor(_ title: String) -> Color {
-        title.localizedCaseInsensitiveContains("answer") ? .green : .red
+        if NotchCall.isAnswer(title) { return Color(nsColor: .systemGreen) }
+        if NotchCall.isEnd(title) { return Color(nsColor: .systemRed) }
+        return Ink.chip
     }
 }
 
 // BRIDGEY CALL CONTINUITY: presentation only - never invents a device name Android didn't report.
 func audioRouteLabel(_ route: String, bluetoothName: String?) -> String {
     switch route {
-    case "EARPIECE": return "📱 Phone"
-    case "SPEAKER": return "🔊 Speaker"
-    case "BLUETOOTH": return bluetoothName.map { "🎧 \($0)" } ?? "🎧 Bluetooth"
+    case "EARPIECE": return "Phone"
+    case "SPEAKER": return "Speaker"
+    case "BLUETOOTH": return bluetoothName ?? "Bluetooth"
     default: return route
     }
 }
