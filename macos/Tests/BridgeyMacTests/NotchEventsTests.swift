@@ -1,0 +1,72 @@
+import XCTest
+@testable import BridgeyMac
+
+/// Notch N2: which short moments two successive states produce, and what the wings show.
+final class NotchEventsTests: XCTestCase {
+    private func device(_ id: String, _ name: String, battery: Int? = nil) -> DeviceState {
+        let item = DeviceListItem(deviceID: id, name: name, platform: .android, kind: .phone, isConnected: true)
+        return DeviceState(item: item, canRepair: false, isRouted: false, transport: nil, bluetoothNote: nil,
+                           battery: battery.map { .value(RemoteBatteryStatus(level: $0, isCharging: false)) } ?? .waiting,
+                           storage: .off, memory: .off, cpu: .off, temperature: .off, carriesLegacyFeatures: false,
+                           commands: [], quickActionsTurnedOff: false)
+    }
+
+    private func transfer(_ percent: Int?, id: String = "t1", outgoing: Bool = true) -> TransferSummary {
+        TransferSummary(id: id, name: "a.pdf", peerName: "Galaxy S23", outgoing: outgoing, percent: percent)
+    }
+
+    func testLaunchIsNotAnArrivalButANewDeviceIs() {
+        var state = AppState()
+        state.devices = [device("p", "Galaxy S23")]
+        XCTAssertEqual(NotchEvents.diff(from: nil, to: state), [])
+        var next = state
+        next.devices.append(device("q", "Pixel 8", battery: 80))
+        XCTAssertEqual(NotchEvents.diff(from: state, to: next), [.arrive(name: "Pixel 8", battery: 80)])
+        XCTAssertEqual(NotchEvents.diff(from: next, to: next), [])
+    }
+
+    func testEveryClipboardArrivalIsAMoment() {
+        var old = AppState()
+        old.clipboardArrival = ClipboardArrival(count: 1, deviceName: "Galaxy S23")
+        var new = old
+        XCTAssertEqual(NotchEvents.diff(from: old, to: new), [])
+        new.clipboardArrival = ClipboardArrival(count: 2, deviceName: "Galaxy S23")
+        XCTAssertEqual(NotchEvents.diff(from: old, to: new), [.clipboard(from: "Galaxy S23")])
+    }
+
+    func testOnlyATransferThatReachedTheEndSaysSent() {
+        var old = AppState()
+        old.activeTransfer = transfer(100)
+        XCTAssertEqual(NotchEvents.diff(from: old, to: AppState()), [.finished(outgoing: true, name: "a.pdf", peer: "Galaxy S23")])
+        old.activeTransfer = transfer(40)
+        XCTAssertEqual(NotchEvents.diff(from: old, to: AppState()), [], "a cancelled or failed transfer says nothing here")
+        var still = AppState()
+        still.activeTransfer = transfer(60)
+        XCTAssertEqual(NotchEvents.diff(from: old, to: still), [], "progress is not an event")
+    }
+
+    func testThePercentIsReadFromTheStatusLine() {
+        XCTAssertEqual(TransferSummary.percent(in: "Sending a.pdf → S23: 42% · 3 MB / 7 MB · 1 MB/s · 4 sec left"), 42)
+        XCTAssertEqual(TransferSummary.percent(in: "Receiving a.pdf ← S23: 100% · 7 MB / 7 MB"), 100)
+        XCTAssertNil(TransferSummary.percent(in: "Waiting for Galaxy S23…"))
+        XCTAssertEqual(TransferSummary.percent(in: FileTransferText.verifying("a.pdf", on: "S23")), 100,
+                       "the receiver's check comes after the last byte: a transfer ending there finished")
+    }
+
+    func testATransferShowsUnderATransientAndAboveMedia() {
+        var inputs = NotchInputs(transferring: true, mediaPlaying: true)
+        XCTAssertEqual(inputs.resolve, .transfer)
+        inputs.transient = .clipboard
+        XCTAssertEqual(inputs.resolve, .clipboard)
+        inputs.transient = nil
+        inputs.call = .active
+        XCTAssertEqual(inputs.resolve, .call, "a transfer never hides a call")
+        XCTAssertEqual(NotchTransient.sent.duration, 1.6)
+        XCTAssertEqual(NotchTransient.arrive.duration, 2.4)
+    }
+
+    func testEveryMomentHasWordsForVoiceOver() {
+        XCTAssertEqual(NotchCompactContent(.arrive(name: "Galaxy S23", battery: nil)).announcement, "Galaxy S23 connected")
+        XCTAssertEqual(NotchCompactContent(.finished(outgoing: false, name: "a.pdf", peer: "S23")).announcement, "a.pdf received from S23")
+    }
+}

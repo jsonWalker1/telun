@@ -1,0 +1,176 @@
+import AppKit
+import SwiftUI
+
+/// Notch island N2 (docs/reskin.md §4.1): the short moments. `NotchEvents` turns two successive
+/// AppStates into what the island should say; `NotchCompactView` draws it in the two wings beside
+/// the camera, at notch height.
+
+enum NotchEvent: Equatable {
+    /// A device connected: its name and, if known, its battery.
+    case arrive(name: String, battery: Int?)
+    /// Text from a device landed on this Mac's clipboard.
+    case clipboard(from: String)
+    /// A transfer finished: sent (outgoing) or received.
+    case finished(outgoing: Bool, name: String, peer: String)
+}
+
+enum NotchEvents {
+    /// Nothing on the first state (launch is not an arrival).
+    static func diff(from old: AppState?, to new: AppState) -> [NotchEvent] {
+        guard let old else { return [] }
+        var events: [NotchEvent] = []
+        let before = Set(old.connectedDevices.map(\.id))
+        for device in new.connectedDevices where !before.contains(device.id) {
+            events.append(.arrive(name: device.item.name, battery: device.battery.current?.level))
+        }
+        if let arrival = new.clipboardArrival, arrival.count != old.clipboardArrival?.count {
+            events.append(.clipboard(from: arrival.deviceName))
+        }
+        // A transfer that ended at full progress finished; a cancelled or failed one says nothing here
+        // (the transfer window and notifications say it).
+        if let ended = old.activeTransfer, new.activeTransfer?.id != ended.id, (ended.percent ?? 0) >= 99 {
+            events.append(.finished(outgoing: ended.outgoing, name: ended.name, peer: ended.peerName))
+        }
+        return events
+    }
+}
+
+/// What the compact wings show right now.
+enum NotchCompactContent: Hashable {
+    case arrive(name: String, battery: Int?)
+    case clipboard(from: String)
+    case transfer(name: String, outgoing: Bool, percent: Int?)
+    case finished(outgoing: Bool, name: String, peer: String)
+
+    var transient: NotchTransient? {
+        switch self {
+        case .arrive: .arrive
+        case .clipboard: .clipboard
+        case .finished: .sent
+        case .transfer: nil
+        }
+    }
+
+    /// VoiceOver announcement for the moment.
+    var announcement: String {
+        switch self {
+        case let .arrive(name, _): "\(name) connected"
+        case let .clipboard(from): "Clipboard from \(from)"
+        case let .transfer(name, outgoing, _): outgoing ? "Sending \(name)" : "Receiving \(name)"
+        case let .finished(outgoing, name, peer): outgoing ? "\(name) sent to \(peer)" : "\(name) received from \(peer)"
+        }
+    }
+
+    init(_ event: NotchEvent) {
+        switch event {
+        case let .arrive(name, battery): self = .arrive(name: name, battery: battery)
+        case let .clipboard(from): self = .clipboard(from: from)
+        case let .finished(outgoing, name, peer): self = .finished(outgoing: outgoing, name: name, peer: peer)
+        }
+    }
+}
+
+@MainActor
+final class NotchCompactModel: ObservableObject {
+    @Published var content: NotchCompactContent?
+    /// The shape's current width, so each wing knows its room.
+    @Published var width: CGFloat = 0
+    /// Bumped on every arrival: the Filament line runs once along the bottom edge.
+    @Published var latch = 0
+}
+
+struct NotchCompactView: View {
+    @ObservedObject var model: NotchCompactModel
+    let notch: NotchGeometry
+    let maxWidth: CGFloat
+
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var latchProgress: CGFloat = 0
+    @State private var latchOpacity: Double = 0
+
+    /// Each wing: half of what the shape adds to the notch, less 10 pt beside the camera and 14 pt
+    /// from the rounded outer edge.
+    private var wing: CGFloat { max(0, (model.width - notch.width) / 2 - 24) }
+
+    var body: some View {
+        ZStack(alignment: .bottom) {
+            HStack(spacing: 0) {
+                left.frame(width: wing, alignment: .leading)
+                Color.clear.frame(width: notch.width + 20)
+                right.frame(width: wing, alignment: .trailing)
+            }
+            .frame(width: model.width, height: notch.height)
+            .font(.system(size: 12, weight: .medium))
+            .foregroundStyle(Ink.ink)
+            .lineLimit(1)
+            .id(model.content)
+            .transition(.opacity)
+
+            // The Filament latch: one line along the bottom edge on arrival.
+            Rectangle()
+                .fill(Ink.filament)
+                .frame(width: max(0, model.width - 24) * latchProgress, height: 1.5)
+                .opacity(latchOpacity)
+        }
+        .frame(width: maxWidth, height: notch.height)
+        .animation(.easeInOut(duration: 0.15), value: model.content)
+        .environment(\.colorScheme, .dark)
+        .onChange(of: model.latch) { _ in runLatch() }
+        .accessibilityHidden(true)
+    }
+
+    private func runLatch() {
+        guard !reduceMotion else { return }
+        latchProgress = 0
+        latchOpacity = 1
+        withAnimation(.timingCurve(0.3, 0.7, 0.2, 1, duration: 0.6)) { latchProgress = 1 }
+        withAnimation(.easeOut(duration: 0.5).delay(0.6)) { latchOpacity = 0 }
+    }
+
+    @ViewBuilder private var left: some View {
+        switch model.content {
+        case let .arrive(name, _):
+            Label(name, systemImage: "smartphone")
+        case let .clipboard(from):
+            Label(from, systemImage: "doc.on.clipboard")
+        case let .transfer(name, outgoing, _):
+            Label(name, systemImage: outgoing ? "arrow.up" : "arrow.down").truncationMode(.middle)
+        case let .finished(outgoing, _, _):
+            Label(outgoing ? "Sent" : "Received", systemImage: "checkmark")
+        case nil:
+            EmptyView()
+        }
+    }
+
+    @ViewBuilder private var right: some View {
+        switch model.content {
+        case let .arrive(_, battery):
+            HStack(spacing: 5) {
+                InkStatusDot(status: .connected)
+                Text(battery.map { "\($0) %" } ?? "Connected").foregroundStyle(Ink.muted)
+            }
+        case .clipboard:
+            Text("⌘V").foregroundStyle(Ink.muted)
+        case let .transfer(_, _, percent):
+            HStack(spacing: 6) {
+                Text(percent.map { "\($0) %" } ?? "…").monospacedDigit().foregroundStyle(Ink.muted)
+                ZStack {
+                    Circle().stroke(Ink.line, lineWidth: 2)
+                    Circle().trim(from: 0, to: CGFloat(percent ?? 0) / 100)
+                        .stroke(Ink.filament, style: StrokeStyle(lineWidth: 2, lineCap: .round))
+                        .rotationEffect(.degrees(-90))
+                }
+                .frame(width: 13, height: 13)
+            }
+        case let .finished(_, name, _):
+            Text(name).foregroundStyle(Ink.muted).truncationMode(.middle)
+        case nil:
+            EmptyView()
+        }
+    }
+}
+
+/// The compact content never takes a click: the shape underneath does (a click opens the overview).
+final class NotchPassthroughHostingView<Content: View>: NSHostingView<Content> {
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
+}

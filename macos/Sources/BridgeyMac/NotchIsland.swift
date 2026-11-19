@@ -30,6 +30,9 @@ final class NotchIslandController {
             .removeDuplicates()
             .sink { [weak self] _ in Task { @MainActor in self?.rebuild() } }
             .store(in: &cancellables)
+        appState.$state
+            .sink { [weak self] state in Task { @MainActor in self?.stateChanged(state) } }
+            .store(in: &cancellables)
         observers.append(NotificationCenter.default.addObserver(
             forName: NSApplication.didChangeScreenParametersNotification, object: nil, queue: .main
         ) { [weak self] _ in Task { @MainActor in self?.rebuild() } })
@@ -57,9 +60,19 @@ final class NotchIslandController {
             onHeight: { [weak created] height in created?.setOverviewHeight(height) }
         )
         created.setOverview(NSHostingView(rootView: view), size: size)
+        if let lastState { created.update(events: [], state: lastState) }
         created.orderFrontRegardless()
         panel = created
         builtFor = (target.screen.frame, target.notch)
+    }
+
+    /// N2: the short moments come from what changed between two states.
+    private var lastState: AppState?
+
+    private func stateChanged(_ state: AppState) {
+        let events = NotchEvents.diff(from: lastState, to: state)
+        lastState = state
+        panel?.update(events: events, state: state)
     }
 
     private static func notchedScreen() -> (screen: NSScreen, notch: NotchGeometry)? {
@@ -81,11 +94,17 @@ final class NotchPanel: NSPanel {
     private let island: NotchIslandView
     private let overviewModel: NotchOverviewModel
     private var overviewHost: NSView?
+    private let notch: NotchGeometry
+    private let compactModel = NotchCompactModel()
+    private var transientContent: NotchCompactContent?
+    private var transferContent: NotchCompactContent?
+    private var transientWork: DispatchWorkItem?
     private var monitors: [Any] = []
     private var escapeMonitor: Any?
 
     init(screen: NSScreen, notch: NotchGeometry, overview: NotchOverviewModel) {
         overviewModel = overview
+        self.notch = notch
         let widest = NotchState.largest.map { $0.spec.width * notch.width }.max() ?? notch.width
         let tallest = NotchState.largest.map { $0.spec.height * notch.height }.max() ?? notch.height
         let size = CGSize(width: ceil(widest + 2 * NotchOutline.maxFillet + 8), height: ceil(tallest + 8))
@@ -103,6 +122,11 @@ final class NotchPanel: NSPanel {
         ignoresMouseEvents = true
         acceptsMouseMovedEvents = true
         contentView = island
+        let compactWidth = NotchState.ringing.spec.width * notch.width
+        let compact = NotchPassthroughHostingView(rootView: NotchCompactView(model: compactModel, notch: notch, maxWidth: compactWidth))
+        compact.frame = CGRect(x: island.bounds.midX - compactWidth / 2, y: 0, width: compactWidth, height: notch.height)
+        island.addSubview(compact)
+        island.onStateChange = { [weak self] _ in self?.refreshCompact() }
         island.onExpand = { [weak self] in
             guard let self else { return }
             showOverview(true)
@@ -176,8 +200,52 @@ final class NotchPanel: NSPanel {
         island.collapse()
     }
 
+    /// N2: a running transfer is a state of its own; events become timed transients (the newest wins).
+    func update(events: [NotchEvent], state: AppState) {
+        transferContent = state.activeTransfer.map {
+            .transfer(name: $0.name, outgoing: $0.outgoing, percent: $0.percent)
+        }
+        island.setTransferring(transferContent != nil)
+        for event in events { show(NotchCompactContent(event)) }
+        refreshCompact()
+    }
+
+    private func show(_ content: NotchCompactContent) {
+        guard let transient = content.transient else { return }
+        transientContent = content
+        if case .arrive = content { compactModel.latch += 1 }
+        NSAccessibility.post(element: island, notification: .announcementRequested, userInfo: [
+            .announcement: content.announcement,
+            .priority: NSAccessibilityPriorityLevel.medium.rawValue,
+        ])
+        island.setTransient(transient)
+        transientWork?.cancel()
+        let work = DispatchWorkItem { [weak self] in
+            guard let self else { return }
+            transientContent = nil
+            island.setTransient(nil)
+            refreshCompact()
+        }
+        transientWork = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + transient.duration, execute: work)
+    }
+
+    /// The wings show the content of the state the island resolved to (none while expanded or idle).
+    private func refreshCompact() {
+        let state = island.currentState
+        let content: NotchCompactContent?
+        switch state {
+        case .arrive, .clipboard, .sent: content = transientContent
+        case .transfer: content = transferContent
+        default: content = nil
+        }
+        compactModel.width = state.spec.width * notch.width
+        if compactModel.content != content { compactModel.content = content }
+    }
+
     /// The controller's teardown; an AppKit-initiated close is not one.
     func tearDown() {
+        transientWork?.cancel()
         monitors.forEach(NSEvent.removeMonitor)
         monitors = []
         if let escapeMonitor { NSEvent.removeMonitor(escapeMonitor) }
@@ -210,6 +278,7 @@ final class NotchPanel: NSPanel {
 final class NotchIslandView: NSView {
     var onExpand: (() -> Void)?
     var onCollapse: (() -> Void)?
+    var onStateChange: ((NotchState) -> Void)?
 
     private let notch: NotchGeometry
     private let shape = CAShapeLayer()
@@ -257,6 +326,10 @@ final class NotchIslandView: NSView {
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
 
     private var state: NotchState { inputs.resolve }
+    var currentState: NotchState { state }
+
+    func setTransient(_ transient: NotchTransient?) { update { $0.transient = transient } }
+    func setTransferring(_ transferring: Bool) { update { $0.transferring = transferring } }
 
     func shapeContains(_ point: CGPoint) -> Bool {
         shape.path?.contains(point) ?? false
@@ -320,6 +393,7 @@ final class NotchIslandView: NSView {
         change(&inputs)
         guard state != before else { return }
         updateAccessibility()
+        onStateChange?(state)
         animate()
     }
 

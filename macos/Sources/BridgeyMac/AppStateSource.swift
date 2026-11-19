@@ -43,6 +43,11 @@ extension PairingCoordinator {
         core.notificationsAuthorized = notificationsAuthorized
         core.notificationPermissionDetermined = notificationPermissionDetermined
         core.fileTransferCount = fileTransfers.count
+        core.activeTransfer = fileTransfers.values.filter(\.active).max { $0.startedAt < $1.startedAt }.map {
+            TransferSummary(id: $0.id, name: $0.name, peerName: $0.peerName, outgoing: $0.outgoing,
+                            percent: TransferSummary.percent(in: $0.status))
+        }
+        core.clipboardArrival = clipboardArrival
         core.remoteCall = remoteCall
         core.macRinging = macRinging
         core.notices = CardNotices(clipboard: clipboardStatus, ping: pingStatus, call: callStatus)

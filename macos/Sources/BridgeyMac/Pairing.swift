@@ -296,6 +296,8 @@ final class PairingCoordinator: ObservableObject {
         didSet { if identityRecovery != oldValue { qrInvalidate(.identityChanged) } }
     }
     @Published private(set) var clipboardStatus: String? = nil
+    /// Notch N2: the last clipboard that arrived from a device (UI signal only).
+    @Published private(set) var clipboardArrival: ClipboardArrival?
     /// MD-4c: the latest telemetry of each peer, keyed by deviceId (never by routing).
     @Published private(set) var telemetry = DeviceTelemetryStore()
     @Published private(set) var notificationsAuthorized = false
@@ -1832,6 +1834,10 @@ final class PairingCoordinator: ObservableObject {
         NSWorkspace.shared.activateFileViewerSelecting([directory])
     }
 
+    private func noteClipboardArrival(from deviceID: String) {
+        clipboardArrival = ClipboardArrival(count: (clipboardArrival?.count ?? 0) + 1, deviceName: displayName(deviceID))
+    }
+
     /// M1: a received file is announced with a notification (Show in Finder / Open) instead of
     /// opening Finder and taking focus.
     private func notifyReceivedFile(_ url: URL, from deviceID: String) {
@@ -2761,6 +2767,7 @@ final class PairingCoordinator: ObservableObject {
             NSPasteboard.general.setString(text, forType: .string)
             if let html { NSPasteboard.general.setData(Data(html.utf8), forType: .html) }
             diagnostics.record(category: "clipboard", event: html == nil ? "text_received" : "rich_received", outcome: "ble")
+            noteClipboardArrival(from: deviceID)
             send(to: deviceID, kind: "clipboard.ack", payload: Data(), messageID: messageID, deliveryClass: .smallControl)
         case "clipboard.ack", "clipboard.rejected":
             guard let messageID = parseBleClipboard(plaintext)?.messageID else { return }
@@ -3573,6 +3580,7 @@ final class PairingCoordinator: ObservableObject {
                 if let html { NSPasteboard.general.setData(Data(html.utf8), forType: .html) }
                 diagnostics.record(category: "clipboard", event: html == nil ? "text_received" : "rich_received")
                 NSLog("PLUGIN clipboard received")
+                noteClipboardArrival(from: senderID)
                 current.send(PairingMessage(kind: "clipboard.ack", sessionId: current.id, messageId: messageID))
             case "clipboard.ack":
                 guard let sender = peers.connectedDeviceID(of: current), let messageID = message.messageId else { return }

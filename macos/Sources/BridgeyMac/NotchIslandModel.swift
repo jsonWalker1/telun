@@ -58,6 +58,14 @@ enum NotchState: Equatable {
 enum NotchTransient: Equatable {
     case arrive, clipboard, transfer, sent, ended
 
+    /// How long it stays (v3 study): 2.4 s, "Sent" and "Call ended" 1.6 s.
+    var duration: TimeInterval {
+        switch self {
+        case .sent, .ended: 1.6
+        default: 2.4
+        }
+    }
+
     var state: NotchState {
         switch self {
         case .arrive: .arrive
@@ -79,6 +87,8 @@ struct NotchInputs: Equatable {
     var drag: Drag = .none
     var overviewOpen = false
     var transient: NotchTransient?
+    /// A file transfer is running: shown when no timed transient is.
+    var transferring = false
     var mediaPlaying = false
     var hovering = false
 
@@ -98,6 +108,7 @@ struct NotchInputs: Equatable {
         }
         if overviewOpen { return .overview }
         if let transient { return transient.state }
+        if transferring { return .transfer }
         if mediaPlaying { return .media }
         return hovering ? .hover : .idle
     }

@@ -100,6 +100,30 @@ struct StillPairedDevice: Equatable {
     let name: String
 }
 
+/// Notch N2: the transfer in progress, for its compact state (name, direction, percent).
+struct TransferSummary: Equatable {
+    let id: String
+    let name: String
+    let peerName: String
+    let outgoing: Bool
+    let percent: Int?
+
+    /// The percent from a transfer status line ("Sending a.pdf → S23: 42% · 3 MB / …"); nil before
+    /// the first progress update.
+    static func percent(in status: String) -> Int? {
+        // After the last byte the sender waits for the receiver's check ("Verifying a.pdf on S23…").
+        if status.hasPrefix("Verifying") { return 100 }
+        guard let range = status.range(of: #"(\d{1,3})%"#, options: .regularExpression) else { return nil }
+        return Int(status[range].dropLast()).map { min(100, $0) }
+    }
+}
+
+/// Notch N2: text arrived on this Mac's clipboard from a device; `count` changes on every arrival.
+struct ClipboardArrival: Equatable {
+    let count: Int
+    let deviceName: String
+}
+
 struct AppState: Equatable {
     /// Set while this Mac's own key is lost or unusable (Reset Identity is the way out).
     var identityRecovery: MacIdentity.Status?
@@ -117,6 +141,8 @@ struct AppState: Equatable {
     var notificationPrompt: NotificationPrompt?
     var fileTransferCount = 0
     var fileTransferActive = false
+    var activeTransfer: TransferSummary?
+    var clipboardArrival: ClipboardArrival?
     /// The routed phone's call (legacy single-peer); the card shows it only when it carries legacy features.
     var remoteCall: RemoteCallStatus?
     /// A phone asked this Mac to ring (Find).
@@ -172,6 +198,8 @@ struct CoreSnapshot {
     var notificationsAuthorized = false
     var notificationPermissionDetermined = false
     var fileTransferCount = 0
+    var activeTransfer: TransferSummary?
+    var clipboardArrival: ClipboardArrival?
     var remoteCall: RemoteCallStatus?
     var macRinging = false
     var notices = CardNotices()
@@ -209,6 +237,8 @@ enum AppStateProjector {
         }
         state.fileTransferCount = core.fileTransferCount
         state.fileTransferActive = core.fileTransferActive
+        state.activeTransfer = core.activeTransfer
+        state.clipboardArrival = core.clipboardArrival
         state.remoteCall = core.remoteCall
         state.macRinging = core.macRinging
         state.notices = core.notices
