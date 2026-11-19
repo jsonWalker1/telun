@@ -25,6 +25,8 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
@@ -70,6 +72,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
@@ -517,17 +520,36 @@ private fun BridgeyApp(
     Scaffold(
         containerColor = MaterialTheme.colorScheme.background,
         topBar = {
+            // Reskin §5.2: the product name with the status dot and words; Settings is its own screen
+            // with a back arrow (system Back too).
+            val connectedCount = appState.devices.count { it.item.isConnected }
+            val (headerDot, headerWords) = DeviceBand.status(
+                connected = connectedCount,
+                attention = appState.identityLost || appState.devices.any { !it.item.isConnected && it.item.needsAttention },
+                connecting = appState.pairingFlow is PairingFlow.Connecting,
+            )
             TopAppBar(
+                navigationIcon = {
+                    if (showingSettings) {
+                        TextButton(onClick = { showingSettings = false }, modifier = Modifier.semantics { contentDescription = "Back" }) {
+                            Text("‹", style = MaterialTheme.typography.headlineSmall)
+                        }
+                    }
+                },
                 title = {
-                    Column {
-                        Text("Bridgey", fontWeight = FontWeight.Bold)
-                        Text("Your devices, together", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    if (showingSettings) {
+                        Text("Settings", fontWeight = FontWeight.SemiBold)
+                    } else {
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Text(ProductName.DISPLAY, fontWeight = FontWeight.Bold)
+                            Spacer(Modifier.width(4.dp))
+                            InkStatusDot(headerDot)
+                            Text(headerWords, style = MaterialTheme.typography.labelLarge, color = Ink.muted)
+                        }
                     }
                 },
                 actions = {
-                    TextButton(onClick = { showingSettings = !showingSettings }) {
-                        Text(if (showingSettings) "Done" else "Settings")
-                    }
+                    if (!showingSettings) TextButton(onClick = { showingSettings = true }) { Text("Settings") }
                 },
                 colors = TopAppBarDefaults.topAppBarColors(containerColor = Color.Transparent),
             )
@@ -538,6 +560,7 @@ private fun BridgeyApp(
             androidx.activity.compose.BackHandler { actions.closeQr() }
             QrPairingScreen(pairing, qrState, Modifier.padding(padding))
         } else if (showingSettings) {
+            androidx.activity.compose.BackHandler { showingSettings = false }
             SettingsScreen(
                 state = settingsState,
                 pairedDevices = appState.pairedDevices,
@@ -582,6 +605,18 @@ private fun BridgeyApp(
                 onRepair = { actions.scanPairingCode(repair = it) },
                 onScanPairingCode = { actions.scanPairingCode() },
                 onExportDiagnostics = onExportDiagnostics,
+                appNotificationsEnabled = appNotificationsEnabled,
+                notificationAccessEnabled = notificationAccessEnabled,
+                notificationsFeatureOn = settingsState.globalFeatures[BridgeyFeature.NOTIFICATIONS] != false,
+                onAppNotifications = {
+                    if (appNotificationsEnabled) onOpenAppNotificationSettings()
+                    else permissionPrompt = PermissionPrompt.BridgeyNotifications
+                },
+                onNotificationForwarding = {
+                    if (notificationAccessEnabled) onOpenNotificationAccessSettings()
+                    else permissionPrompt = PermissionPrompt.NotificationForwarding
+                },
+                onTurnOff = onTurnOff,
                 modifier = Modifier.padding(padding),
             )
         } else {
@@ -802,6 +837,12 @@ private fun SettingsScreen(
     onRepair: (String) -> Unit,
     onScanPairingCode: () -> Unit,
     onExportDiagnostics: () -> Unit,
+    appNotificationsEnabled: Boolean,
+    notificationAccessEnabled: Boolean,
+    notificationsFeatureOn: Boolean,
+    onAppNotifications: () -> Unit,
+    onNotificationForwarding: () -> Unit,
+    onTurnOff: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     var editedName by remember(state.deviceName) { mutableStateOf(state.deviceName) }
@@ -1056,6 +1097,31 @@ private fun SettingsScreen(
                 }
             }
         }
+        // Moved here from the home screen (reskin §5.2): services in their "Manage" state, and Turn off.
+        item { SectionTitle("Services") }
+        item {
+            ServiceCard(
+                enabled = appNotificationsEnabled,
+                title = "${ProductName.DISPLAY} notifications",
+                detail = if (appNotificationsEnabled) "Connection, transfer, and Find Device controls are visible" else "Optional, but recommended for background controls",
+                action = if (appNotificationsEnabled) "Manage" else "Enable",
+                onClick = onAppNotifications,
+            )
+        }
+        if (notificationsFeatureOn) item {
+            ServiceCard(
+                enabled = notificationAccessEnabled,
+                title = "Notification forwarding",
+                detail = if (notificationAccessEnabled) "Android notifications appear on your Mac" else "Permission is required to forward notifications",
+                action = if (notificationAccessEnabled) "Manage" else "Enable",
+                onClick = onNotificationForwarding,
+            )
+        }
+        // The tile's own label (AndroidManifest) is still "Bridgey clipboard" until the full rename.
+        item {
+            Text("Quick Settings: edit the tiles in your notification shade and add ‘Bridgey clipboard’ to send copied text.",
+                 style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
         item { SectionTitle("Diagnostics") }
         item {
             Card(shape = RoundedCornerShape(20.dp), modifier = Modifier.fillMaxWidth()) {
@@ -1064,6 +1130,9 @@ private fun SettingsScreen(
                     OutlinedButton(onClick = onExportDiagnostics) { Text("Share diagnostics file") }
                 }
             }
+        }
+        item {
+            OutlinedButton(onClick = onTurnOff, modifier = Modifier.fillMaxWidth()) { Text("Turn off ${ProductName.DISPLAY}") }
         }
         item { Spacer(Modifier.height(12.dp)) }
     }
@@ -1168,7 +1237,6 @@ private fun DeviceScreen(
     val stillPairedThere = appState.stillPairedThere
     val devicesToPairAgain = appState.devicesToPairAgain
     val trustedIds = appState.trustedDeviceIds
-    var forgetTarget by remember { mutableStateOf<Pair<String, String>?>(null) }
     // Connected devices apart from devices that only need attention (never shown as connected or hidden).
     val connectedItems = deviceItems.filter { it.isConnected }
     val attentionItems = deviceItems.filter { !it.isConnected && it.needsAttention }
@@ -1331,14 +1399,18 @@ private fun DeviceScreen(
             }
         }
 
-        item { SectionTitle("Services") }
-        item { Text("Quick Settings: edit the tiles in your notification shade and add ‘Bridgey clipboard’ to send copied text.", style = MaterialTheme.typography.bodySmall) }
-        item {
+        // Only what is missing stays on the home screen; the "Manage" states, Forget and Turn off
+        // live in Settings (reskin §5.2).
+        val notificationForwardingMissing = enabledFeatures[BridgeyFeature.NOTIFICATIONS] != false && !notificationAccessEnabled
+        if (!appNotificationsEnabled || nearbyDevicesMissing || !backgroundUnrestricted || notificationForwardingMissing) {
+            item { SectionTitle("Needs your OK") }
+        }
+        if (!appNotificationsEnabled) item {
             ServiceCard(
-                enabled = appNotificationsEnabled,
-                title = "Bridgey notifications",
-                detail = if (appNotificationsEnabled) "Connection, transfer, and Find Device controls are visible" else "Optional, but recommended for background controls",
-                action = if (appNotificationsEnabled) "Manage" else "Enable",
+                enabled = false,
+                title = "${ProductName.DISPLAY} notifications",
+                detail = "Optional, but recommended for background controls",
+                action = "Enable",
                 onClick = onAppNotifications,
             )
         }
@@ -1358,40 +1430,24 @@ private fun DeviceScreen(
                 ServiceCard(
                     enabled = false,
                     title = "Background running",
-                    detail = "Let Bridgey run without battery restrictions so the phone never freezes the connection",
+                    detail = "Let ${ProductName.DISPLAY} run without battery restrictions so the phone never freezes the connection",
                     action = "Allow",
                     onClick = onAllowBackground,
                 )
             }
         }
-        if (enabledFeatures[BridgeyFeature.NOTIFICATIONS] != false) {
+        if (notificationForwardingMissing) {
             item {
                 ServiceCard(
-                    enabled = notificationAccessEnabled,
+                    enabled = false,
                     title = "Notification forwarding",
-                    detail = if (notificationAccessEnabled) "Android notifications appear on your Mac" else "Permission is required to forward notifications",
-                    action = if (notificationAccessEnabled) "Manage" else "Enable",
+                    detail = "Permission is required to forward notifications",
+                    action = "Enable",
                     onClick = onNotificationForwarding,
                 )
             }
         }
-
-        context.selected?.takeIf { it.deviceId in trustedIds }?.let { selected ->
-            item {
-                TextButton(onClick = { forgetTarget = selected.deviceId to selected.name }, modifier = Modifier.fillMaxWidth().padding(top = 8.dp)) {
-                    Text("Forget ${selected.name}")
-                }
-            }
-        }
-        item {
-            OutlinedButton(onClick = onTurnOff, modifier = Modifier.fillMaxWidth()) {
-                Text("Turn off Bridgey")
-            }
-        }
         item { Spacer(Modifier.height(12.dp)) }
-    }
-    forgetTarget?.let { (id, name) ->
-        ForgetDialog(name, onConfirm = { actions.forget(id) }, onDismiss = { forgetTarget = null })
     }
 }
 
@@ -1480,121 +1536,74 @@ private fun ConnectedDeviceCard(
     val memoryEnabled = deviceState?.memory?.isOff == false
     val cpuEnabled = deviceState?.cpu?.isOff == false
     val temperatureEnabled = deviceState?.temperature?.isOff == false
-    Card(
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer),
-        shape = RoundedCornerShape(28.dp),
-        modifier = Modifier.fillMaxWidth(),
-    ) {
-        Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
+    // Reskin §5.2: one band (glyph, name, one status line), the commands as tiles with the Mac's
+    // labels, one notice line. Transport detail, telemetry and Disconnect live in the details sheet.
+    Card(shape = RoundedCornerShape(16.dp), modifier = Modifier.fillMaxWidth()) {
+        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(12.dp),
-                modifier = Modifier.clickable { showingStorageDetails = true },
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable { showingStorageDetails = true }
+                    .semantics(mergeDescendants = true) {
+                        contentDescription = deviceState?.let(DeviceBand::accessibilityLabel) ?: device.name
+                    },
             ) {
-                Surface(shape = RoundedCornerShape(12.dp), color = Ink.chip, modifier = Modifier.size(52.dp)) {
-                    Box(contentAlignment = Alignment.Center) { Text("⌘", color = Ink.ink, style = MaterialTheme.typography.headlineSmall) }
+                Surface(shape = RoundedCornerShape(12.dp), color = Ink.chip, modifier = Modifier.size(44.dp)) {
+                    Box(contentAlignment = Alignment.Center) { LaptopGlyph() }
                 }
                 Column(Modifier.weight(1f)) {
-                    Text(device.name, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
-                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        InkStatusDot(InkStatus.CONNECTED)
-                        Text(
-                            listOf(device.detail, if (device.bluetoothOnly) "Connected over Bluetooth" else "Connected securely").filter { it.isNotEmpty() }.joinToString(" · "),
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = .72f),
-                        )
-                    }
-                    remoteBattery?.let { battery ->
-                        Text(
-                            "Battery ${battery.level}%${if (battery.isCharging) " · Charging" else ""}",
-                            style = MaterialTheme.typography.labelMedium,
-                            color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = .72f),
-                        )
-                    }
-                    if (storageEnabled) {
-                        if (remoteStorage != null) {
-                            val freeBytes = (remoteStorage.totalBytes - remoteStorage.usedBytes).coerceAtLeast(0)
-                            Text(
-                                "Storage ${formattedByteCount(context, freeBytes)} free",
-                                style = MaterialTheme.typography.labelMedium,
-                                color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = .72f),
-                            )
-                        } else {
-                            Text(
-                                "Waiting for storage status…",
-                                style = MaterialTheme.typography.labelMedium,
-                                color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = .72f),
-                            )
-                        }
-                    }
-                    if (memoryEnabled && remoteMemory != null) {
-                        val freeBytes = (remoteMemory.totalBytes - remoteMemory.usedBytes).coerceAtLeast(0)
-                        Text(
-                            "Memory ${formattedByteCount(context, freeBytes)} free",
-                            style = MaterialTheme.typography.labelMedium,
-                            color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = .72f),
-                        )
-                    }
-                    if (cpuEnabled && remoteCpu is RemoteCpuStatus.Available) {
-                        Text(
-                            "CPU ${remoteCpu.percent}%",
-                            style = MaterialTheme.typography.labelMedium,
-                            color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = .72f),
-                        )
-                    }
-                    if (temperatureEnabled && remoteTemperature is RemoteTemperatureStatus.Known) {
-                        val (label, _) = thermalDisplayLabel(remoteTemperature.thermalState)
-                        val text = remoteTemperature.celsius?.let { "Temperature $it°C" } ?: "Temperature $label"
-                        Text(
-                            text,
-                            style = MaterialTheme.typography.labelMedium,
-                            color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = .72f),
-                        )
-                    }
+                    Text(device.name, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold, maxLines = 1)
+                    Text(
+                        deviceState?.let(DeviceBand::statusLine) ?: device.statusText,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = Ink.muted,
+                        maxLines = 1,
+                    )
                 }
-                Text("›", style = MaterialTheme.typography.headlineSmall, color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = .72f))
+                Text("›", style = MaterialTheme.typography.headlineSmall, color = Ink.muted)
             }
             val commands = deviceState?.commands.orEmpty()
-            val clipboardEnabled = DeviceCommand.CLIPBOARD in commands
-            val filesEnabled = DeviceCommand.SEND_FILE in commands
-            if (clipboardEnabled || filesEnabled) Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                if (clipboardEnabled) QuickAction("Clipboard", "To ${device.name}", Modifier.weight(1f)) { onCommand(DeviceCommand.CLIPBOARD) }
-                if (filesEnabled) QuickAction("File", "To ${device.name}", Modifier.weight(1f)) { onCommand(DeviceCommand.SEND_FILE) }
-                if (clipboardEnabled.xor(filesEnabled)) Spacer(Modifier.weight(1f))
-            }
-            // MD-3/4b: Ping and Ring act on this peer itself.
-            val ringing = DeviceCommand.STOP_RING in commands
-            val pingEnabled = DeviceCommand.PING in commands
-            val findEnabled = DeviceCommand.RING in commands || ringing
-            if (pingEnabled || findEnabled) Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                if (pingEnabled) QuickAction("Ping", device.name, Modifier.weight(1f)) { onCommand(DeviceCommand.PING) }
-                if (findEnabled) {
-                    if (ringing) QuickAction("Stop", device.name, Modifier.weight(1f)) { onCommand(DeviceCommand.STOP_RING) }
-                    else QuickAction("Ring", device.name, Modifier.weight(1f)) { onCommand(DeviceCommand.RING) }
+            if (commands.isNotEmpty()) {
+                commands.chunked(4).forEach { row ->
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        row.forEach { command ->
+                            val (title, label) = DeviceBand.look(command, device.name)
+                            InkTile(title, label, Modifier.weight(1f)) { onCommand(command) }
+                        }
+                        repeat(4 - row.size) { Spacer(Modifier.weight(1f)) }
+                    }
                 }
-                if (pingEnabled.xor(findEnabled)) Spacer(Modifier.weight(1f))
             }
-            if (phoneRinging) QuickAction("Silence", "This phone", Modifier.fillMaxWidth(), onSilenceThisPhone)
+            if (phoneRinging) InkTile("Silence", "Silence this phone", Modifier.fillMaxWidth(), onSilenceThisPhone)
             if (deviceState?.quickActionsTurnedOff == true) {
-                Text("Quick actions are turned off in Settings on one of your devices.", style = MaterialTheme.typography.bodySmall)
+                Text("Quick actions are turned off in Settings on one of your devices.", style = MaterialTheme.typography.bodySmall, color = Ink.muted)
             }
-            clipboardStatus?.let { Text(it, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = .72f)) }
-            pingStatus?.let { Text(it, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = .72f)) }
+            // One notice line, the newest kind first.
+            (clipboardStatus ?: pingStatus)?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = Ink.muted) }
             // BLE CONTROL PLANE: still paired and connected, only the large features need the network.
             if (device.bluetoothOnly) {
                 Text(
                     deviceState?.bluetoothNote ?: bluetoothOnlyNote(device.name, capabilitiesKnown = false),
                     style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = .72f),
+                    color = Ink.muted,
                 )
-            } else {
-                TextButton(onClick = { onDisconnect(device.deviceId) }) { Text("Disconnect ${device.name}") }
             }
         }
     }
     if (showingStorageDetails) {
-        ModalBottomSheet(onDismissRequest = { showingStorageDetails = false }) {
+        ModalBottomSheet(onDismissRequest = { showingStorageDetails = false }, containerColor = Ink.panel) {
             Column(Modifier.padding(horizontal = 20.dp, vertical = 8.dp).padding(bottom = 24.dp)) {
+                Text(device.name, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
+                Spacer(Modifier.height(8.dp))
+                Text(listOf(device.detail, device.statusText).filter { it.isNotEmpty() }.joinToString(" · "),
+                     style = MaterialTheme.typography.bodyMedium, color = Ink.muted)
+                remoteBattery?.let { battery ->
+                    Text("Battery ${battery.level}%${if (battery.isCharging) " · Charging" else ""}",
+                         style = MaterialTheme.typography.bodyMedium, color = Ink.muted)
+                }
+                Spacer(Modifier.height(20.dp))
                 if (storageEnabled) {
                     Text("Storage", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
                     Spacer(Modifier.height(12.dp))
@@ -1681,9 +1690,45 @@ private fun ConnectedDeviceCard(
                         )
                         else -> Text("Waiting for temperature status…", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
+                    Spacer(Modifier.height(20.dp))
+                }
+                if (!device.bluetoothOnly) {
+                    OutlinedButton(onClick = { showingStorageDetails = false; onDisconnect(device.deviceId) }) { Text("Disconnect") }
                 }
             }
         }
+    }
+}
+
+/** A command tile, the same as on the Mac: chip fill, the label, the accessible name naming the Mac. */
+@Composable
+private fun InkTile(title: String, label: String, modifier: Modifier, action: () -> Unit) {
+    Surface(
+        onClick = action,
+        modifier = modifier.heightIn(min = 52.dp).semantics { contentDescription = label },
+        shape = RoundedCornerShape(12.dp),
+        color = Ink.chip,
+    ) {
+        Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(vertical = 14.dp, horizontal = 6.dp)) {
+            Text(title, style = MaterialTheme.typography.labelLarge, color = Ink.ink, maxLines = 1)
+        }
+    }
+}
+
+/** A small laptop drawn in Ink (no icon library in the app): screen outline over a base line. */
+@Composable
+private fun LaptopGlyph() {
+    androidx.compose.foundation.Canvas(Modifier.size(22.dp, 16.dp).clearAndSetSemantics {}) {
+        val stroke = 1.6.dp.toPx()
+        drawRoundRect(
+            color = Ink.ink,
+            topLeft = androidx.compose.ui.geometry.Offset(size.width * 0.12f, 0f),
+            size = androidx.compose.ui.geometry.Size(size.width * 0.76f, size.height * 0.72f),
+            cornerRadius = androidx.compose.ui.geometry.CornerRadius(2.dp.toPx()),
+            style = androidx.compose.ui.graphics.drawscope.Stroke(stroke),
+        )
+        drawLine(Ink.ink, androidx.compose.ui.geometry.Offset(0f, size.height - stroke / 2),
+                 androidx.compose.ui.geometry.Offset(size.width, size.height - stroke / 2), stroke * 1.2f)
     }
 }
 
