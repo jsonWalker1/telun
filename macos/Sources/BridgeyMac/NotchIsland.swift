@@ -99,6 +99,8 @@ final class NotchPanel: NSPanel {
     private var transientContent: NotchCompactContent?
     private var transferContent: NotchCompactContent?
     private var transientWork: DispatchWorkItem?
+    /// While the clipboard moment shows: ends it early when anything else is copied.
+    private var pasteboardWatch: Timer?
     private var monitors: [Any] = []
     private var escapeMonitor: Any?
 
@@ -220,14 +222,30 @@ final class NotchPanel: NSPanel {
         ])
         island.setTransient(transient)
         transientWork?.cancel()
-        let work = DispatchWorkItem { [weak self] in
-            guard let self else { return }
-            transientContent = nil
-            island.setTransient(nil)
-            refreshCompact()
-        }
+        pasteboardWatch?.invalidate()
+        pasteboardWatch = nil
+        let work = DispatchWorkItem { [weak self] in self?.endTransient() }
         transientWork = work
         DispatchQueue.main.asyncAfter(deadline: .now() + transient.duration, execute: work)
+        if transient == .clipboard {
+            // The phone's text is already on the pasteboard; a later change means it is no longer there.
+            let count = NSPasteboard.general.changeCount
+            let watch = Timer(timeInterval: 1, repeats: true) { [weak self] _ in
+                if NSPasteboard.general.changeCount != count { self?.endTransient() }
+            }
+            RunLoop.main.add(watch, forMode: .common)
+            pasteboardWatch = watch
+        }
+    }
+
+    private func endTransient() {
+        transientWork?.cancel()
+        transientWork = nil
+        pasteboardWatch?.invalidate()
+        pasteboardWatch = nil
+        transientContent = nil
+        island.setTransient(nil)
+        refreshCompact()
     }
 
     /// The wings show the content of the state the island resolved to (none while expanded or idle).
@@ -246,6 +264,7 @@ final class NotchPanel: NSPanel {
     /// The controller's teardown; an AppKit-initiated close is not one.
     func tearDown() {
         transientWork?.cancel()
+        pasteboardWatch?.invalidate()
         monitors.forEach(NSEvent.removeMonitor)
         monitors = []
         if let escapeMonitor { NSEvent.removeMonitor(escapeMonitor) }

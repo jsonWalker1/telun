@@ -58,9 +58,11 @@ enum NotchState: Equatable {
 enum NotchTransient: Equatable {
     case arrive, clipboard, transfer, sent, ended
 
-    /// How long it stays (v3 study): 2.4 s, "Sent" and "Call ended" 1.6 s.
+    /// How long it stays (v3 study): 2.4 s, "Sent" and "Call ended" 1.6 s. Clipboard stays a minute
+    /// (user, 2026-11-19): it says what is waiting on the clipboard, until something else is copied.
     var duration: TimeInterval {
         switch self {
+        case .clipboard: 60
         case .sent, .ended: 1.6
         default: 2.4
         }

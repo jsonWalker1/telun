@@ -63,6 +63,7 @@ final class NotchEventsTests: XCTestCase {
         XCTAssertEqual(inputs.resolve, .call, "a transfer never hides a call")
         XCTAssertEqual(NotchTransient.sent.duration, 1.6)
         XCTAssertEqual(NotchTransient.arrive.duration, 2.4)
+        XCTAssertEqual(NotchTransient.clipboard.duration, 60, "the clipboard moment stays a minute")
     }
 
     func testEveryMomentHasWordsForVoiceOver() {
