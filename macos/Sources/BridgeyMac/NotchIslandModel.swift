@@ -1,0 +1,172 @@
+import CoreGraphics
+import Foundation
+
+/// Notch island (docs/reskin.md §4.1): the pure parts — geometry, state priority, sizes, springs and
+/// the outline. The window lives in NotchIsland.swift.
+
+/// The hardware notch of one screen, measured at runtime (never per model).
+struct NotchGeometry: Equatable {
+    /// Notch width and height in points; `centerX` in screen coordinates.
+    let width: CGFloat
+    let height: CGFloat
+    let centerX: CGFloat
+
+    /// The notch is what the two unobscured top areas leave between them; its depth is the top safe
+    /// area inset. Nil on a screen without a notch.
+    static func make(screenFrame: CGRect, topLeftArea: CGRect?, topRightArea: CGRect?, topInset: CGFloat) -> NotchGeometry? {
+        guard topInset > 0, let left = topLeftArea, let right = topRightArea else { return nil }
+        let width = screenFrame.width - left.width - right.width
+        guard width > 40, width < screenFrame.width / 2 else { return nil }
+        return NotchGeometry(width: width, height: topInset, centerX: screenFrame.minX + left.width + width / 2)
+    }
+}
+
+enum NotchState: Equatable {
+    case idle, hover
+    case arrive, clipboard, transfer, sent, ended
+    case media
+    case ringing, call, callExpanded
+    case dropReady, drop
+    case overview
+
+    /// Size relative to the measured notch (v3 study, prototype px / its 157×27 notch): width and
+    /// height as multiples of the notch, corner radius as a multiple of the notch height.
+    var spec: (width: CGFloat, height: CGFloat, radius: CGFloat) {
+        switch self {
+        case .idle: (1.000, 1.000, 0.333)
+        case .hover: (1.051, 1.074, 0.370)
+        case .arrive: (2.210, 1, 0.370)
+        case .clipboard: (2.146, 1, 0.370)
+        case .media: (1.561, 1, 0.370)
+        case .transfer, .ended: (2.019, 1, 0.370)
+        case .sent: (1.764, 1, 0.370)
+        case .ringing: (2.675, 1, 0.407)
+        case .call: (1.917, 1, 0.370)
+        case .dropReady: (1.382, 1, 0.370)
+        case .drop: (2.548, 1, 0.407)
+        case .overview: (3.567, 7.630, 0.963)
+        case .callExpanded: (2.994, 4.889, 0.889)
+        }
+    }
+
+    /// Only the overview and the expanded call grow down; everything else keeps notch height.
+    var isExpanded: Bool { self == .overview || self == .callExpanded }
+
+    static let largest: [NotchState] = [.overview, .callExpanded, .ringing]
+}
+
+enum NotchTransient: Equatable {
+    case arrive, clipboard, transfer, sent, ended
+
+    var state: NotchState {
+        switch self {
+        case .arrive: .arrive
+        case .clipboard: .clipboard
+        case .transfer: .transfer
+        case .sent: .sent
+        case .ended: .ended
+        }
+    }
+}
+
+/// What the island could show right now; `resolve` picks the one it does show.
+struct NotchInputs: Equatable {
+    enum Call: Equatable { case none, ringing, active }
+    enum Drag: Equatable { case none, ready, over }
+
+    var call: Call = .none
+    var callExpanded = false
+    var drag: Drag = .none
+    var overviewOpen = false
+    var transient: NotchTransient?
+    var mediaPlaying = false
+    var hovering = false
+
+    /// The brief's priority, plus the overview: ringing > expanded / active call > drop target >
+    /// overview > transients > media > idle. A drag never replaces ringing; a transient never hides
+    /// a call or an open overview (it waits).
+    var resolve: NotchState {
+        switch call {
+        case .ringing: return .ringing
+        case .active: return callExpanded ? .callExpanded : .call
+        case .none: break
+        }
+        switch drag {
+        case .over: return .drop
+        case .ready: return .dropReady
+        case .none: break
+        }
+        if overviewOpen { return .overview }
+        if let transient { return transient.state }
+        if mediaPlaying { return .media }
+        return hovering ? .hover : .idle
+    }
+}
+
+/// One axis of the shape (width, height or radius): a damped spring, integrated in small steps.
+struct NotchSpring: Equatable {
+    var value: CGFloat
+    var velocity: CGFloat = 0
+    var stiffness: CGFloat
+    var damping: CGFloat
+
+    /// v3 study: width k300/c26, height k260/c27 (settles a little later, the notch "flows" down),
+    /// radius k300/c30. Reduce Motion: critically damped, no overshoot.
+    static func width(_ value: CGFloat, reduceMotion: Bool) -> NotchSpring { make(value, 300, 26, reduceMotion) }
+    static func height(_ value: CGFloat, reduceMotion: Bool) -> NotchSpring { make(value, 260, 27, reduceMotion) }
+    static func radius(_ value: CGFloat, reduceMotion: Bool) -> NotchSpring { make(value, 300, 30, reduceMotion) }
+
+    private static func make(_ value: CGFloat, _ k: CGFloat, _ c: CGFloat, _ reduceMotion: Bool) -> NotchSpring {
+        reduceMotion ? NotchSpring(value: value, stiffness: 900, damping: 60) : NotchSpring(value: value, stiffness: k, damping: c)
+    }
+
+    mutating func step(toward goal: CGFloat, dt: TimeInterval) {
+        let steps = 4
+        let h = CGFloat(min(dt, 0.05)) / CGFloat(steps)
+        for _ in 0..<steps {
+            let acceleration = -stiffness * (value - goal) - damping * velocity
+            velocity += acceleration * h
+            value += velocity * h
+        }
+    }
+
+    func isSettled(at goal: CGFloat) -> Bool { abs(value - goal) < 0.05 && abs(velocity) < 0.05 }
+}
+
+enum NotchOutline {
+    /// The concave fillet where the shape meets the bezel. Zero at notch width, so the idle shape
+    /// hides exactly behind the hardware; it grows as the shape widens.
+    static let maxFillet: CGFloat = 6
+
+    static func fillet(width: CGFloat, height: CGFloat, notchWidth: CGFloat) -> CGFloat {
+        max(0, min(maxFillet, height / 2, (width - notchWidth) / 2))
+    }
+
+    /// One closed path in a y-down space whose top edge is the screen edge: concave top fillets,
+    /// straight sides, bottom corners of `radius`. `centerX` is the notch centre.
+    static func path(width: CGFloat, height: CGFloat, radius: CGFloat, fillet f: CGFloat, centerX: CGFloat) -> CGPath {
+        let path = CGMutablePath()
+        let w = max(width, 0), h = max(height, 0)
+        guard h >= 0.5 else { return path }
+        let r = max(0, min(radius, h - f, w / 2))
+        let k: CGFloat = 0.5523
+        let ox = centerX - w / 2 - f
+        let right = ox + w + f
+        let left = ox + f
+        path.move(to: CGPoint(x: ox, y: 0))
+        path.addLine(to: CGPoint(x: ox + w + 2 * f, y: 0))
+        path.addCurve(to: CGPoint(x: right, y: f),
+                      control1: CGPoint(x: right + f * (1 - k), y: 0), control2: CGPoint(x: right, y: f * (1 - k)))
+        path.addLine(to: CGPoint(x: right, y: h - r))
+        path.addCurve(to: CGPoint(x: right - r, y: h),
+                      control1: CGPoint(x: right, y: h - r + r * k), control2: CGPoint(x: right - r + r * k, y: h))
+        path.addLine(to: CGPoint(x: left + r, y: h))
+        path.addCurve(to: CGPoint(x: left, y: h - r),
+                      control1: CGPoint(x: left + r - r * k, y: h), control2: CGPoint(x: left, y: h - r + r * k))
+        path.addLine(to: CGPoint(x: left, y: f))
+        path.addCurve(to: CGPoint(x: ox, y: 0),
+                      control1: CGPoint(x: left, y: f * (1 - k)), control2: CGPoint(x: ox + f * (1 - k), y: 0))
+        path.closeSubpath()
+        return path
+    }
+}

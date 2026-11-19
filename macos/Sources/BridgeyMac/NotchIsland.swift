@@ -1,0 +1,316 @@
+import AppKit
+import Combine
+
+/// Notch island, step N0 (docs/reskin.md §4.1): one borderless, non-activating panel at the top of
+/// the screen with a notch. It draws one black shape continuous with the hardware notch and animates
+/// it with springs; at rest nothing runs. Opt-in (General › Notch island (beta)), default off; other
+/// screens keep the menu bar panel only.
+@MainActor
+final class NotchIslandController {
+    private let settings: BridgeySettings
+    private var panel: NotchPanel?
+    /// What the current panel was built for; a screen change with the same notch keeps the panel.
+    private var builtFor: (frame: CGRect, notch: NotchGeometry)?
+    private var observers: [NSObjectProtocol] = []
+    private var cancellables: Set<AnyCancellable> = []
+
+    init(settings: BridgeySettings) {
+        self.settings = settings
+        settings.$notchIslandEnabled
+            .removeDuplicates()
+            .sink { [weak self] _ in Task { @MainActor in self?.rebuild() } }
+            .store(in: &cancellables)
+        observers.append(NotificationCenter.default.addObserver(
+            forName: NSApplication.didChangeScreenParametersNotification, object: nil, queue: .main
+        ) { [weak self] _ in Task { @MainActor in self?.rebuild() } })
+    }
+
+    /// One panel on the first screen with a notch, while the setting is on.
+    private func rebuild() {
+        let target = settings.notchIslandEnabled ? Self.notchedScreen() : nil
+        if let target, let builtFor, panel != nil, builtFor.frame == target.screen.frame, builtFor.notch == target.notch {
+            return
+        }
+        panel?.tearDown()
+        panel = nil
+        builtFor = nil
+        guard let target else { return }
+        let created = NotchPanel(screen: target.screen, notch: target.notch)
+        created.orderFrontRegardless()
+        panel = created
+        builtFor = (target.screen.frame, target.notch)
+    }
+
+    private static func notchedScreen() -> (screen: NSScreen, notch: NotchGeometry)? {
+        for screen in NSScreen.screens {
+            if let notch = NotchGeometry.make(
+                screenFrame: screen.frame,
+                topLeftArea: screen.auxiliaryTopLeftArea,
+                topRightArea: screen.auxiliaryTopRightArea,
+                topInset: screen.safeAreaInsets.top
+            ) { return (screen, notch) }
+        }
+        return nil
+    }
+}
+
+/// The window: large enough for the biggest state, transparent, and click-through everywhere outside
+/// the current shape (mouse events are taken only while the pointer is over the shape).
+final class NotchPanel: NSPanel {
+    private let island: NotchIslandView
+    private var monitors: [Any] = []
+    private var escapeMonitor: Any?
+
+    init(screen: NSScreen, notch: NotchGeometry) {
+        let widest = NotchState.largest.map { $0.spec.width * notch.width }.max() ?? notch.width
+        let tallest = NotchState.largest.map { $0.spec.height * notch.height }.max() ?? notch.height
+        let size = CGSize(width: ceil(widest + 2 * NotchOutline.maxFillet + 8), height: ceil(tallest + 8))
+        let frame = CGRect(x: notch.centerX - size.width / 2, y: screen.frame.maxY - size.height, width: size.width, height: size.height)
+        island = NotchIslandView(frame: CGRect(origin: .zero, size: size), notch: notch)
+        super.init(contentRect: frame, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
+        isReleasedWhenClosed = false
+        isOpaque = false
+        backgroundColor = .clear
+        hasShadow = false
+        isFloatingPanel = true
+        // Above the menu bar; without fullScreenAuxiliary it does not appear in full-screen Spaces.
+        level = NSWindow.Level(rawValue: NSWindow.Level.mainMenu.rawValue + 2)
+        collectionBehavior = [.canJoinAllSpaces, .stationary, .ignoresCycle]
+        ignoresMouseEvents = true
+        acceptsMouseMovedEvents = true
+        contentView = island
+        island.onExpand = { [weak self] in
+            guard let self else { return }
+            makeKey()
+            makeFirstResponder(island)
+            // Esc also from elsewhere while the overview is open (fires only with Accessibility granted).
+            escapeMonitor = NSEvent.addGlobalMonitorForEvents(matching: .keyDown) { [weak self] event in
+                if event.keyCode == 53 { self?.island.collapse() }
+            }
+        }
+        island.onCollapse = { [weak self] in
+            guard let self else { return }
+            if let escapeMonitor { NSEvent.removeMonitor(escapeMonitor) }
+            escapeMonitor = nil
+            giveBackKeyboard()
+        }
+
+        let move: (NSEvent) -> Void = { [weak self] _ in self?.pointerMoved() }
+        if let global = NSEvent.addGlobalMonitorForEvents(matching: [.mouseMoved, .leftMouseDragged], handler: move) {
+            monitors.append(global)
+        }
+        if let local = NSEvent.addLocalMonitorForEvents(matching: [.mouseMoved], handler: { move($0); return $0 }) {
+            monitors.append(local)
+        }
+        // A click anywhere else closes the overview; the pointer may have jumped without a move event.
+        if let outside = NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown], handler: { [weak self] _ in
+            self?.island.collapse()
+            self?.pointerMoved()
+        }) {
+            monitors.append(outside)
+        }
+        // Clicks in Bridgey's own windows (menu bar panel, Settings) close it too.
+        if let ownWindows = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown], handler: { [weak self] event in
+            if let self, event.window !== self { island.collapse() }
+            return event
+        }) {
+            monitors.append(ownWindows)
+        }
+    }
+
+    override var canBecomeKey: Bool { true }
+
+    /// Esc while the overview is key closes the overview, never the window.
+    override func cancelOperation(_ sender: Any?) {
+        island.collapse()
+    }
+
+    /// The controller's teardown; an AppKit-initiated close is not one.
+    func tearDown() {
+        monitors.forEach(NSEvent.removeMonitor)
+        monitors = []
+        if let escapeMonitor { NSEvent.removeMonitor(escapeMonitor) }
+        escapeMonitor = nil
+        island.stop()
+        close()
+    }
+
+    /// Ordering a key non-activating panel out hands the keyboard back to the active app's window.
+    private func giveBackKeyboard() {
+        guard isKeyWindow else { return }
+        orderOut(nil)
+        orderFrontRegardless()
+    }
+
+    private func pointerMoved() {
+        let location = NSEvent.mouseLocation
+        let inside: Bool
+        if frame.contains(location) {
+            inside = island.shapeContains(island.convert(convertPoint(fromScreen: location), from: nil))
+        } else {
+            inside = false
+        }
+        if ignoresMouseEvents == inside { ignoresMouseEvents = !inside }
+        island.setHovering(inside)
+    }
+}
+
+/// Draws the shape and runs the springs only while it moves.
+final class NotchIslandView: NSView {
+    var onExpand: (() -> Void)?
+    var onCollapse: (() -> Void)?
+
+    private let notch: NotchGeometry
+    private let shape = CAShapeLayer()
+    private var inputs = NotchInputs()
+    private var width: NotchSpring
+    private var height: NotchSpring
+    private var radius: NotchSpring
+    private var timer: Timer?
+    private var lastTick: TimeInterval = 0
+    private var hoverWork: DispatchWorkItem?
+
+    /// Hover is a hint only, after a short dwell: the pointer crosses the notch on every trip to a menu.
+    static let hoverDwell: TimeInterval = 0.2
+
+    init(frame: CGRect, notch: NotchGeometry) {
+        self.notch = notch
+        let reduce = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+        let idle = NotchState.idle.spec
+        width = .width(idle.width * notch.width, reduceMotion: reduce)
+        height = .height(idle.height * notch.height, reduceMotion: reduce)
+        radius = .radius(idle.radius * notch.height, reduceMotion: reduce)
+        super.init(frame: frame)
+        wantsLayer = true
+        layer?.backgroundColor = .clear
+        shape.fillColor = NSColor.black.cgColor
+        layer?.addSublayer(shape)
+        setAccessibilityElement(true)
+        setAccessibilityRole(.button)
+        updateAccessibility()
+        redraw()
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError() }
+
+    override var isFlipped: Bool { true }
+    override var acceptsFirstResponder: Bool { true }
+    override var needsPanelToBecomeKey: Bool { true }
+    override func keyDown(with event: NSEvent) {
+        if event.keyCode == 53 { collapse() } else { super.keyDown(with: event) }
+    }
+    /// The panel is never key before the click, and that first click must open the overview.
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+
+    private var state: NotchState { inputs.resolve }
+
+    func shapeContains(_ point: CGPoint) -> Bool {
+        shape.path?.contains(point) ?? false
+    }
+
+    func setHovering(_ hovering: Bool) {
+        guard hovering else {
+            hoverWork?.cancel()
+            hoverWork = nil
+            if inputs.hovering { update { $0.hovering = false } }
+            return
+        }
+        guard !inputs.hovering, hoverWork == nil, NSEvent.pressedMouseButtons == 0 else { return }
+        let work = DispatchWorkItem { [weak self] in
+            self?.hoverWork = nil
+            self?.update { $0.hovering = true }
+        }
+        hoverWork = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + Self.hoverDwell, execute: work)
+    }
+
+    func expand() {
+        guard !inputs.overviewOpen else { return }
+        update { $0.overviewOpen = true }
+        onExpand?()
+    }
+
+    func collapse() {
+        guard inputs.overviewOpen else { return }
+        update { $0.overviewOpen = false }
+        onCollapse?()
+    }
+
+    func stop() {
+        timer?.invalidate()
+        timer = nil
+        hoverWork?.cancel()
+        hoverWork = nil
+    }
+
+    override func mouseDown(with event: NSEvent) {
+        if inputs.overviewOpen {
+            // The top band (notch height) closes the overview.
+            if convert(event.locationInWindow, from: nil).y <= notch.height { collapse() }
+            return
+        }
+        expand()
+    }
+
+    override func cancelOperation(_ sender: Any?) {
+        collapse()
+    }
+
+    override func accessibilityPerformPress() -> Bool {
+        inputs.overviewOpen ? collapse() : expand()
+        return true
+    }
+
+    private func update(_ change: (inout NotchInputs) -> Void) {
+        let before = state
+        change(&inputs)
+        guard state != before else { return }
+        updateAccessibility()
+        animate()
+    }
+
+    private func updateAccessibility() {
+        setAccessibilityLabel(state == .overview ? "\(ProductName.display) overview" : "\(ProductName.display): open overview")
+    }
+
+    private func goal() -> (CGFloat, CGFloat, CGFloat) {
+        let spec = state.spec
+        return (spec.width * notch.width, spec.height * notch.height, spec.radius * notch.height)
+    }
+
+    /// Springs run on a timer only until they settle; at rest nothing is scheduled.
+    private func animate() {
+        guard timer == nil else { return }
+        lastTick = ProcessInfo.processInfo.systemUptime
+        let timer = Timer(timeInterval: 1.0 / 120, repeats: true) { [weak self] _ in self?.tick() }
+        RunLoop.main.add(timer, forMode: .common)
+        self.timer = timer
+    }
+
+    private func tick() {
+        let now = ProcessInfo.processInfo.systemUptime
+        let dt = now - lastTick
+        lastTick = now
+        let (w, h, r) = goal()
+        width.step(toward: w, dt: dt)
+        height.step(toward: h, dt: dt)
+        radius.step(toward: r, dt: dt)
+        redraw()
+        if width.isSettled(at: w), height.isSettled(at: h), radius.isSettled(at: r) {
+            width.value = w; height.value = h; radius.value = r
+            redraw()
+            timer?.invalidate()
+            timer = nil
+        }
+    }
+
+    private func redraw() {
+        let f = NotchOutline.fillet(width: width.value, height: height.value, notchWidth: notch.width)
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        shape.path = NotchOutline.path(width: width.value, height: height.value, radius: radius.value,
+                                       fillet: f, centerX: bounds.midX)
+        CATransaction.commit()
+    }
+}

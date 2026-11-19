@@ -16,12 +16,15 @@ struct BridgeyApp: App {
     /// NSServices: "Call with Bridgey" and Finder's "Send to Bridgey…".
     private let services: BridgeyServices
     private let globalMediaCommandCenter: GlobalMediaCommandCenter
+    /// Reskin N0: the notch island (opt-in).
+    private let notchIsland: NotchIslandController
 
     init() {
         LegacyPreferences.migrateIfNeeded()
         Ink.applyAppearance()
         let settings = BridgeySettings()
         _settings = StateObject(wrappedValue: settings)
+        notchIsland = NotchIslandController(settings: settings)
         let local = LocalDevice.load(name: settings.deviceName)
         let discovery = BonjourDiscovery(local: local)
         _discovery = StateObject(wrappedValue: discovery)
@@ -459,17 +462,9 @@ private struct BridgeyPanel: View {
     }
 
     private func commandLook(_ command: DeviceCommand, deviceName: String) -> (title: String, icon: String, help: String) {
-        switch command {
-        case .clipboard: ("Clipboard", "doc.on.clipboard", "Send the clipboard to \(deviceName)")
-        case .sendFiles: ("Send Files…", "paperplane", "Choose files to send to \(deviceName)")
-        case .ring: ("Ring", "bell", "Ring \(deviceName)")
-        case .stopRing: ("Stop", "stop.circle", "")
-        case .ping: ("Ping", "wave.3.right", "Play a short alert on \(deviceName)")
-        case .callFromClipboard: ("Call", "phone.arrow.up.right", "Call the phone number currently in the clipboard")
-        case .linkToPhone: ("Link", "link", "Send the copied link to \(deviceName)")
-        case .screenShare: ("Screen", "rectangle.on.rectangle", "")
-        }
+        command.look(deviceName: deviceName)
     }
+
 
     private func actionButton(_ title: String, icon: String, action: @escaping () -> Void) -> some View {
         Button(action: action) {
@@ -888,6 +883,12 @@ private struct SettingsView: View {
                     LabeledContent("Received files", value: settings.receiveFolderPath)
                     Button("Choose…") { settings.chooseReceiveFolder() }
                 }
+                Toggle("Notch island (beta)", isOn: Binding(
+                    get: { settings.notchIslandEnabled },
+                    set: { settings.setNotchIslandEnabled($0) }
+                ))
+                Text("On a Mac with a notch, Bridgey grows out of the notch. Other screens keep the menu bar icon.")
+                    .font(.caption).foregroundStyle(.secondary)
                 Toggle("Allow file transfers with other Macs", isOn: Binding(
                     get: { settings.macToMacFilesEnabled },
                     set: { settings.setMacToMacFilesEnabled($0) }

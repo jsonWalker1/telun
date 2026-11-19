@@ -107,6 +107,8 @@ final class BridgeySettings: ObservableObject {
     @Published private(set) var preferredDeviceID: String?
     /// MD-6: file transfers with other Macs. Off by default; Android <-> Mac is unaffected.
     @Published private(set) var macToMacFilesEnabled: Bool
+    /// Reskin N0: the notch island on a screen with a notch. Opt-in, off by default.
+    @Published private(set) var notchIslandEnabled: Bool
     /// BLE transport: the authenticated BLE link behind the BLE control plane. On by default; read
     /// once at launch, no UI. Off for testing: `defaults write dev.bridgey.mac settings.transport.ble.enabled -bool false`.
     let bleTransportEnabled: Bool
@@ -129,6 +131,7 @@ final class BridgeySettings: ObservableObject {
             .flatMap(DeviceRoutingMode.init(rawValue:)) ?? .singleActive
         preferredDeviceID = storedDefaults.string(forKey: "settings.routing.preferredDeviceID")
         macToMacFilesEnabled = storedDefaults.bool(forKey: "settings.files.macToMac.enabled")
+        notchIslandEnabled = storedDefaults.bool(forKey: "settings.notch.enabled")
         bleTransportEnabled = Self.bleTransportEnabled(in: storedDefaults)
         globalFeatures = Dictionary(uniqueKeysWithValues: BridgeyFeature.allCases.map {
             ($0, storedDefaults.object(forKey: "settings.global.\($0.rawValue)") as? Bool ?? !(([.media, .photoSync] as Set<BridgeyFeature>).union(BridgeyFeature.optIn).contains($0)))
@@ -175,6 +178,11 @@ final class BridgeySettings: ObservableObject {
     func setMacToMacFilesEnabled(_ enabled: Bool) {
         defaults.set(enabled, forKey: "settings.files.macToMac.enabled")
         macToMacFilesEnabled = enabled
+    }
+
+    func setNotchIslandEnabled(_ enabled: Bool) {
+        defaults.set(enabled, forKey: "settings.notch.enabled")
+        notchIslandEnabled = enabled
     }
 
     func setNotificationHistoryEnabled(_ enabled: Bool) {
