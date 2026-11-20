@@ -302,6 +302,11 @@ final class PairingCoordinator: ObservableObject {
     @Published private(set) var notificationArrival: NotificationArrival?
     /// The panel's "Recently Received" (UI signal; the files themselves stay where they were saved).
     @Published private(set) var recentFiles: [RecentFile] = []
+
+    /// nil: clear the list. The files themselves are not touched.
+    func removeRecentFiles(_ urls: [URL]?) {
+        recentFiles = urls.map { gone in recentFiles.filter { !gone.contains($0.url) } } ?? []
+    }
     /// MD-4c: the latest telemetry of each peer, keyed by deviceId (never by routing).
     @Published private(set) var telemetry = DeviceTelemetryStore()
     @Published private(set) var notificationsAuthorized = false
@@ -1874,6 +1879,8 @@ final class PairingCoordinator: ObservableObject {
     private func notifyReceivedFile(_ url: URL, from deviceID: String) {
         guard let file = ReceivedFilesBatch.File(url) else { return }
         recentFiles = RecentFiles.adding(RecentFile(url: url, from: displayName(deviceID), at: Date()), to: recentFiles)
+        // The notch says "Received" and the panel keeps the file to drag out: no banner on top.
+        if settings.notchIslandEnabled { return }
         let batch = ReceivedFilesBatch.adding(file, deviceID: deviceID, at: ProcessInfo.processInfo.systemUptime, to: receivedFilesBatch)
         receivedFilesBatch = batch
         let content = UNMutableNotificationContent()

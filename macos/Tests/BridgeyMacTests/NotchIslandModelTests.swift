@@ -88,7 +88,7 @@ final class NotchIslandModelTests: XCTestCase {
         // In points on a 14" notch (186 wide): the study's ≈ 662 overview and ≈ 496 ringing.
         XCTAssertEqual(NotchState.overview.spec.width * 186, 663, accuracy: 2)
         XCTAssertEqual(NotchState.ringing.spec.width * 186, 543, accuracy: 2, "the study's 497 + room for the hit strips")
-        XCTAssertEqual(NotchState.overview.spec.height * 32, 244, accuracy: 2)
+        XCTAssertEqual(NotchState.overview.spec.height * 32, 672, accuracy: 2, "upper bound with the file preview open")
     }
 
     func testSpringsSettleOnTheGoalAndReduceMotionDoesNotOvershoot() {

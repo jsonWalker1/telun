@@ -76,7 +76,9 @@ enum NotchState: Equatable {
         // (≈ 80–100 pt): the file is let go below the menu bar, never at the edge.
         case .dropReady: (2.200, 2.600, 0.800)
         case .drop: (2.548, 3.000, 0.900)
-        case .overview: (3.567, 7.630, 0.963)
+        // Upper bound only (ux 2026-11-20: + Recently Received + Notifications); content sets the height.
+        // + the inline file preview (260 pt + caption); still only an upper bound.
+        case .overview: (3.567, 21.000, 0.963)
         case .callExpanded: (2.994, 4.889, 0.889)
         }
     }
@@ -89,6 +91,8 @@ enum NotchState: Equatable {
 
 enum NotchTransient: Equatable {
     case arrive, clipboard, message, transfer, sent, ended
+    /// A file arrived: long enough to grab its icon and drag it out (ux 2026-11-20).
+    case received
 
     /// How long it stays (v3 study): 2.4 s, "Sent" and "Call ended" 1.6 s. Clipboard stays a minute
     /// (user, 2026-11-19): it says what is waiting on the clipboard, until something else is copied.
@@ -96,6 +100,7 @@ enum NotchTransient: Equatable {
         switch self {
         case .clipboard: 60
         case .sent, .ended: 1.6
+        case .received: 4
         default: 2.4
         }
     }
@@ -106,7 +111,7 @@ enum NotchTransient: Equatable {
         case .clipboard: .clipboard
         case .message: .message
         case .transfer: .transfer
-        case .sent: .sent
+        case .sent, .received: .sent
         case .ended: .ended
         }
     }

@@ -81,4 +81,29 @@ final class NotchEventsTests: XCTestCase {
         XCTAssertEqual(NotchCompactContent(.arrive(name: "Galaxy S23", battery: nil)).announcement, "Galaxy S23 connected")
         XCTAssertEqual(NotchCompactContent(.finished(outgoing: false, name: "a.pdf", peer: "S23")).announcement, "a.pdf received from S23")
     }
+
+    func testASavedFileIsReceivedEvenWithoutSeenProgressAndOnlyOnce() {
+        let old = AppState()
+        var new = AppState()
+        new.recentFiles = [RecentFile(url: URL(fileURLWithPath: "/tmp/a.pdf"), from: "S23", at: Date())]
+        XCTAssertEqual(NotchEvents.diff(from: old, to: new), [.finished(outgoing: false, name: "a.pdf", peer: "S23")])
+        XCTAssertEqual(NotchEvents.diff(from: new, to: new), [])
+        XCTAssertEqual(NotchEvents.diff(from: new, to: old), [], "a file that went away is no arrival")
+    }
+
+    @MainActor
+    func testTheLatchMarksArrivalsNotProgressOrEndings() {
+        XCTAssertTrue(NotchCompactModel.latches(.message(app: "WhatsApp", sender: "Jana")))
+        XCTAssertTrue(NotchCompactModel.latches(.clipboard(from: "S23")))
+        XCTAssertTrue(NotchCompactModel.latches(.finished(outgoing: false, name: "a.pdf", peer: "S23")))
+        XCTAssertFalse(NotchCompactModel.latches(.finished(outgoing: true, name: "a.pdf", peer: "S23")))
+        XCTAssertFalse(NotchCompactModel.latches(.transfer(name: "a.pdf", outgoing: false, percent: 40)))
+        XCTAssertFalse(NotchCompactModel.latches(.callEnded(title: "Call ended", who: "Jana")))
+    }
+
+    func testAReceivedFileStaysLongEnoughToDragIt() {
+        XCTAssertEqual(NotchCompactContent.finished(outgoing: false, name: "a", peer: "b").transient, .received)
+        XCTAssertEqual(NotchTransient.received.duration, 4)
+        XCTAssertEqual(NotchTransient.received.state, .sent)
+    }
 }

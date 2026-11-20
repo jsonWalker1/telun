@@ -53,7 +53,7 @@ struct BridgeyApp: App {
                                           watcher: dragWatcher)
         let island = NotchIslandController(settings: settings, appState: appState, selection: selection,
                                            actions: PairingActions(pairing: pairing), dragWatcher: dragWatcher,
-                                           onOpenSettings: settingsWindow.show)
+                                           onOpenSettings: settingsWindow.show(tab:))
         notchIsland = island
         pairing.callOverlayDeferredToNotch = { [weak island] in island?.showsCalls ?? false }
         island.onCallSurfaceChanged = { [weak pairing] in pairing?.refreshCallSurface() }

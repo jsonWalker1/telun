@@ -59,7 +59,17 @@ final class FileDragWatcher: ObservableObject {
     init() {
         let down: (NSEvent) -> Void = { [weak self] _ in Task { @MainActor in self?.mouseDown() } }
         if let global = NSEvent.addGlobalMonitorForEvents(matching: .leftMouseDown, handler: down) { monitors.append(global) }
-        if let local = NSEvent.addLocalMonitorForEvents(matching: .leftMouseDown, handler: { down($0); return $0 }) { monitors.append(local) }
+        // A drag that starts in Telun (a received file dragged out of the notch) is not a drop
+        // target's business: the notch must not turn into "Drop to send" under it.
+        if let local = NSEvent.addLocalMonitorForEvents(matching: .leftMouseDown, handler: { [weak self] event in
+            Task { @MainActor in self?.stopWatching() }
+            return event
+        }) { monitors.append(local) }
+    }
+
+    private func stopWatching() {
+        poll?.invalidate()
+        poll = nil
     }
 
     private func mouseDown() {
@@ -201,5 +211,60 @@ private final class CornerDropView: NSView {
         guard !urls.isEmpty else { return false }
         send(urls)
         return true
+    }
+}
+
+/// A native drag source for a file (the notch's "Received" wing and Recently Received chips).
+/// SwiftUI's `onDrag` does not start reliably in a non-activating panel; an AppKit dragging session
+/// does, on the first mouse-down, without activating Telun. A click without a drag runs `onClick`.
+struct FileDragSource: NSViewRepresentable {
+    let url: URL
+    var onClick: () -> Void = {}
+
+    func makeNSView(context: Context) -> SourceView { SourceView() }
+
+    func updateNSView(_ view: SourceView, context: Context) {
+        view.url = url
+        view.onClick = onClick
+    }
+
+    final class SourceView: NSView, NSDraggingSource {
+        var url: URL?
+        var onClick: () -> Void = {}
+        private var downEvent: NSEvent?
+        /// The session outlives this view if the notch moment ends mid-drag.
+        private static var active: SourceView?
+
+        override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+
+        override func mouseDown(with event: NSEvent) { downEvent = event }
+
+        override func mouseDragged(with event: NSEvent) {
+            guard let down = downEvent, let url else { return }
+            let start = down.locationInWindow, now = event.locationInWindow
+            guard hypot(now.x - start.x, now.y - start.y) > 3 else { return }
+            downEvent = nil
+            let item = NSDraggingItem(pasteboardWriter: url as NSURL)
+            let icon = NSWorkspace.shared.icon(forFile: url.path)
+            let size: CGFloat = 48
+            let at = convert(down.locationInWindow, from: nil)
+            item.setDraggingFrame(CGRect(x: at.x - size / 2, y: at.y - size / 2, width: size, height: size), contents: icon)
+            Self.active = self
+            beginDraggingSession(with: [item], event: down, source: self)
+        }
+
+        override func mouseUp(with event: NSEvent) {
+            if downEvent != nil { onClick() }
+            downEvent = nil
+        }
+
+        func draggingSession(_ session: NSDraggingSession, sourceOperationMaskFor context: NSDraggingContext) -> NSDragOperation {
+            // Like a file in Finder: copy (Option) or move; inside Telun nothing.
+            context == .outsideApplication ? [.copy, .move, .generic] : []
+        }
+
+        func draggingSession(_ session: NSDraggingSession, endedAt screenPoint: NSPoint, operation: NSDragOperation) {
+            Self.active = nil
+        }
     }
 }

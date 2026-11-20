@@ -437,6 +437,8 @@ protocol AppActions {
     func announceDeviceName(_ name: String)
     func applyCallAppVisibility()
     func clearNotificationHistory()
+    /// Recently Received: off the list only, the files stay where they were saved.
+    func removeRecentFiles(_ urls: [URL]?)
     func exportDiagnostics()
     func revealDiagnostics()
     func testBleLinks()
@@ -493,6 +495,7 @@ struct PairingActions: AppActions {
     func announceDeviceName(_ name: String) { pairing.updateDeviceName(name) }
     func applyCallAppVisibility() { pairing.applyCallAppVisibility() }
     func clearNotificationHistory() { pairing.clearNotificationHistory() }
+    func removeRecentFiles(_ urls: [URL]?) { pairing.removeRecentFiles(urls) }
     func exportDiagnostics() { pairing.exportDiagnostics() }
     func revealDiagnostics() { pairing.revealDiagnosticsFolder() }
     func testBleLinks() { pairing.testBleLinks() }

@@ -39,8 +39,13 @@ enum NotchEvents {
             events.append(.callEnded(title: finishedRemoteCallTitle(call.outcome),
                                      who: call.caller.isEmpty ? call.applicationName : call.caller))
         }
-        if let ended = old.activeTransfer, new.activeTransfer?.id != ended.id, (ended.percent ?? 0) >= 99 {
-            events.append(.finished(outgoing: ended.outgoing, name: ended.name, peer: ended.peerName))
+        // Outgoing: a transfer that ended at full progress was sent. Incoming: a file that was saved
+        // (a small file can arrive faster than any progress the island ever sees).
+        if let ended = old.activeTransfer, ended.outgoing, new.activeTransfer?.id != ended.id, (ended.percent ?? 0) >= 99 {
+            events.append(.finished(outgoing: true, name: ended.name, peer: ended.peerName))
+        }
+        if let file = new.recentFiles.first, file.at > (old.recentFiles.first?.at ?? .distantPast) {
+            events.append(.finished(outgoing: false, name: file.name, peer: file.from))
         }
         return events
     }
@@ -62,7 +67,7 @@ enum NotchCompactContent: Hashable {
         case .arrive: .arrive
         case .clipboard: .clipboard
         case .message: .message
-        case .finished: .sent
+        case let .finished(outgoing, _, _): outgoing ? .sent : .received
         case .callEnded: .ended
         case .transfer, .dropTarget: nil
         }
@@ -99,6 +104,18 @@ final class NotchCompactModel: ObservableObject {
     @Published var width: CGFloat = 0
     /// Bumped on every arrival: the Filament line runs once along the bottom edge.
     @Published var latch = 0
+    /// "Received": the file the left wing lets you drag out; a click there opens the overview.
+    @Published var receivedFile: URL?
+    var onOpen: () -> Void = {}
+
+    /// Arrivals that announce themselves with the latch (not progress, Sent, Call ended or ringing).
+    static func latches(_ content: NotchCompactContent) -> Bool {
+        switch content {
+        case .arrive, .message, .clipboard: true
+        case let .finished(outgoing, _, _): !outgoing
+        default: false
+        }
+    }
 }
 
 struct NotchCompactView: View {
@@ -175,7 +192,14 @@ struct NotchCompactView: View {
     }
 
     private func runLatch() {
-        guard !reduceMotion else { return }
+        guard !reduceMotion else {
+            // No sweep: the full line fades in, holds and fades out.
+            latchProgress = 1
+            latchOpacity = 0
+            withAnimation(.easeIn(duration: 0.15)) { latchOpacity = 1 }
+            withAnimation(.easeOut(duration: 0.5).delay(0.75)) { latchOpacity = 0 }
+            return
+        }
         latchProgress = 0
         latchOpacity = 1
         withAnimation(.timingCurve(0.3, 0.7, 0.2, 1, duration: 0.6)) { latchProgress = 1 }
@@ -193,7 +217,20 @@ struct NotchCompactView: View {
         case let .transfer(name, outgoing, _):
             Label(name, systemImage: outgoing ? "arrow.up" : "arrow.down").truncationMode(.middle)
         case let .finished(outgoing, _, _):
-            Label(outgoing ? "Sent" : "Received", systemImage: "checkmark")
+            if !outgoing, let file = model.receivedFile {
+                // The file icon is a drag source: drop it on the desktop, in Mail, anywhere.
+                HStack(spacing: 6) {
+                    Image(nsImage: NSWorkspace.shared.icon(forFile: file.path))
+                        .resizable()
+                        .frame(width: 20, height: 20)
+                    Text("Received")
+                }
+                .contentShape(Rectangle())
+                .overlay(FileDragSource(url: file, onClick: model.onOpen))
+                .help("Drag the file out, or click for more")
+            } else {
+                Label(outgoing ? "Sent" : "Received", systemImage: "checkmark")
+            }
         case let .callEnded(title, _):
             Label(title, systemImage: "phone.down")
         case let .dropTarget(name):
@@ -239,5 +276,11 @@ struct NotchCompactView: View {
 
 /// The compact content never takes a click: the shape underneath does (a click opens the overview).
 final class NotchPassthroughHostingView<Content: View>: NSHostingView<Content> {
-    override func hitTest(_ point: NSPoint) -> NSView? { nil }
+    /// The one region that takes the mouse (the received file's icon); everything else falls through.
+    var interactiveRect: (() -> CGRect?)?
+
+    override func hitTest(_ point: NSPoint) -> NSView? {
+        guard let rect = interactiveRect?(), rect.contains(convert(point, from: superview)) else { return nil }
+        return super.hitTest(point)
+    }
 }

@@ -12,7 +12,7 @@ final class NotchIslandController {
     private let appState: AppStateStore
     private let selection: DeviceSelection
     private let actions: AppActions
-    private let onOpenSettings: () -> Void
+    private let onOpenSettings: (SettingsTab?) -> Void
     private let dragWatcher: FileDragWatcher
     private var panels: [NotchPanel] = []
     /// The first panel (the notched screen when there is one): the debug demos play there.
@@ -23,7 +23,7 @@ final class NotchIslandController {
     private var cancellables: Set<AnyCancellable> = []
 
     init(settings: BridgeySettings, appState: AppStateStore, selection: DeviceSelection, actions: AppActions,
-         dragWatcher: FileDragWatcher, onOpenSettings: @escaping () -> Void) {
+         dragWatcher: FileDragWatcher, onOpenSettings: @escaping (SettingsTab?) -> Void) {
         self.dragWatcher = dragWatcher
         self.settings = settings
         self.appState = appState
@@ -112,7 +112,7 @@ final class NotchIslandController {
         let model = NotchOverviewModel()
         let created = NotchPanel(screen: screen, notch: notch, overview: model)
         let view = NotchOverviewView(
-            model: model, appState: appState, selection: selection, notch: notch, size: size, actions: actions,
+            model: model, appState: appState, selection: selection, settings: settings, notch: notch, size: size, actions: actions,
             onClose: { [weak created] in created?.collapse() },
             onOpenSettings: onOpenSettings,
             onHeight: { [weak created] height in created?.setOverviewHeight(height) }
@@ -294,6 +294,8 @@ final class NotchPanel: NSPanel {
     private var overviewHost: NSView?
     private let notch: NotchGeometry
     private let compactModel = NotchCompactModel()
+    private var previewSink: AnyCancellable?
+    private var lastLatch: Date?
     private let callModel = NotchCallModel()
     private var callHost: NSView?
     private var transientContent: NotchCompactContent?
@@ -335,6 +337,24 @@ final class NotchPanel: NSPanel {
         let compact = NotchPassthroughHostingView(rootView: NotchCompactView(model: compactModel, notch: notch, maxWidth: compactWidth,
                                                                               maxHeight: compactHeight))
         compact.frame = CGRect(x: island.bounds.midX - compactWidth / 2, y: 0, width: compactWidth, height: compactHeight)
+        // Only the "Received" wing (file icon + word) takes the mouse, so the file can be dragged out.
+        compact.interactiveRect = { [weak self, weak compact] in
+            guard let self, let compact, self.compactModel.receivedFile != nil,
+                  case .finished(false, _, _) = self.compactModel.content else { return nil }
+            let shapeLeft = (compactWidth - self.compactModel.width) / 2
+            let wing = max(0, (self.compactModel.width - notch.width) / 2 - 20)
+            let y = compact.isFlipped ? 0 : compact.bounds.height - notch.height
+            return CGRect(x: shapeLeft, y: y, width: 12 + wing, height: notch.height)
+        }
+        compactModel.onOpen = { [weak self] in self?.island.expand() }
+        island.onKey = { [weak self] code in
+            guard let self, overviewModel.isOpen else { return false }
+            return overviewModel.handleKey(code)
+        }
+        // A previewed file is the user's: keep the notch out of screen recordings and sharing meanwhile.
+        previewSink = overviewModel.$previewURL.sink { [weak self] url in
+            self?.sharingType = url == nil ? .readOnly : .none
+        }
         island.addSubview(compact)
         island.onStateChange = { [weak self] _ in self?.refreshCompact() }
         island.onExpand = { [weak self] in
@@ -448,6 +468,7 @@ final class NotchPanel: NSPanel {
             .transfer(name: $0.name, outgoing: $0.outgoing, percent: $0.percent)
         }
         island.setTransferring(transferContent != nil)
+        compactModel.receivedFile = state.recentFiles.first?.url
         for event in events { show(NotchCompactContent(event)) }
         refreshCompact()
     }
@@ -455,7 +476,11 @@ final class NotchPanel: NSPanel {
     private func show(_ content: NotchCompactContent) {
         guard let transient = content.transient else { return }
         transientContent = content
-        if case .arrive = content { compactModel.latch += 1 }
+        // One latch every 2 s at most, so a burst of notifications doesn't flicker.
+        if NotchCompactModel.latches(content), lastLatch.map({ Date().timeIntervalSince($0) >= 2 }) ?? true {
+            lastLatch = Date()
+            compactModel.latch += 1
+        }
         NSAccessibility.post(element: island, notification: .announcementRequested, userInfo: [
             .announcement: content.announcement,
             .priority: NSAccessibilityPriorityLevel.medium.rawValue,
@@ -595,7 +620,11 @@ final class NotchIslandView: NSView {
     override var isFlipped: Bool { true }
     override var acceptsFirstResponder: Bool { true }
     override var needsPanelToBecomeKey: Bool { true }
+    /// Keys for the overview first (the file preview: Space, ←/→, Esc), then Esc closes the overview.
+    var onKey: ((UInt16) -> Bool)?
+
     override func keyDown(with event: NSEvent) {
+        if onKey?(event.keyCode) == true { return }
         if event.keyCode == 53 { collapse() } else { super.keyDown(with: event) }
     }
     /// The panel is never key before the click, and that first click must open the overview.
