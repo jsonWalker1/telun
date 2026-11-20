@@ -43,6 +43,11 @@ final class NotchIslandController {
         observers.append(DistributedNotificationCenter.default().addObserver(
             forName: Notification.Name("dev.bridgey.notch.demo"), object: nil, queue: .main
         ) { [weak self] _ in Task { @MainActor in self?.runCallDemo() } })
+        // The whole show in a loop (moments, a received file, the overview, a call); posting it again
+        // stops it: "dev.bridgey.notch.showcase".
+        observers.append(DistributedNotificationCenter.default().addObserver(
+            forName: Notification.Name("dev.bridgey.notch.showcase"), object: nil, queue: .main
+        ) { [weak self] _ in Task { @MainActor in self?.toggleShowcase() } })
         #endif
         observers.append(NotificationCenter.default.addObserver(
             forName: NSApplication.didChangeScreenParametersNotification, object: nil, queue: .main
@@ -95,6 +100,9 @@ final class NotchIslandController {
             // A real call ends the demo at once.
             guard state.remoteCall != nil else { return }
             demoRunning = false
+            #if DEBUG
+            showcaseRunning = false
+            #endif
         }
         let events = NotchEvents.diff(from: lastState, to: state)
         lastState = state
@@ -150,6 +158,79 @@ final class NotchIslandController {
             }),
         ]
         for (delay, step) in steps { DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: step) }
+    }
+    #endif
+
+    #if DEBUG
+    /// Bumped to cancel the steps of a running showcase.
+    private var showcaseGeneration = 0
+    private var showcaseRunning = false
+
+    private func toggleShowcase() {
+        showcaseGeneration += 1
+        if showcaseRunning {
+            showcaseRunning = false
+            demoRunning = false
+            panel?.collapse()
+            if let lastState { panel?.update(events: [], state: lastState, timing: callTiming) }
+            return
+        }
+        guard panel != nil, !demoRunning, lastState?.remoteCall == nil else { return }
+        showcaseRunning = true
+        demoRunning = true
+        runShowcaseRound(showcaseGeneration)
+    }
+
+    /// One round, then the next; only UI states, the core and the phone see nothing.
+    private func runShowcaseRound(_ generation: Int) {
+        guard let panel else { return }
+        let base = lastState ?? AppState()
+        let device = base.connectedDevices.first?.item.name ?? "Galaxy S23"
+        let deviceID = base.connectedDevices.first?.id ?? "demo"
+        func transfer(_ percent: Int) -> AppState {
+            var state = base
+            state.activeTransfer = TransferSummary(id: "demo-file", name: "Trip-photos.zip", peerName: device, outgoing: false, percent: percent)
+            return state
+        }
+        func call(_ type: String, _ actions: [String]) -> AppState {
+            var state = base
+            state.remoteCall = RemoteCallStatus(notificationID: "demo", deviceID: deviceID, applicationName: "Phone",
+                                                caller: "Jana Nováková", detail: "mobile", type: type,
+                                                actions: actions.map { RemoteCallAction(id: $0, title: $0) }, source: .notification)
+            return state
+        }
+        var steps: [(TimeInterval, () -> Void)] = [
+            (0.5, { panel.update(events: [.arrive(name: device, battery: 78)], state: base, demo: true) }),
+            (3.5, { panel.update(events: [.clipboard(from: device)], state: base, demo: true) }),
+        ]
+        steps.append((6.3, { panel.endMomentForDemo() }))
+        for (index, percent) in stride(from: 0, through: 100, by: 10).enumerated() {
+            steps.append((6.5 + Double(index) * 0.35, { panel.update(events: [], state: transfer(percent), demo: true) }))
+        }
+        steps += [
+            (10.8, { panel.update(events: [.finished(outgoing: false, name: "Trip-photos.zip", peer: device)], state: base, demo: true) }),
+            (13.0, { panel.expandForDemo() }),
+            (17.0, { panel.collapse() }),
+            (18.0, { panel.update(events: [], state: call("incoming", ["Decline", "Answer"]),
+                                  timing: NotchCallTiming(identity: "demo", ringingSince: Date()), demo: true) }),
+            (22.5, { panel.update(events: [], state: call("ongoing", ["Speaker", "Hang up"]),
+                                  timing: NotchCallTiming(identity: "demo", activeSince: Date()), demo: true) }),
+            (25.0, { panel.expandForDemo() }),
+            (29.0, {
+                panel.collapse()
+                var ended = base
+                ended.finishedCall = FinishedRemoteCall(identity: "demo-\(generation)-\(Date().timeIntervalSince1970)", caller: "Jana Nováková",
+                                                        applicationName: "Phone", outcome: .ended)
+                panel.update(events: NotchEvents.diff(from: base, to: ended), state: base, demo: true)
+            }),
+            (32.0, { [weak self] in self?.runShowcaseRound(generation) }),
+        ]
+        for (delay, step) in steps {
+            DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self] in
+                guard let self, showcaseRunning, showcaseGeneration == generation, demoRunning else { return }
+                step()
+            }
+        }
     }
     #endif
 
@@ -263,6 +344,8 @@ final class NotchPanel: NSPanel {
 
     #if DEBUG
     func expandForDemo() { island.expand() }
+    /// The clipboard moment stays a minute; the showcase moves on after a few seconds.
+    func endMomentForDemo() { endTransient() }
     #endif
 
     /// N3: the call's content, interactive (Decline / Accept / the expanded call's actions).
