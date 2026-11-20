@@ -33,8 +33,10 @@ Sources (untracked, `design/telun-brand-study/`), all read:
 3. M1 (quarantine, no Finder on receive) goes first.
 4. Work continues on `feature/multi-device`.
 5. **The notch is the core of the reskin and goes first.**
-6. Displays without a notch (external monitor, older Macs): no notch, no virtual seam. The menu bar
-   icon and its panel stay the entry point as today, in dark Ink.
+6. Displays without a notch (external monitor, older Macs): the menu bar icon and its panel stay
+   the entry point. **Revised 2026-11-20 (user):** with Labs › "Also on displays without a notch"
+   (on by default while the island is on) every such display also gets a virtual notch, a small
+   drop (≈ 40 × 20 pt) at the top centre under its menu bar that grows into the same island.
 7. Ink in every Bridgey window (panel, notch, Settings, QR pairing, transfers, call overlay).
 8. The panel keeps the system material (dark); cards are opaque Ink.
 9. The warning triangle stays system orange, its text Ink. Red only for errors and destructive actions.

@@ -13,9 +13,11 @@ final class NotchIslandController {
     private let selection: DeviceSelection
     private let actions: AppActions
     private let onOpenSettings: () -> Void
-    private var panel: NotchPanel?
+    private var panels: [NotchPanel] = []
+    /// The first panel (the notched screen when there is one): the debug demos play there.
+    private var panel: NotchPanel? { panels.first }
     /// What the current panel was built for; a screen change with the same notch keeps the panel.
-    private var builtFor: (frame: CGRect, notch: NotchGeometry)?
+    private var builtFor: [Built] = []
     private var observers: [NSObjectProtocol] = []
     private var cancellables: Set<AnyCancellable> = []
 
@@ -27,7 +29,8 @@ final class NotchIslandController {
         self.actions = actions
         self.onOpenSettings = onOpenSettings
         settings.$notchIslandEnabled
-            .removeDuplicates()
+            .combineLatest(settings.$notchIslandOnAllDisplays)
+            .removeDuplicates { $0 == $1 }
             .sink { [weak self] _ in Task { @MainActor in self?.rebuild() } }
             .store(in: &cancellables)
         appState.$state
@@ -54,24 +57,42 @@ final class NotchIslandController {
         ) { [weak self] _ in Task { @MainActor in self?.rebuild() } })
     }
 
-    /// One panel on the first screen with a notch, while the setting is on.
+    /// One panel per screen while the setting is on: the real notch where there is one, and (with
+    /// "Also on displays without a notch") a virtual one on every other screen. Notched first.
     private func rebuild() {
-        let target = settings.notchIslandEnabled ? Self.notchedScreen() : nil
-        if let target, let builtFor, panel != nil, builtFor.frame == target.screen.frame, builtFor.notch == target.notch {
-            return
+        var targets: [(screen: NSScreen, notch: NotchGeometry)] = []
+        if settings.notchIslandEnabled {
+            for screen in NSScreen.screens {
+                if let notch = NotchGeometry.make(screenFrame: screen.frame, topLeftArea: screen.auxiliaryTopLeftArea,
+                                                  topRightArea: screen.auxiliaryTopRightArea, topInset: screen.safeAreaInsets.top) {
+                    targets.insert((screen, notch), at: 0)
+                } else if settings.notchIslandOnAllDisplays {
+                    targets.append((screen, .virtual(screenFrame: screen.frame, visibleFrame: screen.visibleFrame)))
+                }
+            }
         }
-        panel?.tearDown()
-        panel = nil
-        builtFor = nil
-        guard let target else {
-            onCallSurfaceChanged?()
-            return
+        let wanted = targets.map { Built(frame: $0.screen.frame, notch: $0.notch) }
+        if wanted == builtFor, panels.count == wanted.count { return }
+        panels.forEach { $0.tearDown() }
+        panels = []
+        builtFor = []
+        for target in targets {
+            panels.append(makePanel(screen: target.screen, notch: target.notch))
         }
-        let notch = target.notch
+        builtFor = wanted
+        onCallSurfaceChanged?()
+    }
+
+    private struct Built: Equatable {
+        let frame: CGRect
+        let notch: NotchGeometry
+    }
+
+    private func makePanel(screen: NSScreen, notch: NotchGeometry) -> NotchPanel {
         let spec = NotchState.overview.spec
         let size = CGSize(width: spec.width * notch.width, height: spec.height * notch.height)
         let model = NotchOverviewModel()
-        let created = NotchPanel(screen: target.screen, notch: notch, overview: model)
+        let created = NotchPanel(screen: screen, notch: notch, overview: model)
         let view = NotchOverviewView(
             model: model, appState: appState, selection: selection, notch: notch, size: size, actions: actions,
             onClose: { [weak created] in created?.collapse() },
@@ -82,9 +103,7 @@ final class NotchIslandController {
         created.setCallContent(actions: actions)
         if let lastState { created.update(events: [], state: lastState, timing: callTiming) }
         created.orderFrontRegardless()
-        panel = created
-        builtFor = (target.screen.frame, target.notch)
-        onCallSurfaceChanged?()
+        return created
     }
 
     /// N2: the short moments come from what changed between two states.
@@ -107,12 +126,12 @@ final class NotchIslandController {
         let events = NotchEvents.diff(from: lastState, to: state)
         lastState = state
         let announce = callTiming.observe(state.remoteCall, now: Date())
-        panel?.update(events: events, state: state, timing: callTiming, announceRinging: announce)
+        for panel in panels { panel.update(events: events, state: state, timing: callTiming, announceRinging: announce) }
     }
 
     /// N3: the notch shows calls instead of the call overlay while it is on screen (not in a
     /// full-screen Space, where the overlay keeps working).
-    var showsCalls: Bool { panel?.isOnActiveSpace == true }
+    var showsCalls: Bool { panels.contains { $0.isOnActiveSpace } }
 
     #if DEBUG
     /// Ringing → answered → expanded → ended, on made-up states; the core and the phone see nothing
@@ -516,10 +535,10 @@ final class NotchIslandView: NSView {
     init(frame: CGRect, notch: NotchGeometry) {
         self.notch = notch
         let reduce = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
-        let idle = NotchState.idle.spec
-        width = .width(idle.width * notch.width, reduceMotion: reduce)
-        height = .height(idle.height * notch.height, reduceMotion: reduce)
-        radius = .radius(idle.radius * notch.height, reduceMotion: reduce)
+        let rest = notch.rest(hover: false)
+        width = .width(rest.width, reduceMotion: reduce)
+        height = .height(rest.height, reduceMotion: reduce)
+        radius = .radius(rest.radius, reduceMotion: reduce)
         super.init(frame: frame)
         wantsLayer = true
         layer?.backgroundColor = .clear
@@ -651,6 +670,10 @@ final class NotchIslandView: NSView {
     }
 
     private func goal() -> (CGFloat, CGFloat, CGFloat) {
+        if state == .idle || state == .hover {
+            let rest = notch.rest(hover: state == .hover)
+            return (rest.width, rest.height, rest.radius)
+        }
         let spec = state.spec
         var height = spec.height * notch.height
         if state == .overview, let overviewHeight { height = min(height, max(overviewHeight, notch.height * 2)) }

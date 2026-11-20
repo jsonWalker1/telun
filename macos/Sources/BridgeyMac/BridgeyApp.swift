@@ -1196,10 +1196,21 @@ private struct SettingsView: View {
             )) {
                 VStack(alignment: .leading, spacing: 1) {
                     Text("Notch island · Beta")
-                    Text("On a Mac with a notch, \(ProductName.display) grows out of the notch: calls, transfers, clipboard and quick actions. Other screens keep the menu bar icon.")
+                    Text("On a Mac with a notch, \(ProductName.display) grows out of the notch: calls, transfers, clipboard, messages and quick actions.")
                         .font(.caption).foregroundStyle(.secondary)
                 }
             }
+            Toggle(isOn: Binding(
+                get: { settings.notchIslandOnAllDisplays },
+                set: { settings.setNotchIslandOnAllDisplays($0) }
+            )) {
+                VStack(alignment: .leading, spacing: 1) {
+                    Text("Also on displays without a notch")
+                    Text("A small drop at the top of the screen; click it to open the island.")
+                        .font(.caption).foregroundStyle(.secondary)
+                }
+            }
+            .disabled(!settings.notchIslandEnabled)
         }
         Section {
             Toggle(isOn: Binding(

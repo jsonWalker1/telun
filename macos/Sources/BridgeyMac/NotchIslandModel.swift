@@ -10,6 +10,30 @@ struct NotchGeometry: Equatable {
     let width: CGFloat
     let height: CGFloat
     let centerX: CGFloat
+    /// A display without a notch: the island rests as a small drop at the top centre (user idea,
+    /// 2026-11-20) and grows from there; `width` is then only the reference the sizes scale from.
+    var isVirtual = false
+
+    /// The reference width on a display without a notch (a 14" MacBook Pro's notch).
+    static let virtualReferenceWidth: CGFloat = 186
+
+    /// On a display without a notch: centred under the top edge, as tall as its menu bar.
+    static func virtual(screenFrame: CGRect, visibleFrame: CGRect) -> NotchGeometry {
+        let menuBar = screenFrame.maxY - visibleFrame.maxY
+        return NotchGeometry(width: virtualReferenceWidth, height: menuBar > 12 ? menuBar : 24,
+                             centerX: screenFrame.midX, isVirtual: true)
+    }
+
+    /// The resting shape: the hardware notch itself, or on a virtual notch a small drop (≈ 1 cm)
+    /// hanging from the top edge; hover grows it a little.
+    func rest(hover: Bool) -> (width: CGFloat, height: CGFloat, radius: CGFloat) {
+        guard isVirtual else {
+            let spec = (hover ? NotchState.hover : NotchState.idle).spec
+            return (spec.width * width, spec.height * height, spec.radius * height)
+        }
+        let h = min(height, hover ? 24 : 20)
+        return (hover ? 52 : 40, h, h / 2)
+    }
 
     /// The notch is what the two unobscured top areas leave between them; its depth is the top safe
     /// area inset. Nil on a screen without a notch.

@@ -27,6 +27,32 @@ final class NotchIslandModelTests: XCTestCase {
                                           topRightArea: CGRect(x: 0, y: 0, width: 860, height: 30), topInset: 30)?.centerX, -960)
     }
 
+    func testADisplayWithoutANotchGetsAVirtualOneUnderItsMenuBar() {
+        // A 2560×1440 monitor left of the MacBook, menu bar 25 pt.
+        let frame = CGRect(x: -2560, y: 0, width: 2560, height: 1440)
+        let visible = CGRect(x: -2560, y: 0, width: 2560, height: 1415)
+        let notch = NotchGeometry.virtual(screenFrame: frame, visibleFrame: visible)
+        XCTAssertTrue(notch.isVirtual)
+        XCTAssertEqual(notch.centerX, -1280)
+        XCTAssertEqual(notch.height, 25)
+        XCTAssertEqual(notch.width, NotchGeometry.virtualReferenceWidth, "sizes scale like a 14\" notch")
+        // An auto-hidden menu bar still gets a sensible height.
+        XCTAssertEqual(NotchGeometry.virtual(screenFrame: frame, visibleFrame: frame).height, 24)
+    }
+
+    func testTheVirtualNotchRestsAsASmallDropAndTheRealOneAsTheHardware() {
+        let virtual = NotchGeometry(width: 186, height: 25, centerX: 0, isVirtual: true)
+        let drop = virtual.rest(hover: false)
+        XCTAssertEqual(drop.width, 40)
+        XCTAssertEqual(drop.height, 20)
+        XCTAssertEqual(drop.radius, 10, "a pill: fully round ends")
+        XCTAssertGreaterThan(virtual.rest(hover: true).width, drop.width)
+        let real = NotchGeometry(width: 186, height: 32, centerX: 0)
+        XCTAssertEqual(real.rest(hover: false).width, 186)
+        XCTAssertEqual(NotchOutline.fillet(width: drop.width, height: drop.height, notchWidth: virtual.width), 0,
+                       "no bezel fillets on the drop")
+    }
+
     func testRingingWinsOverEverythingAndADragNeverReplacesIt() {
         var inputs = NotchInputs(call: .ringing, drag: .over, overviewOpen: true, transient: .clipboard, mediaPlaying: true, hovering: true)
         XCTAssertEqual(inputs.resolve, .ringing)
