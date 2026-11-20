@@ -140,17 +140,12 @@ struct PanelClearWindow: NSViewRepresentable {
             guard let window else { return }
             window.isOpaque = false
             window.backgroundColor = .clear
-            // The window's own effect views sit outside the SwiftUI hosting view; ours never does.
-            if let frame = window.contentView?.superview {
-                hideEffectViews(in: frame, keeping: window.contentView)
-            }
-        }
 
-        private func hideEffectViews(in view: NSView, keeping hosting: NSView?) {
-            for subview in view.subviews where subview !== hosting {
-                if let effect = subview as? NSVisualEffectView { effect.isHidden = true }
-                hideEffectViews(in: subview, keeping: hosting)
-            }
+            // MenuBarExtra puts its own background under the content as plain graphics views (a backdrop,
+            // an opaque #181818 fill and a tint layer): hide them so only the panel's glass remains.
+            window.contentView?.subviews
+                .filter { String(describing: type(of: $0)).contains("NSGraphicsView") }
+                .forEach { $0.isHidden = true }
         }
     }
 }
