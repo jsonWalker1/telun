@@ -53,6 +53,22 @@
             <array><string>tel</string></array>
         </dict>
     </array>
+    <!-- Share ▸ Telun: macOS lets a sandboxed Share Extension hand files only to an app that
+         accepts them. Rank None keeps Telun out of "Open With" and never the default app; the
+         files are accepted only from Telun's own extension (ShareSender). -->
+    <key>CFBundleDocumentTypes</key>
+    <array>
+        <dict>
+            <key>CFBundleTypeName</key>
+            <string>Any file</string>
+            <key>CFBundleTypeRole</key>
+            <string>Viewer</string>
+            <key>LSHandlerRank</key>
+            <string>None</string>
+            <key>LSItemContentTypes</key>
+            <array><string>public.item</string></array>
+        </dict>
+    </array>
     <key>NSServices</key>
     <array>
         <dict>

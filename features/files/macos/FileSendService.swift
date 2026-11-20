@@ -117,6 +117,40 @@ final class FileSendServiceProvider: NSObject {
         }
     }
 
+    /// Share ▸ Telun: files handed over by the Share Extension. Same checks and the same chooser as
+    /// the Service (the user confirms the device; nothing is sent without that click).
+    func send(_ urls: [URL]) {
+        // One question at a time: a request while one is open (or waiting for peers) is dropped.
+        guard !presenting else {
+            NSLog("FILES share request dropped: another one is open")
+            return
+        }
+        let request = FileSendRequest.partition(urls, isRegularReadableFile: Self.isRegularReadableFile)
+        NSLog("FILES share request files=%d skipped=%d", request.files.count, request.rejected.count)
+        guard !request.files.isEmpty else { return }
+        present(request.files, rejected: request.rejected, deadline: Date().addingTimeInterval(Self.peerWait))
+    }
+
+    private var presenting = false
+
+    /// Send never takes Return (Cancel does) and stays disabled for a moment after the alert appears,
+    /// so typing that was meant for another app cannot confirm a send (security review SE-2).
+    private static func guardSend(_ alert: NSAlert, send: NSButton, cancel: NSButton, enable: @escaping () -> Bool = { true }) {
+        send.keyEquivalent = ""
+        cancel.keyEquivalent = "\r"
+        send.isEnabled = false
+        let timer = Timer(timeInterval: 1, repeats: false) { [weak send] _ in send?.isEnabled = enable() }
+        RunLoop.main.add(timer, forMode: .modalPanel)
+    }
+
+    /// Where the files are, so a harmless name in an unexpected folder stands out.
+    static func location(of files: [URL]) -> String {
+        let folders = Set(files.map { $0.deletingLastPathComponent().path })
+        guard folders.count == 1, let folder = folders.first else { return "From several folders" }
+        let home = FileManager.default.homeDirectoryForCurrentUser.path
+        return "From " + (folder.hasPrefix(home) ? "~" + folder.dropFirst(home.count) : folder)
+    }
+
     private static func isRegularReadableFile(_ url: URL) -> Bool {
         (try? url.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile) == true
             && FileManager.default.isReadableFile(atPath: url.path)
@@ -128,6 +162,8 @@ final class FileSendServiceProvider: NSObject {
 
     private func present(_ files: [URL], rejected: [URL], deadline: Date) {
         let plan = FileSendRequest.plan(files: files, destinations: FileSendRequest.destinations(eligible()))
+        presenting = true
+        defer { if plan != .noDestination || Date() >= deadline { presenting = false } }
         if plan == .noDestination && Date() < deadline {
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { [weak self] in
                 self?.present(files, rejected: rejected, deadline: deadline)
@@ -149,20 +185,23 @@ final class FileSendServiceProvider: NSObject {
         case let .confirm(destination):
             let alert = NSAlert()
             alert.messageText = "Send \(subject) to \(destination.name)?"
-            alert.informativeText = destination.detail
-            alert.addButton(withTitle: "Send") // default button: Return sends
-            alert.addButton(withTitle: "Cancel")
+            alert.informativeText = "\(Self.location(of: files))\n\(destination.detail)"
+            let send = alert.addButton(withTitle: "Send")
+            let cancel = alert.addButton(withTitle: "Cancel")
+            Self.guardSend(alert, send: send, cancel: cancel)
             guard alert.runModal() == .alertFirstButtonReturn else { return }
             finish(files, to: destination, rejected: rejected)
         case let .choose(destinations):
             let alert = NSAlert()
             alert.messageText = "Send \(subject) to:"
+            alert.informativeText = Self.location(of: files)
             let picker = NSPopUpButton(frame: NSRect(x: 0, y: 0, width: 320, height: 26), pullsDown: false)
             picker.addItem(withTitle: "Choose a device…")
             destinations.forEach { picker.addItem(withTitle: "\($0.name) — \($0.detail)") }
             let sendButton = alert.addButton(withTitle: "Send")
-            alert.addButton(withTitle: "Cancel")
-            sendButton.isEnabled = false // explicit choice required
+            let cancelButton = alert.addButton(withTitle: "Cancel")
+            // Explicit choice required; Return cancels.
+            Self.guardSend(alert, send: sendButton, cancel: cancelButton) { [weak picker] in (picker?.indexOfSelectedItem ?? 0) > 0 }
             let choice = PopUpChoice { [weak picker, weak sendButton] in
                 sendButton?.isEnabled = (picker?.indexOfSelectedItem ?? 0) > 0
             }

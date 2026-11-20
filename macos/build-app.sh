@@ -45,6 +45,25 @@ if xcrun --find actool >/dev/null 2>&1; then
 else
   echo "warning: actool is unavailable; keeping the compatible Telun.icns icon only" >&2
 fi
+# Share ▸ Telun: the Share Extension (macos/ShareExtension), built with swiftc as an .appex inside
+# the app. It only hands shared file URLs to Telun.app (see ShareViewController.swift).
+APPEX_PATH="$APP_PATH/Contents/PlugIns/TelunShare.appex"
+rm -rf "$APPEX_PATH"
+mkdir -p "$APPEX_PATH/Contents/MacOS"
+cp ShareExtension/Info.plist "$APPEX_PATH/Contents/Info.plist"
+/usr/libexec/PlistBuddy \
+  -c "Set :CFBundleShortVersionString $(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' Resources/Info.plist)" \
+  -c "Set :CFBundleVersion $(/usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' Resources/Info.plist)" \
+  "$APPEX_PATH/Contents/Info.plist"
+SWIFT_OPTIMIZE="-Onone"
+[ "$CONFIGURATION" = "release" ] && SWIFT_OPTIMIZE="-O"
+xcrun swiftc $SWIFT_OPTIMIZE -sdk "$SDK_PATH" -target "$(uname -m)-apple-macos13.0" \
+  -module-name TelunShare -application-extension \
+  -module-cache-path "$CACHE_ROOT/swift" \
+  -Xlinker -e -Xlinker _NSExtensionMain \
+  ShareExtension/ShareViewController.swift \
+  -o "$APPEX_PATH/Contents/MacOS/TelunShare"
+
 # Local development builds prefer a free "Apple Development" certificate when one exists in the
 # keychain (create it once in Xcode → Settings → Accounts → Manage Certificates). Its Team ID gives
 # every build the same code identity, so macOS stops asking for Keychain access after each update;
@@ -54,17 +73,24 @@ if [ -z "${MACOS_SIGNING_IDENTITY:-}" ] && [ -z "${BRIDGEY_ADHOC_SIGNING:-}" ]; 
   DEVELOPMENT_IDENTITY="$(security find-identity -v -p codesigning 2>/dev/null \
     | sed -n 's/.*"\(Apple Development: [^"]*\)".*/\1/p' | head -n 1)"
 fi
+# The extension is signed first with its own (sandbox) entitlements; the app is then signed without
+# --deep, which would give the extension the app's entitlements instead.
 if [ -n "${MACOS_SIGNING_IDENTITY:-}" ]; then
-  codesign --force --deep --options runtime --timestamp --entitlements Resources/Bridgey.entitlements --sign "$MACOS_SIGNING_IDENTITY" "$APP_PATH"
+  codesign --force --options runtime --timestamp --entitlements ShareExtension/ShareExtension.entitlements --sign "$MACOS_SIGNING_IDENTITY" "$APPEX_PATH"
+  codesign --force --options runtime --timestamp --entitlements Resources/Bridgey.entitlements --sign "$MACOS_SIGNING_IDENTITY" "$APP_PATH"
 elif [ -n "$DEVELOPMENT_IDENTITY" ]; then
   echo "Signing with $DEVELOPMENT_IDENTITY" >&2
-  codesign --force --deep --options runtime --timestamp=none \
+  codesign --force --options runtime --timestamp=none \
+    --entitlements ShareExtension/ShareExtension.entitlements --sign "$DEVELOPMENT_IDENTITY" "$APPEX_PATH"
+  codesign --force --options runtime --timestamp=none \
     --entitlements Resources/Bridgey.entitlements --sign "$DEVELOPMENT_IDENTITY" "$APP_PATH"
 else
+  codesign --force --sign - --entitlements ShareExtension/ShareExtension.entitlements \
+    --requirements '=designated => identifier "dev.bridgey.mac.share"' "$APPEX_PATH"
   # Keep an explicit, stable designated requirement for ad-hoc builds. System
   # services such as Notification Center and Local Network privacy otherwise
   # see only a changing code hash after each update and can lose bundle metadata.
-  codesign --force --deep --sign - \
+  codesign --force --sign - \
     --entitlements Resources/Bridgey.entitlements \
     --requirements '=designated => identifier "dev.bridgey.mac"' \
     "$APP_PATH"

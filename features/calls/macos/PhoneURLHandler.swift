@@ -33,13 +33,28 @@ final class PendingPhoneCallRouter {
 @MainActor
 final class PhoneURLHandler: NSObject, NSApplicationDelegate {
     private let router = PendingPhoneCallRouter()
+    /// Share ▸ Telun: files handed over by the Share Extension (or any "open with Telun").
+    private var onFiles: (([URL]) -> Void)?
+    private var pendingFiles: [URL] = []
 
-    func configure(onCall: @escaping (String) -> Void) {
+    func configure(onCall: @escaping (String) -> Void, onFiles: @escaping ([URL]) -> Void) {
         router.configure(onCall: onCall)
+        self.onFiles = onFiles
+        if !pendingFiles.isEmpty { onFiles(pendingFiles); pendingFiles = [] }
     }
 
     func application(_: NSApplication, open urls: [URL]) {
-        urls.forEach { router.receive($0.absoluteString) }
+        let files = urls.filter(\.isFileURL)
+        urls.filter { !$0.isFileURL }.forEach { router.receive($0.absoluteString) }
+        guard !files.isEmpty else { return }
+        // Only Telun's own Share Extension may hand over files (a plain `open -a Telun` may not).
+        guard ShareSender.currentEventIsFromShareExtension() else {
+            NSLog("FILES share request ignored: not from the Telun Share Extension")
+            return
+        }
+        let capped = Array(files.prefix(ShareSender.maximumFiles))
+        // Before startup finishes, one request waits (the latest); never an unbounded queue.
+        if let onFiles { onFiles(capped) } else { pendingFiles = capped }
     }
 
     // Single-instance enforcement: two BridgeyMac processes (e.g. one launched from Xcode/an old

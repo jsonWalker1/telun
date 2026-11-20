@@ -57,9 +57,10 @@ struct BridgeyApp: App {
         notchIsland = island
         pairing.callOverlayDeferredToNotch = { [weak island] in island?.showsCalls ?? false }
         island.onCallSurfaceChanged = { [weak pairing] in pairing?.refreshCallSurface() }
+        let fileSend = FileSendServiceProvider(pairing: pairing, onOpenSettings: settingsWindow.show)
         services = BridgeyServices(
             call: callServiceProvider,
-            files: FileSendServiceProvider(pairing: pairing, onOpenSettings: settingsWindow.show),
+            files: fileSend,
             text: TextSendServiceProvider(pairing: pairing, settings: settings)
         )
         NSApplication.shared.servicesProvider = services
@@ -68,7 +69,8 @@ struct BridgeyApp: App {
         globalMediaCommandCenter = GlobalMediaCommandCenter(mediaRemote: pairing.mediaRemote, mediaController: pairing.mediaController,
                                                             remoteRoutable: { [weak pairing] in pairing?.mediaRemoteRoutable() ?? false },
                                                             record: { [weak pairing] event, outcome in pairing?.recordMediaDiagnostic(event: event, outcome: outcome) })
-        phoneURLHandler.configure { [weak pairing] number in pairing?.sendCallWhenConnected(number) }
+        phoneURLHandler.configure(onCall: { [weak pairing] number in pairing?.sendCallWhenConnected(number) },
+                                  onFiles: { [weak fileSend] urls in fileSend?.send(urls) })
     }
 
     var body: some Scene {
