@@ -5321,13 +5321,29 @@ private final class FileCancellationToken: @unchecked Sendable {
     func cancel() { lock.withLock { value = true } }
 }
 
+/// A file opened for sending: never through a symlink (O_NOFOLLOW) and only a regular file.
+enum OpenedFile {
+    static func regular(_ url: URL) throws -> FileHandle {
+        let fd = open(url.path, O_RDONLY | O_NOFOLLOW | O_CLOEXEC)
+        guard fd >= 0 else { throw PairingError.invalidMessage }
+        var info = stat()
+        guard fstat(fd, &info) == 0, (info.st_mode & S_IFMT) == S_IFREG else {
+            close(fd)
+            throw PairingError.invalidMessage
+        }
+        return FileHandle(fileDescriptor: fd, closeOnDealloc: true)
+    }
+}
+
 private final class OutgoingFileTransfer {
     private static let chunkSize = 24 * 1024
     private static let acknowledgementWindow: Int64 = 64
     let transferID = UUID().uuidString.lowercased()
     let displayName: String
     let offer: FileOfferPayload
-    private let url: URL
+    /// Opened once, without following a symlink (security review SE-3): the bytes hashed for the
+    /// offer and the bytes sent come from this same file, even if the path is swapped meanwhile.
+    private let handle: FileHandle
     private let lock = NSLock()
     private var cancelled = false
     private let acknowledgement = NSCondition()
@@ -5375,13 +5391,14 @@ private final class OutgoingFileTransfer {
     }
 
     init(url: URL, cancellation: FileCancellationToken) throws {
-        self.url = url
         displayName = url.lastPathComponent
-        let values = try url.resourceValues(forKeys: [.fileSizeKey, .contentTypeKey])
-        let size = Int64(values.fileSize ?? -1)
+        let handle = try OpenedFile.regular(url)
+        self.handle = handle
+        let values = try? url.resourceValues(forKeys: [.contentTypeKey])
+        var info = stat()
+        guard fstat(handle.fileDescriptor, &info) == 0 else { throw PairingError.invalidMessage }
+        let size = Int64(info.st_size)
         guard size >= 0, size <= 10 * 1024 * 1024 * 1024 else { throw PairingError.invalidMessage }
-        let handle = try FileHandle(forReadingFrom: url)
-        defer { try? handle.close() }
         var digest = SHA256()
         while let data = try handle.read(upToCount: 256 * 1024), !data.isEmpty {
             guard !cancellation.isCancelled else { throw PairingError.cancelled }
@@ -5390,7 +5407,7 @@ private final class OutgoingFileTransfer {
         offer = FileOfferPayload(
             transferId: transferID,
             name: displayName,
-            mimeType: values.contentType?.preferredMIMEType ?? "application/octet-stream",
+            mimeType: values?.contentType?.preferredMIMEType ?? "application/octet-stream",
             size: size,
             sha256: Data(digest.finalize()).base64EncodedString()
         )
@@ -5405,8 +5422,8 @@ private final class OutgoingFileTransfer {
     ) {
         DispatchQueue.global(qos: .userInitiated).async {
             do {
-                let handle = try FileHandle(forReadingFrom: self.url)
-                defer { try? handle.close() }
+                let handle = self.handle
+                try handle.seek(toOffset: 0)
                 var sent: Int64 = 0
                 var sequence: Int64 = 0
                 let progress = MacTransferProgress(totalBytes: self.offer.size)
