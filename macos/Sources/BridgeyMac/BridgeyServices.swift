@@ -6,10 +6,17 @@ import AppKit
 final class BridgeyServices: NSObject {
     private let call: CallServiceProvider
     private let files: FileSendServiceProvider
+    private let text: TextSendServiceProvider
 
-    init(call: CallServiceProvider, files: FileSendServiceProvider) {
+    init(call: CallServiceProvider, files: FileSendServiceProvider, text: TextSendServiceProvider) {
         self.call = call
         self.files = files
+        self.text = text
+    }
+
+    /// "Send Text with Telun": the selected text to a phone (clipboard feature).
+    @objc func sendTextWithTelun(_ pasteboard: NSPasteboard, userData: String, error: AutoreleasingUnsafeMutablePointer<NSString?>) {
+        text.sendTextWithTelun(pasteboard, userData: userData, error: error)
     }
 
     /// "Call with Bridgey" (calls feature).

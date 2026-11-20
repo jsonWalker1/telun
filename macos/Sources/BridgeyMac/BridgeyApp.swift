@@ -59,7 +59,8 @@ struct BridgeyApp: App {
         island.onCallSurfaceChanged = { [weak pairing] in pairing?.refreshCallSurface() }
         services = BridgeyServices(
             call: callServiceProvider,
-            files: FileSendServiceProvider(pairing: pairing, onOpenSettings: settingsWindow.show)
+            files: FileSendServiceProvider(pairing: pairing, onOpenSettings: settingsWindow.show),
+            text: TextSendServiceProvider(pairing: pairing, settings: settings)
         )
         NSApplication.shared.servicesProvider = services
         NSUpdateDynamicServices()
@@ -203,6 +204,7 @@ private struct BridgeyPanel: View {
                 }
                 .panelInset()
                 if !connectedItems.isEmpty { deviceShell }
+                if !state.recentFiles.isEmpty { recentFilesSection }
                 // Nearby never disappears: always while nothing is connected, else when it lists anyone.
                 if connectedItems.isEmpty || !nearbyPeers.isEmpty { nearbyDevices }
                 // MD-7: handoff cards from every peer, each naming its sender - also after the
@@ -232,6 +234,34 @@ private struct BridgeyPanel: View {
         }
         .padding(.top, 10)
         .padding(.bottom, 6)
+    }
+
+    /// Files from phones, newest first: drag one out to Finder, Mail, Slack…; a click shows it in Finder.
+    private var recentFilesSection: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            PanelSeparator()
+            PanelSectionHeader(title: "Recently Received")
+            ForEach(state.recentFiles) { file in
+                Button { NSWorkspace.shared.activateFileViewerSelecting([file.url]) } label: {
+                    HStack(spacing: 10) {
+                        Image(nsImage: NSWorkspace.shared.icon(forFile: file.url.path))
+                            .resizable()
+                            .frame(width: 24, height: 24)
+                        VStack(alignment: .leading, spacing: 1) {
+                            Text(file.name).lineLimit(1).truncationMode(.middle)
+                            Text("\(file.from) · \(file.at.formatted(.relative(presentation: .named)))")
+                                .font(.subheadline).foregroundStyle(.secondary).lineLimit(1)
+                        }
+                        Spacer(minLength: 0)
+                    }
+                }
+                .buttonStyle(PanelRowButtonStyle(minHeight: 36))
+                .onDrag { NSItemProvider(contentsOf: file.url) ?? NSItemProvider() }
+                .help("Drag to use it anywhere; click to show it in Finder")
+                .accessibilityLabel("\(file.name), from \(file.from)")
+                .accessibilityHint("Shows the file in Finder; you can also drag it")
+            }
+        }
     }
 
     private func footerRow(_ title: String, shortcut: String?) -> some View {
@@ -1169,6 +1199,18 @@ private struct SettingsView: View {
             }
         }
         .sheet(isPresented: $showingHistory) { historySheet }
+        Section("Clipboard") {
+            Toggle(isOn: Binding(
+                get: { settings.refuseSensitiveClipboard },
+                set: { settings.setRefuseSensitiveClipboard($0) }
+            )) {
+                VStack(alignment: .leading, spacing: 1) {
+                    Text("Don't send passwords")
+                    Text("Items a password manager marks as concealed stay on this Mac.")
+                        .font(.caption).foregroundStyle(.secondary)
+                }
+            }
+        }
         Section("Diagnostics") {
             Text("Exports a bounded event log without clipboard text, notification content, file names, or addresses; devices appear only as short identifier prefixes.")
                 .font(.caption).foregroundStyle(.secondary)

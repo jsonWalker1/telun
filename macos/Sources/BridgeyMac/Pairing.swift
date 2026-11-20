@@ -300,6 +300,8 @@ final class PairingCoordinator: ObservableObject {
     @Published private(set) var clipboardArrival: ClipboardArrival?
     /// Notch: the last phone notification that alerted here (UI signal only; app and sender).
     @Published private(set) var notificationArrival: NotificationArrival?
+    /// The panel's "Recently Received" (UI signal; the files themselves stay where they were saved).
+    @Published private(set) var recentFiles: [RecentFile] = []
     /// MD-4c: the latest telemetry of each peer, keyed by deviceId (never by routing).
     @Published private(set) var telemetry = DeviceTelemetryStore()
     @Published private(set) var notificationsAuthorized = false
@@ -1164,8 +1166,35 @@ final class PairingCoordinator: ObservableObject {
             completion?(false)
             return
         }
+        // Passwords from password managers are marked concealed: never sent (can be turned off).
+        if settings.refuseSensitiveClipboard,
+           ClipboardSensitivity.isConcealed(NSPasteboard.general.types ?? []) {
+            clipboardStatus = ClipboardSensitivity.refusal
+            completion?(false)
+            return
+        }
         guard let text = NSPasteboard.general.string(forType: .string), !text.isEmpty else {
             clipboardStatus = "Clipboard is empty or unavailable"
+            completion?(false)
+            return
+        }
+        let html = NSPasteboard.general.data(forType: .html)
+            .flatMap { String(data: $0, encoding: .utf8) }
+        sendText(text, html: html, to: deviceID, completion: completion)
+    }
+
+    /// Sends text to one device the way the clipboard goes (Services ▸ "Send Text with Telun", and
+    /// the clipboard after its checks). The receiver puts it on its clipboard.
+    func sendText(_ text: String, html: String? = nil, to deviceID: String, completion: ((Bool) -> Void)? = nil) {
+        let name = displayName(deviceID)
+        guard applicability(of: .clipboard, with: deviceID, localIsSource: true) == .offered || offeredOverLink(.clipboard, deviceID) else {
+            clipboardStatus = peers.connectedSession(for: deviceID) == nil
+                ? "\(name) is not connected — text was not sent"
+                : "Clipboard is turned off on one of your devices"
+            completion?(false)
+            return
+        }
+        guard !text.isEmpty else {
             completion?(false)
             return
         }
@@ -1174,8 +1203,6 @@ final class PairingCoordinator: ObservableObject {
             completion?(false)
             return
         }
-        let html = NSPasteboard.general.data(forType: .html)
-            .flatMap { String(data: $0, encoding: .utf8) }
         let richContent = RichClipboardContent(text: text, html: html)
         let plaintext = richContent.flatMap { try? JSONEncoder().encode($0) } ?? Data(text.utf8)
         let messageID = UUID().uuidString.lowercased()
@@ -1846,6 +1873,7 @@ final class PairingCoordinator: ObservableObject {
     /// opening Finder and taking focus.
     private func notifyReceivedFile(_ url: URL, from deviceID: String) {
         guard let file = ReceivedFilesBatch.File(url) else { return }
+        recentFiles = RecentFiles.adding(RecentFile(url: url, from: displayName(deviceID), at: Date()), to: recentFiles)
         let batch = ReceivedFilesBatch.adding(file, deviceID: deviceID, at: ProcessInfo.processInfo.systemUptime, to: receivedFilesBatch)
         receivedFilesBatch = batch
         let content = UNMutableNotificationContent()

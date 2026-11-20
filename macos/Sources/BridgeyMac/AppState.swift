@@ -152,6 +152,8 @@ struct AppState: Equatable {
     var activeTransfer: TransferSummary?
     var clipboardArrival: ClipboardArrival?
     var notificationArrival: NotificationArrival?
+    /// Files received from phones, newest first (the panel lets you drag them out).
+    var recentFiles: [RecentFile] = []
     /// Notch N3: the call that just ended or was missed (shown briefly).
     var finishedCall: FinishedRemoteCall?
     /// The routed phone's call (legacy single-peer); the card shows it only when it carries legacy features.
@@ -212,6 +214,7 @@ struct CoreSnapshot {
     var activeTransfer: TransferSummary?
     var clipboardArrival: ClipboardArrival?
     var notificationArrival: NotificationArrival?
+    var recentFiles: [RecentFile] = []
     var finishedCall: FinishedRemoteCall?
     var remoteCall: RemoteCallStatus?
     var macRinging = false
@@ -253,6 +256,7 @@ enum AppStateProjector {
         state.activeTransfer = core.activeTransfer
         state.clipboardArrival = core.clipboardArrival
         state.notificationArrival = core.notificationArrival
+        state.recentFiles = RecentFiles.existing(core.recentFiles)
         state.finishedCall = core.finishedCall
         state.remoteCall = core.remoteCall
         state.macRinging = core.macRinging

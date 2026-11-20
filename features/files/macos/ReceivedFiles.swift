@@ -203,3 +203,27 @@ struct ReceivedFilesBatch: Equatable {
         }
     }
 }
+
+/// The panel's "Recently Received": the last files that came from a phone, newest first, so they
+/// can be dragged out to wherever they are needed (photo sync files are not listed).
+struct RecentFile: Equatable, Identifiable {
+    let url: URL
+    let from: String
+    let at: Date
+
+    var id: String { url.path }
+    var name: String { url.lastPathComponent }
+}
+
+enum RecentFiles {
+    static let limit = 5
+
+    static func adding(_ file: RecentFile, to list: [RecentFile]) -> [RecentFile] {
+        Array(([file] + list.filter { $0.url != file.url }).prefix(limit))
+    }
+
+    /// Only files still where they were saved (moved or deleted ones drop out).
+    static func existing(_ list: [RecentFile]) -> [RecentFile] {
+        list.filter { FileManager.default.fileExists(atPath: $0.url.path) }
+    }
+}

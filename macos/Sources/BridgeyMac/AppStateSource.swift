@@ -49,6 +49,7 @@ extension PairingCoordinator {
         }
         core.clipboardArrival = clipboardArrival
         core.notificationArrival = notificationArrival
+        core.recentFiles = recentFiles
         core.finishedCall = finishedRemoteCall
         core.remoteCall = remoteCall
         core.macRinging = macRinging
