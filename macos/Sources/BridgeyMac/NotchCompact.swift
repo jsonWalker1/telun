@@ -54,6 +54,8 @@ enum NotchCompactContent: Hashable {
     case transfer(name: String, outgoing: Bool, percent: Int?)
     case finished(outgoing: Bool, name: String, peer: String)
     case callEnded(title: String, who: String)
+    /// A file is being dragged: where a drop goes (nil: no phone can take files now).
+    case dropTarget(name: String?)
 
     var transient: NotchTransient? {
         switch self {
@@ -62,7 +64,7 @@ enum NotchCompactContent: Hashable {
         case .message: .message
         case .finished: .sent
         case .callEnded: .ended
-        case .transfer: nil
+        case .transfer, .dropTarget: nil
         }
     }
 
@@ -75,6 +77,7 @@ enum NotchCompactContent: Hashable {
         case let .transfer(name, outgoing, _): outgoing ? "Sending \(name)" : "Receiving \(name)"
         case let .finished(outgoing, name, peer): outgoing ? "\(name) sent to \(peer)" : "\(name) received from \(peer)"
         case let .callEnded(title, who): "\(title), \(who)"
+        case let .dropTarget(name): name.map { "Drop to send to \($0)" } ?? "No phone can take files now"
         }
     }
 
@@ -102,6 +105,8 @@ struct NotchCompactView: View {
     @ObservedObject var model: NotchCompactModel
     let notch: NotchGeometry
     let maxWidth: CGFloat
+    /// Tall enough for the drop target, which grows below the band.
+    var maxHeight: CGFloat = 0
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var latchProgress: CGFloat = 0
@@ -109,33 +114,64 @@ struct NotchCompactView: View {
 
     /// Each wing: half of what the shape adds to the notch, less 10 pt beside the camera and 14 pt
     /// from the rounded outer edge.
-    private var wing: CGFloat { max(0, (model.width - notch.width) / 2 - 24) }
+    private var wing: CGFloat { max(0, (model.width - notch.width) / 2 - 20) }
+
+    private var isDrop: Bool { if case .dropTarget = model.content { return true }; return false }
 
     var body: some View {
-        ZStack(alignment: .bottom) {
-            HStack(spacing: 0) {
-                left.frame(width: wing, alignment: .leading)
-                Color.clear.frame(width: notch.width + 20)
-                right.frame(width: wing, alignment: .trailing)
-            }
-            .frame(width: model.width, height: notch.height)
-            .font(.system(size: 12, weight: .medium))
-            .foregroundStyle(Ink.ink)
-            .lineLimit(1)
-            .id(model.content)
-            .transition(.opacity)
+        VStack(spacing: 0) {
+            ZStack(alignment: .bottom) {
+                if !isDrop {
+                    HStack(spacing: 0) {
+                        left.frame(width: wing, alignment: .leading)
+                        Color.clear.frame(width: notch.width + 16)
+                        right.frame(width: wing, alignment: .trailing)
+                    }
+                    .frame(width: model.width, height: notch.height)
+                    // Readable at a glance: 13 pt, Ink on black, shrink a little before truncating.
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundStyle(Ink.ink)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.8)
+                    .id(model.content)
+                    .transition(.opacity)
+                }
 
-            // The Filament latch: one line along the bottom edge on arrival.
-            Rectangle()
-                .fill(Ink.filament)
-                .frame(width: max(0, model.width - 24) * latchProgress, height: 1.5)
-                .opacity(latchOpacity)
+                // The Filament latch: one line along the bottom edge on arrival.
+                Rectangle()
+                    .fill(Ink.filament)
+                    .frame(width: max(0, model.width - 24) * latchProgress, height: 1.5)
+                    .opacity(latchOpacity)
+            }
+            .frame(width: maxWidth, height: notch.height)
+            if case let .dropTarget(name) = model.content {
+                dropBody(name)
+            }
         }
-        .frame(width: maxWidth, height: notch.height)
+        .frame(width: maxWidth, height: max(maxHeight, notch.height), alignment: .top)
         .animation(.easeInOut(duration: 0.15), value: model.content)
         .environment(\.colorScheme, .dark)
         .onChange(of: model.latch) { _ in runLatch() }
         .accessibilityHidden(true)
+    }
+
+    /// The drop target's body, below the band: large and centred, nothing at the screen edge.
+    private func dropBody(_ name: String?) -> some View {
+        VStack(spacing: 4) {
+            Image(systemName: name == nil ? "xmark.circle" : "arrow.down.circle")
+                .font(.system(size: 20, weight: .medium))
+            Text(name == nil ? "No phone can take files" : "Drop to send")
+                .font(.system(size: 14, weight: .semibold))
+            Text(name ?? "Files need Wi‑Fi")
+                .font(.system(size: 12))
+                .foregroundStyle(Ink.muted)
+        }
+        .foregroundStyle(Ink.ink)
+        .lineLimit(1)
+        .minimumScaleFactor(0.8)
+        .frame(width: max(0, model.width - 32))
+        .padding(.top, 8)
+        .transition(.opacity)
     }
 
     private func runLatch() {
@@ -160,6 +196,8 @@ struct NotchCompactView: View {
             Label(outgoing ? "Sent" : "Received", systemImage: "checkmark")
         case let .callEnded(title, _):
             Label(title, systemImage: "phone.down")
+        case let .dropTarget(name):
+            Label(name == nil ? "Can't send" : "Drop to send", systemImage: name == nil ? "xmark" : "arrow.down.to.line")
         case nil:
             EmptyView()
         }
@@ -191,6 +229,8 @@ struct NotchCompactView: View {
             Text(name).foregroundStyle(Ink.muted).truncationMode(.middle)
         case let .callEnded(_, who):
             Text(who).foregroundStyle(Ink.muted)
+        case let .dropTarget(name):
+            Text(name ?? "Needs Wi‑Fi").foregroundStyle(Ink.muted)
         case nil:
             EmptyView()
         }

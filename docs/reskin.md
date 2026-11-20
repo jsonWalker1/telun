@@ -60,6 +60,17 @@ call overlay, Settings, QR pairing, transfers, screen) stay dark one by one (`In
 "connected" in the panel is the system accent. Prototype: claude.ai/artifact/Tfvmjo7GBYyy924BZwiYtU.
 §4.2 below describes the earlier Ink panel and is superseded.
 
+## 2b. Sending by drag (user idea + ux-designer, 2026-11-20)
+
+A file drag anywhere is noticed without permissions (the drag pasteboard is watched only while the
+mouse button is down). Then: a small black circle per phone in a screen corner (Labs › "Drop
+corner": off / bottom left / bottom right; 12 pt in from the visible frame, clear of the Dock and
+Hot Corners) takes the drop and sends it; and the notch turns into a drop target that grows
+**down** ("Drop to send" + the phone), because a drag reaching the top edge opens Mission Control.
+Targets: Wi-Fi devices offering Send Files; the notch sends to the selected device or the only one,
+never a guess. Share ▸ Telun (Share Extension), text Services, ⌃⌥⌘C and Android Direct Share stay
+planned (prototype claude.ai/artifact/D3dodTPdnnN4CfwUoD328M).
+
 ## 3. Ink (both platforms)
 
 | Token | Value | Increase Contrast | Use |

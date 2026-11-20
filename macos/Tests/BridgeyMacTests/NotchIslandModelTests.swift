@@ -80,10 +80,11 @@ final class NotchIslandModelTests: XCTestCase {
     }
 
     func testCompactStatesKeepNotchHeightAndOnlyExpandedOnesGrowDown() {
-        let all: [NotchState] = [.idle, .arrive, .clipboard, .transfer, .sent, .ended, .media, .ringing, .call, .dropReady, .drop]
+        let all: [NotchState] = [.idle, .arrive, .clipboard, .transfer, .sent, .ended, .media, .ringing, .call]
         for state in all { XCTAssertEqual(state.spec.height, 1, "\(state)"); XCTAssertFalse(state.isExpanded) }
         XCTAssertTrue(NotchState.overview.isExpanded)
         XCTAssertTrue(NotchState.callExpanded.isExpanded)
+        XCTAssertGreaterThan(NotchState.dropReady.spec.height, 2, "the drop target hangs below the menu bar: the top edge opens Mission Control")
         // In points on a 14" notch (186 wide): the study's ≈ 662 overview and ≈ 496 ringing.
         XCTAssertEqual(NotchState.overview.spec.width * 186, 663, accuracy: 2)
         XCTAssertEqual(NotchState.ringing.spec.width * 186, 543, accuracy: 2, "the study's 497 + room for the hit strips")

@@ -18,6 +18,8 @@ struct BridgeyApp: App {
     private let globalMediaCommandCenter: GlobalMediaCommandCenter
     /// Reskin N0: the notch island (opt-in).
     private let notchIsland: NotchIslandController
+    /// Labs: drop a file on a corner circle (or the notch) to send it.
+    private let cornerDrop: CornerDropController
 
     init() {
         LegacyPreferences.migrateIfNeeded()
@@ -46,8 +48,12 @@ struct BridgeyApp: App {
         #endif
         let selection = DeviceSelection()
         _deviceSelection = StateObject(wrappedValue: selection)
+        let dragWatcher = FileDragWatcher()
+        cornerDrop = CornerDropController(settings: settings, appState: appState, actions: PairingActions(pairing: pairing),
+                                          watcher: dragWatcher)
         let island = NotchIslandController(settings: settings, appState: appState, selection: selection,
-                                           actions: PairingActions(pairing: pairing), onOpenSettings: settingsWindow.show)
+                                           actions: PairingActions(pairing: pairing), dragWatcher: dragWatcher,
+                                           onOpenSettings: settingsWindow.show)
         notchIsland = island
         pairing.callOverlayDeferredToNotch = { [weak island] in island?.showsCalls ?? false }
         island.onCallSurfaceChanged = { [weak pairing] in pairing?.refreshCallSurface() }
@@ -1225,6 +1231,18 @@ private struct SettingsView: View {
                 VStack(alignment: .leading, spacing: 1) {
                     Text("Notch island · Beta")
                     Text("On a Mac with a notch, \(ProductName.display) grows out of the notch: calls, transfers, clipboard, messages and quick actions.")
+                        .font(.caption).foregroundStyle(.secondary)
+                }
+            }
+            Picker(selection: Binding(
+                get: { settings.fileDropCorner },
+                set: { settings.setFileDropCorner($0) }
+            )) {
+                ForEach(DropCorner.allCases, id: \.rawValue) { Text($0.title).tag($0.rawValue) }
+            } label: {
+                VStack(alignment: .leading, spacing: 1) {
+                    Text("Drop corner · Beta")
+                    Text("While you drag a file, a small black circle appears in this corner; drop the file on it to send it to your phone.")
                         .font(.caption).foregroundStyle(.secondary)
                 }
             }

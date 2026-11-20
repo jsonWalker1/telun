@@ -59,27 +59,30 @@ enum NotchState: Equatable {
         switch self {
         case .idle: (1.000, 1.000, 0.333)
         case .hover: (1.051, 1.074, 0.370)
-        case .arrive: (2.210, 1, 0.370)
-        case .clipboard: (2.146, 1, 0.370)
-        case .message: (2.300, 1, 0.370)
+        // Wider than the study: names and file names must fit at 13 pt without "…".
+        case .arrive: (2.600, 1, 0.370)
+        case .clipboard: (2.500, 1, 0.370)
+        case .message: (2.700, 1, 0.370)
         case .media: (1.561, 1, 0.370)
-        case .transfer: (2.019, 1, 0.370)
+        case .transfer: (2.500, 1, 0.370)
         // Wider than the study: "Call ended" / "Missed call" and a name must fit.
-        case .ended: (2.400, 1, 0.370)
-        case .sent: (1.764, 1, 0.370)
+        case .ended: (2.600, 1, 0.370)
+        case .sent: (2.300, 1, 0.370)
         // Wider than the study (2.675): the 52 pt Decline / Accept hit strips (ux-designer variant A)
         // must leave room for the caller and the device name.
         case .ringing: (2.920, 1, 0.407)
         case .call: (1.917, 1, 0.370)
-        case .dropReady: (1.382, 1, 0.370)
-        case .drop: (2.548, 1, 0.407)
+        // A file drag reaching the top edge opens Mission Control, so the drop target grows down
+        // (≈ 80–100 pt): the file is let go below the menu bar, never at the edge.
+        case .dropReady: (2.200, 2.600, 0.800)
+        case .drop: (2.548, 3.000, 0.900)
         case .overview: (3.567, 7.630, 0.963)
         case .callExpanded: (2.994, 4.889, 0.889)
         }
     }
 
     /// Only the overview and the expanded call grow down; everything else keeps notch height.
-    var isExpanded: Bool { self == .overview || self == .callExpanded }
+    var isExpanded: Bool { self == .overview || self == .callExpanded || self == .dropReady || self == .drop }
 
     static let largest: [NotchState] = [.overview, .callExpanded, .ringing]
 }

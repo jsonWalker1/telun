@@ -13,6 +13,7 @@ final class NotchIslandController {
     private let selection: DeviceSelection
     private let actions: AppActions
     private let onOpenSettings: () -> Void
+    private let dragWatcher: FileDragWatcher
     private var panels: [NotchPanel] = []
     /// The first panel (the notched screen when there is one): the debug demos play there.
     private var panel: NotchPanel? { panels.first }
@@ -22,7 +23,8 @@ final class NotchIslandController {
     private var cancellables: Set<AnyCancellable> = []
 
     init(settings: BridgeySettings, appState: AppStateStore, selection: DeviceSelection, actions: AppActions,
-         onOpenSettings: @escaping () -> Void) {
+         dragWatcher: FileDragWatcher, onOpenSettings: @escaping () -> Void) {
+        self.dragWatcher = dragWatcher
         self.settings = settings
         self.appState = appState
         self.selection = selection
@@ -32,6 +34,11 @@ final class NotchIslandController {
             .combineLatest(settings.$notchIslandOnAllDisplays)
             .removeDuplicates { $0 == $1 }
             .sink { [weak self] _ in Task { @MainActor in self?.rebuild() } }
+            .store(in: &cancellables)
+        // A file drag anywhere: the island turns into a drop target ("Drop to send").
+        dragWatcher.$draggingFiles
+            .removeDuplicates()
+            .sink { [weak self] dragging in Task { @MainActor in self?.fileDrag(dragging) } }
             .store(in: &cancellables)
         appState.$state
             .sink { [weak self] state in Task { @MainActor in self?.stateChanged(state) } }
@@ -83,6 +90,17 @@ final class NotchIslandController {
         onCallSurfaceChanged?()
     }
 
+    private func fileDrag(_ dragging: Bool) {
+        let target = FileDropTargets.notchTarget(appState.state, selectedDeviceID: selection.selectedDeviceID)
+        for panel in panels { panel.fileDrag(dragging, targetName: target?.item.name) }
+    }
+
+    private func dropFiles(_ urls: [URL]) -> Bool {
+        guard let target = FileDropTargets.notchTarget(appState.state, selectedDeviceID: selection.selectedDeviceID) else { return false }
+        actions.sendFiles(urls, to: target.id)
+        return true
+    }
+
     private struct Built: Equatable {
         let frame: CGRect
         let notch: NotchGeometry
@@ -101,6 +119,7 @@ final class NotchIslandController {
         )
         created.setOverview(NSHostingView(rootView: view), size: size)
         created.setCallContent(actions: actions)
+        created.onFileDrop = { [weak self] urls in self?.dropFiles(urls) ?? false }
         if let lastState { created.update(events: [], state: lastState, timing: callTiming) }
         created.orderFrontRegardless()
         return created
@@ -280,6 +299,11 @@ final class NotchPanel: NSPanel {
     private var transientContent: NotchCompactContent?
     private var transferContent: NotchCompactContent?
     private var transientWork: DispatchWorkItem?
+    private var dropContent: NotchCompactContent?
+    var onFileDrop: (([URL]) -> Bool)? {
+        get { island.onFileDrop }
+        set { island.onFileDrop = newValue }
+    }
     /// While the clipboard moment shows: ends it early when anything else is copied.
     private var pasteboardWatch: Timer?
     private var monitors: [Any] = []
@@ -307,8 +331,10 @@ final class NotchPanel: NSPanel {
         acceptsMouseMovedEvents = true
         contentView = island
         let compactWidth = NotchState.ringing.spec.width * notch.width
-        let compact = NotchPassthroughHostingView(rootView: NotchCompactView(model: compactModel, notch: notch, maxWidth: compactWidth))
-        compact.frame = CGRect(x: island.bounds.midX - compactWidth / 2, y: 0, width: compactWidth, height: notch.height)
+        let compactHeight = NotchState.drop.spec.height * notch.height
+        let compact = NotchPassthroughHostingView(rootView: NotchCompactView(model: compactModel, notch: notch, maxWidth: compactWidth,
+                                                                              maxHeight: compactHeight))
+        compact.frame = CGRect(x: island.bounds.midX - compactWidth / 2, y: 0, width: compactWidth, height: compactHeight)
         island.addSubview(compact)
         island.onStateChange = { [weak self] _ in self?.refreshCompact() }
         island.onExpand = { [weak self] in
@@ -469,6 +495,7 @@ final class NotchPanel: NSPanel {
         switch state {
         case .arrive, .clipboard, .message, .sent, .ended: content = transientContent
         case .transfer: content = transferContent
+        case .dropReady, .drop: content = dropContent
         default: content = nil
         }
         compactModel.width = state.spec.width * notch.width
@@ -476,6 +503,15 @@ final class NotchPanel: NSPanel {
         callModel.state = state
         callHost?.isHidden = ![.ringing, .call, .callExpanded].contains(state)
         if overviewModel.isOpen != (state == .overview) { showOverview(state == .overview) }
+    }
+
+    /// A file drag started or ended: the shape becomes a drop target and takes the drag (the panel
+    /// stops being click-through for the drag's duration).
+    func fileDrag(_ dragging: Bool, targetName: String?) {
+        dropContent = dragging ? .dropTarget(name: targetName) : nil
+        ignoresMouseEvents = !dragging
+        island.setDrag(dragging ? .ready : .none)
+        refreshCompact()
     }
 
     /// The controller's teardown; an AppKit-initiated close is not one.
@@ -515,6 +551,7 @@ final class NotchIslandView: NSView {
     var onExpand: (() -> Void)?
     var onCollapse: (() -> Void)?
     var onStateChange: ((NotchState) -> Void)?
+    var onFileDrop: (([URL]) -> Bool)?
 
     private let notch: NotchGeometry
     private let shape = CAShapeLayer()
@@ -545,6 +582,7 @@ final class NotchIslandView: NSView {
         layer?.backgroundColor = .clear
         shape.fillColor = NSColor.black.cgColor
         layer?.addSublayer(shape)
+        registerForDraggedTypes([.fileURL])
         setAccessibilityElement(true)
         setAccessibilityRole(.button)
         updateAccessibility()
@@ -567,6 +605,23 @@ final class NotchIslandView: NSView {
     var currentState: NotchState { state }
 
     func setTransient(_ transient: NotchTransient?) { update { $0.transient = transient } }
+    func setDrag(_ drag: NotchInputs.Drag) { update { $0.drag = drag } }
+
+    override func draggingEntered(_ sender: NSDraggingInfo) -> NSDragOperation {
+        guard inputs.drag != .none, !FileDropTargets.fileURLs(from: sender.draggingPasteboard).isEmpty else { return [] }
+        update { $0.drag = .over }
+        return .copy
+    }
+
+    override func draggingExited(_ sender: NSDraggingInfo?) {
+        if inputs.drag == .over { update { $0.drag = .ready } }
+    }
+
+    override func performDragOperation(_ sender: NSDraggingInfo) -> Bool {
+        let urls = FileDropTargets.fileURLs(from: sender.draggingPasteboard)
+        update { $0.drag = .none }
+        return !urls.isEmpty && (onFileDrop?(urls) ?? false)
+    }
     func setTransferring(_ transferring: Bool) { update { $0.transferring = transferring } }
 
     func shapeContains(_ point: CGPoint) -> Bool {

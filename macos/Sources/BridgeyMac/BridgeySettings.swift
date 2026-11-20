@@ -133,6 +133,8 @@ final class BridgeySettings: ObservableObject {
     /// The island also on displays without a notch, as a small drop at the top centre. On by default
     /// (only matters while the island is on).
     @Published private(set) var notchIslandOnAllDisplays: Bool
+    /// Labs: the corner a file can be dropped into to send it ("off", "bottomLeft", "bottomRight").
+    @Published private(set) var fileDropCorner: String
     /// BLE transport: the authenticated BLE link behind the BLE control plane. On by default; read
     /// once at launch, no UI. Off for testing: `defaults write dev.bridgey.mac settings.transport.ble.enabled -bool false`.
     let bleTransportEnabled: Bool
@@ -157,6 +159,7 @@ final class BridgeySettings: ObservableObject {
         macToMacFilesEnabled = storedDefaults.bool(forKey: "settings.files.macToMac.enabled")
         notchIslandEnabled = storedDefaults.bool(forKey: "settings.notch.enabled")
         notchIslandOnAllDisplays = storedDefaults.object(forKey: "settings.notch.allDisplays") as? Bool ?? true
+        fileDropCorner = storedDefaults.string(forKey: "settings.drop.corner") ?? "bottomRight"
         bleTransportEnabled = Self.bleTransportEnabled(in: storedDefaults)
         globalFeatures = Dictionary(uniqueKeysWithValues: BridgeyFeature.allCases.map {
             ($0, storedDefaults.object(forKey: "settings.global.\($0.rawValue)") as? Bool ?? !(([.media, .photoSync] as Set<BridgeyFeature>).union(BridgeyFeature.optIn).contains($0)))
@@ -208,6 +211,11 @@ final class BridgeySettings: ObservableObject {
     func setNotchIslandEnabled(_ enabled: Bool) {
         defaults.set(enabled, forKey: "settings.notch.enabled")
         notchIslandEnabled = enabled
+    }
+
+    func setFileDropCorner(_ corner: String) {
+        defaults.set(corner, forKey: "settings.drop.corner")
+        fileDropCorner = corner
     }
 
     func setNotchIslandOnAllDisplays(_ enabled: Bool) {

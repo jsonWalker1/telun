@@ -411,6 +411,8 @@ final class AppStateStore: ObservableObject {
 @MainActor
 protocol AppActions {
     func perform(_ command: DeviceCommand, on deviceID: String)
+    /// Files dropped on a Telun drop target (corner drop, notch): sent to this device as they are.
+    func sendFiles(_ urls: [URL], to deviceID: String)
     func disconnect(_ deviceID: String)
     /// Telemetry is sampled only for the device the open panel shows (nil: none).
     func panelShows(_ deviceID: String?)
@@ -453,6 +455,11 @@ struct PairingActions: AppActions {
         case .linkToPhone: if pairing.requireNetwork(deviceID) { pairing.quickActions.sendClipboardLink(to: deviceID) }
         case .screenShare: if pairing.requireNetwork(deviceID) { pairing.showScreenShareWindow() }
         }
+    }
+
+    func sendFiles(_ urls: [URL], to deviceID: String) {
+        guard pairing.requireNetwork(deviceID) else { return }
+        for url in urls { pairing.sendFile(url, to: deviceID) }
     }
 
     func disconnect(_ deviceID: String) { pairing.disconnect(deviceID: deviceID) }
