@@ -75,6 +75,10 @@ class BridgeyApplication : Application() {
                     }
                 }
         }
+        // Direct Share: the share sheet's per-Mac targets follow the trusted list.
+        applicationScope.launch {
+            pairing.trustedDevices.collect { DirectShareTargets.publish(this@BridgeyApplication, it) }
+        }
         // Multi-device Core: the coordinator owns per-device reconnect; discovery only feeds presence.
         applicationScope.launch {
             discovery.peers.collect { peers -> if (isBridgeyEnabled) pairing.onDiscovery(peers) }

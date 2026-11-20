@@ -54,6 +54,8 @@ data class BridgeySettingsState(
     val directCallsEnabled: Boolean,
     val syncExistingLibraryEnabled: Boolean,
     val pocketModeEnabled: Boolean,
+    /** Clips the system marks sensitive (passwords) are never sent; on by default, can be turned off. */
+    val refuseSensitiveClipboard: Boolean = true,
     val autoPocketDetectionEnabled: Boolean,
     /** Multi-device routing preference (no UI yet). Routing only: never identity or trust. */
     val deviceRoutingMode: DeviceRoutingMode = DeviceRoutingMode.SINGLE_ACTIVE,
@@ -150,6 +152,11 @@ class BridgeySettings internal constructor(private val preferences: SharedPrefer
         if (!enabled) setAutoPocketDetectionEnabled(false)
     }
 
+    fun setRefuseSensitiveClipboard(refuse: Boolean) {
+        preferences.edit().putBoolean(KEY_REFUSE_SENSITIVE_CLIPBOARD, refuse).apply()
+        mutableState.value = mutableState.value.copy(refuseSensitiveClipboard = refuse)
+    }
+
     fun setAutoPocketDetectionEnabled(enabled: Boolean) {
         preferences.edit().putBoolean(KEY_AUTO_POCKET_DETECTION_ENABLED, enabled).apply()
         mutableState.value = mutableState.value.copy(autoPocketDetectionEnabled = enabled)
@@ -234,6 +241,7 @@ class BridgeySettings internal constructor(private val preferences: SharedPrefer
             directCallsEnabled = preferences.getBoolean(KEY_DIRECT_CALLS_ENABLED, false),
             syncExistingLibraryEnabled = preferences.getBoolean(KEY_SYNC_EXISTING_LIBRARY, false),
             pocketModeEnabled = preferences.getBoolean(KEY_POCKET_MODE_ENABLED, false),
+            refuseSensitiveClipboard = preferences.getBoolean(KEY_REFUSE_SENSITIVE_CLIPBOARD, true),
             autoPocketDetectionEnabled = preferences.getBoolean(KEY_AUTO_POCKET_DETECTION_ENABLED, false),
             deviceRoutingMode = DeviceRoutingMode.fromKey(preferences.getString(KEY_ROUTING_MODE, null)),
             preferredDeviceId = preferences.getString(KEY_PREFERRED_DEVICE_ID, null),
@@ -250,6 +258,7 @@ class BridgeySettings internal constructor(private val preferences: SharedPrefer
         private const val KEY_DIRECT_CALLS_ENABLED = "calls.direct_enabled"
         private const val KEY_SYNC_EXISTING_LIBRARY = "photo_sync.include_existing_library"
         private const val KEY_POCKET_MODE_ENABLED = "pocket_mode.enabled"
+        private const val KEY_REFUSE_SENSITIVE_CLIPBOARD = "clipboard.refuse_sensitive"
         private const val KEY_AUTO_POCKET_DETECTION_ENABLED = "pocket_mode.auto_detection_enabled"
         private const val KEY_ROUTING_MODE = "routing.mode"
         private const val KEY_BLE_TRANSPORT_ENABLED = "transport.ble.enabled"

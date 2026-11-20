@@ -41,6 +41,8 @@ import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.RadioButton
 import androidx.compose.ui.platform.LocalContext
+import android.app.Activity
+import android.widget.Toast
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
@@ -99,6 +101,8 @@ private enum class PermissionPrompt {
 private data class SharedContent(
     val text: String? = null,
     val files: List<Uri> = emptyList(),
+    /** Direct Share: the Mac the user tapped in the share sheet's top row (sent without asking). */
+    val directDeviceId: String? = null,
 )
 
 class MainActivity : ComponentActivity() {
@@ -255,7 +259,8 @@ class MainActivity : ComponentActivity() {
         val sharedText = getCharSequenceExtra(Intent.EXTRA_TEXT)
             ?.toString()
             ?.takeIf { it.isNotBlank() && streams.isEmpty() }
-        return SharedContent(text = sharedText, files = streams)
+        val direct = DirectShareTargets.deviceId(getStringExtra(Intent.EXTRA_SHORTCUT_ID))
+        return SharedContent(text = sharedText, files = streams, directDeviceId = direct)
             .takeIf { it.text != null || it.files.isNotEmpty() }
     }
 
@@ -617,6 +622,7 @@ private fun BridgeyApp(
                 onSyncExistingLibraryChanged = settings::setSyncExistingLibraryEnabled,
                 onPocketModeChanged = onRequestPocketMode,
                 onAutoPocketDetectionChanged = settings::setAutoPocketDetectionEnabled,
+                onRefuseSensitiveClipboardChanged = settings::setRefuseSensitiveClipboard,
                 onOpenKvmAccessibilitySettings = onOpenKvmAccessibilitySettings,
                 kvmAccessibilityEnabled = kvmAccessibilityEnabled,
                 onForget = actions::forget,
@@ -770,6 +776,21 @@ private fun BridgeyApp(
         // MD-6: the recipient is explicit. The selected peer is preselected when it can receive
         // this content, a single eligible peer is chosen automatically; never a routed fallback.
         val recipients = if (content.files.isNotEmpty()) appState.fileTargets else appState.textTargets
+        // Direct Share: the Mac was chosen in the share sheet; send at once and step back to the
+        // app the user shared from. If it can't receive now, the dialog below explains and offers others.
+        val direct = content.directDeviceId?.takeIf { id -> recipients.any { it.deviceId == id } }
+        if (direct != null) {
+            val context = LocalContext.current
+            LaunchedEffect(content) {
+                content.text?.let { actions.sendText(direct, it) }
+                content.files.forEach { actions.sendFile(direct, it) }
+                val name = recipients.first { it.deviceId == direct }.name
+                Toast.makeText(context, "Sending to $name", Toast.LENGTH_SHORT).show()
+                onSharedContentHandled()
+                (context as? Activity)?.moveTaskToBack(true)
+            }
+            return@let
+        }
         var recipient by remember(content) { mutableStateOf(FileTransferTarget.initial(selection, recipients.map { it.deviceId })) }
         val chosen = recipient?.takeIf { id -> recipients.any { it.deviceId == id } }
         val summary = when {
@@ -899,6 +920,7 @@ private fun SettingsScreen(
     onSyncExistingLibraryChanged: (Boolean) -> Unit,
     onPocketModeChanged: (Boolean) -> Unit,
     onAutoPocketDetectionChanged: (Boolean) -> Unit,
+    onRefuseSensitiveClipboardChanged: (Boolean) -> Unit,
     onOpenKvmAccessibilitySettings: () -> Unit,
     kvmAccessibilityEnabled: Boolean,
     onForget: (String) -> Unit,
@@ -1093,6 +1115,11 @@ private fun SettingsScreen(
             }
 
             page == SettingsPage.PRIVACY -> {
+                item { SettingsHeader("Clipboard") }
+                item {
+                    SettingsSwitch("Don't send passwords", "Passwords copied from a password manager stay on this phone.",
+                                   state.refuseSensitiveClipboard, true, onChanged = onRefuseSensitiveClipboardChanged)
+                }
                 item {
                     SettingsNote("Diagnostics", "Export a bounded event log without clipboard text, notification content, file names, addresses, or device identifiers.")
                 }

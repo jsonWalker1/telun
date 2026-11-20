@@ -921,10 +921,19 @@ class PairingCoordinator(
     fun isFeatureAvailable(feature: BridgeyFeature): Boolean =
         effectiveFeatureAvailable(featureEnabled(feature), mutableRemoteFeatures.value[feature] != false)
 
+    /** Passwords: a clip the system marks sensitive is not sent unless the user turned that off. */
+    fun refusesSensitive(description: android.content.ClipDescription?): Boolean =
+        settings.state.value.refuseSensitiveClipboard && ClipboardSensitivity.isSensitive(description)
+
     /** MD-5: sends this phone's clipboard to exactly [deviceId] (explicit send, never synchronized). */
     fun sendClipboard(deviceId: String) {
         val clipboard = appContext.getSystemService(ClipboardManager::class.java)
-        val item = clipboard.primaryClip?.takeIf { it.itemCount > 0 }?.getItemAt(0)
+        val clip = clipboard.primaryClip
+        if (refusesSensitive(clip?.description)) {
+            mutableClipboardStatus.value = ClipboardSensitivity.REFUSAL
+            return
+        }
+        val item = clip?.takeIf { it.itemCount > 0 }?.getItemAt(0)
         val text = item?.coerceToText(appContext)?.toString()
         if (text.isNullOrEmpty()) {
             mutableClipboardStatus.value = "Clipboard unavailable. Copy text, return to ${ProductName.DISPLAY}, and try again."

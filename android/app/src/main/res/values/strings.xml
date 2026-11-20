@@ -12,4 +12,5 @@
     <string name="books_handoff_tile_label">Continue reading on Mac</string>
     <string name="web_handoff_poc_service_label">Telun Web Handoff (POC)</string>
     <string name="web_handoff_poc_service_description">Experimental: reads the page open in your browser (text, element ids, link targets; never password fields) so you can continue reading it on your Mac. Nothing is sent unless you trigger a handoff.</string>
+    <string name="send_text_to_mac_label">Send to Mac</string>
 </resources>

@@ -113,6 +113,25 @@
                 <category android:name="android.intent.category.DEFAULT" />
                 <data android:mimeType="*/*" />
             </intent-filter>
+            <!-- Direct Share: each paired Mac in the share sheet's top row (DirectShareTargets). -->
+            <meta-data
+                android:name="android.app.shortcuts"
+                android:resource="@xml/share_targets" />
+        </activity>
+        <!-- "Send to Mac" in the text-selection menu: sends only the selected text, no UI. -->
+        <activity
+            android:name=".SendTextToMacActivity"
+            android:excludeFromRecents="true"
+            android:exported="true"
+            android:label="@string/send_text_to_mac_label"
+            android:noHistory="true"
+            android:taskAffinity="dev.bridgey.android.clipboard_action"
+            android:theme="@style/Theme.Bridgey.Transparent">
+            <intent-filter>
+                <action android:name="android.intent.action.PROCESS_TEXT" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="text/plain" />
+            </intent-filter>
         </activity>
         <!-- WEB HANDOFF ALPHA: Share → "Continue on Mac" (text/URLs only, no UI). Exported because the
              system share sheet launches it; it only ever sends an http(s) link to the paired Mac. -->

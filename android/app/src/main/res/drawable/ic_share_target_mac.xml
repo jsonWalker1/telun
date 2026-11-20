@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Direct Share target: a laptop on an Ink circle. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="48dp"
+    android:height="48dp"
+    android:viewportWidth="48"
+    android:viewportHeight="48">
+    <path android:fillColor="#0F1014" android:pathData="M24,0a24,24 0,1 1,0 48a24,24 0,1 1,0 -48z" />
+    <path android:strokeColor="#ECE7DD" android:strokeWidth="2" android:strokeLineJoin="round"
+        android:pathData="M15,15h18a1.5,1.5 0,0 1,1.5 1.5v11.5h-21v-11.5a1.5,1.5 0,0 1,1.5 -1.5z" />
+    <path android:strokeColor="#ECE7DD" android:strokeWidth="2" android:strokeLineCap="round"
+        android:pathData="M11,32h26" />
+</vector>
