@@ -81,10 +81,16 @@ enum Ink {
         static let section: CGFloat = 12
     }
 
-    /// Decision 1: Bridgey is always dark, also when macOS is in light mode. System controls,
-    /// alerts and every Bridgey window follow; the menu bar glyph stays a template image.
+    /// Decision 1, revised 2026-11-20: the menu bar panel follows the system appearance like every
+    /// other menu bar extra (native glass); the Ink windows stay dark one by one (`darkWindow`).
     @MainActor static func applyAppearance() {
-        NSApplication.shared.appearance = NSAppearance(named: .darkAqua)
+        NSApplication.shared.appearance = nil
+    }
+
+    /// The Ink windows (notch island, call overlay, Settings, QR pairing, transfers, screen) stay dark
+    /// in Light mode too.
+    @MainActor static func darkWindow(_ window: NSWindow) {
+        window.appearance = NSAppearance(named: .darkAqua)
     }
 }
 

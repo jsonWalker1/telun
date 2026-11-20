@@ -294,6 +294,7 @@ final class NotchPanel: NSPanel {
         let frame = CGRect(x: notch.centerX - size.width / 2, y: screen.frame.maxY - size.height, width: size.width, height: size.height)
         island = NotchIslandView(frame: CGRect(origin: .zero, size: size), notch: notch)
         super.init(contentRect: frame, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
+        Ink.darkWindow(self)
         isReleasedWhenClosed = false
         isOpaque = false
         backgroundColor = .clear

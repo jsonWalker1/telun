@@ -11,8 +11,12 @@ struct MenuBarPanelSurface<Content: View>: View {
 
     var body: some View {
         content
-            .frame(width: 340, alignment: .topLeading)
+            .frame(width: PanelMetrics.width, alignment: .topLeading)
             .fixedSize(horizontal: false, vertical: true)
+            // macOS 26+ draws the MenuBarExtra window as Liquid Glass; older releases get the menu material.
+            .background {
+                if #unavailable(macOS 26) { PanelMenuMaterial().ignoresSafeArea() }
+            }
     }
 }
 
@@ -25,12 +29,11 @@ struct FileTransfersSummaryButton: View {
             // Keep Spacer horizontal: a multi-view button label has no explicit
             // layout axis and must not participate in the panel's vertical sizing.
             HStack {
-                Label("File transfers", systemImage: "arrow.left.arrow.right.circle")
+                Text("File Transfers")
                 Spacer()
                 Text("\(count)").foregroundStyle(.secondary)
             }
-            .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(PanelRowButtonStyle())
     }
 }

@@ -6,6 +6,7 @@ final class CallOverlayWindowController: NSWindowController {
     init(pairing: PairingCoordinator) {
         let root = CallOverlayView(pairing: pairing)
         let panel = NSPanel(contentViewController: NSHostingController(rootView: root))
+        Ink.darkWindow(panel)
         panel.styleMask = [.nonactivatingPanel, .fullSizeContentView]
         panel.titleVisibility = .hidden
         panel.titlebarAppearsTransparent = true

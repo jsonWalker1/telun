@@ -48,6 +48,18 @@ Sources (untracked, `design/telun-brand-study/`), all read:
 14. Notch overview tiles = the study's set from the same command model as the panel. No "Open
     Bridgey…" link (2026-11-19); the overview's height fits its content.
 
+## 2a. Menu bar panel redesign (user + ux-designer, 2026-11-20)
+
+The panel is a native menu now: system glass (Liquid Glass on macOS 26+, the menu material before),
+no cards, flush rows that highlight on hover, the device as one row with an accent circle (outlined
+over Bluetooth only), Control-Center-style round actions, section headers (Devices, Nearby, Needs
+Attention, Incoming Call), inset system separators, the footer as menu rows (Settings… ⌘,, Pair New
+Phone…, Quit Telun ⌘Q), width 320 pt. It **follows the system appearance** like other menu bar
+extras; this revises decisions 1, 2, 7 and 8 for the panel only: the Ink windows (notch island,
+call overlay, Settings, QR pairing, transfers, screen) stay dark one by one (`Ink.darkWindow`), and
+"connected" in the panel is the system accent. Prototype: claude.ai/artifact/Tfvmjo7GBYyy924BZwiYtU.
+§4.2 below describes the earlier Ink panel and is superseded.
+
 ## 3. Ink (both platforms)
 
 | Token | Value | Increase Contrast | Use |

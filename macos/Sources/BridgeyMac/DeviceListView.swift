@@ -7,8 +7,7 @@ struct DeviceListSection: View {
     @ObservedObject var selection: DeviceSelection
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            Text("Devices").font(.caption).foregroundStyle(Ink.muted)
+        VStack(alignment: .leading, spacing: 0) {
             ForEach(items) { item in
                 row(item)
             }
@@ -28,23 +27,15 @@ struct DeviceListSection: View {
                     Text(item.name).font(.callout).lineLimit(1)
                     Text([item.detail, item.statusText].filter { !$0.isEmpty }.joined(separator: " · "))
                         .font(.caption2)
-                        .foregroundStyle(item.needsAttention ? Ink.ink : Ink.muted)
+                        .foregroundStyle(.secondary)
                 }
                 Spacer()
                 if item.needsAttention { Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(Color(nsColor: .systemOrange)) }
-                if selected { Image(systemName: "checkmark").foregroundStyle(Ink.filament) }
+                // Selected = a checkmark, like a menu's checked item (not a fill alone).
+                if selected { Image(systemName: "checkmark").font(.caption.weight(.semibold)) }
             }
-            .padding(.vertical, 6)
-            .padding(.horizontal, 8)
-            .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
-        .foregroundStyle(Ink.ink)
-        // Selected = chip fill + a 2 pt filament bar: shape, not only a fill that barely differs.
-        .background(selected ? Ink.chip : Ink.panel, in: RoundedRectangle(cornerRadius: Ink.Radius.tile, style: .continuous))
-        .overlay(alignment: .leading) {
-            if selected { Rectangle().fill(Ink.filament).frame(width: 2).padding(.vertical, 6) }
-        }
+        .buttonStyle(PanelRowButtonStyle(minHeight: 36))
         .accessibilityLabel("\(item.name), \(item.detail), \(item.statusText)")
         .accessibilityAddTraits(selected ? .isSelected : [])
     }

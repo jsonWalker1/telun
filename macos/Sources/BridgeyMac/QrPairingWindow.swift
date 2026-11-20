@@ -13,6 +13,7 @@ final class QrPairingWindowController: NSWindowController, NSWindowDelegate {
     init(pairing: PairingCoordinator) {
         self.pairing = pairing
         let window = NSWindow(contentViewController: NSHostingController(rootView: QrPairingView(pairing: pairing)))
+        Ink.darkWindow(window)
         window.styleMask = [.titled, .closable]
         window.setContentSize(NSSize(width: 420, height: 560))
         window.isReleasedWhenClosed = false

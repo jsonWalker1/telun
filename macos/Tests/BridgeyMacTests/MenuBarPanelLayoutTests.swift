@@ -8,7 +8,7 @@ final class MenuBarPanelLayoutTests: XCTestCase {
         let host = NSHostingController(rootView: fixture(height: 120, transfers: 10))
         let natural = host.sizeThatFits(in: NSSize(width: 340, height: 400))
         let stale = host.sizeThatFits(in: NSSize(width: 340, height: 1800))
-        XCTAssertEqual(natural.width, 340, accuracy: 0.5)
+        XCTAssertEqual(natural.width, PanelMetrics.width, accuracy: 0.5)
         XCTAssertLessThan(natural.height, 250)
         XCTAssertEqual(stale.height, natural.height, accuracy: 0.5)
     }

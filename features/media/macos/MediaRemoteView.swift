@@ -49,12 +49,12 @@ struct MediaRemoteCard: View {
                         .font(.system(size: 10, weight: .semibold))
                         .tracking(0.4)
                         .textCase(.uppercase)
-                        .foregroundStyle(Ink.filament)
+                        .foregroundStyle(.primary)
                     Text((snapshot.title?.isEmpty == false ? snapshot.title : nil) ?? "Unknown track")
                         .font(.system(size: 15, weight: .semibold))
                         .lineLimit(2)
                     if let artist = snapshot.artist, !artist.isEmpty {
-                        Text(artist).font(.subheadline).foregroundStyle(Ink.muted).lineLimit(1)
+                        Text(artist).font(.subheadline).foregroundStyle(.secondary).lineLimit(1)
                     }
                 }
                 Spacer(minLength: 0)
@@ -81,7 +81,7 @@ struct MediaRemoteCard: View {
                         Text(formatDuration(snapshot.duration))
                     }
                     .font(.system(.caption2, design: .monospaced))
-                    .foregroundStyle(Ink.muted)
+                    .foregroundStyle(.secondary)
                 }
             }
 
@@ -115,7 +115,7 @@ struct MediaRemoteCard: View {
 
             if hasVolume {
                 HStack(spacing: 8) {
-                    Image(systemName: "speaker.fill").font(.caption2).foregroundStyle(Ink.muted)
+                    Image(systemName: "speaker.fill").font(.caption2).foregroundStyle(.secondary)
                     Slider(
                         value: Binding(
                             get: { isAdjustingVolume ? volumePreview : Double(snapshot.volume ?? 0) },
@@ -128,7 +128,7 @@ struct MediaRemoteCard: View {
                         }
                     )
                     .controlSize(.small)
-                    Image(systemName: "speaker.wave.3.fill").font(.caption2).foregroundStyle(Ink.muted)
+                    Image(systemName: "speaker.wave.3.fill").font(.caption2).foregroundStyle(.secondary)
                 }
             }
 
@@ -137,7 +137,7 @@ struct MediaRemoteCard: View {
             }
         }
         .padding(12)
-        .background(Ink.chip, in: RoundedRectangle(cornerRadius: Ink.Radius.tile, style: .continuous))
+        
         .onReceive(ticker) { now = $0 }
     }
 
@@ -149,12 +149,11 @@ struct MediaRemoteCard: View {
             } else {
                 Rectangle()
                     .fill(Color.secondary.opacity(0.2))
-                    .overlay(Image(systemName: "music.note").font(.system(size: 20)).foregroundStyle(Ink.muted))
+                    .overlay(Image(systemName: "music.note").font(.system(size: 20)).foregroundStyle(.secondary))
             }
         }
-        .frame(width: 60, height: 60)
-        .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
-        .shadow(color: .black.opacity(0.15), radius: 3, y: 1)
+        .frame(width: 44, height: 44)
+        .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
     }
 
     private func sourceLabel(_ snapshot: MediaRemoteState) -> String {

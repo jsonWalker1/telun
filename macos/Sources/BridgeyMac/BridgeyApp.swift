@@ -158,70 +158,82 @@ private struct BridgeyPanel: View {
     }
 
     private var panelContent: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            // Reskin §4.2: the word, then the status dot with words. No app icon, no green.
-            HStack(spacing: 8) {
+        VStack(alignment: .leading, spacing: 0) {
+            // Native-menu redesign: the name, the state in words (a triangle only for attention).
+            HStack(spacing: 5) {
                 Text(ProductName.display).font(.headline)
                 Spacer()
                 if settings.hasCompletedOnboarding {
-                    InkStatusDot(status: headerStatus.0)
-                    Text(headerStatus.1).font(.caption).foregroundStyle(Ink.muted)
+                    if headerStatus.0 == .attention {
+                        Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(Color(nsColor: .systemOrange))
+                    }
+                    Text(headerStatus.1).foregroundStyle(.secondary)
                 }
             }
+            .frame(height: 28)
+            .panelInset()
             .accessibilityElement(children: .combine)
 
             if !settings.hasCompletedOnboarding {
                 welcomeCard
             } else {
-                if let reason = state.identityRecovery {
-                    identityRecoveryCard(reason)
-                }
-                if !state.devicesToPairAgain.isEmpty {
-                    pairAgainCard(state.devicesToPairAgain)
-                }
-                ForEach(state.stillPairedThere, id: \.deviceID) { device in
-                    stillPairedCard(deviceID: device.deviceID, name: device.name)
-                }
-                switch state.pairingFlow {
-                case let .verification(name, code): verificationCard(name: name, code: code)
-                case let .connecting(name): statusCard(title: "Connecting to \(name)", detail: "Establishing a secure session…", progress: true)
-                case let .failed(message): failureCard(message)
-                case .idle: EmptyView()
-                }
-                if !connectedItems.isEmpty { deviceShell }
                 if !attentionItems.isEmpty { attentionSection }
+                Group {
+                    if let reason = state.identityRecovery {
+                        identityRecoveryCard(reason)
+                    }
+                    if !state.devicesToPairAgain.isEmpty {
+                        pairAgainCard(state.devicesToPairAgain)
+                    }
+                    ForEach(state.stillPairedThere, id: \.deviceID) { device in
+                        stillPairedCard(deviceID: device.deviceID, name: device.name)
+                    }
+                    switch state.pairingFlow {
+                    case let .verification(name, code): verificationCard(name: name, code: code)
+                    case let .connecting(name): statusCard(title: "Connecting to \(name)", detail: "Establishing a secure session…", progress: true)
+                    case let .failed(message): failureCard(message)
+                    case .idle: EmptyView()
+                    }
+                }
+                .panelInset()
+                if !connectedItems.isEmpty { deviceShell }
                 // Nearby never disappears: always while nothing is connected, else when it lists anyone.
                 if connectedItems.isEmpty || !nearbyPeers.isEmpty { nearbyDevices }
                 // MD-7: handoff cards from every peer, each naming its sender - also after the
                 // sender disconnected (opening a link or a book needs no connection).
                 QuickActionsPanel(actions: features.quickActions)
+                    .panelInset()
             }
 
+            PanelSeparator()
             if state.fileTransferCount > 0 {
-                InkHairline()
                 FileTransfersSummaryButton(count: state.fileTransferCount) {
                     actions.showFileTransfers()
                 }
             }
-
-            InkHairline()
-            HStack(spacing: 14) {
-                Button("Settings…", action: onOpenSettings)
-                    .buttonStyle(.plain)
-                    .keyboardShortcut(",", modifiers: .command)
-                // QR Pairing v1 (§10.3): the entry for a new pairing.
-                Button("Pair New Phone…") { actions.showQrPairing(repair: nil) }
-                    .buttonStyle(.plain)
-                    .disabled(state.identityRecovery != nil)
-                Spacer()
-                Button("Quit \(ProductName.display)") { NSApplication.shared.terminate(nil) }
-                    .buttonStyle(.plain)
-                    .foregroundStyle(Ink.muted)
-            }
-            .font(.caption)
+            // The footer as menu rows, with their shortcuts.
+            Button(action: onOpenSettings) { footerRow("Settings…", shortcut: "⌘,") }
+                .buttonStyle(PanelRowButtonStyle())
+                .keyboardShortcut(",", modifiers: .command)
+            // QR Pairing v1 (§10.3): the entry for a new pairing.
+            Button { actions.showQrPairing(repair: nil) } label: { footerRow("Pair New Phone…", shortcut: nil) }
+                .buttonStyle(PanelRowButtonStyle())
+                .disabled(state.identityRecovery != nil)
+            PanelSeparator()
+            Button { NSApplication.shared.terminate(nil) } label: { footerRow("Quit \(ProductName.display)", shortcut: "⌘Q") }
+                .buttonStyle(PanelRowButtonStyle())
+                .keyboardShortcut("q", modifiers: .command)
         }
-        .padding(Ink.Spacing.panel)
-        .foregroundStyle(Ink.ink)
+        .padding(.top, 10)
+        .padding(.bottom, 6)
+    }
+
+    private func footerRow(_ title: String, shortcut: String?) -> some View {
+        HStack {
+            Text(title)
+            Spacer()
+            if let shortcut { Text(shortcut).foregroundStyle(.secondary) }
+        }
     }
 
     /// Any peer connected (peer-centric: no single "connected device"); attention items are not.
@@ -238,7 +250,9 @@ private struct BridgeyPanel: View {
     @ViewBuilder
     private var deviceShell: some View {
         if connectedItems.count > 1 && !showingDeviceDetails {
+            PanelSectionHeader(title: "Devices")
             DeviceListSection(items: connectedItems, selection: deviceSelection)
+            PanelSeparator()
         }
 
         if let selected = context.selected {
@@ -249,14 +263,14 @@ private struct BridgeyPanel: View {
             }
         } else {
             Text("Select a device to see it and act on it.")
-                .font(.caption).foregroundStyle(Ink.muted)
+                .font(.subheadline).foregroundStyle(.secondary).panelInset()
         }
         if state.macRinging {
             Button { actions.stopLocalRinging() } label: { Label("Silence this Mac", systemImage: "speaker.slash") }
-                .buttonStyle(InkChipButtonStyle())
+                .buttonStyle(.bordered).controlSize(.small).panelInset().padding(.vertical, 4)
         }
         if let routed = context.legacyFeaturesUseOtherPeer {
-            legacyRoutingRow(routed: routed, selected: context.selected)
+            legacyRoutingRow(routed: routed, selected: context.selected).panelInset().padding(.vertical, 4)
         }
     }
 
@@ -265,13 +279,13 @@ private struct BridgeyPanel: View {
     private func legacyRoutingRow(routed: DeviceListItem, selected: DeviceListItem?) -> some View {
         VStack(alignment: .leading, spacing: 4) {
             Text("Files, media, calls, links and screen share currently use \(routed.name).")
-                .font(.caption).foregroundStyle(Ink.muted)
+                .font(.caption).foregroundStyle(.secondary)
             if let selected {
                 Button("Use \(selected.name) for these features") { settings.setPreferredDevice(selected.deviceID) }
-                    .buttonStyle(InkChipButtonStyle())
+                    .buttonStyle(.bordered).controlSize(.small)
                 if state.fileTransferActive {
                     Text("Switching stops the file transfer in progress.")
-                        .font(.caption).foregroundStyle(Ink.muted)
+                        .font(.caption).foregroundStyle(.secondary)
                 }
             }
         }
@@ -283,7 +297,7 @@ private struct BridgeyPanel: View {
             if line.tone == .warning {
                 Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(Color(nsColor: .systemOrange))
             }
-            Text(line.text).foregroundStyle(line.tone == .warning ? Ink.ink : Ink.muted)
+            Text(line.text).foregroundStyle(line.tone == .warning ? Color.primary : Color.secondary)
         }
         .font(.caption)
         .lineLimit(2)
@@ -297,45 +311,49 @@ private struct BridgeyPanel: View {
         let legacy = routedLegacy || device.bluetoothOnly
         // MD-4c: telemetry is this peer's own (per-device), shown whether or not it is routed.
         let deviceState = state.device(device.deviceID)
-        VStack(alignment: .leading, spacing: Ink.Spacing.section) {
-            // One band: glyph, name, one status line; transport detail, telemetry and Disconnect
-            // live behind the chevron (reskin §4.2).
+        VStack(alignment: .leading, spacing: 0) {
+            // The device as one row, like the Wi-Fi / Bluetooth menus: the accent circle when
+            // connected over Wi-Fi, an outlined one over Bluetooth only. Details behind the chevron.
             Button { showingDeviceDetails = true } label: {
                 HStack(spacing: 10) {
                     Image(systemName: device.systemImage)
-                        .font(.system(size: 15, weight: .medium))
-                        .frame(width: 32, height: 32)
-                        .background(Ink.chip, in: RoundedRectangle(cornerRadius: Ink.Radius.tile, style: .continuous))
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(device.name).font(.headline).lineLimit(1)
+                        .font(.system(size: 12, weight: .medium))
+                        .foregroundStyle(device.bluetoothOnly ? Color.primary : Color.white)
+                        .frame(width: 26, height: 26)
+                        .background(device.bluetoothOnly ? Color.clear : Color.accentColor, in: Circle())
+                        .overlay { if device.bluetoothOnly { Circle().strokeBorder(.secondary, lineWidth: 1.4) } }
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text(device.name).fontWeight(.semibold).lineLimit(1)
                         if let deviceState {
-                            Text(DeviceBand.statusLine(deviceState)).font(.caption).foregroundStyle(Ink.muted).lineLimit(1)
+                            Text(DeviceBand.statusLine(deviceState)).font(.subheadline).foregroundStyle(.secondary).lineLimit(1)
                         }
                     }
                     Spacer()
-                    Image(systemName: "chevron.right").font(.caption).foregroundStyle(Ink.muted)
+                    Image(systemName: "chevron.right").font(.caption).foregroundStyle(.secondary)
                 }
-                .contentShape(Rectangle())
             }
-            .buttonStyle(.plain)
+            .buttonStyle(PanelRowButtonStyle(minHeight: 40))
             .accessibilityElement(children: .ignore)
             .accessibilityLabel(deviceState.map(DeviceBand.accessibilityLabel) ?? device.name)
             .accessibilityHint("\(device.name) details")
 
             if legacy, let call = state.remoteCall {
-                VStack(alignment: .leading, spacing: 8) {
-                    Label(remoteCallStatusTitle(call.type), systemImage: "phone.arrow.down.left.fill")
-                        .font(.headline)
+                PanelSeparator()
+                PanelSectionHeader(title: remoteCallStatusTitle(call.type))
+                VStack(alignment: .leading, spacing: 6) {
                     Text(call.caller.isEmpty ? call.applicationName : call.caller)
                         .font(.title3).fontWeight(.semibold).lineLimit(2)
                     if !call.detail.isEmpty && call.detail != call.caller {
-                        Text(call.detail).font(.caption).foregroundStyle(Ink.muted).lineLimit(2)
+                        Text(call.detail).font(.caption).foregroundStyle(.secondary).lineLimit(2)
                     }
                     if !call.actions.isEmpty {
                         HStack(spacing: 6) {
                             ForEach(Array(call.actions.prefix(3))) { action in
+                                // Decision 11: answer green, end red, the rest native bordered.
                                 Button(action.title) { actions.callAction(action) }
-                                    .buttonStyle(InkChipButtonStyle())
+                                    .buttonStyle(.borderedProminent)
+                                    .tint(NotchCall.isAnswer(action.title) ? Color(nsColor: .systemGreen)
+                                          : NotchCall.isEnd(action.title) ? Color(nsColor: .systemRed) : Color.secondary)
                                     .lineLimit(1)
                                     .frame(maxWidth: .infinity)
                                     .disabled(call.actionSent) // CALL-1: one action per call state
@@ -343,24 +361,30 @@ private struct BridgeyPanel: View {
                         }
                     } else {
                         Text("Use the phone to control this call.")
-                            .font(.caption).foregroundStyle(Ink.muted)
+                            .font(.caption).foregroundStyle(.secondary)
                     }
                 }
-                .padding(Ink.Spacing.card)
                 .frame(maxWidth: .infinity, alignment: .leading)
-                .background(Ink.chip, in: RoundedRectangle(cornerRadius: Ink.Radius.tile, style: .continuous))
+                .panelInset()
+                .padding(.vertical, 4)
             }
 
             // MD-10: the player belongs to the phone it came from, not to the routed peer.
-            if mediaRemote.deviceID == device.deviceID {
-                MediaRemoteCard(media: mediaRemote)
-                // P5: whether the shown state is live on the path in use, or only the last known one.
-                if let media = deviceState?.transport?.media {
-                    statusLine(media)
+            // The player section only when there is a player (no empty section, no double separator).
+            if mediaRemote.deviceID == device.deviceID, mediaRemote.state.hasSession || deviceState?.transport?.media != nil {
+                PanelSeparator()
+                VStack(alignment: .leading, spacing: 4) {
+                    MediaRemoteCard(media: mediaRemote)
+                    // P5: whether the shown state is live on the path in use, or only the last known one.
+                    if let media = deviceState?.transport?.media {
+                        statusLine(media)
+                    }
                 }
+                .panelInset()
             }
 
-            LazyVGrid(columns: quickActionColumns, spacing: 6) {
+            if !(deviceState?.commands ?? []).isEmpty { PanelSeparator() }
+            LazyVGrid(columns: quickActionColumns, spacing: 8) {
                 // MD-5/6/7: clipboard, files and links go to this peer, whichever peer legacy features
                 // use; MD-3/4b: Ping and Find act on this peer itself. The model decides which show.
                 ForEach(deviceState?.commands ?? [], id: \.self) { command in
@@ -369,22 +393,24 @@ private struct BridgeyPanel: View {
                         .help(look.help)
                 }
             }
+            .padding(.horizontal, PanelMetrics.inset - 4)
+            VStack(alignment: .leading, spacing: 4) {
             if deviceState?.quickActionsTurnedOff == true {
                 Text("Quick actions are turned off in Settings on one of your devices.")
-                    .font(.caption).foregroundStyle(Ink.muted)
+                    .font(.caption).foregroundStyle(.secondary)
             }
 
             if let note = deviceState?.bluetoothNote {
                 Label(note, systemImage: "dot.radiowaves.left.and.right")
                     .font(.caption)
-                    .foregroundStyle(Ink.muted)
+                    .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
             }
             // One notice line, the newest kind first (reskin §4.2).
             if let notice = cardNotice(legacy: legacy) {
                 Label(notice.text, systemImage: notice.icon)
                     .font(.caption)
-                    .foregroundStyle(Ink.muted)
+                    .foregroundStyle(.secondary)
                     .lineLimit(2)
             }
             if let prompt = state.notificationPrompt {
@@ -394,10 +420,12 @@ private struct BridgeyPanel: View {
                         systemImage: "bell.badge"
                     )
                 }
-                .buttonStyle(InkChipButtonStyle())
+                .buttonStyle(.bordered).controlSize(.small)
             }
+            }
+            .panelInset()
+            .padding(.top, 4)
         }
-        .inkCard()
     }
 
     private func cardNotice(legacy: Bool) -> (text: String, icon: String)? {
@@ -422,15 +450,16 @@ private struct BridgeyPanel: View {
                 fallback: "Keep your Mac and phone on the same local network. Choose a device, compare the pairing code, and confirm it on both devices. Optional permissions are requested only when you use the related feature."
             ))
             .font(.caption)
-            .foregroundStyle(Ink.muted)
+            .foregroundStyle(.secondary)
             Button(L10n.text("welcome.continue", fallback: "Get started")) {
                 settings.completeOnboarding()
             }
-            .buttonStyle(InkPrimaryButtonStyle())
+            .buttonStyle(.borderedProminent)
             .accessibilityHint("Closes the welcome guide and starts device discovery")
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-        .inkCard()
+        .panelInset()
+        .padding(.vertical, 6)
     }
 
     private func commandLook(_ command: DeviceCommand, deviceName: String) -> (title: String, icon: String, help: String) {
@@ -438,57 +467,46 @@ private struct BridgeyPanel: View {
     }
 
 
-    /// A command tile, the same as in the notch overview: chip, symbol, caption label.
+    /// A Control-Center-style round action; the same commands, symbols and labels as the notch.
     private func actionButton(_ title: String, icon: String, label: String, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            VStack(spacing: 5) {
-                Image(systemName: icon).font(.system(size: 15, weight: .medium)).foregroundStyle(Ink.ink)
-                Text(title.replacingOccurrences(of: "…", with: "")).font(.caption).foregroundStyle(Ink.muted).lineLimit(1)
-            }
-            .frame(maxWidth: .infinity)
-            .frame(height: 52)
-            .background(Ink.chip, in: RoundedRectangle(cornerRadius: Ink.Radius.tile, style: .continuous))
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .accessibilityLabel(label.isEmpty ? title : label)
+        PanelRoundAction(title: title.replacingOccurrences(of: "…", with: ""), symbol: icon, label: label,
+                         active: icon == "stop.circle", action: action)
     }
 
     /// MD-4c: details of the selected peer's own telemetry.
     @ViewBuilder
     private func deviceDetailsView(device: DeviceListItem) -> some View {
         let deviceState = state.device(device.deviceID)
-        VStack(alignment: .leading, spacing: 14) {
-            HStack(spacing: 8) {
-                Button { showingDeviceDetails = false } label: {
-                    Image(systemName: "chevron.left").font(.caption)
-                }
-                .buttonStyle(.plain)
-                .foregroundStyle(Ink.muted)
-                .accessibilityLabel("Back")
-                Text(device.name).font(.headline).lineLimit(1)
-                Spacer()
+        Button { showingDeviceDetails = false } label: {
+            HStack(spacing: 6) {
+                Image(systemName: "chevron.left").font(.caption.weight(.semibold))
+                Text(device.name).fontWeight(.semibold).lineLimit(1)
             }
+        }
+        .buttonStyle(PanelRowButtonStyle())
+        .accessibilityLabel("Back from \(device.name) details")
+        PanelSeparator()
+        VStack(alignment: .leading, spacing: 12) {
 
             // Moved here from the card (reskin §4.2): the full transport detail and the battery.
             VStack(alignment: .leading, spacing: 4) {
                 Text("Connection").font(.subheadline.weight(.semibold))
                 if !device.detail.isEmpty {
-                    Text(device.detail).font(.caption).foregroundStyle(Ink.muted)
+                    Text(device.detail).font(.caption).foregroundStyle(.secondary)
                 }
                 if let status = deviceState?.transport {
                     statusLine(status.tcp)
                     if let ble = status.ble { statusLine(ble) }
                 } else {
-                    Text(device.statusText).font(.caption).foregroundStyle(Ink.muted)
+                    Text(device.statusText).font(.caption).foregroundStyle(.secondary)
                 }
                 if let battery = deviceState?.battery, !battery.isOff {
                     if let battery = battery.current {
                         Label("\(battery.level)%\(battery.isCharging ? " · Charging" : "")",
                               systemImage: battery.isCharging ? "battery.100percent.bolt" : batterySymbol(battery.level))
-                            .font(.caption).foregroundStyle(Ink.muted)
+                            .font(.caption).foregroundStyle(.secondary)
                     } else {
-                        Text("Waiting for battery status…").font(.caption).foregroundStyle(Ink.muted)
+                        Text("Waiting for battery status…").font(.caption).foregroundStyle(.secondary)
                     }
                 }
             }
@@ -502,9 +520,9 @@ private struct BridgeyPanel: View {
                             .font(.caption)
                         Text("\(formattedByteCount(max(storage.totalBytes - storage.usedBytes, 0))) available")
                             .font(.caption)
-                            .foregroundStyle(Ink.muted)
+                            .foregroundStyle(.secondary)
                     } else {
-                        Text("Waiting for storage status…").font(.caption).foregroundStyle(Ink.muted)
+                        Text("Waiting for storage status…").font(.caption).foregroundStyle(.secondary)
                     }
                 }
             }
@@ -518,9 +536,9 @@ private struct BridgeyPanel: View {
                             .font(.caption)
                         Text("\(formattedByteCount(max(memory.totalBytes - memory.usedBytes, 0))) free")
                             .font(.caption)
-                            .foregroundStyle(Ink.muted)
+                            .foregroundStyle(.secondary)
                     } else {
-                        Text("Waiting for memory status…").font(.caption).foregroundStyle(Ink.muted)
+                        Text("Waiting for memory status…").font(.caption).foregroundStyle(.secondary)
                     }
                 }
             }
@@ -533,9 +551,9 @@ private struct BridgeyPanel: View {
                         ProgressView(value: Double(percent), total: 100)
                         Text("\(percent)%").font(.caption)
                     case .unavailable:
-                        Text("Not available on this device").font(.caption).foregroundStyle(Ink.muted)
+                        Text("Not available on this device").font(.caption).foregroundStyle(.secondary)
                     case nil:
-                        Text("Waiting for CPU status…").font(.caption).foregroundStyle(Ink.muted)
+                        Text("Waiting for CPU status…").font(.caption).foregroundStyle(.secondary)
                     }
                 }
             }
@@ -548,25 +566,25 @@ private struct BridgeyPanel: View {
                         let (label, _) = thermalDisplayLabel(thermalState)
                         Text(celsius.map { "\($0)°C" } ?? label).font(.caption)
                         if celsius != nil {
-                            Text(label).font(.caption).foregroundStyle(Ink.muted)
+                            Text(label).font(.caption).foregroundStyle(.secondary)
                         }
                     case .unavailable:
-                        Text("Not available on this device").font(.caption).foregroundStyle(Ink.muted)
+                        Text("Not available on this device").font(.caption).foregroundStyle(.secondary)
                     case nil:
-                        Text("Waiting for temperature status…").font(.caption).foregroundStyle(Ink.muted)
+                        Text("Waiting for temperature status…").font(.caption).foregroundStyle(.secondary)
                     }
                 }
             }
 
-            if !device.bluetoothOnly { // no TCP session to disconnect
-                Button("Disconnect") { actions.disconnect(device.deviceID) }
-                    .buttonStyle(InkChipButtonStyle())
-                    .disabled((state.routedDeviceID == device.deviceID) && state.fileTransferActive)
-                    .help("Disconnect \(device.name)")
-            }
         }
-        .tint(Ink.filament)
-        .foregroundStyle(Ink.ink)
+        .panelInset()
+        if !device.bluetoothOnly { // no TCP session to disconnect
+            PanelSeparator()
+            Button { actions.disconnect(device.deviceID) } label: { Text("Disconnect") }
+                .buttonStyle(PanelRowButtonStyle())
+                .disabled((state.routedDeviceID == device.deviceID) && state.fileTransferActive)
+                .help("Disconnect \(device.name)")
+        }
     }
 
     private func formattedByteCount(_ bytes: Int64) -> String {
@@ -578,37 +596,40 @@ private struct BridgeyPanel: View {
     private var nearbyPeers: [DiscoveredPeer] { state.nearby }
 
     private var nearbyDevices: some View {
-        VStack(alignment: .leading, spacing: 9) {
-            Text("Nearby devices").font(.subheadline.weight(.semibold))
+        VStack(alignment: .leading, spacing: 0) {
+            if !connectedItems.isEmpty { PanelSeparator() }
+            PanelSectionHeader(title: "Nearby")
             if nearbyPeers.isEmpty {
                 HStack(spacing: 10) {
                     ProgressView().controlSize(.small)
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text("Looking for Android devices")
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text("Looking for phones…")
                         Text("Keep both devices on the same Wi‑Fi network.")
-                            .font(.caption).foregroundStyle(Ink.muted)
+                            .font(.subheadline).foregroundStyle(.secondary)
                     }
                 }
-                .padding(.vertical, 8)
+                .panelInset()
+                .padding(.vertical, 6)
             } else {
                 ForEach(nearbyPeers) { peer in
                     Button {
                         actions.pair(peer)
                     } label: {
                         HStack(spacing: 10) {
-                            Image(systemName: "smartphone").frame(width: 24)
+                            Image(systemName: "smartphone")
+                                .font(.system(size: 12, weight: .medium))
+                                .frame(width: 26, height: 26)
+                                .background(Color.primary.opacity(0.10), in: Circle())
                             VStack(alignment: .leading, spacing: 1) {
                                 Text(peer.deviceNameHint).lineLimit(1)
                                 Text(peer.deviceIDHint.map(state.trustedDeviceIDs.contains) == true ? "Paired · click to reconnect" : "Click to pair")
-                                    .font(.caption).foregroundStyle(Ink.muted)
+                                    .font(.subheadline).foregroundStyle(.secondary)
                             }
                             Spacer()
-                            Image(systemName: "chevron.right").font(.caption).foregroundStyle(Ink.muted)
+                            Image(systemName: "chevron.right").font(.caption).foregroundStyle(.secondary)
                         }
-                        .contentShape(Rectangle())
                     }
-                    .buttonStyle(.plain)
-                    .padding(.vertical, 4)
+                    .buttonStyle(PanelRowButtonStyle(minHeight: 40))
                     // Without its own key this Mac cannot pair or reconnect (the recovery card explains).
                     .disabled(state.identityRecovery != nil)
                     .help(state.identityRecovery != nil ? "Reset this Mac's identity first." : "")
@@ -619,12 +640,16 @@ private struct BridgeyPanel: View {
 
     /// Devices that are not connected and need the user (never shown as connected, never hidden).
     private var attentionSection: some View {
-        VStack(alignment: .leading, spacing: 9) {
-            Text("Needs attention").font(.subheadline.weight(.semibold)).accessibilityAddTraits(.isHeader)
+        VStack(alignment: .leading, spacing: 0) {
+            PanelSectionHeader(title: "Needs Attention")
             ForEach(attentionItems) { item in
                 VStack(alignment: .leading, spacing: 6) {
                     HStack(spacing: 10) {
-                        Image(systemName: item.systemImage).frame(width: 24)
+                        Image(systemName: "exclamationmark.triangle.fill")
+                            .font(.system(size: 12))
+                            .foregroundStyle(Color(nsColor: .systemOrange))
+                            .frame(width: 26, height: 26)
+                            .background(Color(nsColor: .systemOrange).opacity(0.18), in: Circle())
                         VStack(alignment: .leading, spacing: 1) {
                             Text(item.name).lineLimit(1)
                             Label { Text(item.statusText) } icon: {
@@ -640,19 +665,21 @@ private struct BridgeyPanel: View {
                                ? "\(item.name) may no longer be paired with this Mac. If so, click Re-pair \(item.name)… and scan the code with it."
                                : "\(item.name) may no longer be paired with this Mac, so it can't connect right now.")
                          : "Open \(ProductName.display) on \(item.name) and follow the steps there. Nothing to do on this Mac yet.")
-                        .font(.caption).foregroundStyle(Ink.muted)
+                        .font(.caption).foregroundStyle(.secondary)
                         .fixedSize(horizontal: false, vertical: true)
                     // A blocked device is never offered Forget here: anyone on the network can cause that mark.
                     // QR R2: a hint may show the local Re-pair entry of a pinned phone, never open it itself.
                     if state.device(item.deviceID)?.canRepair == true {
                         Button("Re-pair \(item.name)…") { actions.showQrPairing(repair: item.deviceID) }
-                            .buttonStyle(InkPrimaryButtonStyle())
+                            .buttonStyle(.borderedProminent).controlSize(.small)
                     }
                 }
                 .accessibilityElement(children: .contain)
                 .frame(maxWidth: .infinity, alignment: .leading)
-                .inkCard()
+                .panelInset()
+                .padding(.vertical, 4)
             }
+            PanelSeparator()
         }
     }
 
@@ -661,10 +688,10 @@ private struct BridgeyPanel: View {
         VStack(alignment: .leading, spacing: 6) {
             Text("Waiting for \(name)").fontWeight(.medium)
             Text("\(name) still lists this Mac. To pair them, click Pair New Phone… and scan the code with \(name).")
-                .font(.caption).foregroundStyle(Ink.muted)
+                .font(.caption).foregroundStyle(.secondary)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-        .inkCard()
+        .padding(.vertical, 6)
     }
 
     /// After Reset Identity: which devices to pair again (names only, kept in memory).
@@ -672,11 +699,11 @@ private struct BridgeyPanel: View {
         VStack(alignment: .leading, spacing: 6) {
             Text("Pair your devices again").fontWeight(.medium)
             Text("Pair \(names.joined(separator: ", ")) again: click Pair New Phone… and scan the code with each phone.")
-                .font(.caption).foregroundStyle(Ink.muted)
-            Button("Done") { actions.dismissPairAgain() }.buttonStyle(InkChipButtonStyle())
+                .font(.caption).foregroundStyle(.secondary)
+            Button("Done") { actions.dismissPairAgain() }.buttonStyle(.bordered).controlSize(.small)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-        .inkCard()
+        .padding(.vertical, 6)
     }
 
     private func statusCard(title: String, detail: String, progress: Bool) -> some View {
@@ -684,11 +711,11 @@ private struct BridgeyPanel: View {
             if progress { ProgressView().controlSize(.small) }
             VStack(alignment: .leading, spacing: 2) {
                 Text(title).fontWeight(.medium)
-                Text(detail).font(.caption).foregroundStyle(Ink.muted)
+                Text(detail).font(.caption).foregroundStyle(.secondary)
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-        .inkCard()
+        .padding(.vertical, 6)
     }
 
     /// Shown only while this Mac's own key is lost or unusable (never because of a peer).
@@ -700,12 +727,12 @@ private struct BridgeyPanel: View {
                 .fontWeight(.medium)
                 .accessibilityAddTraits(.isHeader)
             Text("\(ProductName.display) on this Mac can no longer recognise your devices. To keep them safe, each one needs to be paired again with a code.")
-                .font(.caption).foregroundStyle(Ink.muted)
+                .font(.caption).foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
-            Button("Start Over…") { confirmingIdentityReset = true }.buttonStyle(InkPrimaryButtonStyle())
+            Button("Start Over…") { confirmingIdentityReset = true }.buttonStyle(.borderedProminent).controlSize(.small)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-        .inkCard()
+        .padding(.vertical, 6)
         .alert("Forget all devices on this Mac?", isPresented: $confirmingIdentityReset) {
             Button("Forget All Devices", role: .destructive) { actions.resetIdentity() }
             Button("Cancel", role: .cancel) {}
@@ -725,20 +752,20 @@ private struct BridgeyPanel: View {
             Text("Make sure \(name) shows the same code:").font(.caption)
             Text(groupedCode(code)).font(.system(size: 32, weight: .semibold, design: .monospaced))
                 .accessibilityLabel("Code \(code.map(String.init).joined(separator: " "))")
-            Text("This makes sure you're pairing with your own device.").font(.caption).foregroundStyle(Ink.muted)
+            Text("This makes sure you're pairing with your own device.").font(.caption).foregroundStyle(.secondary)
             HStack {
-                Button("Codes Match") { actions.confirmPairing() }.buttonStyle(InkPrimaryButtonStyle())
-                Button("They're Different") { actions.cancelPairing() }.buttonStyle(InkChipButtonStyle()).keyboardShortcut(.cancelAction)
+                Button("Codes Match") { actions.confirmPairing() }.buttonStyle(.borderedProminent).controlSize(.small)
+                Button("They're Different") { actions.cancelPairing() }.buttonStyle(.bordered).controlSize(.small).keyboardShortcut(.cancelAction)
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-        .inkCard()
+        .padding(.vertical, 6)
     }
 
     private func failureCard(_ message: String) -> some View {
         VStack(alignment: .leading, spacing: 8) {
             Label("Couldn’t connect", systemImage: "exclamationmark.triangle.fill").foregroundStyle(.red)
-            Text(message).font(.caption).foregroundStyle(Ink.muted)
+            Text(message).font(.caption).foregroundStyle(.secondary)
             HStack {
                 if message.contains("Local Network") {
                     Button("Open Local Network Settings") {
@@ -747,10 +774,10 @@ private struct BridgeyPanel: View {
                 }
                 Button("Dismiss") { actions.cancelPairing() }
             }
-            .buttonStyle(InkChipButtonStyle())
+            .buttonStyle(.bordered).controlSize(.small)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-        .inkCard()
+        .padding(.vertical, 6)
     }
 
     private func batterySymbol(_ level: Int) -> String {
@@ -764,7 +791,7 @@ private struct BridgeyPanel: View {
     }
 
     private var quickActionColumns: [GridItem] {
-        Array(repeating: GridItem(.flexible(), spacing: 6), count: 4)
+        Array(repeating: GridItem(.flexible(), spacing: 4), count: 4)
     }
 }
 
@@ -807,6 +834,7 @@ private final class SettingsWindowController {
             tabs.canPropagateSelectedChildViewControllerTitle = true
             tabs.selectedTabViewItemIndex = SettingsTab.remembered.rawValue
             let created = NSWindow(contentViewController: tabs)
+            Ink.darkWindow(created)
             // Settings windows have no minimize (HIG); the tabs are fixed width, long panes scroll.
             created.styleMask = [.titled, .closable]
             created.setContentSize(NSSize(width: 640, height: 600))

@@ -70,6 +70,7 @@ final class ScreenShareWindowController: NSWindowController, NSWindowDelegate {
             captureViewBox.view = view
         }
         let window = NSWindow(contentViewController: NSHostingController(rootView: root))
+        Ink.darkWindow(window)
         window.title = "\(ProductName.display) Screen Mirror"
         window.styleMask = [.titled, .closable, .miniaturizable, .resizable]
         window.setContentSize(ScreenShareWindowController.windowSize(forLandscape: false))
