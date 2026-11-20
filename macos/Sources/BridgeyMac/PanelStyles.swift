@@ -126,3 +126,31 @@ struct PanelMenuMaterial: NSViewRepresentable {
 
     func updateNSView(_ nsView: NSVisualEffectView, context: Context) {}
 }
+
+/// macOS 26+: the MenuBarExtra window draws its own opaque-looking menu material (a grey slab over
+/// dark windows). This clears the window and hides that material so the panel's own Liquid Glass
+/// (`glassEffect`) is what you see, as in Control Center.
+struct PanelClearWindow: NSViewRepresentable {
+    func makeNSView(context: Context) -> NSView { ClearingView() }
+    func updateNSView(_ nsView: NSView, context: Context) {}
+
+    private final class ClearingView: NSView {
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            guard let window else { return }
+            window.isOpaque = false
+            window.backgroundColor = .clear
+            // The window's own effect views sit outside the SwiftUI hosting view; ours never does.
+            if let frame = window.contentView?.superview {
+                hideEffectViews(in: frame, keeping: window.contentView)
+            }
+        }
+
+        private func hideEffectViews(in view: NSView, keeping hosting: NSView?) {
+            for subview in view.subviews where subview !== hosting {
+                if let effect = subview as? NSVisualEffectView { effect.isHidden = true }
+                hideEffectViews(in: subview, keeping: hosting)
+            }
+        }
+    }
+}

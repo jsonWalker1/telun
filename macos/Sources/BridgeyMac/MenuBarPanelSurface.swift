@@ -10,13 +10,20 @@ struct MenuBarPanelSurface<Content: View>: View {
     }
 
     var body: some View {
+        if #available(macOS 26, *) {
+            // Liquid Glass drawn by the panel itself, on a cleared window (PanelClearWindow).
+            sized
+                .glassEffect(.regular, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+                .background(PanelClearWindow())
+        } else {
+            sized.background(PanelMenuMaterial().ignoresSafeArea())
+        }
+    }
+
+    private var sized: some View {
         content
             .frame(width: PanelMetrics.width, alignment: .topLeading)
             .fixedSize(horizontal: false, vertical: true)
-            // macOS 26+ draws the MenuBarExtra window as Liquid Glass; older releases get the menu material.
-            .background {
-                if #unavailable(macOS 26) { PanelMenuMaterial().ignoresSafeArea() }
-            }
     }
 }
 
