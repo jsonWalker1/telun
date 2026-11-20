@@ -48,6 +48,7 @@ extension PairingCoordinator {
                             percent: TransferSummary.percent(in: $0.status))
         }
         core.clipboardArrival = clipboardArrival
+        core.notificationArrival = notificationArrival
         core.finishedCall = finishedRemoteCall
         core.remoteCall = remoteCall
         core.macRinging = macRinging

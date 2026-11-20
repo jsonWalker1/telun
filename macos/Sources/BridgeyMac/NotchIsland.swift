@@ -201,29 +201,30 @@ final class NotchIslandController {
         }
         var steps: [(TimeInterval, () -> Void)] = [
             (0.5, { panel.update(events: [.arrive(name: device, battery: 78)], state: base, demo: true) }),
-            (3.5, { panel.update(events: [.clipboard(from: device)], state: base, demo: true) }),
+            (3.0, { panel.update(events: [.clipboard(from: device)], state: base, demo: true) }),
+            (5.0, { panel.update(events: [.message(app: "WhatsApp", sender: "Jana Nováková")], state: base, demo: true) }),
         ]
-        steps.append((6.3, { panel.endMomentForDemo() }))
+        steps.append((7.6, { panel.endMomentForDemo() }))
         for (index, percent) in stride(from: 0, through: 100, by: 10).enumerated() {
-            steps.append((6.5 + Double(index) * 0.35, { panel.update(events: [], state: transfer(percent), demo: true) }))
+            steps.append((7.8 + Double(index) * 0.35, { panel.update(events: [], state: transfer(percent), demo: true) }))
         }
         steps += [
-            (10.8, { panel.update(events: [.finished(outgoing: false, name: "Trip-photos.zip", peer: device)], state: base, demo: true) }),
-            (13.0, { panel.expandForDemo() }),
-            (17.0, { panel.collapse() }),
-            (18.0, { panel.update(events: [], state: call("incoming", ["Decline", "Answer"]),
+            (12.0, { panel.update(events: [.finished(outgoing: false, name: "Trip-photos.zip", peer: device)], state: base, demo: true) }),
+            (14.0, { panel.expandForDemo() }),
+            (18.0, { panel.collapse() }),
+            (19.0, { panel.update(events: [], state: call("incoming", ["Decline", "Answer"]),
                                   timing: NotchCallTiming(identity: "demo", ringingSince: Date()), demo: true) }),
-            (22.5, { panel.update(events: [], state: call("ongoing", ["Speaker", "Hang up"]),
+            (23.5, { panel.update(events: [], state: call("ongoing", ["Speaker", "Hang up"]),
                                   timing: NotchCallTiming(identity: "demo", activeSince: Date()), demo: true) }),
-            (25.0, { panel.expandForDemo() }),
-            (29.0, {
+            (26.0, { panel.expandForDemo() }),
+            (30.0, {
                 panel.collapse()
                 var ended = base
                 ended.finishedCall = FinishedRemoteCall(identity: "demo-\(generation)-\(Date().timeIntervalSince1970)", caller: "Jana Nováková",
                                                         applicationName: "Phone", outcome: .ended)
                 panel.update(events: NotchEvents.diff(from: base, to: ended), state: base, demo: true)
             }),
-            (32.0, { [weak self] in self?.runShowcaseRound(generation) }),
+            (33.0, { [weak self] in self?.runShowcaseRound(generation) }),
         ]
         for (delay, step) in steps {
             DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self] in
@@ -446,7 +447,7 @@ final class NotchPanel: NSPanel {
         let state = island.currentState
         let content: NotchCompactContent?
         switch state {
-        case .arrive, .clipboard, .sent, .ended: content = transientContent
+        case .arrive, .clipboard, .message, .sent, .ended: content = transientContent
         case .transfer: content = transferContent
         default: content = nil
         }

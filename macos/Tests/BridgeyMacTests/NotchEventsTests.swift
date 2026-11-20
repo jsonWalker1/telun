@@ -34,6 +34,17 @@ final class NotchEventsTests: XCTestCase {
         XCTAssertEqual(NotchEvents.diff(from: old, to: new), [.clipboard(from: "Galaxy S23")])
     }
 
+    func testEveryAlertingMessageIsAMomentWithAppAndSenderOnly() {
+        var old = AppState()
+        old.notificationArrival = NotificationArrival(count: 3, appName: "WhatsApp", sender: "Jana")
+        var new = old
+        XCTAssertEqual(NotchEvents.diff(from: old, to: new), [])
+        new.notificationArrival = NotificationArrival(count: 4, appName: "WhatsApp", sender: "Petr")
+        XCTAssertEqual(NotchEvents.diff(from: old, to: new), [.message(app: "WhatsApp", sender: "Petr")])
+        XCTAssertEqual(NotchCompactContent(.message(app: "WhatsApp", sender: "Petr")).transient, .message)
+        XCTAssertEqual(NotchTransient.message.duration, 2.4)
+    }
+
     func testOnlyATransferThatReachedTheEndSaysSent() {
         var old = AppState()
         old.activeTransfer = transfer(100)

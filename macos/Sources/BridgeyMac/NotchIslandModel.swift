@@ -23,7 +23,7 @@ struct NotchGeometry: Equatable {
 
 enum NotchState: Equatable {
     case idle, hover
-    case arrive, clipboard, transfer, sent, ended
+    case arrive, clipboard, message, transfer, sent, ended
     case media
     case ringing, call, callExpanded
     case dropReady, drop
@@ -37,6 +37,7 @@ enum NotchState: Equatable {
         case .hover: (1.051, 1.074, 0.370)
         case .arrive: (2.210, 1, 0.370)
         case .clipboard: (2.146, 1, 0.370)
+        case .message: (2.300, 1, 0.370)
         case .media: (1.561, 1, 0.370)
         case .transfer: (2.019, 1, 0.370)
         // Wider than the study: "Call ended" / "Missed call" and a name must fit.
@@ -60,7 +61,7 @@ enum NotchState: Equatable {
 }
 
 enum NotchTransient: Equatable {
-    case arrive, clipboard, transfer, sent, ended
+    case arrive, clipboard, message, transfer, sent, ended
 
     /// How long it stays (v3 study): 2.4 s, "Sent" and "Call ended" 1.6 s. Clipboard stays a minute
     /// (user, 2026-11-19): it says what is waiting on the clipboard, until something else is copied.
@@ -76,6 +77,7 @@ enum NotchTransient: Equatable {
         switch self {
         case .arrive: .arrive
         case .clipboard: .clipboard
+        case .message: .message
         case .transfer: .transfer
         case .sent: .sent
         case .ended: .ended

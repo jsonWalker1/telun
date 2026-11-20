@@ -10,6 +10,8 @@ enum NotchEvent: Equatable {
     case arrive(name: String, battery: Int?)
     /// Text from a device landed on this Mac's clipboard.
     case clipboard(from: String)
+    /// A phone notification (a message) alerted here: app and sender, never the text.
+    case message(app: String, sender: String)
     /// A transfer finished: sent (outgoing) or received.
     case finished(outgoing: Bool, name: String, peer: String)
     /// A call ended or was missed: "Call ended" / "Missed call" and who.
@@ -30,6 +32,9 @@ enum NotchEvents {
         }
         // A transfer that ended at full progress finished; a cancelled or failed one says nothing here
         // (the transfer window and notifications say it).
+        if let message = new.notificationArrival, message.count != old.notificationArrival?.count {
+            events.append(.message(app: message.appName, sender: message.sender))
+        }
         if let call = new.finishedCall, call != old.finishedCall {
             events.append(.callEnded(title: finishedRemoteCallTitle(call.outcome),
                                      who: call.caller.isEmpty ? call.applicationName : call.caller))
@@ -45,6 +50,7 @@ enum NotchEvents {
 enum NotchCompactContent: Hashable {
     case arrive(name: String, battery: Int?)
     case clipboard(from: String)
+    case message(app: String, sender: String)
     case transfer(name: String, outgoing: Bool, percent: Int?)
     case finished(outgoing: Bool, name: String, peer: String)
     case callEnded(title: String, who: String)
@@ -53,6 +59,7 @@ enum NotchCompactContent: Hashable {
         switch self {
         case .arrive: .arrive
         case .clipboard: .clipboard
+        case .message: .message
         case .finished: .sent
         case .callEnded: .ended
         case .transfer: nil
@@ -64,6 +71,7 @@ enum NotchCompactContent: Hashable {
         switch self {
         case let .arrive(name, _): "\(name) connected"
         case let .clipboard(from): "Clipboard from \(from)"
+        case let .message(app, sender): "\(app): \(sender)"
         case let .transfer(name, outgoing, _): outgoing ? "Sending \(name)" : "Receiving \(name)"
         case let .finished(outgoing, name, peer): outgoing ? "\(name) sent to \(peer)" : "\(name) received from \(peer)"
         case let .callEnded(title, who): "\(title), \(who)"
@@ -74,6 +82,7 @@ enum NotchCompactContent: Hashable {
         switch event {
         case let .arrive(name, battery): self = .arrive(name: name, battery: battery)
         case let .clipboard(from): self = .clipboard(from: from)
+        case let .message(app, sender): self = .message(app: app, sender: sender)
         case let .finished(outgoing, name, peer): self = .finished(outgoing: outgoing, name: name, peer: peer)
         case let .callEnded(title, who): self = .callEnded(title: title, who: who)
         }
@@ -143,6 +152,8 @@ struct NotchCompactView: View {
             Label(name, systemImage: "smartphone")
         case let .clipboard(from):
             Label(from, systemImage: "doc.on.clipboard")
+        case let .message(_, sender):
+            Label(sender, systemImage: "bubble.left.fill")
         case let .transfer(name, outgoing, _):
             Label(name, systemImage: outgoing ? "arrow.up" : "arrow.down").truncationMode(.middle)
         case let .finished(outgoing, _, _):
@@ -163,6 +174,8 @@ struct NotchCompactView: View {
             }
         case .clipboard:
             Text("⌘V").foregroundStyle(Ink.muted)
+        case let .message(app, _):
+            Text(app).foregroundStyle(Ink.muted)
         case let .transfer(_, _, percent):
             HStack(spacing: 6) {
                 Text(percent.map { "\($0) %" } ?? "…").monospacedDigit().foregroundStyle(Ink.muted)

@@ -298,6 +298,8 @@ final class PairingCoordinator: ObservableObject {
     @Published private(set) var clipboardStatus: String? = nil
     /// Notch N2: the last clipboard that arrived from a device (UI signal only).
     @Published private(set) var clipboardArrival: ClipboardArrival?
+    /// Notch: the last phone notification that alerted here (UI signal only; app and sender).
+    @Published private(set) var notificationArrival: NotificationArrival?
     /// MD-4c: the latest telemetry of each peer, keyed by deviceId (never by routing).
     @Published private(set) var telemetry = DeviceTelemetryStore()
     @Published private(set) var notificationsAuthorized = false
@@ -4823,6 +4825,11 @@ final class PairingCoordinator: ObservableObject {
         notificationPostedAt = notificationPostedAt.filter { now.timeIntervalSince($0.value) < 120 }
         notificationPostedAt[identifier] = now
         content.sound = audible && !resync ? .default : nil
+        // A new message that alerts (not a silent update, a resync, or a call) is also a notch moment.
+        if audible && !resync && payload.callType == nil {
+            notificationArrival = NotificationArrival(count: (notificationArrival?.count ?? 0) + 1,
+                                                      appName: payload.applicationName, sender: payload.title)
+        }
         if resync { content.interruptionLevel = .passive }
         if lastNotificationSoundTimestamp.count > 500 { lastNotificationSoundTimestamp.removeAll() }
         lastNotificationSoundTimestamp[identifier] = max(lastNotificationSoundTimestamp[identifier] ?? 0, payload.timestamp)

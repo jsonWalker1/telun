@@ -118,6 +118,14 @@ struct TransferSummary: Equatable {
     }
 }
 
+/// Notch: a phone notification (a message) that alerted on this Mac; `count` changes on every one.
+/// App and sender only, never the text: the notch is seen across the room.
+struct NotificationArrival: Equatable {
+    let count: Int
+    let appName: String
+    let sender: String
+}
+
 /// Notch N2: text arrived on this Mac's clipboard from a device; `count` changes on every arrival.
 struct ClipboardArrival: Equatable {
     let count: Int
@@ -143,6 +151,7 @@ struct AppState: Equatable {
     var fileTransferActive = false
     var activeTransfer: TransferSummary?
     var clipboardArrival: ClipboardArrival?
+    var notificationArrival: NotificationArrival?
     /// Notch N3: the call that just ended or was missed (shown briefly).
     var finishedCall: FinishedRemoteCall?
     /// The routed phone's call (legacy single-peer); the card shows it only when it carries legacy features.
@@ -202,6 +211,7 @@ struct CoreSnapshot {
     var fileTransferCount = 0
     var activeTransfer: TransferSummary?
     var clipboardArrival: ClipboardArrival?
+    var notificationArrival: NotificationArrival?
     var finishedCall: FinishedRemoteCall?
     var remoteCall: RemoteCallStatus?
     var macRinging = false
@@ -242,6 +252,7 @@ enum AppStateProjector {
         state.fileTransferActive = core.fileTransferActive
         state.activeTransfer = core.activeTransfer
         state.clipboardArrival = core.clipboardArrival
+        state.notificationArrival = core.notificationArrival
         state.finishedCall = core.finishedCall
         state.remoteCall = core.remoteCall
         state.macRinging = core.macRinging
