@@ -1,0 +1,449 @@
+<title>Telun na Macu</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Instrument+Sans:wght@400;500;600;700&family=IBM+Plex+Mono:wght@400;500&display=swap">
+<style>
+/* Layout: report column (max 1080) with a Finder-menu hero; ideas grouped by where on the Mac they live; matrix, architecture, roadmap and review follow. */
+:root {
+  --paper: #F4F3F0;
+  --panel: #FFFFFF;
+  --ink: #111214;
+  --muted: #5F6167;
+  --line: #DEDBD4;
+  --chip: #ECEAE5;
+  --sel: #0A64D8;
+  --good: #1F7A4D;
+  --warn: #9A6200;
+  --bad: #B3261E;
+  --disp: "Instrument Sans", -apple-system, "Helvetica Neue", system-ui, sans-serif;
+  --body: -apple-system, BlinkMacSystemFont, "Helvetica Neue", system-ui, sans-serif;
+  --mono: "IBM Plex Mono", ui-monospace, Menlo, monospace;
+  /* macOS chrome inside mocks */
+  --m-menu: rgba(246,246,246,.86);
+  --m-menu-ink: #1D1D1F;
+  --m-menu-dim: #8A8A8E;
+  --m-sep: rgba(0,0,0,.1);
+  --m-win: #ECECEC;
+  --m-card: #FFFFFF;
+  --m-shadow: 0 0 0 .5px rgba(0,0,0,.18), 0 12px 32px rgba(0,0,0,.18);
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) { --paper: #0F1012; --panel: #17181B; --ink: #ECEAE6; --muted: #9C9DA3; --line: #2B2D32; --chip: #222429; --sel: #2F7DF6; --good: #5FD39A; --warn: #F2B544; --bad: #FF8A80;
+    --m-menu: rgba(40,40,42,.88); --m-menu-ink: #F2F2F7; --m-menu-dim: #8E8E93; --m-sep: rgba(255,255,255,.12); --m-win: #2A2A2C; --m-card: #1F1F21; --m-shadow: 0 0 0 .5px rgba(255,255,255,.16), 0 12px 32px rgba(0,0,0,.5); color-scheme: dark; }
+}
+:root[data-theme="dark"] { --paper: #0F1012; --panel: #17181B; --ink: #ECEAE6; --muted: #9C9DA3; --line: #2B2D32; --chip: #222429; --sel: #2F7DF6; --good: #5FD39A; --warn: #F2B544; --bad: #FF8A80;
+  --m-menu: rgba(40,40,42,.88); --m-menu-ink: #F2F2F7; --m-menu-dim: #8E8E93; --m-sep: rgba(255,255,255,.12); --m-win: #2A2A2C; --m-card: #1F1F21; --m-shadow: 0 0 0 .5px rgba(255,255,255,.16), 0 12px 32px rgba(0,0,0,.5); color-scheme: dark; }
+
+body { background: var(--paper); color: var(--ink); font: 15px/1.6 var(--body); }
+.wrap { max-width: 1080px; margin: 0 auto; padding-left: max(16px, env(safe-area-inset-left, 0px)); padding-right: max(16px, env(safe-area-inset-right, 0px)); padding-block: 44px 80px; display: flex; flex-direction: column; gap: 44px; }
+header { display: flex; flex-direction: column; gap: 12px; max-width: 70ch; }
+.eyebrow { font: 500 12px/1 var(--mono); letter-spacing: .08em; text-transform: uppercase; color: var(--muted); }
+h1 { font: 600 clamp(32px, 5.4vw, 52px)/1.04 var(--disp); letter-spacing: -.022em; margin: 0; text-wrap: balance; }
+h2 { font: 600 26px/1.15 var(--disp); letter-spacing: -.015em; margin: 0; text-wrap: balance; }
+h3 { font: 600 17px/1.3 var(--disp); margin: 0; letter-spacing: -.005em; }
+p { margin: 0; }
+.lead { color: var(--muted); font-size: 17px; }
+.lead b { color: var(--ink); font-weight: 600; }
+section { display: flex; flex-direction: column; gap: 18px; }
+.sec-head { display: flex; flex-direction: column; gap: 6px; max-width: 70ch; }
+.sec-head p { color: var(--muted); }
+.rules { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 14px; }
+.rule { border-top: 2px solid var(--ink); padding-top: 12px; display: flex; flex-direction: column; gap: 4px; }
+.rule b { font: 600 15px/1.3 var(--disp); }
+.rule span { color: var(--muted); font-size: 14px; }
+
+/* ---------- mocks: macOS chrome ---------- */
+.desk { position: relative; border-radius: 16px; overflow: hidden; padding: 28px; min-height: 520px; display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.1fr); gap: 24px; align-items: start;
+  background: radial-gradient(70% 80% at 15% 10%, #B9C7D6 0%, transparent 70%), radial-gradient(60% 70% at 90% 90%, #6C7F95 0%, transparent 70%), linear-gradient(150deg, #A3B1C0, #5B6B7E); }
+@media (max-width: 820px) { .desk { grid-template-columns: minmax(0, 1fr); padding: 18px; } }
+.menu { background: var(--m-menu); backdrop-filter: blur(24px) saturate(1.6); -webkit-backdrop-filter: blur(24px) saturate(1.6); border-radius: 10px; box-shadow: var(--m-shadow); padding: 5px; color: var(--m-menu-ink); font: 13px/1 var(--body); width: 236px; max-width: 100%; box-sizing: border-box; }
+.mi { display: flex; align-items: center; justify-content: space-between; gap: 10px; height: 22px; padding: 0 9px; border-radius: 5px; white-space: nowrap; }
+.mi.hl { background: var(--sel); color: #fff; }
+.mi .k { color: var(--m-menu-dim); }
+.mi.hl .k { color: rgba(255,255,255,.8); }
+.mi .chev { font-size: 10px; opacity: .7; }
+.msep { height: 1px; background: var(--m-sep); margin: 5px 9px; }
+.tags { display: flex; gap: 6px; padding: 4px 9px 6px; }
+.tags i { width: 12px; height: 12px; border-radius: 50%; display: block; }
+.badge { display: inline-grid; place-items: center; width: 18px; height: 18px; border-radius: 50%; background: #FF9F0A; color: #000; font: 700 10.5px/1 var(--body); flex: none; }
+.menus { position: relative; display: flex; gap: 0; align-items: flex-start; flex-wrap: wrap; }
+.menus .sub { margin-top: 330px; margin-left: -6px; }
+@media (max-width: 560px) { .menus .sub { margin: 8px 0 0 24px; } }
+.fileicon { display: flex; flex-direction: column; align-items: center; gap: 6px; width: 96px; color: #fff; font: 12px/1.2 var(--body); text-shadow: 0 1px 2px rgba(0,0,0,.4); margin-bottom: 14px; }
+.doc { width: 58px; height: 70px; border-radius: 6px; background: linear-gradient(#FDFCFA, #E7E3DB); box-shadow: 0 4px 12px rgba(0,0,0,.25); position: relative; display: grid; place-items: center; color: #6A6458; font: 600 11px var(--body); text-shadow: none; }
+.doc::after { content: ""; position: absolute; right: 0; top: 0; border: 9px solid transparent; border-right-color: #CFC9BE; border-top-color: #CFC9BE; border-radius: 0 6px 0 0; }
+.fileicon .nm { background: var(--sel); padding: 1px 6px; border-radius: 4px; text-shadow: none; }
+.callouts { display: flex; flex-direction: column; gap: 12px; }
+.callout { background: var(--panel); color: var(--ink); border-radius: 14px; padding: 14px 16px; display: grid; grid-template-columns: 22px 1fr; gap: 10px; box-shadow: 0 6px 20px rgba(0,0,0,.12); }
+.callout b { font: 600 14.5px/1.3 var(--disp); }
+.callout p { font-size: 13.5px; color: var(--muted); margin-top: 3px; }
+
+/* share sheet + device picker */
+.mockrow { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 22px; }
+.stage { border-radius: 14px; padding: 22px; display: flex; justify-content: center; align-items: flex-start; min-width: 0;
+  background: linear-gradient(160deg, #C7D0D9, #8796A8); }
+.sheet { background: var(--m-menu); backdrop-filter: blur(24px); -webkit-backdrop-filter: blur(24px); border-radius: 12px; box-shadow: var(--m-shadow); color: var(--m-menu-ink); font: 13px/1.3 var(--body); width: 320px; max-width: 100%; box-sizing: border-box; overflow: hidden; }
+.sh-head { display: flex; align-items: center; gap: 10px; padding: 12px 14px; border-bottom: 1px solid var(--m-sep); }
+.sh-head .doc { width: 30px; height: 36px; font-size: 8px; box-shadow: 0 1px 3px rgba(0,0,0,.2); }
+.sh-head .doc::after { border-width: 5px; }
+.sh-head small { color: var(--m-menu-dim); display: block; }
+.apps { display: flex; gap: 12px; padding: 14px 14px 10px; overflow-x: auto; }
+.app { display: flex; flex-direction: column; align-items: center; gap: 5px; width: 54px; flex: none; font-size: 11px; text-align: center; }
+.app i { width: 42px; height: 42px; border-radius: 10px; display: grid; place-items: center; color: #fff; font: 600 15px var(--body); font-style: normal; }
+.app.on i { box-shadow: 0 0 0 2.5px var(--sel); }
+.sh-list .mi { margin: 0 5px; }
+.picker { background: var(--m-card); border-radius: 12px; box-shadow: var(--m-shadow); color: var(--m-menu-ink); font: 13px/1.3 var(--body); width: 340px; max-width: 100%; box-sizing: border-box; }
+.pk-title { padding: 16px 18px 6px; font-weight: 600; font-size: 13px; }
+.pk-sub { padding: 0 18px 10px; color: var(--m-menu-dim); font-size: 12px; }
+.dev { display: grid; grid-template-columns: 34px 1fr auto; gap: 10px; align-items: center; padding: 8px 18px; }
+.dev.sel { background: color-mix(in srgb, var(--sel) 14%, transparent); }
+.dev .ph { width: 34px; height: 34px; border-radius: 9px; background: linear-gradient(#3C4048, #1E2025); display: grid; place-items: center; color: #fff; }
+.dev .ph svg { width: 16px; height: 16px; }
+.dev small { color: var(--m-menu-dim); display: block; font-size: 11.5px; }
+.dot { width: 7px; height: 7px; border-radius: 50%; display: inline-block; margin-right: 5px; vertical-align: 1px; }
+.pk-foot { display: flex; justify-content: flex-end; gap: 8px; padding: 12px 18px 16px; border-top: 1px solid var(--m-sep); margin-top: 6px; }
+.mbtn { font: 13px/1 var(--body); padding: 5px 14px; border-radius: 6px; background: var(--m-win); color: var(--m-menu-ink); box-shadow: 0 0 0 .5px rgba(0,0,0,.2); }
+.mbtn.pri { background: var(--sel); color: #fff; box-shadow: none; }
+
+/* finder progress, widget, notification, control center */
+.fprog { display: flex; gap: 26px; align-items: flex-end; flex-wrap: wrap; }
+.fp { display: flex; flex-direction: column; align-items: center; gap: 6px; width: 92px; font: 12px/1.25 var(--body); color: #fff; text-shadow: 0 1px 2px rgba(0,0,0,.4); text-align: center; }
+.fp .doc { opacity: .62; }
+.fp .bar { width: 52px; height: 6px; border-radius: 3px; background: rgba(0,0,0,.25); overflow: hidden; margin-top: -16px; position: relative; z-index: 1; box-shadow: 0 0 0 1px rgba(255,255,255,.6); }
+.fp .bar i { display: block; height: 100%; width: 62%; background: #fff; }
+.fp.done .doc { opacity: 1; }
+.tagline { display: inline-flex; align-items: center; gap: 4px; }
+.tagline i { width: 8px; height: 8px; border-radius: 50%; background: #0A84FF; display: inline-block; }
+.widgets { display: flex; gap: 14px; flex-wrap: wrap; }
+.wd { background: var(--m-card); color: var(--m-menu-ink); border-radius: 22px; box-shadow: var(--m-shadow); padding: 14px; box-sizing: border-box; font: 12px/1.3 var(--body); }
+.wd.s { width: 158px; height: 158px; display: grid; grid-template-columns: 1fr 1fr; gap: 10px; align-content: center; justify-items: center; }
+.wd.m { width: 330px; max-width: 100%; height: 158px; display: grid; grid-template-columns: 1fr 1fr; gap: 10px 16px; align-content: start; }
+.bring { width: 54px; height: 54px; position: relative; display: grid; place-items: center; }
+.bring svg { position: absolute; inset: 0; transform: rotate(-90deg); }
+.bring circle { fill: none; stroke-width: 4.5; }
+.bring b { font: 600 11px/1 var(--body); position: absolute; bottom: -16px; }
+.bring .g { width: 18px; height: 18px; }
+.wd .lab { color: var(--m-menu-dim); font-size: 11px; }
+.wd .val { font: 600 20px/1.1 var(--body); letter-spacing: -.01em; font-variant-numeric: tabular-nums; }
+.notif { background: var(--m-menu); backdrop-filter: blur(24px); -webkit-backdrop-filter: blur(24px); color: var(--m-menu-ink); border-radius: 16px; box-shadow: var(--m-shadow); padding: 11px 12px; width: 344px; max-width: 100%; box-sizing: border-box; display: grid; grid-template-columns: 34px 1fr; gap: 10px; font: 13px/1.3 var(--body); }
+.notif .ai { width: 34px; height: 34px; border-radius: 8px; background: #111; display: grid; place-items: center; }
+.notif .h { display: flex; justify-content: space-between; font-weight: 600; }
+.notif .h span { color: var(--m-menu-dim); font-weight: 400; font-size: 12px; }
+.notif .acts { display: flex; gap: 6px; margin-top: 8px; }
+.notif .acts span { background: rgba(127,127,127,.18); border-radius: 7px; padding: 4px 10px; font-size: 12px; }
+.ccgrid { display: grid; grid-template-columns: repeat(2, 140px); gap: 10px; }
+.cc { background: var(--m-menu); backdrop-filter: blur(24px); -webkit-backdrop-filter: blur(24px); color: var(--m-menu-ink); border-radius: 16px; box-shadow: var(--m-shadow); padding: 11px; display: flex; align-items: center; gap: 9px; font: 12px/1.25 var(--body); }
+.cc .ci { width: 30px; height: 30px; border-radius: 50%; background: rgba(127,127,127,.22); display: grid; place-items: center; flex: none; }
+.cc.on .ci { background: var(--sel); color: #fff; }
+.cc small { color: var(--m-menu-dim); display: block; }
+.sc { background: var(--m-card); color: var(--m-menu-ink); border-radius: 12px; box-shadow: var(--m-shadow); padding: 12px 14px; display: flex; align-items: center; gap: 8px; flex-wrap: wrap; font: 13px/1.6 var(--body); max-width: 100%; box-sizing: border-box; }
+.sc .tok { background: color-mix(in srgb, var(--sel) 16%, transparent); color: var(--sel); border-radius: 6px; padding: 0 7px; font-weight: 500; }
+.sc .si { width: 24px; height: 24px; border-radius: 6px; background: #111; display: grid; place-items: center; }
+.ic { width: 15px; height: 15px; stroke: currentColor; fill: none; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
+.thread { width: 20px; height: 9px; }
+.thread path { fill: none; stroke: #F1ECE2; stroke-width: 1.5; stroke-linecap: round; }
+.thread circle { fill: #F1ECE2; }
+
+/* ---------- idea cards ---------- */
+.group { display: flex; flex-direction: column; gap: 14px; }
+.ghead { display: flex; align-items: baseline; gap: 12px; flex-wrap: wrap; border-bottom: 1px solid var(--line); padding-bottom: 10px; }
+.ghead h3 { font-size: 20px; }
+.ghead span { color: var(--muted); font-size: 14px; }
+.ideas { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 14px; }
+.idea { background: var(--panel); border: 1px solid var(--line); border-radius: 14px; padding: 16px 18px; display: flex; flex-direction: column; gap: 8px; min-width: 0; }
+.idea p { font-size: 14px; color: var(--muted); }
+.idea p b { color: var(--ink); font-weight: 600; }
+.chips { display: flex; flex-wrap: wrap; gap: 6px; margin-top: auto; padding-top: 4px; }
+.chip { font: 500 11px/1 var(--mono); padding: 5px 7px; border-radius: 6px; background: var(--chip); color: var(--muted); white-space: nowrap; }
+.chip.p1 { background: var(--ink); color: var(--paper); }
+.chip.p2 { border: 1px solid var(--ink); background: transparent; color: var(--ink); }
+.chip.p3 { border: 1px dashed var(--muted); background: transparent; }
+.chip.ext { color: var(--warn); background: transparent; border: 1px solid currentColor; }
+.chip.no { color: var(--bad); background: transparent; border: 1px solid currentColor; }
+code { font: 12.5px var(--mono); background: var(--chip); padding: 1px 5px; border-radius: 5px; }
+
+.card { background: var(--panel); border: 1px solid var(--line); border-radius: 16px; padding: 22px; display: flex; flex-direction: column; gap: 12px; min-width: 0; }
+.card ul, .card ol { margin: 0; padding-left: 20px; display: flex; flex-direction: column; gap: 7px; }
+.grid2 { display: grid; grid-template-columns: repeat(auto-fit, minmax(310px, 1fr)); gap: 22px; }
+.tbl { overflow-x: auto; }
+table { border-collapse: collapse; width: 100%; font-size: 13.5px; min-width: 760px; }
+th, td { text-align: left; padding: 9px 12px 9px 0; border-bottom: 1px solid var(--line); vertical-align: top; }
+th { font: 500 11px/1 var(--mono); letter-spacing: .08em; text-transform: uppercase; color: var(--muted); }
+td:first-child { font-weight: 600; }
+td.m { font-family: var(--mono); font-size: 12.5px; white-space: nowrap; }
+.phases { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 16px; }
+.phase { border-left: 3px solid var(--ink); padding: 4px 0 4px 16px; display: flex; flex-direction: column; gap: 8px; }
+.phase.f2 { border-left-style: double; border-left-width: 4px; }
+.phase.f3 { border-left-style: dashed; }
+.phase ul { margin: 0; padding-left: 18px; display: flex; flex-direction: column; gap: 5px; font-size: 14px; }
+.phase .t { font: 500 11px/1 var(--mono); letter-spacing: .08em; text-transform: uppercase; color: var(--muted); }
+.review { border: 1px dashed var(--line); border-radius: 16px; padding: 22px; color: var(--muted); }
+</style>
+
+<div class="wrap">
+  <header>
+    <div class="eyebrow">Telun · studie · integrace do macOS · 7. 11. 2026</div>
+    <h1>Telun tam, kde ho Mac čeká</h1>
+    <p class="lead">Nejvíc „Apple“ je aplikace, která skoro nemá vlastní místa. AirDrop nemá okno, jen se objeví ve Sdílení, ve Finderu a v notifikaci. <b>Telun by měl stejně: posílat odkudkoli, kde Mac umí sdílet, přijaté věci pokládat tam, kde je Mac čeká, a stav telefonu ukazovat tam, kde Mac ukazuje stav svých zařízení.</b> Menu bar a notch jsou pak jen zkratka, ne jediná cesta.</p>
+  </header>
+
+  <div class="rules">
+    <div class="rule"><b>Poslat odkudkoli</b><span>Sdílení, Finder, Quick Actions, Služby, drag and drop, Zkratky.</span></div>
+    <div class="rule"><b>Přijmout jako AirDrop</b><span>Soubor ve Stažených s průběhem na ikoně, „Where from“ a notifikace s „Show in Finder“.</span></div>
+    <div class="rule"><b>Stav jako AirPods</b><span>Widget ve stylu Batteries, ovládání v Control Center, notifikace seskupené podle telefonu.</span></div>
+  </div>
+
+  <!-- ===== hero: right click on a file ===== -->
+  <section>
+    <div class="sec-head">
+      <h2>Pravý klik na soubor</h2>
+      <p>Tři vstupy, které Apple pro třetí strany oficiálně nabízí. Každý řeší něco jiného, takže se nevylučují.</p>
+    </div>
+    <div class="desk">
+      <div>
+        <div class="fileicon"><div class="doc">ZIP</div><span class="nm">Trip-photos.zip</span></div>
+        <div class="menus">
+          <div class="menu" role="img" aria-label="Finder context menu">
+            <div class="mi">Open</div><div class="mi">Open With<span class="chev">▶</span></div><div class="msep"></div>
+            <div class="mi">Move to Trash</div><div class="msep"></div>
+            <div class="mi">Get Info</div><div class="mi">Rename</div><div class="mi">Compress “Trip-photos.zip”</div><div class="mi">Duplicate</div><div class="mi">Quick Look</div><div class="msep"></div>
+            <div class="mi">Copy</div>
+            <div class="mi hl">Share…<span class="badge">A</span></div><div class="msep"></div>
+            <div class="tags"><i style="background:#FF453A"></i><i style="background:#FF9F0A"></i><i style="background:#FFD60A"></i><i style="background:#32D74B"></i><i style="background:#0A84FF"></i><i style="background:#BF5AF2"></i><i style="background:#8E8E93"></i></div>
+            <div class="mi">Tags…</div><div class="msep"></div>
+            <div class="mi hl" style="background:color-mix(in srgb, var(--sel) 55%, transparent)">Quick Actions<span><span class="badge">B</span> <span class="chev">▶</span></span></div>
+            <div class="mi">Services<span><span class="badge">C</span> <span class="chev">▶</span></span></div>
+          </div>
+          <div class="menu sub" style="width:220px" role="img" aria-label="Quick Actions submenu">
+            <div class="mi">Rotate Left</div><div class="mi">Create PDF</div><div class="msep"></div>
+            <div class="mi hl">Send with Telun…</div><div class="msep"></div>
+            <div class="mi">Customize…</div>
+          </div>
+        </div>
+      </div>
+      <div class="callouts">
+        <div class="callout"><span class="badge">A</span><div><b>Share… → Telun (Share Extension)</b><p>Telun se objeví v systémovém sdílení vedle AirDropu. Funguje stejně ve Finderu, Safari, Fotkách, Náhledu a v každé aplikaci s tlačítkem Sdílet. Po výběru se otevře malý list s výběrem zařízení. Hlavní, nejvíc „nativní“ cesta.</p></div></div>
+        <div class="callout"><span class="badge">B</span><div><b>Quick Actions → Send with Telun…</b><p>Jedna položka s výběrem zařízení, i v náhledovém panelu Finderu. Action Extension má pevný název, takže položku pro každé zařízení („Send to Galaxy S23“) veřejnou cestou udělat nejde. Fáze 2.</p></div></div>
+        <div class="callout"><span class="badge">C</span><div><b>Services → Send with Telun…</b><p>Už existuje jako „Send to Bridgey…“. Zůstane jako záloha a pro text („Send to phone“, „Call with Telun“). Položky jsou ale pevné v Info.plist, takže nemohou nést jména zařízení.</p></div></div>
+      </div>
+    </div>
+  </section>
+
+  <section>
+    <div class="sec-head">
+      <h2>Co se stane po kliknutí na Telun ve Sdílení</h2>
+      <p>Nalevo systémové sdílení (to kreslí macOS), napravo list Telunu. Chová se jako AirDrop: <b>klik na zařízení = poslat</b>, nic není předvybrané, Esc zavře. Neaktivní řádky říkají proč.</p>
+    </div>
+    <div class="mockrow">
+      <div class="stage">
+        <div class="sheet" role="img" aria-label="macOS share sheet with Telun">
+          <div class="sh-head"><div class="doc">ZIP</div><div><b>Trip-photos.zip</b><small>ZIP archive · 84,2 MB</small></div></div>
+          <div class="apps">
+            <div class="app"><i style="background:linear-gradient(#5AC8FA,#0A84FF)">⌁</i>AirDrop</div>
+            <div class="app"><i style="background:linear-gradient(#6CB8FF,#1A73E8)">M</i>Mail</div>
+            <div class="app"><i style="background:linear-gradient(#67E07A,#2DBE4E)">…</i>Messages</div>
+            <div class="app"><i style="background:linear-gradient(#FFE27A,#F7C948);color:#6B5200">N</i>Notes</div>
+            <div class="app on"><i style="background:#000"><svg class="thread" viewBox="0 0 20 9"><circle cx="2.4" cy="2.6" r="1.7"/><circle cx="17.6" cy="2.6" r="1.7"/><path d="M2.4 2.6H6.3c1.3 0 1.5 4.1 3.7 4.1s2.4-4.1 3.7-4.1h3.9"/></svg></i>Telun</div>
+          </div>
+          <div class="sh-list" style="padding-bottom:6px"><div class="msep"></div><div class="mi">Add to Photos</div><div class="mi">Edit Extensions…</div></div>
+        </div>
+      </div>
+      <div class="stage">
+        <div class="picker" role="img" aria-label="Telun device picker">
+          <div class="pk-title">Send “Trip-photos.zip”</div>
+          <div class="pk-sub">84,2 MB · 1 item</div>
+          <div class="dev sel"><span class="ph"><svg class="ic" viewBox="0 0 16 16"><rect x="4" y="1.5" width="8" height="13" rx="2"/></svg></span><div>Galaxy S23<small><span class="dot" style="background:#32D74B"></span>Connected</small></div><span class="mbtn">Send</span></div>
+          <div class="dev" style="opacity:.6"><span class="ph"><svg class="ic" viewBox="0 0 16 16"><rect x="4" y="1.5" width="8" height="13" rx="2"/></svg></span><div>Pixel 8<small>Connected over Bluetooth · needs the same Wi‑Fi for files</small></div><span></span></div>
+          <div class="dev" style="opacity:.6"><span class="ph"><svg class="ic" viewBox="0 0 16 16"><rect x="1.5" y="3" width="13" height="8.5" rx="1.5"/><path d="M5 14h6"/></svg></span><div>Studio Mac<small><span class="dot" style="background:#8E8E93"></span>Not connected · last seen yesterday</small></div><span></span></div>
+          <div class="pk-foot"><span class="mbtn">Cancel</span></div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ===== ideas ===== -->
+  <section>
+    <div class="sec-head">
+      <h2>Nápady podle toho, kde na Macu žijí</h2>
+      <p>Štítky: <span class="chip p1">P1</span> udělat první, <span class="chip p2">P2</span> další krok, <span class="chip p3">P3</span> později nebo spike, <span class="chip ext">rozšíření</span> potřebuje app extension (a tedy Xcode projekt), verze macOS = nejnižší, kde to jde.</p>
+    </div>
+
+    <div class="group">
+      <div class="ghead"><h3>Posílání z Macu</h3><span>všude, kde je soubor, text nebo odkaz</span></div>
+      <div class="ideas">
+        <div class="idea"><h3>Telun ve Sdílení</h3><p>Share Extension s listem pro výběr zařízení (viz výše). Přijímá soubory, obrázky, text i URL, takže pokryje i „Open on phone“ ze Safari.</p><div class="chips"><span class="chip p1">P1</span><span class="chip ext">rozšíření</span><span class="chip">macOS 13</span></div></div>
+        <div class="idea"><h3>Quick Action „Send with Telun…“</h3><p>Jedna položka v pravém kliku a v náhledovém panelu Finderu, s výběrem zařízení. Action Extension. <b>Opraveno po review:</b> položka pro každé zařízení veřejnou cestou nejde.</p><div class="chips"><span class="chip p2">P2</span><span class="chip ext">rozšíření</span><span class="chip">macOS 13</span></div></div>
+        <div class="idea"><h3>Drop do panelu, drag z panelu</h3><p>Soubor přetáhnout do otevřeného panelu a přijatý soubor z panelu vytáhnout ven. Funguje s dnešním <code>MenuBarExtra</code>. Drop přímo na ikonu vyžaduje <code>NSStatusItem</code> a přepsání panelu a ikonu může schovat notch, proto až ve Fázi 3.</p><div class="chips"><span class="chip p1">P1</span><span class="chip">SwiftUI onDrop</span><span class="chip">macOS 13</span></div></div>
+        <div class="idea"><h3>Služby pro text a odkazy</h3><p>Jeden vzor názvů: „Send with Telun…“ (soubory), „Send Text with Telun“, „Open Link with Telun“, „Call with Telun“. Jména zařízení v Info.plist být nemohou a cílem může být i Mac. Hovor při 2+ telefonech musí říct „Calling from Galaxy S23…“.</p><div class="chips"><span class="chip p1">P1</span><span class="chip">existuje</span><span class="chip">macOS 13</span></div></div>
+        <div class="idea"><h3>Schránka: výslovně, ne Universal Clipboard</h3><p><b>Opraveno po review:</b> automatická synchronizace odporuje rozhodnutí MD-5 (výslovné posílání) a Android od API 29 schránku na pozadí číst nedá. Zůstává „Send Clipboard“ se zkratkou. Nově: hesla a citlivé položky (concealed / IS_SENSITIVE) odmítnout, dnes se nekontrolují.</p><div class="chips"><span class="chip p1">P1</span><span class="chip no">security</span></div></div>
+      </div>
+    </div>
+
+    <div class="group">
+      <div class="ghead"><h3>Přijímání na Mac</h3><span>tak, aby to vypadalo jako AirDrop</span></div>
+      <div class="mockrow">
+        <div class="stage" style="background:linear-gradient(160deg,#9FB0C2,#5E6F84)">
+          <div class="fprog" role="img" aria-label="Finder Downloads with progress">
+            <div class="fp"><div class="doc">ZIP</div><div class="bar"><i></i></div><span>Trip-photos.zip</span></div>
+            <div class="fp done"><div class="doc">JPG</div><span class="tagline"><i></i>IMG_2041.jpg</span></div>
+            <div class="fp done"><div class="doc">PDF</div><span class="tagline"><i></i>Faktura-11.pdf</span></div>
+          </div>
+        </div>
+        <div class="stage">
+          <div class="notif" role="img" aria-label="notification">
+            <div class="ai"><svg class="thread" viewBox="0 0 20 9"><circle cx="2.4" cy="2.6" r="1.7"/><circle cx="17.6" cy="2.6" r="1.7"/><path d="M2.4 2.6H6.3c1.3 0 1.5 4.1 3.7 4.1s2.4-4.1 3.7-4.1h3.9"/></svg></div>
+            <div><div class="h">Galaxy S23<span>now</span></div><div>Received “IMG_2041.jpg” · Downloads › Bridgey</div><div class="acts"><span>Show in Finder</span><span>Open</span></div></div>
+          </div>
+        </div>
+      </div>
+      <div class="ideas">
+        <div class="idea"><h3>Neotevírat Finder, poslat notifikaci</h3><p><b>Nové z review, nejdůležitější:</b> dnes Mac po každém přijatém souboru sám otevře Finder a ukradne fokus (<code>Pairing.swift:3185</code>). AirDrop to nedělá. Místo toho notifikace s Show in Finder a Open.</p><div class="chips"><span class="chip p1">P1</span><span class="chip">S</span></div></div>
+        <div class="idea"><h3>Průběh přímo na ikoně souboru</h3><p><code>NSProgress</code> publikovaný pro soubor ve Stažených: Finder sám kreslí průhlednou ikonu s pruhem jako u Safari. Zrušit jde z Finderu.</p><div class="chips"><span class="chip p1">P1</span><span class="chip">Foundation</span><span class="chip">macOS 13</span></div></div>
+        <div class="idea"><h3>Stažené poskočí v Docku</h3><p>Distribuovaná notifikace <code>com.apple.DownloadFileFinished</code> jako u prohlížečů. <b>Nedokumentované, best effort</b>, a soubory jsou v podsložce Downloads/Bridgey, takže stack nemusí poskočit.</p><div class="chips"><span class="chip p3">P3</span><span class="chip">ověřit</span></div></div>
+        <div class="idea"><h3>Karanténa a „Where from“</h3><p><b>Karanténa je bezpečnostní oprava</b>: dnes přijatá <code>.app</code> nebo <code>.command</code> obejde Gatekeeper. Plus <code>kMDItemWhereFroms</code> = „Galaxy S23 via Telun“ (jméno zařízení ale cestuje s kopiemi souboru). Finder štítky vyřazeny, patří uživateli.</p><div class="chips"><span class="chip p1">P1</span><span class="chip no">security</span></div></div>
+        <div class="idea"><h3>Notifikace s „Show in Finder“</h3><p>Akce Show in Finder a Open, náhled fotky jen při povolených náhledech. Protokol posílá každý soubor zvlášť, takže „3 files“ vyžaduje heuristiku nebo změnu protokolu. Text „Downloads › Bridgey“, ne „Downloads“.</p><div class="chips"><span class="chip p1">P1</span><span class="chip">UserNotifications</span></div></div>
+        <div class="idea"><h3>Odkazy z telefonu</h3><p>Handoff od Applu (<code>NSUserActivity</code>) funguje jen mezi zařízeními Apple. Místo toho notifikace „Link from Galaxy S23“ s akcí Open, která otevře výchozí prohlížeč.</p><div class="chips"><span class="chip p2">P2</span><span class="chip">existuje v panelu</span></div></div>
+      </div>
+    </div>
+
+    <div class="group">
+      <div class="ghead"><h3>Telefon jako součást Macu</h3><span>stav tam, kde Mac ukazuje AirPods a iPhone</span></div>
+      <div class="mockrow">
+        <div class="stage" style="background:linear-gradient(160deg,#B5C2CF,#7A8BA0)">
+          <div class="widgets" role="img" aria-label="widgets">
+            <div class="wd s">
+              <div class="bring"><svg viewBox="0 0 54 54"><circle cx="27" cy="27" r="23" stroke="rgba(127,127,127,.25)"/><circle cx="27" cy="27" r="23" stroke="#32D74B" stroke-dasharray="144.5" stroke-dashoffset="31.8" stroke-linecap="round"/></svg><svg class="ic g" viewBox="0 0 16 16"><rect x="4" y="1.5" width="8" height="13" rx="2"/></svg><b>78 %</b></div>
+              <div class="bring"><svg viewBox="0 0 54 54"><circle cx="27" cy="27" r="23" stroke="rgba(127,127,127,.25)"/><circle cx="27" cy="27" r="23" stroke="#FF9F0A" stroke-dasharray="144.5" stroke-dashoffset="115.6" stroke-linecap="round"/></svg><svg class="ic g" viewBox="0 0 16 16"><rect x="4" y="1.5" width="8" height="13" rx="2"/></svg><b>20 %</b></div>
+            </div>
+            <div class="wd m">
+              <div style="grid-column:1/-1;display:flex;justify-content:space-between"><b>Galaxy S23</b><span class="lab"><span class="dot" style="background:#32D74B"></span>Connected</span></div>
+              <div><div class="lab">Battery</div><div class="val">78 % ⚡︎</div></div>
+              <div><div class="lab">Storage</div><div class="val">41 GB free</div></div>
+              <div style="grid-column:1/-1"><div class="lab">Last link</div><div style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">github.com/telun/app/pull/48</div></div>
+            </div>
+          </div>
+        </div>
+        <div class="stage">
+          <div style="display:flex;flex-direction:column;gap:14px;align-items:flex-start;max-width:100%">
+            <div class="ccgrid" role="img" aria-label="Control Center controls">
+              <div class="cc"><span class="ci"><svg class="ic" viewBox="0 0 16 16"><path d="M4 11V7a4 4 0 0 1 8 0v4l1.5 1.5h-11zM6.5 14h3"/></svg></span><div>Ring Phone<small>Galaxy S23</small></div></div>
+              <div class="cc on"><span class="ci"><svg class="ic" viewBox="0 0 16 16"><rect x="3" y="2.5" width="10" height="12" rx="2"/><path d="M6 2.5h4v2H6z"/></svg></span><div>Clipboard<small>Syncing</small></div></div>
+            </div>
+            <div class="sc" role="img" aria-label="Shortcuts action"><span class="si"><svg class="thread" viewBox="0 0 20 9"><circle cx="2.4" cy="2.6" r="1.7"/><circle cx="17.6" cy="2.6" r="1.7"/><path d="M2.4 2.6H6.3c1.3 0 1.5 4.1 3.7 4.1s2.4-4.1 3.7-4.1h3.9"/></svg></span>Send <span class="tok">Shortcut Input</span> to <span class="tok">Galaxy S23</span></div>
+          </div>
+        </div>
+      </div>
+      <div class="ideas">
+        <div class="idea"><h3>Widget ve stylu Batteries</h3><p>Kroužky baterií telefonů s časem aktualizace a stavem „Not connected“. <b>Po review bez odkazu a úložiště</b> (mockup je ještě obsahuje): odkaz je soukromý a úložiště se vzorkuje jen při otevřeném panelu, takže by bylo zastaralé.</p><div class="chips"><span class="chip p2">P2</span><span class="chip ext">rozšíření</span><span class="chip">NC 11 · plocha 14</span></div></div>
+        <div class="idea"><h3>Ovládání v Control Center</h3><p>„Ring Phone“, „Send Clipboard“ a stav jako ovládací prvky v Control Center a v menu baru, které si uživatel sám přidá. Nativní místo pro dnešní tlačítka z panelu.</p><div class="chips"><span class="chip p3">P3</span><span class="chip ext">rozšíření</span><span class="chip">macOS 26 (ověřit)</span></div></div>
+        <div class="idea"><h3>Zkratky, Spotlight a Siri</h3><p>App Intents: Send File, Send Clipboard, Ring Phone, Get Battery. <b>Opraveno po review:</b> systém je najde jen díky metadatům, která generuje build Xcode, takže Fáze 2 (ověřit spikem). Spotlight akce spíš macOS 26 (ověřit).</p><div class="chips"><span class="chip p2">P2</span><span class="chip">App Intents</span><span class="chip">Xcode build</span></div></div>
+        <div class="idea"><h3>Now Playing z telefonu</h3><p><b>Už se publikuje</b> jen pro zobrazení (<code>GlobalMediaCommandCenter.swift:298</code>). Spike: přidat ovládání přes MPRemoteCommandCenter tak, aby se příkaz neodeslal dvakrát spolu s odchytem kláves.</p><div class="chips"><span class="chip p3">P3</span><span class="chip">MediaPlayer</span><span class="chip">spike</span></div></div>
+      </div>
+    </div>
+
+    <div class="group">
+      <div class="ghead"><h3>Notifikace, hovory a Focus</h3><span>chovat se jako systém, ne jako aplikace</span></div>
+      <div class="ideas">
+        <div class="idea"><h3>Vlákna a jméno telefonu</h3><p>Dnes zrcadlené notifikace nenesou jméno zařízení, takže se dvěma telefony nepoznáš, odkud zpráva přišla. Vlákno = zařízení + aplikace + konverzace. Jméno telefonu do podtitulku jen při 2+ telefonech.</p><div class="chips"><span class="chip p1">P1</span><span class="chip">existuje, doladit</span></div></div>
+        <div class="idea"><h3>Focus filtry</h3><p>V System Settings › Focus › [režim] › Focus Filters si uživatel nastaví „v Práci nepřeposílat WhatsApp“, Telun dodá jen parametry. Je to App Intent, takže s Xcode buildem. Zrcadlení Focusu do telefonu (DND) je otevřené rozhodnutí.</p><div class="chips"><span class="chip p2">P2</span><span class="chip">App Intents</span><span class="chip">Xcode build</span></div></div>
+        <div class="idea"><h3>Hovor jako Time Sensitive</h3><p>Příchozí hovor jako notifikace s úrovní Time Sensitive, aby prošla Focusem jako u iPhonu. Notch z v3 je bohatší vrstva navrch. Vyžaduje entitlement.</p><div class="chips"><span class="chip p2">P2</span><span class="chip">entitlement</span></div></div>
+        <div class="idea"><h3>Čísla a zprávy odkudkoli</h3><p>Telun jako výchozí aplikace pro <code>tel:</code> už jde zapnout v nastavení (opt-in). Kliknutí na číslo v Kontaktech, Safari nebo Mailu pak volá přes telefon. Později <code>sms:</code>, až bude SMS.</p><div class="chips"><span class="chip p1">P1</span><span class="chip">existuje</span></div></div>
+      </div>
+    </div>
+
+    <div class="group">
+      <div class="ghead"><h3>Okna a vzhled</h3><span>aby Telun vypadal jako součást systému</span></div>
+      <div class="ideas">
+        <div class="idea"><h3>Nastavení s panely v toolbaru</h3><p>General · Devices · Features · Shortcuts · Advanced, podle review nastavení. <code>NSTabViewController</code> se stylem toolbar, protože Settings scéna je z menu baru na macOS 13 nepohodlná. Doplnit ⌘, (dnes chybí).</p><div class="chips"><span class="chip p1">P1</span><span class="chip">AppKit</span></div></div>
+        <div class="idea"><h3>Párovací okno</h3><p>Samostatné malé okno s QR kódem a ověřovacím kódem (QR_PAIRING_V1), jako párování Apple Watch. Ne karta v panelu.</p><div class="chips"><span class="chip p2">P2</span><span class="chip">SwiftUI</span></div></div>
+        <div class="idea"><h3>Materiály a ikona</h3><p>Panel ze systémových materiálů (na macOS 26 Liquid Glass, dříve <code>.regularMaterial</code>), SF Symbols, systémová akcentní barva. Ikona aplikace s tmavou a tónovanou variantou z Icon Composeru.</p><div class="chips"><span class="chip p2">P2</span><span class="chip">macOS 26 / fallback</span></div></div>
+        <div class="idea"><h3>Oprávnění až při použití</h3><p>Local Network při prvním hledání, Notifications při prvním přeposlání, Automation při výběru přehrávače, Input Monitoring při zapnutí mediálních kláves. Vždy s jednou větou proč, nikdy všechny při startu.</p><div class="chips"><span class="chip p1">P1</span><span class="chip">většinou existuje</span></div></div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ===== matrix ===== -->
+  <section class="card">
+    <h2>Přehled a náročnost</h2>
+    <div class="tbl"><table>
+      <thead><tr><th>Nápad</th><th>Systémové API</th><th>Potřebuje</th><th>macOS</th><th>Náročnost</th><th>Priorita</th></tr></thead>
+      <tbody>
+        <tr><td>Průběh na ikoně, Dock bounce, Where from, notifikace</td><td class="m">NSProgress, xattr, UN</td><td>jen kód v aplikaci</td><td class="m">13</td><td>S</td><td><span class="chip p1">P1</span></td></tr>
+        <tr><td>Neotevírat Finder, karanténa, notifikace o přijetí</td><td class="m">UN, quarantine</td><td>jen kód v aplikaci</td><td class="m">13</td><td>S</td><td><span class="chip p1">P1</span></td></tr>
+        <tr><td>Drop do panelu, drag z panelu</td><td class="m">onDrop / onDrag</td><td>jen kód v aplikaci</td><td class="m">13</td><td>S</td><td><span class="chip p1">P1</span></td></tr>
+        <tr><td>App Intents (Zkratky, Spotlight)</td><td class="m">AppIntents</td><td>Xcode build (metadata)</td><td class="m">13 / 26</td><td>M</td><td><span class="chip p2">P2</span></td></tr>
+        <tr><td>Action Extension „Send with Telun…“</td><td class="m">NSExtension action</td><td>Xcode projekt</td><td class="m">13</td><td>M</td><td><span class="chip p2">P2</span></td></tr>
+        <tr><td>Drop na ikonu v menu baru</td><td class="m">NSStatusItem</td><td>přepsání panelu</td><td class="m">13</td><td>M–L</td><td><span class="chip p3">P3</span></td></tr>
+        <tr><td>Služby přejmenovat a doplnit</td><td class="m">NSServices</td><td>Info.plist</td><td class="m">13</td><td>S</td><td><span class="chip p1">P1</span></td></tr>
+        <tr><td>Nastavení s panely</td><td class="m">NSTabViewController</td><td>jen kód v aplikaci</td><td class="m">13</td><td>M</td><td><span class="chip p1">P1</span></td></tr>
+        <tr><td>Share Extension s výběrem zařízení</td><td class="m">NSExtension share-services</td><td>Xcode projekt, App Group, sandbox rozšíření</td><td class="m">13</td><td>L</td><td><span class="chip p2">P2</span> první</td></tr>
+        <tr><td>Widget Batteries</td><td class="m">WidgetKit</td><td>Xcode projekt, App Group</td><td class="m">11 / 14</td><td>M</td><td><span class="chip p2">P2</span></td></tr>
+        <tr><td>Focus filtry</td><td class="m">SetFocusFilterIntent</td><td>Xcode build</td><td class="m">13</td><td>S</td><td><span class="chip p2">P2</span></td></tr>
+        <tr><td>Hovor Time Sensitive</td><td class="m">UNNotificationInterruptionLevel</td><td>entitlement + profil</td><td class="m">12</td><td>S</td><td><span class="chip p2">P2</span></td></tr>
+        <tr><td>Control Center ovládání</td><td class="m">ControlWidget</td><td>widget extension</td><td class="m">26 (ověřit)</td><td>M</td><td><span class="chip p3">P3</span></td></tr>
+        <tr><td>Now Playing ovládání (zobrazení už je)</td><td class="m">MPRemoteCommandCenter</td><td>spike</td><td class="m">13</td><td>?</td><td><span class="chip p3">P3</span></td></tr>
+        <tr><td>Notch (v3)</td><td class="m">NSPanel, CAShapeLayer</td><td>spike</td><td class="m">13</td><td>L</td><td><span class="chip p3">P3</span></td></tr>
+      </tbody>
+    </table></div>
+  </section>
+
+  <!-- ===== architecture ===== -->
+  <div class="grid2">
+    <section class="card">
+      <h2>Co to znamená pro architekturu</h2>
+      <ul>
+        <li><b>Rozšíření potřebují Xcode projekt.</b> Share Extension, widget i Control Center se balí jako <code>.appex</code> uvnitř aplikace a to SwiftPM neumí. Přirozené místo je krok F0 přepisu jádra: Xcode projekt (nebo generovaný přes XcodeGen), SwiftPM balíček s jádrem zůstane jako knihovna.</li>
+        <li><b>Rozšíření musí být v sandboxu</b>, hlavní aplikace dnes není. Komunikace přes sdílenou App Group (krátké zadání: cesty k souborům, cílové zařízení) a Darwin notifikaci, hlavní aplikace pak pošle sama. Velké soubory nekopírovat do sdíleného kontejneru.</li>
+        <li><b>Soubory z Plochy a Dokumentů:</b> aplikace mimo sandbox může dostat dotaz TCC na přístup do těchto složek. Jestli soubory předané přes Služby nebo Share dostanou výjimku podle záměru uživatele, je potřeba ověřit na HW.</li>
+        <li><b>Share Extension běží i bez spuštěné aplikace</b>, takže seznam zařízení může být zastaralý. Potřebuje stav „Connecting to your devices…“.</li>
+        <li><b>Podpis:</b> Developer ID a notarizace pro aplikaci i rozšíření. App Group na macOS s prefixem Team ID, ověřit, jestli je potřeba provisioning profile.</li>
+        <li><b>Verze:</b> minimum zůstává macOS 13. Co je novější (Spotlight akce 15+, interaktivní widgety 14+, Control Center 26), se zapíná přes <code>if #available</code>.</li>
+      </ul>
+    </section>
+    <section class="card">
+      <h2>Co nedělat</h2>
+      <ul>
+        <li><b>Finder Sync na pravý klik.</b> Dal by položku „Send to Telun ▸“ přímo do hlavního menu, ale je určený pro synchronizované složky. Sledovat celý disk je obcházení účelu a Dropbox kvůli tomu přešel na File Provider.</li>
+        <li><b>Kopírovat vzhled AirDropu.</b> Stejné chování, vlastní identita. Žádná modrá vlna a nic, co by vypadalo jako Apple služba.</li>
+        <li><b>Soukromá API</b> (MediaRemote pro Now Playing, kreslení do systémového menu baru). Rozbijí se s každou verzí macOS.</li>
+        <li><b>Handoff ikona v Docku.</b> <code>NSUserActivity</code> funguje jen mezi zařízeními Apple se stejným Apple ID a Telun nemá ikonu v Docku.</li>
+        <li><b>Notifikace pro každou maličkost.</b> Schránka a připojení patří do menu baru nebo notche, do Notification Center jen věci, ke kterým se člověk vrací.</li>
+      </ul>
+    </section>
+  </div>
+
+  <!-- ===== roadmap ===== -->
+  <section>
+    <div class="sec-head"><h2>Pořadí (upraveno po review)</h2><p>Fáze 1 nepotřebuje žádnou změnu buildu a uživatel ji pozná hned. Fáze 2 začíná Xcode projektem.</p></div>
+    <div class="phases">
+      <div class="phase"><span class="t">Fáze 1 · bez rozšíření</span><h3>Přijímat a posílat jako Mac</h3><ul><li>Neotevírat Finder, notifikace Show in Finder / Open</li><li>Karanténa (security), Where from, průběh na ikoně</li><li>Služby s názvy „… with Telun“, hovor jmenuje telefon</li><li>Jméno telefonu a vlákna v notifikacích</li><li>Odmítat citlivé položky schránky</li><li>Nastavení s panely a ⌘,</li><li>Drop do panelu, drag z panelu</li></ul></div>
+      <div class="phase f2"><span class="t">Fáze 2 · Xcode projekt (F0)</span><h3>Telun ve Sdílení</h3><ul><li>Share Extension, klik na zařízení = poslat</li><li>App Intents a Zkratky</li><li>Action Extension „Send with Telun…“</li><li>Widget Batteries</li><li>Focus filtry, hovor Time Sensitive</li><li>Párovací okno s QR</li></ul></div>
+      <div class="phase f3"><span class="t">Fáze 3 · spiky</span><h3>Systém naplno</h3><ul><li>Control Center ovládání (macOS 26)</li><li>Drop na ikonu v menu baru</li><li>Now Playing ovládání</li><li>Liquid Glass panel, nová ikona</li><li>Notch (v3, mimo tuto studii)</li></ul></div>
+    </div>
+  </section>
+
+  <section class="card" id="review">
+    <span class="chip p2" style="align-self:flex-start">Verdikt: ship with changes</span>
+    <h2>Review UX designéra</h2>
+    <p style="color:var(--muted)">Agent ux-designer prošel studii i repo, nic neměnil. Klíčová tvrzení jsem ověřil v kódu a opravy jsou už zapracované výše. Směr „Telun žije v systémových místech“ potvrdil.</p>
+    <div class="tbl"><table>
+      <thead><tr><th>Co bylo špatně</th><th>Oprava</th></tr></thead>
+      <tbody>
+        <tr><td>App Intents „bez změny buildu“</td><td>Systém je najde jen přes metadata z buildu Xcode. App Intents, Zkratky i Focus filtry jdou do Fáze 2. Ověřit spikem.</td></tr>
+        <tr><td>Quick Action pro každé zařízení</td><td>Veřejnou cestou nejde. Jedna položka „Send with Telun…“ s výběrem.</td></tr>
+        <tr><td>Pixel 8 přes Bluetooth jako cíl pro soubory</td><td>Soubory jdou jen přes TCP. Zařízení jen přes BLE je neaktivní s důvodem.</td></tr>
+        <tr><td>Předvybrané zařízení + Send</td><td>Klik na zařízení = poslat, nic předvybraného. Odeslat na špatné zařízení je kritická chyba.</td></tr>
+        <tr><td>Universal Clipboard</td><td>Odporuje MD-5 a omezením Androidu. Zůstává výslovné poslání, nově odmítat citlivé položky.</td></tr>
+        <tr><td>„Received 3 items in Downloads“</td><td>Soubory jsou v Downloads › Bridgey a protokol dávky nezná.</td></tr>
+        <tr><td>Karanténa jako kosmetika</td><td>Je to bezpečnostní oprava: dnes přijatá aplikace obejde Gatekeeper.</td></tr>
+        <tr><td>Widget s odkazem a úložištěm</td><td>Bez obou: soukromí a zastaralá data. Jen baterie s časem aktualizace.</td></tr>
+        <tr><td>Drop na ikonu v menu baru jako P1</td><td>Drahý a nespolehlivý (notch ikonu schová). Nahradit dropem do panelu, ikonu až ve Fázi 3.</td></tr>
+        <tr><td>Dock bounce, Finder štítky, Touch Bar, Now Playing jako novinka</td><td>Nedokumentované / vyřazeno / zbytečné / zobrazení už existuje.</td></tr>
+      </tbody>
+    </table></div>
+    <div class="grid2">
+      <div><h3>Top 5 podle dopadu</h3><ol style="margin:8px 0 0;padding-left:20px;display:flex;flex-direction:column;gap:6px"><li>Příjem jako Mac: notifikace místo otevření Finderu, karanténa</li><li>Share Extension, klik na zařízení = poslat</li><li>Jméno telefonu a vlákna v zrcadlených notifikacích</li><li>Nastavení s panely, ⌘, a panel Devices</li><li>Služby s jednotnými názvy „… with Telun“</li></ol></div>
+      <div><h3>K rozhodnutí a dalším review</h3><ul style="margin:8px 0 0;padding-left:20px;display:flex;flex-direction:column;gap:6px"><li><b>Security:</b> karanténa (hned), předávání úloh ze Share Extension do aplikace, App Intents jako cesta bez UI, citlivá schránka, jméno zařízení ve Where from</li><li><b>Produkt:</b> kdy založit Xcode projekt (odemyká polovinu studie), co ze tří vstupů ve Finderu nechat, Mac jako cíl ve výběru, hodnota widgetu</li><li><b>Ty:</b> nové entitlementy (Time Sensitive, App Groups) a podpis Developer ID</li></ul></div>
+    </div>
+  </section>
+</div>

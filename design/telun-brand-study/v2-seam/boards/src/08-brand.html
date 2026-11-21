@@ -1,0 +1,45 @@
+<div class="board sxb">
+  <div class="head"><div><div class="kicker">08 · Visual identity</div><h2 style="font-size:54px">Everything is drawn from one line</h2>
+  <p class="lede" style="max-width:1150px">Telun’s identity is not a colour or a gradient. It is a geometry: two points, and a hairline between them that dips through a seam. The same line is the logo, the menu bar glyph, the notch states and the progress bar.</p></div>
+  <div class="pageno">v2 · The Seam</div></div>
+  <div style="display:grid;grid-template-columns:1.15fr 1fr;gap:56px">
+    <div>
+      <div class="sx-label">The mark — “the Thread”</div>
+      <div style="display:flex;gap:40px;align-items:center;margin-top:16px;padding:30px;background:#07080B;border-radius:16px">${S2.mark({size:150})}<div style="color:#F1ECE2"><div style="font:600 22px var(--disp)">Two equal points.</div><div style="font:600 22px var(--disp);opacity:.6">One line between them.</div><div style="font:600 22px var(--disp);opacity:.35">A seam it passes through.</div></div></div>
+      <div style="display:flex;gap:26px;align-items:flex-end;margin-top:22px">
+        <div style="text-align:center">${S2.icon(150)}<div style="font:500 12px var(--mono);margin-top:8px;color:#8A877F">macOS · default</div></div>
+        <div style="text-align:center">${S2.icon(150,{variant:'paper'})}<div style="font:500 12px var(--mono);margin-top:8px;color:#8A877F">macOS · light/tinted</div></div>
+        <div style="text-align:center">${S2.icon(112,{shape:'android'})}<div style="font:500 12px var(--mono);margin-top:8px;color:#8A877F">Android adaptive</div></div>
+        <div style="display:flex;flex-direction:column;gap:10px;margin-left:10px">${['wifi','off'].map(m=>`<div style="display:flex;align-items:center;gap:10px;background:#E9E5DC;border-radius:8px;padding:6px 10px">${S2.mark({size:22,color:'#111216',mode:m})}<span style="font:500 12px var(--mono)">${m==='wifi'?'here':'away'} · 18 pt template</span></div>`).join('')}</div>
+      </div>
+      <div style="display:flex;gap:40px;align-items:center;margin-top:30px">${S2.lockup(46,'#111216')}<div style="background:#07080B;border-radius:12px;padding:18px 24px">${S2.lockup(30)}</div></div>
+      <p style="font-size:15px;margin-top:18px">Retired: the gradient “Pair” and the cyan accent from the previous study. A glowing cyan line on navy is the most generic image in technology branding.</p>
+    </div>
+    <div>
+      <div class="sx-label">Colour — almost none</div>
+      <div style="display:grid;grid-template-columns:repeat(4,1fr);gap:10px;margin-top:14px">
+        ${[['#07080B','Ink','#F1ECE2'],['#1A1C22','Graphite','#F1ECE2'],['#F1ECE2','Filament','#111216'],['#F6F4EF','Paper','#111216']].map(([c,n,f])=>`<div style="height:110px;border-radius:10px;background:${c};color:${f};padding:10px;display:flex;flex-direction:column;justify-content:flex-end;box-shadow:inset 0 0 0 1px rgba(0,0,0,.08)"><b style="font-size:14px">${n}</b><span style="font:11px var(--mono)">${c}</span></div>`).join('')}
+      </div>
+      <p style="font-size:15px">Filament is a warm off-white — the colour of a lit hairline, not of a screen. Colour appears only as <b style="color:#111216">state</b>: system amber for “away”, system green for a call. Nothing else is coloured. Product UI keeps the user’s accent colour.</p>
+      <div class="sx-label" style="margin-top:26px">Type</div>
+      <div style="display:grid;grid-template-columns:1fr 1fr;gap:16px;margin-top:10px">
+        <div class="sx-cell"><div style="font:500 30px var(--disp);color:#111216;letter-spacing:-.02em">Instrument Sans</div><p style="font-size:14px;margin:4px 0 0">Wordmark, marketing, the Threshold’s device name. Lowercase wordmark, weight 500.</p></div>
+        <div class="sx-cell"><div style="font:500 24px var(--mono);color:#111216">IBM Plex Mono</div><p style="font-size:14px;margin:4px 0 0">Telemetry and captions in marketing (“82 % · as of 10:14”). Never in product UI.</p></div>
+      </div>
+      <p style="font-size:14px">In the product: SF Pro on the Mac, the device font on Android. A native capability does not bring its own typeface.</p>
+      <div class="sx-label" style="margin-top:26px">Geometry, sound, haptics</div>
+      <ul style="font-size:15px;margin-top:8px;padding-left:18px">
+        <li><b style="color:#111216">Geometry:</b> radii and proportions come from the notch outline; one 1.5 pt hairline; no other strokes.</li>
+        <li><b style="color:#111216">Sound:</b> one — a soft two-click “latch” when pairing closes. Everything else is silent.</li>
+        <li><b style="color:#111216">Haptics:</b> a trackpad alignment tap when a dragged file reaches the seam (NSHapticFeedbackManager).</li>
+      </ul>
+      <div class="sx-label" style="margin-top:26px">Voice</div>
+      <div style="display:grid;grid-template-columns:1fr 1fr;gap:6px 18px;margin-top:10px;font-size:15px">
+        <span style="color:#111216">Galaxy S23 is here.</span><span style="color:#B04A3A;text-decoration:line-through">Successfully connected to device!</span>
+        <span style="color:#111216">Away since 10:14.</span><span style="color:#B04A3A;text-decoration:line-through">Connection error (code 54)</span>
+        <span style="color:#111216">Sent to Galaxy S23.</span><span style="color:#B04A3A;text-decoration:line-through">Your file is on its way 🚀</span>
+      </div>
+    </div>
+  </div>
+  <div class="foot"><span>Telun · v2 · The Seam</span><span>“tēle” = far · the seam is where far becomes here</span></div>
+</div>

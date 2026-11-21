@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="cs"><head><meta charset="utf-8"><title>Bridgey — Android stavy a systém</title>
+<link rel="stylesheet" href="../assets/bridgey.css"><script src="../assets/components.js"></script><script src="../assets/board.js"></script></head>
+<body>
+<script type="text/x-board">
+<div class="board ink">
+  <div class="head"><div><div class="kicker">08 · Android · stavy a systémové povrchy</div><h2>Většinu času uživatel aplikaci vůbec neotevře</h2>
+  <p class="lede">Bridgey na telefonu žije hlavně v notifikační liště, ve sdílení a v Quick Settings. Tyhle povrchy musí nést stejný jazyk i stejné informace jako aplikace. A stavy „bez spojení“ a „jen Bluetooth“ musí být stejně promyšlené jako ten šťastný.</p></div>
+  <div class="pageno">Bridgey Design Study<br>Nov 2026</div></div>
+  <div style="display:grid;grid-template-columns:repeat(4,1fr);gap:24px;justify-items:center">
+    ${[['home',true,{state:'off'},'Nepřipojeno · Dark'],['home',false,{state:'ble'},'Jen Bluetooth'],['permission',false,{},'Oprávnění s vysvětlením'],['shade',true,{},'Notifikace + Quick Settings']].map(([s,d,o,t])=>`<div><div class="frame-label">${t}</div>${B.phone(s,{dark:d,opts:o})}</div>`).join('')}
+  </div>
+  <div style="display:grid;grid-template-columns:repeat(4,1fr);gap:24px;margin-top:28px">
+    <p class="note"><b>Poslední známý stav s časem</b> („as of 12 min ago“), přerušená linka, co Bridgey dělá sám a jeden další krok. Nikdy červená — nepřipojeno není chyba.</p>
+    <p class="note"><b>Jen Bluetooth:</b> oranžová tečkovaná linka. Dostupné zůstává jen to, co BLE skutečně přenese (ovládání médií, Ring). Ostatní dlaždice jsou viditelně vypnuté.</p>
+    <p class="note"><b>Oprávnění až při zapnutí funkce</b> — se třemi fakty: komu, co, jak vypnout. Pak teprve systémová obrazovka. Odmítnutí vypne jen tu jednu funkci.</p>
+    <p class="note"><b>Foreground notifikace jako ovladač</b>, ne jako povinná překážka: kam je telefon připojen + dvě nejčastější akce. Přenos má vlastní notifikaci s průběhem.</p>
+  </div>
+  <div style="display:grid;grid-template-columns:412px 1fr;gap:56px;margin-top:56px;align-items:center">
+    <div><div class="frame-label">Share sheet → Bridgey</div>${B.phone('share')}</div>
+    <div>
+      <h3 style="font-size:28px">Sdílení: výběr cíle je bottom sheet, ne dialog</h3>
+      <p style="max-width:720px">Dnes AlertDialog s radio buttony. Návrh: náhled sdíleného obsahu, seznam zařízení se stavem a pravdivou předpovědí („sends when it’s back“ jen pokud to protokol podporuje — viz board 10). Předvybraný je připojený Mac; jediný Mac = žádná volba, rovnou Send.</p>
+      <div style="display:flex;gap:12px;margin-top:20px"><span class="tag dark">Share target</span><span class="tag dark">ModalBottomSheet</span><span class="tag dark">Direct Share shortcuts per Mac</span></div>
+    </div>
+  </div>
+  <div class="foot"><span>Bridgey · Design Study 2026</span><span>Android 8+ · FGS connectedDevice · TileService · ShareTarget</span></div>
+</div>
+</script>
+</body></html>

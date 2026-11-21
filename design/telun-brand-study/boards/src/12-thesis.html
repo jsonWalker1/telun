@@ -1,0 +1,25 @@
+<div class="board ink" style="background:radial-gradient(80% 70% at 85% 10%,#13307A 0%,#081646 40%,#03071A 100%)">
+  <div class="head"><div><div class="kicker">12 · Design thesis</div><h2 class="h-display" style="font-size:56px">Telun is not an app you open.<br>It is your phone, present on your Mac.</h2></div>
+  <div class="pageno">Telun study<br>Nov 2026</div></div>
+  <div style="display:grid;grid-template-columns:1.1fr 1fr;gap:48px">
+    <div style="display:flex;flex-direction:column;gap:18px">
+      ${[
+        ['What it is','A quiet layer that makes an Android phone part of a Mac: calls, music, files, notifications and the phone’s status show up where macOS already shows them. Over your own network, between equal devices, with nothing in the cloud.'],
+        ['Who it is for','People who chose Android and a Mac and are tired of being punished for it — developers, designers, students, privacy-minded professionals. People who would install KDE Connect if it felt like Apple made it.'],
+        ['What makes it different','Not more features than Phone Link or AirDroid — fewer surfaces. Telun’s competitors are dashboards; Telun is infrastructure with a beautiful edge. And it is open, local and honest about its state.'],
+        ['How it feels','Calm and exact. Present when you look, silent when you don’t. The only moments with brand colour are the ones where trust is made: pairing, and the line between two devices.'],
+        ['Why Apple-native','Because a native surface ages with the OS (Liquid Glass came for free to standard controls) and because users trust things that behave like the system. Every custom UI Telun draws is a promise it must maintain forever.'],
+      ].map(([t,d])=>`<div><h3 style="color:#19D3FF">${t}</h3><p style="margin:4px 0 0;font-size:16.5px;color:#C9D3F2">${d}</p></div>`).join('')}
+    </div>
+    <div style="display:flex;flex-direction:column;gap:18px">
+      <div class="panel-card"><h3 style="color:#fff">Core interaction model</h3><p style="margin:0;font-size:16px">One glyph tells you if your phone is here. The system’s own places carry the content. The panel is for checking and acting. A window appears only for trust (pairing) and for powerful tools (screen). The notch is an optional stage for moments.</p></div>
+      <div class="panel-card"><h3 style="color:#7ADBA0">Build first</h3><ol style="margin:6px 0 0;padding-left:20px">${['Confirm Forget on both platforms; remove legacy-routing copy (days)','Settings scene + redesigned menu bar panel + Telun glyph','Spike: Now Playing without audio → if yes, drop Input Monitoring + Accessibility','Notifications per-phone threads; call as time-sensitive','Drop-on-glyph + Share extension + Finder progress','Android: navigation, ongoing notification as control, CDM spike, Live Updates','QR pairing UI — after the cryptographic review'].map(i=>`<li style="font-size:15px;margin:5px 0;color:#C9D3F2">${i}</li>`).join('')}</ol></div>
+      <div class="panel-card"><h3 style="color:#FF8A80">Deliberately not yet</h3><ul style="margin:6px 0 0;padding-left:20px">${['Notch Presence beyond a Labs spike','KVM / screen streaming outside Labs','A main app window or dashboard','Widgets and Control Center controls before App Intents exist','Windows/Linux clients, accounts, cloud relay','Bluetooth beyond media','Renaming bundle IDs and protocol strings before the name is final'].map(i=>`<li style="font-size:15px;margin:5px 0;color:#C9D3F2">${i}</li>`).join('')}</ul></div>
+    </div>
+  </div>
+  <div class="panel-card" style="margin-top:36px;background:#0B1B4D;box-shadow:0 0 0 1px rgba(25,211,255,.35);display:flex;gap:30px;align-items:center">
+    ${T.appIcon(96)}
+    <p style="margin:0;font-size:20px;line-height:1.45;color:#E9EDFA;max-width:none"><b style="color:#fff">My recommendation:</b> build Telun as a system feature that happens to have a beautiful edge. Spend the next release on <b style="color:#19D3FF">native surfaces and trust</b> — Settings, the panel, Now Playing, notifications, Forget, pairing — not on new capabilities. The notch is the signature moment, but it earns its place only after the menu bar is excellent.</p>
+  </div>
+  <div class="foot"><span>Telun · Brand & product study</span><span>Final decisions belong to the founder</span></div>
+</div>

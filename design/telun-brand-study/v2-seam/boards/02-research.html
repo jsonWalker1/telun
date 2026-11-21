@@ -1,0 +1,28 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>Telun study</title>
+<link rel="stylesheet" href="../assets/bridgey.css"><link rel="stylesheet" href="../assets/telun.css"><link rel="stylesheet" href="../assets/seam.css">
+<script src="../assets/components.js"></script><script src="../assets/telun.js"></script><script src="../assets/seam.js"></script><script src="../assets/board.js"></script></head>
+<body>
+<script type="text/x-board">
+<div class="board sxb">
+  <div class="head"><div><div class="kicker">02 · Research — Apple, the notch, Android</div><h2 style="font-size:52px">What the platforms actually say, and what I make of it</h2>
+  <p class="lede" style="max-width:1150px">Each finding is separated into research, my design interpretation and the technical assumption it creates. Where I could not find a source, the board says so.</p></div>
+  <div class="pageno">v2 · The Seam</div></div>
+  <div style="display:grid;grid-template-columns:240px 1fr 1fr 0.9fr;gap:0 24px">
+    <div class="sx-label" style="padding-bottom:10px">Topic</div><div class="sx-label">Research</div><div class="sx-label">Design interpretation</div><div class="sx-label">Technical assumption</div>
+    ${[
+      ['Liquid Glass','HIG Materials: Liquid Glass is a functional layer for controls and navigation that floats above content. “Don’t use Liquid Glass in the content layer.” Avoid glass on glass.','Glass means “I am a control above your content”. Telun’s crossings are not controls floating over content; they are the hardware edge doing something. They should not be glass.','Standard controls (Settings, pairing window, menus) get Liquid Glass from the SDK; Telun adds no custom glass.'],
+      ['Dynamic Island','Live Activities have compact, minimal and expanded presentations; show only essentials; avoid a “forehead” that calls attention to the sensor area.','The island grows sideways to carry content. On a Mac, sideways means over the menu bar. Telun must grow downward only, and less.','Not an API on macOS. Anything near the notch is an app-drawn window.'],
+      ['Notch geometry','NSScreen.safeAreaInsets (top > 0 on notched displays) and auxiliaryTopLeftArea / auxiliaryTopRightArea (macOS 12+) describe the unobscured areas beside the camera housing.','The notch is the only place where the hardware enters the picture. It is a real edge with a real shape — a seam, not a stage.','Notch rect = the gap between the two auxiliary areas; never hard-code widths per model.'],
+      ['Menu bar extras','Status items that don’t fit on notched Macs are clipped behind the camera housing; there is no built-in overflow. Bartender-style tools exist because of this.','A menu bar glyph is not a reliable home for Telun on exactly the Macs it targets. The seam cannot be hidden by other apps.','Keep a status item as a fallback and for discoverability, not as the primary surface.'],
+      ['Full screen','Window level alone does not place a window over the notch area in full-screen apps (developer report). In full screen the menu bar hides.','Full screen means “leave me alone”. Telun should honour that rather than fight it.','Seam hidden in full-screen Spaces; calls go through UNNotification time-sensitive.'],
+      ['Pointer awareness','Global monitoring of mouse-moved events works without Accessibility; key events require it.','Telun can notice the pointer approaching the seam (hover, drag) without asking for a scary permission.','NSEvent global monitor + tracking area on the seam panel; drag destination for file drops.'],
+      ['Android','CompanionDeviceManager can exempt a companion app from battery limits; Android 16 Live Updates show progress as a status-bar chip; Material 3 Expressive came after Android 16.','The phone’s own edge is its status bar. A crossing should be a chip there, not an app screen.','CDM association with a LAN peer needs a spike; ProgressStyle is API 36+.'],
+    ].map(r=>r.map((c,i)=>`<div class="sx-cell" style="padding:14px 0 16px;${i===0?'':''}"><div style="font-size:${i===0?17:15}px;${i===0?'font-weight:600;color:#111216':''}">${c}</div></div>`).join('')).join('')}
+  </div>
+  <p style="font-size:13px;margin-top:26px">Sources: developer.apple.com/design/human-interface-guidelines/materials · HIG Live Activities · NSScreen auxiliaryTopLeftArea docs · Apple Developer Forums 716741, 667106 · MacRumors / Apple Discussions on notch-hidden menu bar items · developer.android.com CDM + BLE background · 9to5Google / heise on Live Updates. Full list: research/RESEARCH.md. No official HIG statement about the Mac notch was found; none is claimed.</p>
+  <div class="foot"><span>Telun · v2 · The Seam</span><span>Research = sourced · Interpretation = mine · Assumption = needs a spike</span></div>
+</div>
+
+</script>
+</body></html>

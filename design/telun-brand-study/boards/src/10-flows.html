@@ -1,0 +1,22 @@
+<div class="board">
+  <div class="head"><div><div class="kicker">10 · Key user flows</div><h2 class="h-display">The whole life of a Telun connection</h2>
+  <p class="lede">Every flow is designed against one question: <i>what does the person need to know right now, and where are they already looking?</i></p></div>
+  <div class="pageno">Telun study<br>Nov 2026</div></div>
+  <div style="display:grid;grid-template-columns:repeat(4,1fr);gap:22px">
+    ${[
+      ['1','First launch','Telun opens its menu bar glyph and a single “Pair a Phone” window — no onboarding carousel, no permissions. The glyph is hollow (no device). Login item is offered after the first successful pairing, not before.','Window · menu bar'],
+      ['2','First pairing','QR window on the Mac (expires in 2 min, dies on sleep/lock) → phone scans → Android Companion dialog → Mac shows “Allow Galaxy S23 to pair?” listing what it will share → both sides show the Pair forming. Notch island shows the code timer if enabled.','Window · system dialog'],
+      ['3','Daily use','Nothing to do. Glyph solid. Notifications arrive in Notification Center under “Galaxy S23”; music sits in Now Playing; a call rings as a time-sensitive notification. The panel is for checking and for actions.','Notifications · Now Playing'],
+      ['4','Permissions','Asked only when a feature is first used, after Telun explains who receives what. Media keys need nothing if Now Playing works (spike); otherwise the current two permissions, explained.','Sheet · system prompt'],
+      ['5','Several phones','Peers shown side by side, same size. The selected one is highlighted for actions; “Calls and media use Galaxy S23 · Use Pixel 8” is a choice in one line, not a diagnosis.','Panel · Settings'],
+      ['6','Send a file','Drag onto the glyph, or Share › Telun, or Finder › Services. The glyph flows; notch shows a ring; receiving side shows a Live Update. Done = a notification with Show in Finder.','Menu bar · Finder · Live Update'],
+      ['7','Media','Phone music appears in Now Playing and on the media keys like any Mac app. In the panel only while playing. Every command reports confirmed / no answer.','Control Center'],
+      ['8','Screen & touchpad','Labs. Starts from the panel’s ⋯ menu, opens a standard window, and shows an orange capsule with the stop shortcut for as long as input is captured.','Window · indicator'],
+      ['9','Connection failure','Glyph goes hollow. No alert. Panel: “Away · last seen 12 min ago”, last known battery “as of…”, “Telun keeps trying”, one button: Try Now; second: Troubleshoot.','Menu bar · panel'],
+      ['10','Reconnection','Automatic. When the phone returns, glyph fills, a notification only if something was waiting (e.g. a queued action failed). Never a “Connected!” celebration.','Menu bar'],
+      ['11','Forget','Settings › Devices › Forget… sheet: consequence on both sides; Cancel default. Android: same words in an AlertDialog. After: row disappears; no undo.','Sheet · dialog'],
+      ['12','Settings','Five tabs, short. Anything with one right answer is not a setting. Labs is the only place experimental things live.','Settings scene'],
+    ].map(([n,t,d,s])=>`<div class="panel-card" style="padding:22px"><div style="display:flex;align-items:center;gap:10px"><span class="callout-num">${n}</span><h3 style="margin:0">${t}</h3></div><p style="margin:12px 0 10px;font-size:15px">${d}</p><span class="tag p2">${s}</span></div>`).join('')}
+  </div>
+  <div class="foot"><span>Telun · Brand & product study</span><span>Pairing follows docs/QR_PAIRING_V1.md (draft; needs human crypto review)</span></div>
+</div>

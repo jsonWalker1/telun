@@ -1,0 +1,29 @@
+<div class="board sxb">
+  <div class="head"><div><div class="kicker">04 · Self-critique</div><h2 style="font-size:54px">Kill the weak ideas — including my own last one</h2>
+  <p class="lede" style="max-width:1150px">The previous Telun study proposed a black notch island with ears. Honestly judged, that was concept B: a Dynamic Island transplant. It goes first.</p></div>
+  <div class="pageno">v2 · The Seam</div></div>
+  <div style="display:grid;grid-template-columns:330px repeat(4,1fr);gap:0 18px">
+    <div></div>${['A · Satellite','B · Aperture','C · Nothing','D · The Seam'].map(t=>`<div style="font:600 20px var(--disp);padding-bottom:10px">${t}</div>`).join('')}
+    ${[
+      ['Feels generic?','Somewhat — edge docks are a 2000s pattern','No, but only because Apple made it famous','Yes — it is every native app','No'],
+      ['Feels AI-generated?','A little (floating pill with stats)','Yes: black pill, ears, rings, glow-ready','No','Risk if the line ever glows. It must stay a hairline'],
+      ['Derivative of Apple?','No','Entirely — Dynamic Island','It is Apple’s own surfaces','Borrows the notch’s shape, not Apple’s pattern'],
+      ['Annoying after a month?','Yes — permanent object, covers content','Yes — ears cover menu items, motion everywhere','Never','No — it is silent at rest and draws for ~1 s'],
+      ['A new product?','Partly','No','No','Yes — the boundary itself is the interface'],
+      ['Strongest interaction idea?','Throw-to-edge','Hover to expand','Native delivery','Crossing a line; progress drawn on the hardware outline'],
+      ['Survives real use?','Conflicts with hot corners, Stage Manager','Conflicts with menu bar, full screen','Yes','Yes, with a virtual seam where there is no notch'],
+      ['Technically realistic?','Yes','Fragile','Yes','Yes for windowed use; constrained in full screen (by choice)'],
+      ['Brand potential?','Low','Low — shared with every notch app','None','High — the notch outline becomes the mark'],
+    ].map(([q,...a])=>`<div class="sx-cell" style="padding:12px 0;font-weight:600;font-size:15.5px;color:#111216">${q}</div>${a.map((v,i)=>`<div class="sx-cell" style="padding:12px 0;font-size:15px;${i===3?'color:#111216;font-weight:500':''}">${v}</div>`).join('')}`).join('')}
+    <div class="sx-cell" style="padding:16px 0;font-weight:600;font-size:16px;color:#111216">Verdict</div>
+    <div class="sx-cell" style="padding:16px 0"><span class="sx-tag take">Keep one idea</span><p style="font-size:14px;margin:8px 0 0">Throwing toward an edge survives — as dragging to the seam.</p></div>
+    <div class="sx-cell" style="padding:16px 0"><span class="sx-tag kill">Killed</span><p style="font-size:14px;margin:8px 0 0">Derivative and noisy. Including my previous proposal.</p></div>
+    <div class="sx-cell" style="padding:16px 0"><span class="sx-tag take">Keep the discipline</span><p style="font-size:14px;margin:8px 0 0">Everything that has a system home goes there. Telun draws only what nobody else can.</p></div>
+    <div class="sx-cell" style="padding:16px 0"><span class="sx-tag keep">Selected</span><p style="font-size:14px;margin:8px 0 0">The Seam — with C’s restraint and A’s throw gesture.</p></div>
+  </div>
+  <div class="sx-cell" style="margin-top:30px;display:grid;grid-template-columns:1fr 1fr;gap:40px">
+    <p style="font-size:19px;color:#111216;margin:0;line-height:1.45"><b>The test I used:</b> if the feature were described in one sentence to a designer who had never seen it, would they picture something they have already seen? Satellite, Aperture and Nothing: yes. The Seam: no — “the outline of the notch is a progress bar” is new.</p>
+    <p style="font-size:16px;margin:0">What I am giving up: the rich glanceable status of an island (artwork, timers, live data near the notch). That information already lives in Now Playing and notifications, and repeating it near the camera is exactly the “forehead” Apple warns about.</p>
+  </div>
+  <div class="foot"><span>Telun · v2 · The Seam</span><span>Previous proposal: design/telun-brand-study/boards/06-notch.html — superseded</span></div>
+</div>

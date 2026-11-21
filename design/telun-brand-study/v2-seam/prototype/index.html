@@ -1,0 +1,159 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Telun · The Seam</title>
+<link rel="stylesheet" href="../assets/bridgey.css"><link rel="stylesheet" href="../assets/telun.css"><link rel="stylesheet" href="../assets/seam.css">
+<script src="../assets/components.js"></script><script src="../assets/telun.js"></script><script src="../assets/seam.js"></script>
+<style>
+  body { background: #07080B; color: #F1ECE2; font-family: -apple-system, system-ui, sans-serif; min-height: 100vh; margin: 0; }
+  header { display: flex; align-items: center; gap: 12px 20px; flex-wrap: wrap; padding: 14px 24px; border-bottom: 1px solid rgba(241,236,226,.1); }
+  header .brand { margin-right: auto; display: flex; align-items: center; gap: 12px; }
+  .lbl { font: 500 11px var(--mono); letter-spacing: .1em; text-transform: uppercase; color: rgba(241,236,226,.5); }
+  .seg { display: inline-flex; flex-wrap: wrap; border: 1px solid rgba(241,236,226,.16); border-radius: 9px; padding: 2px; }
+  .seg button, .ev button { border: 0; background: none; color: rgba(241,236,226,.75); font: 500 13px system-ui; padding: 6px 10px; border-radius: 7px; cursor: pointer; }
+  .seg button.on { background: #F1ECE2; color: #07080B; }
+  button:focus-visible { outline: 2px solid #F2B544; }
+  .ev { display: flex; flex-wrap: wrap; gap: 6px; padding: 12px 24px; border-bottom: 1px solid rgba(241,236,226,.06); align-items: center; }
+  .ev button { border: 1px solid rgba(241,236,226,.16); }
+  .ev button:hover { background: rgba(241,236,226,.08); }
+  main { display: flex; gap: 34px; padding: 26px 24px 20px; justify-content: center; align-items: flex-start; flex-wrap: wrap; }
+  .scroller { overflow-x: auto; max-width: 100%; }
+  #log { font: 13px var(--mono); color: rgba(241,236,226,.75); min-height: 22px; margin-top: 14px; text-align: center; }
+  #log b { color: #F1ECE2; font-weight: 500; }
+  .hint { max-width: 1000px; margin: 0 auto; padding: 0 24px 40px; color: rgba(241,236,226,.55); font-size: 14px; line-height: 1.6; }
+  .hint b { color: #F1ECE2; font-weight: 500; }
+  .deskfile { position: absolute; width: 70px; text-align: center; color: #fff; font-size: 11px; cursor: grab; text-shadow: 0 1px 2px rgba(0,0,0,.6); z-index: 2; }
+  .deskfile .doc { width: 48px; height: 56px; margin: 0 auto 6px; border-radius: 5px; background: linear-gradient(160deg,#C9B7A6,#8E7B6C); box-shadow: 0 2px 6px rgba(0,0,0,.4); }
+  .flying { position: absolute; width: 40px; height: 46px; border-radius: 5px; background: linear-gradient(160deg,#C9B7A6,#8E7B6C); z-index: 4; transition: all .45s cubic-bezier(.4,0,.2,1); pointer-events: none; }
+  #thr { position: absolute; left: 50%; top: 0; transform: translateX(-50%); z-index: 4; }
+  #thr.side { left: auto; right: 46px; transform: none; }
+  .sx-threshold [data-a] { cursor: pointer; }
+  .notif { position: absolute; right: 12px; top: 8px; z-index: 6; }
+  .seam-hit { position: absolute; top: 0; height: 40px; z-index: 6; cursor: default; }
+  .phonewrap .phone { transform: scale(.86); transform-origin: top center; }
+</style></head>
+<body>
+<header>
+  <div class="brand" id="brand"></div>
+  <span class="lbl">This Mac</span>
+  <div class="seg" id="macType"><button data-m="notch" class="on">MacBook with notch</button><button data-m="plain">No notch / external</button><button data-m="full">App in full screen</button></div>
+</header>
+<div class="ev"><span class="lbl" style="margin-right:6px">Things that happen</span>
+  <button data-e="arrive">Phone arrives</button><button data-e="leave">Phone leaves</button><button data-e="music">Music starts / stops</button><button data-e="call">Incoming call</button><button data-e="receive">Phone sends a photo</button><button data-e="pair">Pair a new phone</button><button data-e="devices">Three devices</button>
+</div>
+<main>
+  <div class="scroller"><div id="mac" style="position:relative"></div><div id="log"></div></div>
+  <div class="scroller phonewrap"><div id="phone"></div></div>
+</main>
+<p class="hint"><b>Try it with the pointer:</b> hover the notch (a moment) to see who is here · click it for the Threshold · drag the photo on the desktop toward the top centre and release · press <b>⌃⌥T</b> to open, <b>Esc</b> to close. <b>Then leave it alone</b> — that is the main state of Telun. Switch “This Mac” to see the virtual seam and the full-screen behaviour.</p>
+<script>
+const $ = (s, r = document) => r.querySelector(s), $$ = (s, r = document) => [...r.querySelectorAll(s)];
+$('#brand').innerHTML = S2.lockup(20) + '<span class="lbl">The Seam · prototype</span>';
+const W = 1000, H = 600, NW = 200;
+const st = { mac: 'notch', here: true, seam: { state: 'rest' }, thr: null, music: false, call: false, devices: 1, sel: 0, pairing: false, transfer: null, android: 'here', chip: '' };
+let timers = [];
+const later = (ms, f) => { const t = setTimeout(f, ms); timers.push(t); return t; };
+const log = html => { $('#log').innerHTML = html; };
+
+function beads() {
+  if (st.devices === 1) return st.music ? [{ on: true }] : [];
+  return [{ on: true, sel: st.sel === 0 }, { on: true, sel: st.sel === 1 }, { on: false }];
+}
+function seamOpts() {
+  const o = { w: NW, ...st.seam };
+  if (o.state === 'rest' && (st.music || st.devices > 1) && st.hover) o.state = 'beads';
+  if (o.state === 'rest' && st.music) { o.state = 'beads'; }
+  if (o.state === 'beads' || o.state === 'hover') o.beads = beads();
+  return o;
+}
+function render() {
+  const notch = st.mac !== 'plain', full = st.mac === 'full';
+  let inner = '';
+  if (!st.transfer && !full) inner += `<div class="deskfile" id="file" draggable="true" style="left:${W - 170}px;top:${H - 220}px"><div class="doc"></div>IMG_2044.HEIC</div>`;
+  if (st.thr && !full) inner += `<div id="thr" class="${notch ? '' : 'side'}">${S2.threshold({ mode: st.thr, w: 340 })}</div>`;
+  if (full && st.call) inner += `<div class="notif mac dark"><div class="mac-notif mac dark"><div style="width:34px;height:34px;flex:none">${S2.icon(34)}</div><div style="flex:1"><div class="mac-row"><span class="t-headline" style="flex:1">Jana Nováková</span><span class="t-caption">now</span></div><div style="font-size:12.5px">Incoming call · Galaxy S23</div><div class="mac-row" style="gap:6px;margin-top:8px"><span class="mac-btn" style="flex:1" data-a="decline">Decline</span><span class="mac-btn" style="flex:1;background:#30D158;color:#fff" data-a="answer">Answer</span></div></div></div></div>`;
+  const glyphMode = st.here ? 'wifi' : 'off';
+  $('#mac').innerHTML = S2.screen(inner, { w: W, h: H, notch, fullscreen: full, glyph: !notch, glyphMode, seamOpts: seamOpts(),
+    wall: 'radial-gradient(60% 60% at 25% 45%,#B9875E 0%,transparent 60%),radial-gradient(50% 60% at 78% 35%,#3E7F86 0%,transparent 62%),linear-gradient(160deg,#5E5A51,#1C1F25)' });
+  // pointer target over the notch area
+  const scr = $('.sx-screen');
+  if (notch && !full) scr.insertAdjacentHTML('beforeend', `<div class="seam-hit" id="hit" style="left:${(W - 18) / 2 - NW / 2}px;width:${NW}px" title="Telun"></div>`);
+  renderPhone();
+  wire();
+}
+function renderPhone() {
+  const chip = st.chip ? `<span style="display:inline-flex;align-items:center;gap:5px;background:var(--md-primary);color:var(--md-on-primary);border-radius:12px;padding:1px 9px 1px 6px;font-size:12px;font-weight:500;margin-left:6px">${S2.mark({ size: 16, color: 'currentColor' })}${st.chip}</span>` : '';
+  const thread = st.here ? 'solid' : 'dashed';
+  $('#phone').innerHTML = `<div class="phone and"><div class="phone-cam"></div><div class="phone-screen">
+    <div class="statusbar"><span style="display:flex;align-items:center">10:26${chip}</span><span style="display:flex;gap:4px">${B.M('wifi', 'f')}${B.M('battery_5_bar', 'f')}</span></div>
+    <div style="padding:26px 24px 0"><div style="font-size:30px;line-height:36px">MacBook Air</div><div class="body-l var" style="margin-top:4px">${st.here ? 'here · same Wi‑Fi' : 'away · Telun will reconnect'}</div></div>
+    <div style="padding:34px 24px 6px;display:flex;align-items:flex-start">
+      <div style="text-align:center;width:90px"><span style="display:inline-block;width:14px;height:14px;border-radius:50%;background:var(--md-on-surface)"></span><div class="body-s var" style="margin-top:8px">this phone</div></div>
+      <div style="flex:1;border-top:2px ${thread} var(--md-on-surface);margin:7px -38px 0;opacity:${st.here ? 1 : .5}"></div>
+      <div style="text-align:center;width:90px"><span style="display:inline-block;width:14px;height:14px;border-radius:50%;${st.here ? 'background:var(--md-on-surface)' : 'border:2px solid var(--md-outline)'}"></span><div class="body-s var" style="margin-top:8px">MacBook Air</div></div></div>
+    <div style="padding:22px 16px 0">${[['upload_file', 'Send a photo', 'send'], ['content_paste', 'Send clipboard', 'clip'], ['notifications_active', 'Ring MacBook Air', 'ring']].map(([i, t, a]) => `<div class="and-list-item" style="padding-left:8px;cursor:pointer;${st.here ? '' : 'opacity:.4'}" data-p="${a}">${B.M(i)}<div class="grow body-l">${t}</div></div>`).join('')}</div>
+    <div style="flex:1"></div>
+    <div class="and-navbar">${[['link', 'Here'], ['history', 'Activity'], ['settings', 'Settings']].map(([i, t], k) => `<div class="and-navitem ${k === 0 ? 'on' : ''}"><span class="pill">${B.M(i)}</span>${t}</div>`).join('')}</div><div class="gesturebar" style="background:var(--md-surface-c)"></div></div></div>`;
+}
+function setSeam(s, ms) { st.seam = s; render(); if (ms) later(ms, () => { if (st.seam === s) { st.seam = { state: 'rest' }; render(); } }); }
+
+// ---- events
+function arrive() { st.here = true; st.thr = null; setSeam({ state: 'arrive', anim: true }, 1300); log('<b>Galaxy S23 is here.</b> (announced to VoiceOver) — the line draws, then nothing'); }
+function leave() { st.here = false; st.music = false; st.thr = null; setSeam({ state: 'away' }, 900); log('Galaxy S23 left · no alert · Telun reconnects by itself'); }
+function music() { if (!st.here) return log('Galaxy S23 is away'); st.music = !st.music; st.seam = { state: 'rest' }; render(); log(st.music ? 'Music on Galaxy S23 → a bead on the outline · the track is in Now Playing' : 'Music stopped · nothing'); }
+function call() { if (!st.here) return log('Galaxy S23 is away'); st.call = true; if (st.mac === 'full') { render(); log('Full screen: the call arrives as a time-sensitive notification only'); return; } st.thr = 'call'; st.seam = { state: 'call', anim: true }; render(); log('Incoming call — the only state that stays until you act'); }
+function endCall(ans) { st.call = false; st.thr = null; st.seam = { state: 'rest' }; render(); log(ans ? 'Answered — audio stays on the phone' : 'Declined on Galaxy S23'); }
+function crossing(dir) {
+  if (!st.here) return log('Galaxy S23 is away — nothing can cross');
+  st.thr = null; let p = 0; st.chip = '0 %';
+  const tick = () => { p = Math.min(1, p + .045); st.chip = Math.round(p * 100) + ' %'; st.seam = { state: dir === 'out' ? 'crossing' : 'incoming', progress: p }; render();
+    if (p < 1) st.transfer = later(60, tick);
+    else { st.transfer = null; st.chip = ''; later(250, () => { st.seam = { state: 'rest' }; if (dir === 'in') st.thr = 'received'; render(); if (dir === 'in') later(2600, () => { if (st.thr === 'received') { st.thr = null; render(); } }); log(dir === 'out' ? '<b>Sent to Galaxy S23.</b> The line closed and faded.' : '<b>IMG_2041.HEIC from Galaxy S23</b> — in Downloads'); }); } };
+  st.transfer = later(60, tick);
+  log(dir === 'out' ? 'Sending IMG_2044.HEIC — the outline is the progress bar, toward the phone' : 'Receiving — a segment travels toward the Mac');
+}
+function pair() { st.thr = 'pair'; st.seam = { state: 'pairing', anim: true }; render(); log('Pairing window opens (native) · the seam marches while the code is valid');
+  later(2600, () => { st.thr = null; st.devices = Math.max(st.devices, 2); setSeam({ state: 'arrive', anim: true }, 1300); log('<b>Pixel 8 is paired.</b> The line closes · latch sound'); }); }
+function devices() { st.devices = st.devices > 1 ? 1 : 3; st.thr = st.devices > 1 ? 'devices' : null; st.seam = { state: st.devices > 1 ? 'beads' : 'rest' }; render(); log(st.devices > 1 ? 'Three trusted devices: wide bead = takes calls and music · hollow = away' : 'Back to one phone'); }
+
+// ---- wiring
+function wire() {
+  const hit = $('#hit');
+  if (hit) {
+    hit.onmouseenter = () => { hit._t = setTimeout(() => { if (st.thr || st.transfer) return; st.hover = true; const name = st.devices > 1 ? '3 devices · 1 away' : st.here ? (st.music ? 'Midnight City · M83' : 'Galaxy S23 · 82 %') : 'Galaxy S23 · away'; st.seam = { state: st.here ? 'hover' : 'away', lip: name }; render(); }, 250); };
+    hit.onmouseleave = () => { clearTimeout(hit._t); if (st.hover && !st.thr) { st.hover = false; st.seam = { state: 'rest' }; render(); } };
+    hit.onclick = () => { st.hover = false; st.thr = st.thr ? null : (st.call ? 'call' : st.devices > 1 ? 'devices' : st.here ? 'device' : 'away'); st.seam = { state: st.call ? 'call' : 'rest' }; render(); };
+  }
+  const g = $('.sx-glyph'); if (g) g.onclick = () => { st.thr = st.thr ? null : (st.here ? 'device' : 'away'); render(); };
+  const thr = $('#thr');
+  if (thr) {
+    thr.onmouseleave = () => { if (st.thr && st.thr !== 'call' && st.thr !== 'pair') thr._t = setTimeout(() => { st.thr = null; render(); }, 600); };
+    thr.onmouseenter = () => clearTimeout(thr._t);
+    $$('.sx-verbs span', thr).forEach(v => v.onclick = () => { const t = v.textContent; if (t === 'Send file') crossing('out'); else log(t === 'Ring' ? 'Galaxy S23 is ringing — confirmed' : 'Clipboard delivered to Galaxy S23'); });
+    $$('.sx-ctl', thr).forEach(c => c.onclick = () => log('Galaxy S23 confirmed'));
+    $$('.sx-pill', thr).forEach(p => p.onclick = () => endCall(p.classList.contains('acc')));
+    $$('.sx-dev', thr).forEach((d, i) => d.onclick = () => { if (i < 2) { st.sel = i; render(); log((i ? 'Pixel 8' : 'Galaxy S23') + ' now takes calls and music'); } });
+    $$('.sx-verb', thr).forEach(v => v.onclick = () => log('Show in Finder'));
+  }
+  $$('[data-a]').forEach(b => b.onclick = () => endCall(b.dataset.a === 'answer'));
+  // drag a file toward the seam
+  const file = $('#file'), scr = $('.sx-screen');
+  if (file) {
+    file.addEventListener('dragstart', e => { e.dataTransfer.setData('text/plain', 'IMG_2044.HEIC'); });
+    file.onclick = () => crossing('out');
+  }
+  scr.addEventListener('dragover', e => { e.preventDefault(); const r = scr.getBoundingClientRect(); const near = e.clientY - r.top < 150 && Math.abs(e.clientX - (r.left + r.width / 2)) < 260;
+    if (near !== st.near) { st.near = near; if (st.mac !== 'full') { st.seam = near ? { state: 'hover', lip: st.here ? 'Release to send to Galaxy S23' : 'Galaxy S23 is away' } : { state: 'rest' }; render(); } } });
+  scr.addEventListener('drop', e => { e.preventDefault(); const was = st.near; st.near = false; if (was) crossing('out'); else { st.seam = { state: 'rest' }; render(); } });
+  $$('[data-p]').forEach(b => b.onclick = () => { if (!st.here) return; const a = b.dataset.p; if (a === 'send') crossing('in'); else log(a === 'ring' ? 'MacBook Air plays a sound — nothing is drawn' : 'Clipboard arrived on MacBook Air — ⌘V'); });
+}
+
+$$('.ev button').forEach(b => b.onclick = () => ({ arrive, leave, music, call, receive: () => crossing('in'), pair, devices })[b.dataset.e]());
+$$('#macType button').forEach(b => b.onclick = () => { st.mac = b.dataset.m; st.thr = null; st.seam = { state: 'rest' }; $$('#macType button').forEach(x => x.classList.toggle('on', x === b)); render(); log({ notch: 'MacBook with notch: the seam is the notch outline', plain: 'No notch: a virtual seam under the menu bar, only while something crosses; the glyph opens the Threshold', full: 'Full screen: Telun draws nothing at all' }[st.mac]); });
+document.addEventListener('keydown', e => {
+  if (e.key === 'Escape' && st.thr && st.thr !== 'call') { st.thr = null; render(); }
+  if (e.ctrlKey && e.altKey && (e.key === 't' || e.key === 'T' || e.code === 'KeyT')) { st.thr = st.here ? 'device' : 'away'; render(); log('⌃⌥T — Threshold with keyboard focus'); }
+});
+render();
+later(600, arrive);
+</script>
+</body></html>

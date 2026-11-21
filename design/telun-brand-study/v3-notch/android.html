@@ -1,0 +1,413 @@
+<title>Telun Android Notch</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Instrument+Sans:wght@400;500;600;700&family=IBM+Plex+Mono:wght@400;500&family=Chakra+Petch:wght@500;600&display=swap">
+<style>
+/* Layout: phone stage left, controls + signal legend right (stacks on phones); feasibility and theme notes follow. */
+:root {
+  --paper: #F3F1EC;
+  --panel: #FFFFFF;
+  --ink: #0C0D10;
+  --muted: #5E5F66;
+  --line: #DCD8CF;
+  --chip: #E8E5DE;
+  --good: #1F7A4D;
+  --warn: #9A6200;
+  --bad: #B3261E;
+  --disp: "Instrument Sans", -apple-system, "Helvetica Neue", system-ui, sans-serif;
+  --body: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, system-ui, sans-serif;
+  --mono: "IBM Plex Mono", ui-monospace, Menlo, monospace;
+  --hud: "Chakra Petch", "IBM Plex Mono", ui-monospace, monospace;
+  --slow: 1;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) { --paper: #0E0F12; --panel: #16171B; --ink: #ECE7DD; --muted: #9B9CA4; --line: #2A2C32; --chip: #212328; --good: #5FD39A; --warn: #F2B544; --bad: #FF8A80; color-scheme: dark; }
+}
+:root[data-theme="dark"] { --paper: #0E0F12; --panel: #16171B; --ink: #ECE7DD; --muted: #9B9CA4; --line: #2A2C32; --chip: #212328; --good: #5FD39A; --warn: #F2B544; --bad: #FF8A80; color-scheme: dark; }
+
+body { background: var(--paper); color: var(--ink); font: 15px/1.55 var(--body); }
+.wrap { max-width: 1120px; margin: 0 auto; padding-left: max(16px, env(safe-area-inset-left, 0px)); padding-right: max(16px, env(safe-area-inset-right, 0px)); padding-block: 40px 72px; display: flex; flex-direction: column; gap: 32px; }
+header { display: flex; flex-direction: column; gap: 10px; max-width: 72ch; }
+.eyebrow { font: 500 12px/1 var(--mono); letter-spacing: .08em; text-transform: uppercase; color: var(--muted); }
+h1 { font: 600 clamp(30px, 5vw, 48px)/1.05 var(--disp); letter-spacing: -.02em; margin: 0; text-wrap: balance; }
+h2 { font: 600 22px/1.2 var(--disp); letter-spacing: -.01em; margin: 0; text-wrap: balance; }
+p { margin: 0; }
+.lead { color: var(--muted); font-size: 16px; }
+.lead b { color: var(--ink); font-weight: 600; }
+
+.studio { display: grid; grid-template-columns: minmax(0, 400px) minmax(0, 1fr); gap: 36px; align-items: start; }
+@media (max-width: 860px) { .studio { grid-template-columns: minmax(0, 1fr); } }
+
+/* ---------- phone (fixed device colours; skins swap the --ph tokens) ---------- */
+.phone-col { display: flex; justify-content: center; }
+.phone { --ph-ink: #F1ECE2; --ph-surface: #000; --ph-tile: #1B1C21; --ph-row: #141519; --ph-line: rgba(241,236,226,.18); --ph-acc: #F1ECE2; --ph-acc-ink: #000; --ph-font: var(--body); --ph-num: var(--body);
+  position: relative; width: 360px; max-width: 100%; aspect-ratio: 360 / 760; border-radius: 46px; background: #0A0A0C; padding: 9px; box-sizing: border-box; box-shadow: 0 0 0 1.5px #2B2C31, 0 30px 60px -20px rgba(0,0,0,.45); }
+.scr { position: relative; width: 100%; height: 100%; border-radius: 38px; overflow: hidden;
+  background: radial-gradient(90% 60% at 20% 15%, #8EA3B5 0%, transparent 65%), radial-gradient(80% 60% at 90% 85%, #3A4B66 0%, transparent 70%), linear-gradient(170deg, #6E7F90, #2B3646 60%, #161C26); font-family: var(--body); user-select: none; -webkit-user-select: none; }
+.sb { position: absolute; inset: 0 0 auto 0; height: 34px; display: flex; align-items: center; justify-content: space-between; padding: 0 22px 0 26px; color: #fff; font: 500 13px/1 var(--body); z-index: 4; }
+.sb .r { display: flex; align-items: center; gap: 6px; }
+.sb svg { width: 14px; height: 14px; fill: #fff; }
+.hole { position: absolute; left: 50%; top: 11px; width: 12px; height: 12px; margin-left: -6px; border-radius: 50%; background: #000; box-shadow: inset 0 0 0 2px #111, inset 0 0 0 3.5px #1d2330; z-index: 12; pointer-events: none; }
+.home { position: absolute; inset: 74px 22px auto; display: grid; grid-template-columns: repeat(4, 1fr); gap: 22px 12px; }
+.app { aspect-ratio: 1; border-radius: 28%; background: rgba(255,255,255,.22); }
+.clockw { position: absolute; left: 26px; top: 214px; color: #fff; font: 300 56px/1 var(--body); letter-spacing: -.02em; }
+.clockw small { display: block; font: 500 14px/1.6 var(--body); letter-spacing: 0; opacity: .85; }
+.dock { position: absolute; left: 22px; right: 22px; bottom: 40px; display: grid; grid-template-columns: repeat(4, 1fr); gap: 12px; }
+
+/* the ring: every notification happens here */
+.ring { position: absolute; left: 50%; top: 0; width: 34px; height: 34px; margin-left: -17px; z-index: 11; cursor: pointer; border-radius: 50%; outline: none; }
+.ring:focus-visible { box-shadow: 0 0 0 2px rgba(241,236,226,.6); }
+.ring svg { width: 34px; height: 34px; overflow: visible; display: block; }
+.ring circle { fill: none; }
+.ring .track { stroke: var(--ph-line); stroke-width: 1.6; opacity: 0; transition: opacity calc(300ms * var(--slow)); }
+.ring.busy .track { opacity: 1; }
+.ring .arc { stroke: var(--ph-acc); stroke-width: 2; stroke-linecap: round; transform: rotate(-90deg); transform-origin: 17px 17px; stroke-dasharray: 75.4; stroke-dashoffset: 75.4; }
+.ring .arc.draw { animation: rdraw calc(650ms * var(--slow)) cubic-bezier(.3,.7,.2,1) forwards, rfade calc(500ms * var(--slow)) ease calc(1100ms * var(--slow)) forwards; }
+@keyframes rdraw { from { stroke-dashoffset: 75.4; opacity: 1; } to { stroke-dashoffset: 0; opacity: 1; } }
+@keyframes rfade { to { opacity: 0; } }
+.ring .arc.pulse { animation: rpulse calc(520ms * var(--slow)) ease-in-out 2, rfade calc(500ms * var(--slow)) ease calc(1100ms * var(--slow)) forwards; }
+@keyframes rpulse { 50% { stroke-width: 3.4; } }
+.ring .arc.blink { stroke-dashoffset: 0; opacity: 0; animation: rblink calc(360ms * var(--slow)) ease-in-out 2; }
+@keyframes rblink { 50% { opacity: 1; } }
+.ring .dot { fill: var(--ph-acc); opacity: 0; transform-origin: 17px 17px; transform: rotate(-90deg); transition: opacity calc(200ms * var(--slow)); }
+.ring .dot.on { opacity: 1; animation: orbit calc(900ms * var(--slow)) cubic-bezier(.3,.7,.2,1) forwards, breathe calc(2600ms * var(--slow)) ease-in-out calc(900ms * var(--slow)) infinite; }
+@keyframes orbit { from { transform: rotate(-90deg); } to { transform: rotate(225deg); } }
+@keyframes breathe { 0%,100% { opacity: 1; } 50% { opacity: .45; } }
+.ring .dot.rest { opacity: 1; transform: rotate(225deg); animation: breathe calc(2600ms * var(--slow)) ease-in-out infinite; }
+.ring .arc.pulse { stroke-dashoffset: 0; }
+
+/* the island grows out of the ring */
+.isl { position: absolute; left: 50%; top: 2px; z-index: 10; background: var(--ph-surface); color: var(--ph-ink); overflow: hidden; opacity: 0; pointer-events: none; font-family: var(--ph-font); transition: opacity calc(140ms * var(--slow)) ease; }
+.isl.on { opacity: 1; pointer-events: auto; }
+.isl .c { position: absolute; left: 50%; top: 0; width: 320px; transform: translateX(-50%) scale(.94); transform-origin: 50% 0; opacity: 0; filter: blur(5px); transition: opacity calc(120ms * var(--slow)), filter calc(120ms * var(--slow)), transform calc(160ms * var(--slow)); }
+.isl.content .c { opacity: 1; filter: blur(0); transform: translateX(-50%) scale(1); transition: opacity calc(260ms * var(--slow)) cubic-bezier(.2,.8,.2,1), filter calc(260ms * var(--slow)), transform calc(420ms * var(--slow)) cubic-bezier(.2,.9,.25,1.05); }
+.band { height: 30px; display: grid; grid-template-columns: 1fr 40px 1fr; align-items: center; padding: 0 14px; font: 500 11.5px/1 var(--ph-font); white-space: nowrap; }
+.band .l, .band .r { display: flex; align-items: center; gap: 6px; min-width: 0; }
+.band .r { justify-content: flex-end; font-family: var(--ph-num); font-variant-numeric: tabular-nums; }
+.dim { opacity: .58; }
+.ic { width: 13px; height: 13px; stroke: currentColor; fill: none; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; flex: none; }
+.body { padding: 4px 12px 12px; display: flex; flex-direction: column; gap: 9px; font: 12px/1.3 var(--ph-font); }
+.item { background: var(--ph-row); border-radius: 15px; padding: 9px 10px 9px 12px; display: grid; grid-template-columns: 1fr auto; gap: 10px; align-items: center; min-height: 26px; }
+.item .t { font-weight: 600; } .item .s { opacity: .58; font-size: 11px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.item .pill { border: 0; border-radius: 999px; background: var(--ph-acc); color: var(--ph-acc-ink); font: 600 11px/1 var(--ph-font); padding: 7px 11px; cursor: pointer; }
+.ptrack { height: 4px; border-radius: 2px; background: var(--ph-line); overflow: hidden; margin-top: 6px; }
+.ptrack i { display: block; height: 100%; width: 0; background: var(--ph-acc); border-radius: 2px; }
+.tiles { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; }
+.tile { height: 52px; border-radius: 14px; border: 0; background: var(--ph-tile); color: var(--ph-ink); display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 6px; font: 500 10px/1 var(--ph-font); cursor: pointer; padding: 0; transition: background .15s, transform .15s; }
+.tile:active { transform: scale(.95); }
+.tile .ic { width: 16px; height: 16px; }
+.tile:focus-visible, .item .pill:focus-visible { outline: 2px solid var(--ph-acc); outline-offset: 1px; }
+.tile.done { background: var(--ph-acc); color: var(--ph-acc-ink); }
+.tile.alert { background: #F2B544; color: #000; }
+.toast { position: absolute; left: 50%; bottom: 120px; transform: translate(-50%, 10px); background: rgba(20,22,26,.92); color: #fff; padding: 9px 14px; border-radius: 16px; font: 12.5px/1.2 var(--body); opacity: 0; transition: opacity .2s, transform .3s; white-space: nowrap; z-index: 6; }
+.toast.on { opacity: 1; transform: translate(-50%, 0); }
+.tapcue { position: absolute; left: 50%; top: 40px; transform: translateX(-50%); color: rgba(255,255,255,.85); font: 500 11px/1 var(--body); text-shadow: 0 1px 2px rgba(0,0,0,.5); z-index: 3; transition: opacity .3s; white-space: nowrap; }
+
+/* ---------- sci-fi skin "Signal" (only our own surfaces) ---------- */
+.phone.scifi { --ph-ink: #CFF8F2; --ph-surface: #03070C; --ph-tile: #071219; --ph-row: #061017; --ph-line: rgba(92,242,224,.2); --ph-acc: #5CF2E0; --ph-acc-ink: #02100E; --ph-font: var(--hud); --ph-num: var(--mono); }
+.phone.scifi .ring .arc { filter: drop-shadow(0 0 3px rgba(92,242,224,.9)); stroke-linecap: butt; stroke-dasharray: 2.4 1.4; }
+.phone.scifi .ring .arc.draw, .phone.scifi .ring .arc.pulse { stroke-dasharray: 75.4; }
+.phone.scifi .ring .dot { filter: drop-shadow(0 0 3px rgba(92,242,224,.9)); }
+.phone.scifi .isl { box-shadow: 0 0 0 1px rgba(92,242,224,.45), 0 0 18px rgba(92,242,224,.22); }
+.phone.scifi .band, .phone.scifi .tile, .phone.scifi .item .pill { text-transform: uppercase; letter-spacing: .06em; }
+.phone.scifi .band { font-size: 10.5px; }
+.phone.scifi .tile { font-size: 9px; border-radius: 3px; box-shadow: inset 0 0 0 1px rgba(92,242,224,.22); clip-path: polygon(8px 0, 100% 0, 100% calc(100% - 8px), calc(100% - 8px) 100%, 0 100%, 0 8px); }
+.phone.scifi .item { border-radius: 4px; box-shadow: inset 0 0 0 1px rgba(92,242,224,.18); }
+.phone.scifi .item .pill { border-radius: 2px; }
+.phone.scifi .ptrack { border-radius: 0; background: repeating-linear-gradient(90deg, rgba(92,242,224,.22) 0 6px, transparent 6px 8px); }
+.phone.scifi .ptrack i { border-radius: 0; box-shadow: 0 0 8px rgba(92,242,224,.7); }
+.phone.scifi .body { background: repeating-linear-gradient(0deg, rgba(92,242,224,.03) 0 1px, transparent 1px 3px); }
+
+/* ---------- controls ---------- */
+.side { display: flex; flex-direction: column; gap: 22px; min-width: 0; }
+.group { display: flex; flex-direction: column; gap: 8px; }
+.glbl { font: 500 11px/1 var(--mono); letter-spacing: .08em; text-transform: uppercase; color: var(--muted); }
+.row { display: flex; flex-wrap: wrap; gap: 8px; }
+.btn { font: 500 13.5px/1 var(--body); padding: 9px 14px; border-radius: 999px; border: 1px solid var(--line); background: var(--panel); color: var(--ink); cursor: pointer; }
+.btn:hover { border-color: var(--muted); }
+.btn:focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; }
+.btn[aria-pressed="true"] { background: var(--ink); color: var(--paper); border-color: var(--ink); }
+.btn.primary { background: var(--ink); color: var(--paper); border-color: var(--ink); }
+.legend { background: var(--panel); border: 1px solid var(--line); border-radius: 16px; padding: 6px 18px; }
+.sig { display: grid; grid-template-columns: 44px 1fr; gap: 12px; align-items: center; padding: 11px 0; border-bottom: 1px solid var(--line); }
+.sig:last-child { border-bottom: 0; }
+.sig svg { width: 36px; height: 36px; }
+.sig svg circle { fill: none; }
+.sig .h { font-weight: 600; font-size: 14px; }
+.sig .d { color: var(--muted); font-size: 13.5px; }
+.readout { font: 12.5px/1.4 var(--mono); color: var(--muted); }
+.readout b { color: var(--ink); font-weight: 500; }
+
+.card { background: var(--panel); border: 1px solid var(--line); border-radius: 16px; padding: 22px; display: flex; flex-direction: column; gap: 12px; min-width: 0; }
+.card ul { margin: 0; padding-left: 18px; display: flex; flex-direction: column; gap: 6px; }
+.grid2 { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 28px; }
+.tbl { overflow-x: auto; }
+table { border-collapse: collapse; width: 100%; font-size: 13.5px; min-width: 620px; }
+th, td { text-align: left; padding: 9px 12px 9px 0; border-bottom: 1px solid var(--line); vertical-align: top; }
+th { font: 500 11px/1 var(--mono); letter-spacing: .08em; text-transform: uppercase; color: var(--muted); }
+td:first-child { font-weight: 600; white-space: nowrap; }
+code { font: 12.5px var(--mono); background: var(--chip); padding: 1px 5px; border-radius: 5px; }
+.verdict { display: inline-block; font: 500 11px/1 var(--mono); letter-spacing: .06em; text-transform: uppercase; padding: 5px 8px; border-radius: 6px; border: 1px solid currentColor; }
+.v-good { color: var(--good); } .v-warn { color: var(--warn); } .v-bad { color: var(--bad); }
+
+@media (prefers-reduced-motion: reduce) {
+  .ring .arc.draw, .ring .arc.pulse, .ring .arc.blink, .ring .dot.on { animation-duration: 1ms !important; }
+  .isl .c, .isl.content .c { transition-duration: 1ms !important; filter: none !important; }
+}
+</style>
+
+<div class="wrap">
+  <header>
+    <div class="eyebrow">Telun · studie v3 · Android</div>
+    <h1>Kroužek kolem kamery</h1>
+    <p class="lead">Na Androidu nemá notch z čeho vyrůst, takže tu roli přebírá <b>kroužek kolem průstřelu kamery</b>. Všechna upozornění z Macu proběhnou jen na něm: připojení, přenos, schránka, čekající odkaz. <b>Klepnutím na kroužek</b> se z něj plynule vytvaruje ostrůvek s rychlými akcemi a stejnou cestou se do kroužku zase vrátí.</p>
+  </header>
+
+  <section class="studio">
+    <div class="phone-col">
+      <div class="phone" id="phone">
+        <div class="scr" id="scr">
+          <div class="sb"><span>21:48</span>
+            <div class="r"><svg viewBox="0 0 16 16"><path d="M8 3.2C10.7 3.2 13.1 4.3 14.9 6L8 13.4 1.1 6C2.9 4.3 5.3 3.2 8 3.2z"/></svg><span style="font-size:11.5px">5G</span><svg viewBox="0 0 22 16"><rect x="1" y="3.5" width="17" height="9" rx="2.5" fill="none" stroke="#fff" stroke-width="1.3"/><rect x="2.8" y="5.3" width="11.5" height="5.4" rx="1.2"/><rect x="19.3" y="6.3" width="1.6" height="3.4" rx=".8"/></svg></div>
+          </div>
+          <div class="hole"></div>
+
+          <div class="isl" id="isl">
+            <div class="c">
+              <div class="band"><div class="l"><svg class="ic" viewBox="0 0 16 16"><rect x="1.5" y="3" width="13" height="8.5" rx="1.5"/><path d="M5 14h6"/></svg>MacBook Pro</div><div></div><div class="r"><span class="dim">Wi‑Fi</span>84 %</div></div>
+              <div class="body">
+                <div class="item" id="itemLink"><div style="min-width:0"><div class="t">Link from Mac</div><div class="s">github.com/telun/app/pull/48</div></div><button class="pill" id="openLink">Open</button></div>
+                <div class="item" id="itemXfer" hidden><div style="min-width:0"><div class="t" id="xTitle">Receiving 2 files</div><div class="ptrack"><i id="xBar"></i></div></div><span class="dim" id="xPct" style="font-variant-numeric:tabular-nums">0 %</span></div>
+                <div class="item" id="itemMedia" hidden><div style="min-width:0"><div class="t">Nightcall</div><div class="s">Kavinsky · playing on Mac</div></div><button class="pill" id="pp">Pause</button></div>
+                <div class="tiles">
+                  <button class="tile" data-a="clip" data-label="Clipboard"><svg class="ic" viewBox="0 0 16 16"><rect x="3" y="2.5" width="10" height="12" rx="2"/><path d="M6 2.5h4v2H6z"/></svg><span>Clipboard</span></button>
+                  <button class="tile" data-a="files" data-label="Send files"><svg class="ic" viewBox="0 0 16 16"><path d="M14 2 7 9M14 2l-4.5 12L7 9 2 6.5z"/></svg><span>Send files</span></button>
+                  <button class="tile" data-a="link" data-label="Link to Mac"><svg class="ic" viewBox="0 0 16 16"><path d="M6.5 9.5 9.5 6.5M7 4.5l1-1a3 3 0 0 1 4.5 4.5l-1 1M9 11.5l-1 1A3 3 0 0 1 3.5 8l1-1"/></svg><span>Link to Mac</span></button>
+                  <button class="tile" data-a="ring" data-label="Ring Mac"><svg class="ic" viewBox="0 0 16 16"><path d="M4 11V7a4 4 0 0 1 8 0v4l1.5 1.5h-11zM6.5 14h3"/></svg><span>Ring Mac</span></button>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <div class="ring" id="ring" role="button" tabindex="0" aria-label="Telun: open quick actions">
+            <svg viewBox="0 0 34 34"><circle class="track" cx="17" cy="17" r="12"/><circle class="arc" id="arc" cx="17" cy="17" r="12"/><circle class="dot" id="dot" cx="17" cy="5" r="2.2"/></svg>
+          </div>
+          <div class="tapcue" id="tapcue">klepni na kroužek</div>
+
+          <div class="home"><i class="app"></i><i class="app"></i><i class="app"></i><i class="app"></i></div>
+          <div class="clockw">21:48<small>Sat, 7 November</small></div>
+          <div class="dock"><i class="app"></i><i class="app"></i><i class="app"></i><i class="app"></i></div>
+          <div class="toast" id="toast">Copied from MacBook Pro</div>
+        </div>
+      </div>
+    </div>
+
+    <div class="side">
+      <div class="group"><span class="glbl">Ukázka</span>
+        <div class="row">
+          <button class="btn primary" id="e-demo">▶ Přehrát celou ukázku</button>
+          <button class="btn" id="e-tap">Klepnout na kroužek</button>
+        </div>
+      </div>
+      <div class="group"><span class="glbl">Události z Macu</span>
+        <div class="row">
+          <button class="btn" id="e-arrive">Mac se připojí</button>
+          <button class="btn" id="e-files">Soubory z Macu</button>
+          <button class="btn" id="e-clip">Schránka z Macu</button>
+          <button class="btn" id="e-link">Odkaz z Macu</button>
+        </div>
+      </div>
+      <div class="group"><span class="glbl">Pohled</span>
+        <div class="row">
+          <button class="btn" data-t="ink" aria-pressed="true">Ink (tmavé)</button>
+          <button class="btn" data-t="scifi" aria-pressed="false">Sci‑fi</button>
+          <button class="btn" id="t-slow" aria-pressed="false">Zpomalit 4×</button>
+        </div>
+      </div>
+      <div class="readout" aria-live="polite">stav <b id="ro">čeká odkaz</b></div>
+      <div class="legend">
+        <div class="sig"><svg viewBox="0 0 36 36"><circle cx="18" cy="18" r="12" stroke="currentColor" stroke-width="2" stroke-dasharray="75.4" stroke-dashoffset="20" stroke-linecap="round" transform="rotate(-90 18 18)"/></svg><div><div class="h">Připojení</div><div class="d">Linka jednou oběhne kroužek a zmizí.</div></div></div>
+        <div class="sig"><svg viewBox="0 0 36 36"><circle cx="18" cy="18" r="12" stroke="currentColor" stroke-opacity=".2" stroke-width="1.6"/><circle cx="18" cy="18" r="12" stroke="currentColor" stroke-width="2" stroke-dasharray="75.4" stroke-dashoffset="44" stroke-linecap="round" transform="rotate(-90 18 18)"/></svg><div><div class="h">Přenos</div><div class="d">Oblouk ukazuje průběh. Hotovo = kroužek se uzavře a dvakrát pulzne.</div></div></div>
+        <div class="sig"><svg viewBox="0 0 36 36"><circle cx="18" cy="18" r="12" stroke="currentColor" stroke-width="2" stroke-opacity=".55"/></svg><div><div class="h">Schránka</div><div class="d">Celý kroužek dvakrát krátce blikne. Text čeká ve schránce.</div></div></div>
+        <div class="sig"><svg viewBox="0 0 36 36"><circle cx="26.5" cy="9.5" r="2.4" fill="currentColor"/></svg><div><div class="h">Čeká na tebe</div><div class="d">Tečka oběhne a zůstane vpravo nahoře, dokud kroužek neotevřeš (odkaz, kniha, soubor k otevření).</div></div></div>
+      </div>
+    </div>
+  </section>
+
+  <div class="grid2">
+    <section class="card">
+      <h2>Jak se tvar mění</h2>
+      <ul>
+        <li><b>Otevření:</b> kroužek se zalije černou a stane se z něj kotouč 30 dp soustředný s kamerou. Pak se roztáhne do šířky a se zpožděním asi 110 ms naroste dolů do karty. Kamera zůstává v horním pásu karty, stejně jako notch na Macu.</li>
+        <li><b>Zavření:</b> stejná cesta pozpátku. Nejdřív se karta stáhne do pásu, pak do kotouče, ten zmizí a kroužek jednou oběhne linkou na znamení, že se Telun „schoval“ zpátky.</li>
+        <li>Šířka, výška a zaoblení mají vlastní pružiny jako na Macu. Obsah se nikdy nedeformuje, jen se rozmaže a doroste ze 94 %.</li>
+        <li>Na kroužku se nic trvale nehýbe. Jediná věc, která zůstane, je tečka „čeká na tebe“ a ta jen pomalu dýchá.</li>
+      </ul>
+    </section>
+    <section class="card">
+      <h2>Co je v ostrůvku</h2>
+      <ul>
+        <li><b>Horní pás:</b> Mac, ke kterému je telefon připojený, a jeho baterie.</li>
+        <li><b>Jedna živá položka:</b> čekající odkaz, probíhající přenos, nebo co hraje na Macu. Vždy jen jedna, podle priority přenos → čekající → hudba.</li>
+        <li><b>Čtyři rychlé akce:</b> poslat schránku, poslat soubory, otevřít aktuální odkaz na Macu, prozvonit Mac.</li>
+        <li>Zavře se klepnutím mimo, gestem zpět nebo znovu na kroužek. Nastavení zůstává v aplikaci.</li>
+      </ul>
+    </section>
+  </div>
+
+  <section class="card">
+    <h2>Dá se to na Androidu opravdu udělat?</h2>
+    <div class="tbl"><table>
+      <thead><tr><th>Část</th><th>Jak</th><th>Riziko</th></tr></thead>
+      <tbody>
+        <tr><td>Kreslit kroužek</td><td>Overlay okno („Zobrazovat přes jiné aplikace“), poloha a velikost z <code>DisplayCutout</code>. Stavový řádek je v místě kamery průhledný, takže kroužek je vidět.</td><td><span class="verdict v-good">nízké</span></td></tr>
+        <tr><td>Klepnout na kroužek</td><td>Běžný overlay leží <i>pod</i> stavovým řádkem, takže dotyk v jeho výšce dostane systém. Klepnutí přímo na kroužek jde jen s oknem nad stavovým řádkem, tedy přes Accessibility Service. Telun ji už má kvůli myši z Macu.</td><td><span class="verdict v-warn">střední</span> Google Play hlídá, k čemu se Accessibility používá. Mimo Play (přímá instalace, F-Droid) bez problému.</td></tr>
+        <tr><td>Ostrůvek</td><td>Stejné okno, které se během animace zvětšuje. Dotyk mimo tvar se musí propouštět dál (Android 12+ jinak blokuje dotyky skrz cizí okna).</td><td><span class="verdict v-warn">střední</span> potřeba spike</td></tr>
+        <tr><td>Záloha bez Accessibility</td><td>Kroužek jen informuje. Ostrůvek se otevře z Live Update chipu, z notifikace nebo z dlaždice v Quick Settings.</td><td><span class="verdict v-good">nízké</span></td></tr>
+        <tr><td>Kde se nezobrazí</td><td>Zamčená obrazovka, AOD, aplikace přes celou obrazovku a vypnutý displej. Tam přebírá systémová notifikace nebo Live Update.</td><td>—</td></tr>
+        <tr><td>Samsung S23</td><td>Ověřit polohu průstřelu, chování One UI s overlayem ve stavovém řádku a jak se kroužek chová při stažení lišty.</td><td>spike na HW</td></tr>
+      </tbody>
+    </table></div>
+  </section>
+
+  <section class="card">
+    <h2>Ink, nebo sci‑fi tady?</h2>
+    <ul>
+      <li>Na Androidu sci‑fi dává o něco víc smysl než na Macu. Kroužek kolem kamery nepředstírá hardware, je to od začátku „signál“, takže záře a čárkovaný oblouk působí přirozeně.</li>
+      <li>V ostrůvku bych i tak nechal Ink jako výchozí, protože tam se čte text a dlouhodobě je klidnější.</li>
+      <li>Pokud chceš, aby se sci‑fi propsalo do produktu, nejlepší místo je právě kroužek: tam je ho málo a na krátko.</li>
+    </ul>
+  </section>
+</div>
+
+<script>
+(() => {
+  const $ = (id) => document.getElementById(id);
+  const phone = $('phone'), scr = $('scr'), isl = $('isl'), ring = $('ring'), arc = $('arc'), dot = $('dot');
+  const reduce = matchMedia('(prefers-reduced-motion: reduce)').matches;
+  const C = 75.4, CY = 17;
+  let slow = 1;
+
+  const S = { open: false, pending: true, transfer: null, media: true, playing: true };
+
+  // ----- springs for the island shape -----
+  const mk = (x, k, c) => ({ x, v: 0, k, c, goal: x });
+  const sw = mk(24, 320, 27), sh = mk(24, 270, 27), sr = mk(12, 300, 30);
+  if (reduce) [sw, sh, sr].forEach(s => { s.k = 900; s.c = 60; });
+  const step = (s, dt) => { for (let i = 0; i < 4; i++) { const h = dt / 4, a = -s.k * (s.x - s.goal) - s.c * s.v; s.v += a * h; s.x += s.v * h; } };
+  const OPEN = { w: 320, h: 0, r: 28 }; // h is computed from content
+  let timers = [];
+  const later = (ms, fn) => timers.push(setTimeout(fn, ms * slow));
+  const clearTimers = () => { timers.forEach(clearTimeout); timers = []; };
+
+  function contentHeight() { return isl.querySelector('.c').offsetHeight; }
+
+  function open() {
+    if (S.open) return; S.open = true; clearTimers();
+    dot.classList.remove('on', 'rest'); S.pending && (S.seen = true);
+    syncItems();
+    Object.assign(sw, { x: 24, v: 0 }); Object.assign(sh, { x: 24, v: 0 }); Object.assign(sr, { x: 12, v: 0 });
+    sw.goal = 30; sh.goal = 30; sr.goal = 15;
+    isl.classList.add('on'); ring.setAttribute('aria-label', 'Telun: close quick actions'); $('tapcue').style.opacity = 0;
+    later(90, () => { sw.goal = OPEN.w; sr.goal = 22; });
+    later(200, () => { sh.goal = contentHeight(); sr.goal = OPEN.r; });
+    later(230, () => isl.classList.add('content'));
+    ro();
+  }
+  function close() {
+    if (!S.open) return; S.open = false; clearTimers();
+    isl.classList.remove('content');
+    later(60, () => { sh.goal = 30; sr.goal = 15; });
+    later(200, () => { sw.goal = 30; });
+    later(430, () => { sw.goal = 24; sh.goal = 24; sr.goal = 12; isl.classList.remove('on'); signal('draw'); });
+    ring.setAttribute('aria-label', 'Telun: open quick actions');
+    ro();
+  }
+
+  function draw() {
+    const w = Math.max(sw.x, 0), h = Math.max(sh.x, 0), r = Math.max(0, Math.min(sr.x, h / 2, w / 2));
+    isl.style.width = w + 'px'; isl.style.height = h + 'px'; isl.style.marginLeft = -w / 2 + 'px'; isl.style.borderRadius = r + 'px';
+    isl.style.top = (CY - Math.min(h, 30) / 2) + 'px';
+  }
+
+  // ----- ring signals -----
+  function signal(kind) {
+    arc.classList.remove('draw', 'pulse', 'blink'); void arc.getBoundingClientRect();
+    arc.style.strokeDashoffset = ''; arc.style.opacity = '';
+    if (kind) arc.classList.add(kind);
+  }
+  function showToast(t) { const el = $('toast'); el.textContent = t; el.classList.add('on'); clearTimeout(showToast.t); showToast.t = setTimeout(() => el.classList.remove('on'), 1800 * slow); }
+
+  function arrive() { if (S.open) close(); signal('draw'); showToast('Connected to MacBook Pro'); ro('připojení'); }
+  function clip() { signal('blink'); showToast('Copied from MacBook Pro'); ro('schránka'); }
+  function link() { S.pending = true; dot.classList.remove('rest'); void dot.getBoundingClientRect(); dot.classList.add('on'); syncItems(); ro('čeká odkaz'); }
+  function files(dur = 4.2) {
+    S.transfer = { p: 0, dur }; ring.classList.add('busy'); signal(null);
+    arc.style.opacity = '1'; $('xTitle').textContent = 'Receiving 2 files'; syncItems(); ro('přenos');
+  }
+  function syncItems() {
+    const t = !!S.transfer, p = !t && S.pending, m = !t && !p && S.media;
+    $('itemXfer').hidden = !t; $('itemLink').hidden = !p; $('itemMedia').hidden = !m;
+    if (S.open) sh.goal = contentHeight();
+  }
+  function ro(label) {
+    $('ro').textContent = S.open ? 'ostrůvek otevřený' : (label || (S.transfer ? 'přenos' : S.pending ? 'čeká odkaz' : 'klid'));
+  }
+
+  // ----- loop -----
+  let last = performance.now();
+  function tick(now) {
+    const dt = Math.min((now - last) / 1000, 0.05) / slow; last = now;
+    [sw, sh, sr].forEach(s => step(s, dt)); draw();
+    if (S.transfer) {
+      const T = S.transfer; T.p = Math.min(1, T.p + dt / T.dur);
+      arc.style.strokeDashoffset = String(C * (1 - T.p));
+      $('xBar').style.width = T.p * 100 + '%'; $('xPct').textContent = Math.round(T.p * 100) + ' %';
+      if (T.p >= 1) {
+        S.transfer = null; ring.classList.remove('busy'); signal('pulse');
+        showToast('2 files saved to Downloads'); syncItems(); ro();
+      }
+    }
+    requestAnimationFrame(tick);
+  }
+
+  // ----- wiring -----
+  const toggleOpen = () => S.open ? close() : open();
+  ring.addEventListener('click', (e) => { e.stopPropagation(); stopDemo(); toggleOpen(); });
+  ring.addEventListener('keydown', (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); stopDemo(); toggleOpen(); } });
+  isl.addEventListener('click', (e) => e.stopPropagation());
+  scr.addEventListener('click', () => close());
+  document.addEventListener('keydown', (e) => { if (e.key === 'Escape') close(); });
+  $('openLink').addEventListener('click', () => { S.pending = false; showToast('Opened in Chrome'); syncItems(); later(500, close); });
+  $('pp').addEventListener('click', () => { S.playing = !S.playing; $('pp').textContent = S.playing ? 'Pause' : 'Play'; });
+  document.querySelectorAll('.tile').forEach(tile => tile.addEventListener('click', () => {
+    const a = tile.dataset.a, span = tile.querySelector('span');
+    if (a === 'ring') { const on = !tile.classList.contains('alert'); tile.classList.toggle('alert', on); span.textContent = on ? 'Stop' : 'Ring Mac'; return; }
+    tile.classList.add('done'); span.textContent = 'Sent';
+    setTimeout(() => { tile.classList.remove('done'); span.textContent = tile.dataset.label; }, 1200);
+  }));
+
+  let demo = [];
+  const stopDemo = () => { demo.forEach(clearTimeout); demo = []; };
+  const btn = (id, fn) => $(id).addEventListener('click', () => { stopDemo(); fn(); });
+  btn('e-arrive', arrive); btn('e-files', () => files()); btn('e-clip', clip); btn('e-link', link);
+  btn('e-tap', toggleOpen);
+  document.querySelectorAll('[data-t]').forEach(b => b.addEventListener('click', () => {
+    phone.classList.toggle('scifi', b.dataset.t === 'scifi');
+    document.querySelectorAll('[data-t]').forEach(x => x.setAttribute('aria-pressed', String(x === b)));
+  }));
+  $('t-slow').addEventListener('click', () => {
+    const on = $('t-slow').getAttribute('aria-pressed') !== 'true'; $('t-slow').setAttribute('aria-pressed', String(on));
+    slow = on ? 4 : 1; document.documentElement.style.setProperty('--slow', String(slow));
+  });
+  $('e-demo').addEventListener('click', () => {
+    stopDemo(); close(); S.pending = false; dot.classList.remove('on', 'rest'); syncItems();
+    const seq = [[500, arrive], [2600, () => files(3.4)], [7600, clip], [9400, link], [11400, open], [15200, close]];
+    demo = seq.map(([t, f]) => setTimeout(f, t * slow));
+  });
+
+  // resting state: a link from the Mac is waiting
+  dot.classList.add('rest');
+  syncItems(); draw(); requestAnimationFrame(tick);
+})();
+</script>

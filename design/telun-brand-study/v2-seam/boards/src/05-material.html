@@ -1,0 +1,20 @@
+<div class="board sxd">
+  <div class="head"><div><div class="kicker">05 · Material study</div><h2 style="font-size:54px">Three levels of materiality, one moment</h2>
+  <p class="lede" style="max-width:1150px">The phone is here and music is playing; you reached for the notch. The same content, rendered three ways, on a busy wallpaper — because that is where material decisions break.</p></div>
+  <div class="pageno">v2 · The Seam</div></div>
+  <div style="display:grid;grid-template-columns:repeat(3,1fr);gap:30px">
+    ${[
+      ['Minimal','bare','No surface. Type and geometry carry it.','Beautiful in a mock-up, unreadable on a real desktop; text over a photo needs a backing, and a shadow is a material in disguise.','kill','Rejected'],
+      ['Native material','glass','Liquid Glass panel hanging below the notch.','Correct for controls — but it reads as “a popover”, it detaches from the hardware with a visible gap, and glass touching the black housing looks like a rendering error.','take','For Telun’s windows and menus'],
+      ['Telun material: Ink','ink','True black, continuous with the notch, edged by one 1.5 pt Filament hairline.','The surface is the hardware lowering itself. Black is not decoration here: the housing is black. The hairline is the only Telun-specific thing — and it carries state.','keep','For everything that touches the seam'],
+    ].map(([t,m,what,why,tag,verdict])=>`<div>
+      <div style="display:flex;justify-content:space-between;align-items:baseline"><h3 style="font:600 26px var(--disp);color:#F1ECE2;margin:0">${t}</h3><span class="sx-tag ${tag}">${verdict}</span></div>
+      <div style="margin-top:14px;border-radius:12px;overflow:hidden">${S2.screen(`<div style="position:absolute;left:50%;top:0;transform:translateX(-50%)">${S2.threshold({mode:'device',material:m,w:340})}</div>`,{w:560,h:320,glyph:false,seamOpts:{state:m==='ink'?'beads':'rest',beads:m==='ink'?[{on:true,sel:true}]:[],w:190},wall:'radial-gradient(60% 60% at 30% 40%,#C98B5A 0%,transparent 60%),radial-gradient(50% 60% at 75% 30%,#3E7F86 0%,transparent 60%),linear-gradient(160deg,#6F6A5E,#22252B)'})}</div>
+      <p style="margin:14px 0 0;font-size:15.5px;color:#F1ECE2">${what}</p><p style="margin:8px 0 0;font-size:14.5px">${why}</p></div>`).join('')}
+  </div>
+  <div style="display:grid;grid-template-columns:1fr 1fr;gap:40px;margin-top:40px">
+    <div class="sx-cell"><div class="sx-label">How Telun uses material — the rule</div><p style="font-size:17px;color:#F1ECE2">Ink where Telun touches the hardware edge. Native Liquid Glass wherever Telun is an ordinary control — Settings, the pairing window, menus, sheets. Nothing in between, and never glass on glass.</p></div>
+    <div class="sx-cell"><div class="sx-label">Why this is not imitation</div><p style="font-size:17px;color:#F1ECE2">Apple’s own logic is that glass marks the control layer and the Dynamic Island is black because it continues the sensor housing. Telun follows that logic rather than its look — and adds the one thing Apple doesn’t do: an edge that draws state.</p></div>
+  </div>
+  <div class="foot"><span>Telun · v2 · The Seam</span><span>HIG Materials: Liquid Glass for the control layer, not the content layer</span></div>
+</div>

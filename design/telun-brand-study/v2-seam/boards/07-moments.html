@@ -1,0 +1,37 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>Telun study</title>
+<link rel="stylesheet" href="../assets/bridgey.css"><link rel="stylesheet" href="../assets/telun.css"><link rel="stylesheet" href="../assets/seam.css">
+<script src="../assets/components.js"></script><script src="../assets/telun.js"></script><script src="../assets/seam.js"></script><script src="../assets/board.js"></script></head>
+<body>
+<script type="text/x-board">
+<div class="board sxd">
+  <div class="head"><div><div class="kicker">07 · Key moments · motion</div><h2 style="font-size:54px">Designed as moments, not screens</h2>
+  <p class="lede" style="max-width:1150px">Each strip is a few seconds of real time. Read left to right. The last frame of almost every strip is the same: nothing.</p></div>
+  <div class="pageno">v2 · The Seam</div></div>
+  ${(()=>{
+    const fr = (o, inner='', cap='') => `<div><div style="border-radius:8px;overflow:hidden">${S2.screen(inner,{w:268,h:92,glyph:false,frame:false,seamOpts:{w:120,...o}})}</div><div style="font:500 11.5px var(--mono);color:rgba(241,236,226,.6);margin-top:6px">${cap}</div></div>`;
+    const file = (x,y,s=1,op=1) => `<div style="position:absolute;left:${x}px;top:${y}px;width:26px;height:30px;border-radius:4px;background:linear-gradient(160deg,#C9B7A6,#8E7B6C);transform:scale(${s});opacity:${op};box-shadow:0 2px 5px rgba(0,0,0,.35)"></div>`;
+    const strips = [
+      ['I connect my phone (first time)','Pairing window opens (native, glass). The seam marches while the code is valid; when you Allow on the Mac it closes into a solid line — and a soft two-click “latch” sound plays, the only sound Telun has.',[
+        fr({state:'rest'},'','0.0  window opens'),fr({state:'pairing'},'','0.2  code valid · marching'),fr({state:'pairing',lip:'Waiting…'},'','scan + Allow'),fr({state:'arrive'},'','closes · latch sound'),fr({state:'rest'},'','+1.2 s  nothing')]],
+      ['My phone becomes available','The line draws once around the outline (550 ms, ease-out) and fades (400 ms). No notification, no sound. If you were looking, you saw it; if not, nothing was lost.',[
+        fr({state:'rest'},'','phone joins Wi‑Fi'),fr({state:'crossing',progress:.35},'','0.2 s  drawing'),fr({state:'arrive'},'','0.55 s  closed'),fr({state:'hover'},'','0.9 s  fading'),fr({state:'rest'},'','1.2 s  nothing')]],
+      ['I send a file','Drag anything toward the top centre. The notch lowers into a slot; a trackpad alignment haptic confirms the target; release and the file shrinks into the seam. The outline fills toward the phone. Done = the line closes and fades.',[
+        fr({state:'rest'},file(170,40),'drag toward the top'),fr({state:'hover',lip:'Release to send'},file(124,30,.9),'slot · haptic'),fr({state:'crossing',progress:.12},file(121,4,.35,.6),'release · into the seam'),fr({state:'crossing',progress:.7},'','progress on the outline'),fr({state:'rest'},'','delivered · nothing')]],
+      ['Music starts on my phone','A single bead settles on the outline. That is all. The track itself is in Now Playing, the media keys control the phone. Hover the seam to see it named.',[
+        fr({state:'rest'},'','music starts'),fr({state:'beads',beads:[{on:true}]},'','bead (150 ms)'),fr({state:'hover',lip:'Midnight City · M83'},'','hover'),fr({state:'beads',beads:[{on:true}]},'','back to bead'),fr({state:'rest'},'','music stops · nothing')]],
+      ['The connection disappears — and comes back','A brief amber break, then silence. Telun reconnects by itself. When the phone is back, the same arrival line — no “reconnected!” message, no error left behind.',[
+        fr({state:'rest'},'','phone leaves'),fr({state:'away'},'','amber break · 0.8 s'),fr({state:'rest'},'','40 min of nothing'),fr({state:'arrive'},'','phone returns · line'),fr({state:'rest'},'','nothing')]],
+      ['I have three trusted devices','Beads on the edge, only on hover: wide bead = the device that takes calls and music, solid = here, hollow = away. The Threshold lists them in words.',[
+        fr({state:'rest'},'','at rest'),fr({state:'beads',beads:[{on:true,sel:true},{on:true},{on:false}]},'','hover · three beads'),fr({state:'hover',lip:'3 devices · 1 away'},'','dwell · names'),fr({state:'beads',beads:[{on:true},{on:true,sel:true},{on:false}]},'','switch with ← →'),fr({state:'rest'},'','nothing')]],
+    ];
+    return strips.map(([t,d,frames])=>`<div style="display:grid;grid-template-columns:360px 1fr;gap:28px;padding:20px 0;border-top:1px solid rgba(241,236,226,.12)"><div><div style="font:600 21px var(--disp);color:#F1ECE2">${t}</div><p style="font-size:14.5px;margin:8px 0 0">${d}</p></div><div style="display:grid;grid-template-columns:repeat(5,1fr);gap:12px">${frames.join('')}</div></div>`).join('');
+  })()}
+  <div style="display:grid;grid-template-columns:repeat(4,1fr);gap:22px;margin-top:24px">
+    ${[['Draw','550 ms, ease-out (0.3, 0.7, 0.2, 1). The line travels; it never pops.'],['Fade','400 ms after 600 ms hold. Telun leaves slower than it arrives.'],['Lower','200 ms, critically damped — no bounce. The notch is hardware; hardware doesn’t wobble.'],['Reduce Motion','Lines appear and disappear with a 150 ms cross-fade; progress updates in steps. Nothing travels.']].map(([t,d])=>`<div class="sx-cell"><div style="font:600 17px var(--disp);color:#F1ECE2">${t}</div><p style="font-size:14px;margin:6px 0 0">${d}</p></div>`).join('')}
+  </div>
+  <div class="foot"><span>Telun · v2 · The Seam</span><span>“I don’t need Telun right now” is the last frame of every strip</span></div>
+</div>
+
+</script>
+</body></html>

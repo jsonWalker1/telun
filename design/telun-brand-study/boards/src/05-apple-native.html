@@ -1,0 +1,27 @@
+<div class="board ink">
+  <div class="head"><div><div class="kicker">05 · Apple-native strategy</div><h2 class="h-display">“How would Apple build this as a system feature?”</h2>
+  <p class="lede">Apple’s own continuity features have almost no UI of their own. Handoff is a Dock icon, Universal Clipboard is ⌘V, iPhone calls ring in Notification Center. Telun should behave the same way: put each job in the place macOS already uses for it, and keep its own UI for the things only Telun knows.</p></div>
+  <div class="pageno">Telun study<br>Nov 2026</div></div>
+
+  <div class="panel-card" style="padding:6px 26px">
+    ${[
+      ['Phone music & media keys','Now Playing in Control Center + hardware media keys','MPNowPlayingInfoCenter, MPRemoteCommandCenter','nontrivial','Non-trivial · spike first','Could remove Input Monitoring + Accessibility prompts entirely.'],
+      ['Phone notifications','Notification Center, grouped per phone, with actions and reply','UNUserNotificationCenter: categories, actions, threadIdentifier','native','Native / straightforward','Already uses categories; add per-device threads.'],
+      ['Incoming call','Time-sensitive notification with Answer / Decline','UNNotification interruption level','native','Native / straightforward','Plus optional notch island (below).'],
+      ['Send a file','Drop on the menu bar glyph · Share menu · Finder Services','NSStatusItem drag destination, Share extension, NSServices','nontrivial','Native but non-trivial','Services exist today.'],
+      ['Transfer progress','Progress on the file icon in Finder; glyph state in menu bar','NSProgress publish with file URL','nontrivial','Native but non-trivial','No transfers window needed.'],
+      ['Send clipboard · Ring phone','Control Center controls, pinnable to menu bar; Shortcuts; Spotlight','App Intents + Control widgets (macOS 26)','nontrivial','Native but non-trivial','macOS 26+ only; reported early bugs.'],
+      ['Settings','Standard Settings window, ⌘,','SwiftUI Settings scene, TabView, Form','native','Native / straightforward','Replaces custom NSWindow.'],
+      ['Pairing','Small standalone window with QR, then Allow','NSWindow / SwiftUI Window','native','Native / straightforward','Popover closes on focus loss — pairing can’t live there.'],
+      ['Presence at a glance','Menu bar glyph + MenuBarExtra panel','MenuBarExtra(.window), template image','native','Native / straightforward','Primary surface on every Mac.'],
+      ['Events at the notch','Optional transient island for call, transfer, pairing','Borderless NSPanel near safeAreaInsets','custom','Custom · technically constrained','Labs first; menu bar fallback always.'],
+    ].map(([job,where,api,c,cl,note])=>`<div style="display:grid;grid-template-columns:210px 1.2fr 1.1fr 250px 1fr;gap:16px;padding:14px 0;border-bottom:1px solid rgba(255,255,255,.08);align-items:baseline"><b style="color:#fff;font-size:16px">${job}</b><span style="color:#C9D3F2;font-size:15px">${where}</span><span style="font:13px var(--tl-mono);color:#8F9AC2">${api}</span><span><span class="tl-feas ${c}">${cl}</span></span><span style="font-size:14px;color:#A9B3D6">${note}</span></div>`).join('')}
+  </div>
+
+  <div style="display:grid;grid-template-columns:repeat(3,1fr);gap:28px;margin-top:40px;align-items:start">
+    <div><div class="frame-label">Phone media in Control Center</div><div class="mac-desktop wall-dark dark" style="padding:24px;display:flex;justify-content:center">${T.controlCenterNowPlaying()}</div><p class="note" style="margin-top:12px">Galaxy S23’s track is just “Now Playing”. The Telun control (“Send Clipboard”) sits beside Wi‑Fi.</p></div>
+    <div><div class="frame-label">Notifications grouped per phone</div><div class="mac-desktop wall-dark dark" style="padding:24px;display:flex;justify-content:center">${T.notifGroup()}</div><p class="note" style="margin-top:12px">One thread per device. The Telun icon only identifies the source app; the title names the phone.</p></div>
+    <div><div class="frame-label">Transfer progress in Finder</div><div class="mac-desktop wall-light" style="padding:24px;display:flex;justify-content:center">${T.finderProgress()}</div><p class="note" style="margin-top:12px">Incoming files appear in Downloads › Telun with a native progress bar on the icon. No transfer window.</p></div>
+  </div>
+  <div class="foot"><span>Telun · Brand & product study</span><span>Feasibility labels: research/FEASIBILITY.md · API notes: research/PLATFORM.md</span></div>
+</div>

@@ -1,0 +1,30 @@
+<div class="board">
+  <div class="head"><div><div class="kicker">01 · Understanding Telun</div><h2 class="h-display">The engine is finished. The experience isn’t.</h2>
+  <p class="lede">Bridgey already does what Telun needs to do: peer-to-peer sessions, truthful status, notifications as state, calls, media, files, photos, clipboard, find. What it lacks is a single idea of where those things should appear. Most of the study is about place, not about features.</p></div>
+  <div class="pageno">Telun study<br>Nov 2026</div></div>
+
+  <div style="display:grid;grid-template-columns:repeat(3,1fr);gap:24px">
+    ${[
+      ['Does well','ok',['Truthful status: “Connected” means an authenticated session; commands report confirmed / no answer / not applied','Peers, not a master — the architecture is already equal','Privacy by construction: no account, no cloud, content-free diagnostics','Notifications as state: clear on phone, cleared on Mac','Breadth: calls, media, files, photos, clipboard, find']],
+      ['Feels experimental','p1',['Bluetooth fallback (debug only, media only)','KVM, touchpad, gestures, Pocket mode','Screen sharing','Books handoff','Ping next to Ring; CPU and memory telemetry']],
+      ['Feels unfinished','p0',['“Forget” has no confirmation on either platform','Architecture in copy: “…currently use X”','Two-sided consent hidden behind 16 toggles per side','Media keys need Input Monitoring + Accessibility','Three visual identities; Android without navigation']],
+    ].map(([t,c,items])=>`<div class="panel-card"><span class="tag ${c}">${t}</span><ul style="margin:14px 0 0;padding-left:18px">${items.map(i=>`<li style="font-size:16px;margin:6px 0">${i}</li>`).join('')}</ul></div>`).join('')}
+  </div>
+
+  <div style="display:grid;grid-template-columns:repeat(4,1fr);gap:24px;margin-top:28px">
+    ${[
+      ['Keep','Truthful states · peer model · local-first privacy · state-synced notifications · command results · QR pairing spec · the link-line state language'],
+      ['Remove from primary surfaces','Emoji telemetry · CPU/RAM · separate Ping · Quit as a button · BLE test button · “Turn off” on Android home · legacy-routing sentence'],
+      ['Redesign completely','Menu bar experience · Settings · pairing · media (into Now Playing) · Android navigation and system surfaces · error copy'],
+      ['Becomes Telun’s identity','Presence at a glance · native surfaces first · equal peers · nothing leaves your network'],
+    ].map(([t,d],i)=>`<div class="panel-card" style="${i===3?'background:#0B1B4D;color:#fff':''}"><h3 style="${i===3?'color:#19D3FF':''}">${t}</h3><p style="margin:0;font-size:15.5px;${i===3?'color:#C9D6FF':''}">${d}</p></div>`).join('')}
+  </div>
+
+  <div class="panel-card" style="margin-top:28px;display:grid;grid-template-columns:1.2fr 1fr;gap:40px;align-items:center">
+    <div><div class="frame-label">Native API inventory (grep, 6 Nov 2026)</div>
+      <p style="margin:0;font-size:16px"><b>macOS uses:</b> MenuBarExtra · SMAppService · UNNotification categories and actions · a custom NSWindow for Settings.<br><b>macOS does not use:</b> MPNowPlayingInfoCenter · App Intents · WidgetKit / Control Center controls · status-item drag & drop · NSProgress file publishing · Share extension · Settings scene.</p>
+      <p style="margin:12px 0 0;font-size:16px"><b>Android uses:</b> foreground services (connectedDevice, mediaProjection, dataSync) · TileService · MediaSession.<br><b>Android does not use:</b> CompanionDeviceManager · Live Updates · Direct Share · Navigation.</p></div>
+    <div><p style="margin:0;font-size:19px;line-height:1.45;color:#0E1630"><b>The gap is not features. It is that Telun draws its own UI for things macOS and Android already have a place for.</b> Closing that gap is cheaper than building more screens, and it is what makes an app feel native.</p></div>
+  </div>
+  <div class="foot"><span>Telun · Brand & product study</span><span>Sources: README, ARCHITECTURE, ui/README, features/*, QR_PAIRING_V1, BridgeyApp.swift, MainActivity.kt</span></div>
+</div>

@@ -1,0 +1,41 @@
+<!doctype html>
+<html lang="cs"><head><meta charset="utf-8"><title>Bridgey — omezení a roadmapa</title>
+<link rel="stylesheet" href="../assets/bridgey.css"><script src="../assets/components.js"></script><script src="../assets/board.js"></script>
+<style>
+.c { display:grid; grid-template-columns: 1.1fr 1fr 1fr; gap: 24px; padding: 18px 0; border-top: 1px solid rgba(255,255,255,.08); }
+.c h3 { font-size:18px; margin:0 0 4px; }
+.c p { margin:0; font-size:15px; }
+.c .lbl { font-size:12px; font-weight:700; letter-spacing:.08em; text-transform:uppercase; color:#7F8BB5; margin-bottom:4px; }
+.phase { border-radius:20px; padding:24px; background:rgba(255,255,255,.04); box-shadow:0 0 0 1px rgba(255,255,255,.08); }
+.phase li { font-size:15px; margin:6px 0; }
+.phase ul { padding-left:18px; margin:10px 0 0; }
+</style></head>
+<body>
+<script type="text/x-board">
+<div class="board ink">
+  <div class="head"><div><div class="kicker">10 · Kde architektura omezuje UX · Roadmapa</div><h2>Co design sám nevyřeší</h2>
+  <p class="lede">Část návrhu je čistě prezentační. Část ale potřebuje změnu v Core nebo protokolu — jinak by UI muselo lhát, a to je v rozporu s principem č. 1. Tady je poctivý seznam, co je potřeba a co se do té doby zobrazí místo toho.</p></div>
+  <div class="pageno">Bridgey Design Study<br>Nov 2026</div></div>
+
+  <div class="c" style="border-top:none;padding-top:0"><div class="lbl">Omezení dnes</div><div class="lbl">Dopad na UX</div><div class="lbl">Co potřebuje produkt / do té doby</div></div>
+  ${[
+   ['Legacy single‑peer routing','Hovory, média a screen share fungují jen přes „routed“ peer (preferredDeviceID).','Panel musí vysvětlovat, proč Pixel 8 nemůže brát hovory.','Migrace features na per‑peer (MD‑x). Do té doby: věta „Calls and media use Galaxy S23 · Use Pixel 8“.'],
+   ['Souhlas obou stran bez důvodu','Protokol přenáší jen „feature off“, ne kdo/kdy/proč.','Uživatel vidí chybu až po akci; Retry nemůže uspět.','Capability advertisement s efektivním stavem a zdrojem. Do té doby: chip „Off on <device>“ z dnešních dat.'],
+   ['„Druhá strana mě zapomněla“ nejde detekovat','Po Forget na jedné straně druhá dál zkouší připojení.','Věčné „Connecting…“ bez vysvětlení.','Explicitní signál při odmítnutí známé identity (rozhodnutí z CROSS_PLATFORM_UX). Do té doby: „Not connected“ + Troubleshoot.'],
+   ['Telemetrie jen při otevřeném panelu','Správně kvůli baterii — ale bez cache.','Při každém otevření blikají „Waiting for…“.','Zobrazit poslední hodnotu s časem („as of 3 min ago“). Bez změny protokolu, jen UI cache.'],
+   ['Žádná fronta zpráv offline','Přenos ani clipboard se nedoručí později.','„Sends when it’s back“ v Share sheetu by nebyla pravda.','Buď fronta s jasnou expirací, nebo UI říká „Not connected — try again when it’s back“.'],
+   ['QR v1: žádné nové Mac↔Mac párování','Rozhodnutí A (bezpečnost).','Uživatel se dvěma Macy narazí na zeď.','UI to říká předem v prázdném stavu; Mac↔Mac zůstává v seznamu, pokud už je spárovaný.'],
+   ['BLE nese jen média','Bezpečnostní hranice BLE linky.','Při ztrátě Wi‑Fi většina akcí nefunguje.','Navržený stav „Bluetooth only · media only“ — vypnuté akce s vysvětlením, ne chyby.'],
+  ].map(([t,a,b,c])=>`<div class="c"><div><h3>${t.replace('<','&lt;')}</h3><p>${a}</p></div><p>${b}</p><p>${c.replace('<device>','&lt;device&gt;')}</p></div>`).join('')}
+
+  <div class="frame-label" style="margin-top:56px">Roadmapa — po malých, samostatně shippovatelných krocích (princip 9)</div>
+  <div style="display:grid;grid-template-columns:repeat(4,1fr);gap:20px">
+    <div class="phase"><span class="tag ok">Fáze 1 · rychlé výhry</span><h3 style="margin-top:12px">Bezpečnost a důvěra v UI</h3><ul><li>Potvrzení Forget na obou platformách</li><li>Forget pryč z hlavní obrazovky Androidu</li><li>Seskupené chyby přenosu, žádné marné Retry</li><li>Emoji → ikony, a11y popisky</li></ul><p class="note" style="margin-top:12px">Jen UI · ~dny</p></div>
+    <div class="phase"><span class="tag p2">Fáze 2 · struktura</span><h3 style="margin-top:12px">Nová kostra</h3><ul><li>Mac: Settings scéna se záložkami, ⌘,</li><li>Mac: panel Device → Now → Actions → Recent</li><li>Android: Navigation Compose, 3 sekce</li><li>Labs oddělené od jádra</li></ul><p class="note" style="margin-top:12px">UI + čtení existujících dat</p></div>
+    <div class="phase"><span class="tag p2">Fáze 3 · identita</span><h3 style="margin-top:12px">Jedna značka</h3><ul><li>Bridgey Blue M3 schéma (nahradí fialovou)</li><li>Linka spojení jako komponenta na obou platformách</li><li>Vlastní menu bar SF Symbol</li><li>Lokalizace všech řetězců</li></ul><p class="note" style="margin-top:12px">Design tokeny + assety</p></div>
+    <div class="phase"><span class="tag p1">Fáze 4 · závisí na Core</span><h3 style="margin-top:12px">Pravdivější model</h3><ul><li>QR párování (po krypto revizi)</li><li>Efektivní stav schopností z protokolu</li><li>Per‑peer hovory a média</li><li>Signál „forgotten by peer“</li></ul><p class="note" style="margin-top:12px">Protokol · bezpečnostní review</p></div>
+  </div>
+  <div class="foot"><span>Bridgey · Design Study 2026</span><span>Finální rozhodnutí o rozsahu a pořadí je na product ownerovi</span></div>
+</div>
+</script>
+</body></html>

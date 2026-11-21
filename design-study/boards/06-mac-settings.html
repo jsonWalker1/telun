@@ -1,0 +1,31 @@
+<!doctype html>
+<html lang="cs"><head><meta charset="utf-8"><title>Bridgey — macOS Settings</title>
+<link rel="stylesheet" href="../assets/bridgey.css"><script src="../assets/components.js"></script><script src="../assets/board.js"></script></head>
+<body>
+<script type="text/x-board">
+<div class="board">
+  <div class="head"><div><div class="kicker">06 · macOS · Settings</div><h2>Nastavení podle zařízení, ne podle historie vývoje</h2>
+  <p class="lede">Standardní Settings scéna (⌘,) s pěti záložkami. Hlavní změna: <b>Devices</b> jako master–detail. U každého zařízení vidím, co ode mě smí používat, a <b>efektivní stav</b> — když je funkce vypnutá na druhé straně, říkám to přímo u přepínače, ne až chybou při přenosu.</p></div>
+  <div class="pageno">Bridgey Design Study<br>Nov 2026</div></div>
+
+  <div style="display:grid;grid-template-columns:780px 1fr;gap:56px;align-items:start">
+    <div>
+      <div class="frame-label">Devices · detail zařízení</div>
+      <div class="mac-desktop wall-light" style="padding:40px 10px">${B.macSettings('Devices', { h: 730 })}</div>
+      <div class="frame-label" style="margin-top:40px">Forget… · potvrzení jako sheet (HIG Alerts)</div>
+      <div class="mac-desktop wall-light" style="padding:40px 10px">${B.macSettings('Devices', { h: 730, sheet: true })}</div>
+    </div>
+    <div>
+      <div style="display:flex;flex-direction:column;gap:18px">
+        ${[['1','Efektivní stav u přepínače','„Off on Galaxy S23“ jako chip + jedna věta, co s tím. Žádné opakované chyby v přenosech.'],['2','Oprávnění tam, kde jsou potřeba','„Needs permission“ u Media (Input Monitoring). Klik otevře vysvětlení a teprve pak systémový dialog.'],['3','Routing jako volba, ne jako diagnóza','„Use for calls, media and screen sharing“ — jedna srozumitelná volba místo věty o legacy features.'],['4','Forget je vzdálený a potvrzený','Destruktivní tlačítko dole vlevo, sheet s důsledkem na obou stranách, Cancel je výchozí.']].map(([n,t,d])=>`<div style="display:flex;gap:14px"><span class="callout-num">${n}</span><div><h3 style="margin:2px 0 4px">${t}</h3><p style="margin:0;font-size:15.5px">${d}</p></div></div>`).join('')}
+      </div>
+      <div class="frame-label" style="margin-top:40px">Privacy · Dark</div>
+      <div class="dark" style="border-radius:14px;padding:30px 16px;background:radial-gradient(120% 90% at 80% 0%,#2A3F7A 0%,#121B3D 45%,#070B1D 100%)">${B.macSettings('Privacy', { w: 760, h: 470 })}</div>
+      <div class="frame-label" style="margin-top:40px">Labs · experimenty odděleně a označené</div>
+      <div style="border-radius:14px;padding:30px 16px" class="wall-light">${B.macSettings('Labs', { w: 760, h: 400 })}</div>
+    </div>
+  </div>
+  <div class="foot"><span>Bridgey · Design Study 2026</span><span>SwiftUI Settings scene · TabView · Form(.grouped) · NavigationSplitView v záložce Devices</span></div>
+</div>
+</script>
+</body></html>
