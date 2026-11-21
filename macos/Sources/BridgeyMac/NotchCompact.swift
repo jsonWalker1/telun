@@ -61,6 +61,8 @@ enum NotchCompactContent: Hashable {
     case callEnded(title: String, who: String)
     /// A file is being dragged: where a drop goes (nil: no phone can take files now).
     case dropTarget(name: String?)
+    /// N5: the phone plays music (its artwork, if any).
+    case media(artwork: NSImage?, title: String)
 
     var transient: NotchTransient? {
         switch self {
@@ -69,7 +71,7 @@ enum NotchCompactContent: Hashable {
         case .message: .message
         case let .finished(outgoing, _, _): outgoing ? .sent : .received
         case .callEnded: .ended
-        case .transfer, .dropTarget: nil
+        case .transfer, .dropTarget, .media: nil
         }
     }
 
@@ -83,6 +85,7 @@ enum NotchCompactContent: Hashable {
         case let .finished(outgoing, name, peer): outgoing ? "\(name) sent to \(peer)" : "\(name) received from \(peer)"
         case let .callEnded(title, who): "\(title), \(who)"
         case let .dropTarget(name): name.map { "Drop to send to \($0)" } ?? "No phone can take files now"
+        case let .media(_, title): "Playing \(title)"
         }
     }
 
@@ -235,6 +238,17 @@ struct NotchCompactView: View {
             Label(title, systemImage: "phone.down")
         case let .dropTarget(name):
             Label(name == nil ? "Can't send" : "Drop to send", systemImage: name == nil ? "xmark" : "arrow.down.to.line")
+        case let .media(artwork, _):
+            Group {
+                if let artwork {
+                    Image(nsImage: artwork).resizable().aspectRatio(contentMode: .fill)
+                } else {
+                    Image(systemName: "music.note").font(.system(size: 11, weight: .semibold))
+                        .frame(maxWidth: .infinity, maxHeight: .infinity).background(Ink.chip)
+                }
+            }
+            .frame(width: 20, height: 20)
+            .clipShape(RoundedRectangle(cornerRadius: 5, style: .continuous))
         case nil:
             EmptyView()
         }
@@ -268,6 +282,8 @@ struct NotchCompactView: View {
             Text(who).foregroundStyle(Ink.muted)
         case let .dropTarget(name):
             Text(name ?? "Needs Wi‑Fi").foregroundStyle(Ink.muted)
+        case .media:
+            NotchEqualiser()
         case nil:
             EmptyView()
         }
@@ -282,5 +298,25 @@ final class NotchPassthroughHostingView<Content: View>: NSHostingView<Content> {
     override func hitTest(_ point: NSPoint) -> NSView? {
         guard let rect = interactiveRect?(), rect.contains(convert(point, from: superview)) else { return nil }
         return super.hitTest(point)
+    }
+}
+
+/// N5: three bars that move while the phone plays (still under Reduce Motion).
+struct NotchEqualiser: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
+        TimelineView(.animation(minimumInterval: 1.0 / 12, paused: reduceMotion)) { context in
+            let t = context.date.timeIntervalSinceReferenceDate
+            HStack(alignment: .bottom, spacing: 2) {
+                ForEach(0..<3) { bar in
+                    let phase = reduceMotion ? 0.6 : 0.35 + 0.65 * abs(sin(t * (3.1 + Double(bar) * 1.7) + Double(bar)))
+                    RoundedRectangle(cornerRadius: 1)
+                        .fill(Ink.filament)
+                        .frame(width: 3, height: 14 * phase)
+                }
+            }
+            .frame(width: 13, height: 14, alignment: .bottom)
+        }
     }
 }

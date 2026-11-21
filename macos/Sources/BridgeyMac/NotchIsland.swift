@@ -14,6 +14,7 @@ final class NotchIslandController {
     private let actions: AppActions
     private let onOpenSettings: (SettingsTab?) -> Void
     private let dragWatcher: FileDragWatcher
+    private let mediaRemote: MediaRemoteController
     private var panels: [NotchPanel] = []
     /// The first panel (the notched screen when there is one): the debug demos play there.
     private var panel: NotchPanel? { panels.first }
@@ -23,8 +24,9 @@ final class NotchIslandController {
     private var cancellables: Set<AnyCancellable> = []
 
     init(settings: BridgeySettings, appState: AppStateStore, selection: DeviceSelection, actions: AppActions,
-         dragWatcher: FileDragWatcher, onOpenSettings: @escaping (SettingsTab?) -> Void) {
+         dragWatcher: FileDragWatcher, mediaRemote: MediaRemoteController, onOpenSettings: @escaping (SettingsTab?) -> Void) {
         self.dragWatcher = dragWatcher
+        self.mediaRemote = mediaRemote
         self.settings = settings
         self.appState = appState
         self.selection = selection
@@ -42,6 +44,11 @@ final class NotchIslandController {
             .store(in: &cancellables)
         appState.$state
             .sink { [weak self] state in Task { @MainActor in self?.stateChanged(state) } }
+            .store(in: &cancellables)
+        // N5: the phone's music, while it plays (and the switch is on).
+        mediaRemote.$state
+            .combineLatest(settings.$notchShowsMusic)
+            .sink { [weak self] media, shows in Task { @MainActor in self?.mediaChanged(media, shows: shows) } }
             .store(in: &cancellables)
         // R1: entering or leaving a full-screen Space moves the call between the notch and the overlay.
         observers.append(NSWorkspace.shared.notificationCenter.addObserver(
@@ -90,6 +97,15 @@ final class NotchIslandController {
         onCallSurfaceChanged?()
     }
 
+    private func mediaChanged(_ media: MediaRemoteState, shows: Bool) {
+        let content: NotchCompactContent? = shows && media.hasSession && media.playing
+            ? .media(artwork: media.artwork, title: media.title ?? media.appLabel ?? "music") : nil
+        lastMedia = content
+        for panel in panels { panel.setMedia(content) }
+    }
+
+    private var lastMedia: NotchCompactContent?
+
     private func fileDrag(_ dragging: Bool) {
         let target = FileDropTargets.notchTarget(appState.state, selectedDeviceID: selection.selectedDeviceID)
         for panel in panels { panel.fileDrag(dragging, targetName: target?.item.name) }
@@ -112,7 +128,8 @@ final class NotchIslandController {
         let model = NotchOverviewModel()
         let created = NotchPanel(screen: screen, notch: notch, overview: model)
         let view = NotchOverviewView(
-            model: model, appState: appState, selection: selection, settings: settings, notch: notch, size: size, actions: actions,
+            model: model, appState: appState, selection: selection, settings: settings, mediaRemote: mediaRemote,
+            notch: notch, size: size, actions: actions,
             onClose: { [weak created] in created?.collapse() },
             onOpenSettings: onOpenSettings,
             onHeight: { [weak created] height in created?.setOverviewHeight(height) }
@@ -120,6 +137,7 @@ final class NotchIslandController {
         created.setOverview(NSHostingView(rootView: view), size: size)
         created.setCallContent(actions: actions)
         created.onFileDrop = { [weak self] urls in self?.dropFiles(urls) ?? false }
+        created.setMedia(lastMedia)
         if let lastState { created.update(events: [], state: lastState, timing: callTiming) }
         created.orderFrontRegardless()
         return created
@@ -302,6 +320,14 @@ final class NotchPanel: NSPanel {
     private var transferContent: NotchCompactContent?
     private var transientWork: DispatchWorkItem?
     private var dropContent: NotchCompactContent?
+    private var mediaContent: NotchCompactContent?
+
+    func setMedia(_ content: NotchCompactContent?) {
+        guard content != mediaContent else { return }
+        mediaContent = content
+        island.setMediaPlaying(content != nil)
+        refreshCompact()
+    }
     var onFileDrop: (([URL]) -> Bool)? {
         get { island.onFileDrop }
         set { island.onFileDrop = newValue }
@@ -521,6 +547,7 @@ final class NotchPanel: NSPanel {
         case .arrive, .clipboard, .message, .sent, .ended: content = transientContent
         case .transfer: content = transferContent
         case .dropReady, .drop: content = dropContent
+        case .media: content = mediaContent
         default: content = nil
         }
         compactModel.width = state.spec.width * notch.width
@@ -652,6 +679,7 @@ final class NotchIslandView: NSView {
         return !urls.isEmpty && (onFileDrop?(urls) ?? false)
     }
     func setTransferring(_ transferring: Bool) { update { $0.transferring = transferring } }
+    func setMediaPlaying(_ playing: Bool) { update { $0.mediaPlaying = playing } }
 
     func shapeContains(_ point: CGPoint) -> Bool {
         shape.path?.contains(point) ?? false

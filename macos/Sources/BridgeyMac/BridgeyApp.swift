@@ -53,7 +53,7 @@ struct BridgeyApp: App {
                                           watcher: dragWatcher)
         let island = NotchIslandController(settings: settings, appState: appState, selection: selection,
                                            actions: PairingActions(pairing: pairing), dragWatcher: dragWatcher,
-                                           onOpenSettings: settingsWindow.show(tab:))
+                                           mediaRemote: pairing.mediaRemote, onOpenSettings: settingsWindow.show(tab:))
         notchIsland = island
         pairing.callOverlayDeferredToNotch = { [weak island] in island?.showsCalls ?? false }
         island.onCallSurfaceChanged = { [weak pairing] in pairing?.refreshCallSurface() }
@@ -1278,6 +1278,17 @@ private struct SettingsView: View {
                         .font(.caption).foregroundStyle(.secondary)
                 }
             }
+            Toggle(isOn: Binding(
+                get: { settings.notchShowsMusic },
+                set: { settings.setNotchShowsMusic($0) }
+            )) {
+                VStack(alignment: .leading, spacing: 1) {
+                    Text("Show music in notch")
+                    Text("While your phone plays, the notch shows the artwork; click it for the player.")
+                        .font(.caption).foregroundStyle(.secondary)
+                }
+            }
+            .disabled(!settings.notchIslandEnabled)
             Picker(selection: Binding(
                 get: { settings.fileDropCorner },
                 set: { settings.setFileDropCorner($0) }

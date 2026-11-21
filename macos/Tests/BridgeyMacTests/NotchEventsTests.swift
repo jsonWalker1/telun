@@ -106,4 +106,17 @@ final class NotchEventsTests: XCTestCase {
         XCTAssertEqual(NotchTransient.received.duration, 4)
         XCTAssertEqual(NotchTransient.received.state, .sent)
     }
+
+    @MainActor
+    func testMusicIsAQuietStateNotAMoment() {
+        let media = NotchCompactContent.media(artwork: nil, title: "Song")
+        XCTAssertNil(media.transient, "music stays while it plays, it doesn't time out")
+        XCTAssertFalse(NotchCompactModel.latches(media))
+        XCTAssertEqual(media.announcement, "Playing Song")
+        var inputs = NotchInputs()
+        inputs.mediaPlaying = true
+        XCTAssertEqual(inputs.resolve, .media)
+        inputs.transient = .message
+        XCTAssertEqual(inputs.resolve, .message, "a moment shows over the music, then the music comes back")
+    }
 }

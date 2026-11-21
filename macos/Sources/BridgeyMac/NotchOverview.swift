@@ -41,6 +41,7 @@ struct NotchOverviewView: View {
     @ObservedObject var appState: AppStateStore
     @ObservedObject var selection: DeviceSelection
     @ObservedObject var settings: BridgeySettings
+    @ObservedObject var mediaRemote: MediaRemoteController
     let notch: NotchGeometry
     let size: CGSize
     let actions: AppActions
@@ -73,6 +74,10 @@ struct NotchOverviewView: View {
             VStack(alignment: .leading, spacing: 18) {
                 if connected.count > 1 { selector }
                 if let selected {
+                    // N5: the player of the phone the music comes from (as in the panel, MD-10).
+                    if settings.notchShowsMusic, mediaRemote.deviceID == selected.id, mediaRemote.state.hasSession {
+                        MediaRemoteCard(media: mediaRemote)
+                    }
                     tiles(for: selected)
                 } else {
                     emptyState
