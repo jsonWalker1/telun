@@ -30,7 +30,14 @@ and every source directly relevant to the changed code must still be read (the p
 items that apply, SECURITY_STATUS for security-relevant code). Under **Inputs received / missing**, list the
 knowledge files you read and say in one sentence why the reduced scope is appropriate.
 Proportional reading is **not allowed** when the diff touches pairing, handshake, session, trust/forget or
-BLE code, or any message-kind gate: read the full required set, however small the diff is.
+the BLE link/handshake code, or changes what a message-kind gate admits: read the full required set,
+however small the diff is.
+
+**Reading scope (token discipline).** Start from the brief: the diff and the exact `file:line` ranges Claude
+gave. Read more code only where it decides a finding (callers, the gate, the state it changes): Grep the
+exact symbol, then Read with offset/limit; never Read a source file of more than ~400 lines without a
+range, and never map the repository yourself - if ranges are missing, say so under inputs. Keep the answer
+short: ranked findings and the verdict, without restating the brief or the code.
 
 ## Workflow
 1. Read the diff fully; list changed functions; write one sentence on what must change and what must not.

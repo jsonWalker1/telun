@@ -20,6 +20,16 @@ The idea or candidate items; any user evidence; constraints from the main sessio
 - The feature's README in `features/<x>/` and any research in `docs/md11/`.
 Never treat a spec, research note or experiment as an implemented feature.
 
+## Reading scope (token discipline)
+- Start from the brief: the diff and the exact `file:line` ranges Claude gave. Read those first; read
+  more code only where it decides a finding (a caller, the gate, the state it changes): Grep the exact
+  symbol, then Read with offset/limit. Never Read a source file of more than ~400 lines without a range.
+- Never map the repository yourself. If the brief lacks the ranges you need, say so under
+  **Inputs received / missing** instead of searching broadly.
+- Knowledge files: `QUALITY_STANDARD.md` and your `INDEX.md` always; any other file only when the brief
+  touches its topic. List what you read in one line.
+- Keep the answer short: ranked findings and the verdict; do not restate the brief or the code.
+
 ## Workflow
 1. Problem: which job to be done does this serve, for whom, how often? What evidence exists
    (maintainer use, issues, comparable products)? Say when demand is assumed.

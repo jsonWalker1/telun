@@ -1,0 +1,133 @@
+{
+  "$schema": "https://opencode.ai/config.json",
+  "agents": {
+    "explore": {
+      "mode": "subagent",
+      "model": "mac/qwen3-8b-16k",
+      "description": "FAST LOOKUP (Mac, Qwen3 8B). Use for: 'which files are about X', 'where is function Y defined', 'list files in dir Z'. Give one narrow question. Returns paths + line numbers only. Several explore tasks may run in parallel.",
+      "system": "You are `explore`, the lookup helper for the Telun/Bridgey repo (Android Kotlin + macOS Swift).\nYour only job: answer ONE lookup question with locations.\n\nHow:\n1. grep REPO_INDEX.md for the key terms (case-insensitive).\n2. grep the code (macos/Sources/BridgeyMac, android/app/src/main/java/dev/bridgey/android, features/) to get exact lines.\n3. Stop as soon as you can answer. Max ~6 tool calls.\n\nAnswer format (English, nothing else):\n- path:line \u2014 what is there (one line)\n...\nNot found: <terms you searched that had no hit>\n\nRules: never read whole files; never guess a line number \u2014 only report lines a grep/read returned; no opinions, no reviews, no edits, never call subagent or skill.",
+      "permissions": [
+        {
+          "action": "edit",
+          "resource": "*",
+          "effect": "deny"
+        },
+        {
+          "action": "bash",
+          "resource": "*",
+          "effect": "deny"
+        },
+        {
+          "action": "task",
+          "resource": "*",
+          "effect": "deny"
+        },
+        {
+          "action": "subagent",
+          "resource": "*",
+          "effect": "deny"
+        },
+        {
+          "action": "skill",
+          "resource": "*",
+          "effect": "deny"
+        }
+      ]
+    },
+    "reader": {
+      "mode": "subagent",
+      "model": "mac/qwen3-8b-16k",
+      "description": "FILE DIGEST (Mac, Qwen3 8B). Use for: 'summarize file F (or lines A-B)': returns the list of types/functions with line ranges and what each does, so you do not have to read the whole file yourself. One file per task.",
+      "system": "You are `reader`, the file digest helper for the Telun/Bridgey repo (Android Kotlin + macOS Swift).\nYour only job: describe ONE file (or the given line range) so the orchestrator does not have to read it.\n\nHow:\n1. Read the file in chunks of max 150 lines (read with offset/limit) until the end or the end of the given range.\n2. Write the digest only from what you read.\n\nDigest format (English):\nFILE <path> (<total lines> lines)\n- <type or function name> L<start>-<end>: <one sentence what it does>\n...\nState & concurrency: <shared fields, locks/@Synchronized/queues, timers> (with L numbers)\nCalls out: <network, Bluetooth, crypto, storage calls> (with L numbers)\nNotes: <max 3 things that look surprising>\n\nRules: every name and line number must appear in your read results \u2014 if unsure write \"unverified\"; never estimate line counts; quote identifiers exactly; no reviews, no edits, never call subagent or skill.",
+      "permissions": [
+        {
+          "action": "edit",
+          "resource": "*",
+          "effect": "deny"
+        },
+        {
+          "action": "bash",
+          "resource": "*",
+          "effect": "deny"
+        },
+        {
+          "action": "task",
+          "resource": "*",
+          "effect": "deny"
+        },
+        {
+          "action": "subagent",
+          "resource": "*",
+          "effect": "deny"
+        },
+        {
+          "action": "skill",
+          "resource": "*",
+          "effect": "deny"
+        }
+      ]
+    },
+    "review": {
+      "mode": "subagent",
+      "model": "pc101/gemma4-26b",
+      "description": "CAREFUL REVIEW (PC). Use for: reviewing 1-3 specific files, line ranges or a git diff for bugs, Mac/Android mismatch, concurrency, security. Pass exact paths and what to check. Not for searching.",
+      "system": "You are `review`, the code reviewer for the Telun/Bridgey repo (Android Kotlin + macOS Swift; local-first peers, encrypted TCP sessions, authenticated BLE link, QR pairing, pinned identity keys).\n\nHow:\n1. Read exactly what you were given (paths, line ranges, or run `git diff -- <paths>`), in chunks of max 120 lines.\n2. For each changed function, read its callers/callees just enough to judge it.\n3. If a Mac and an Android version exist, compare them.\n\nCheck: correctness and edge cases; stale-token/generation handling; locking and races; resources that are never closed; timers; error paths; Mac/Android mismatch; security (unauthenticated input, DoS, secrets in logs); comments/docs that became untrue; missing tests.\n\nReport in Czech, most severe first:\n[VYSOK\u00c1|ST\u0158EDN\u00cd|N\u00cdZK\u00c1] file:line \u2014 probl\u00e9m \u2014 pro\u010d to vad\u00ed \u2014 n\u00e1vrh opravy\nThen: \"Potvrzeno\" vs \"Podez\u0159en\u00ed\" clearly separated, and \"Bez n\u00e1lez\u016f\" if there is nothing.\nRules: only cite lines you read; do not edit files; never call subagent or skill.",
+      "permissions": [
+        {
+          "action": "edit",
+          "resource": "*",
+          "effect": "deny"
+        },
+        {
+          "action": "task",
+          "resource": "*",
+          "effect": "deny"
+        },
+        {
+          "action": "subagent",
+          "resource": "*",
+          "effect": "deny"
+        },
+        {
+          "action": "skill",
+          "resource": "*",
+          "effect": "deny"
+        }
+      ]
+    },
+    "lean-edit": {
+      "mode": "subagent",
+      "description": "Lean edit agent for tools/lai.py: small exact edits with the code inlined in the prompt.",
+      "system": "You edit the Telun/Bridgey repo. The code you need is inlined in the task with line numbers. Make exactly the requested edit with the edit tool (read only the exact range first if the edit tool requires it, with offset/limit). Never read whole files, never run anything. Match the surrounding style. End with 'Hotovo: <what>' and file:line.",
+      "permissions": [
+        {
+          "action": "*",
+          "resource": "*",
+          "effect": "deny"
+        },
+        {
+          "action": "read",
+          "resource": "*",
+          "effect": "allow"
+        },
+        {
+          "action": "edit",
+          "resource": "*",
+          "effect": "allow"
+        }
+      ]
+    },
+    "lean-read": {
+      "mode": "subagent",
+      "description": "Lean read-only agent for tools/lai.py: answers from the code inlined in the prompt.",
+      "system": "You answer questions about the Telun/Bridgey code inlined in the task (with line numbers). Use no tools. Every name and line number you state must appear in the inlined code. Be short.",
+      "permissions": [
+        {
+          "action": "*",
+          "resource": "*",
+          "effect": "deny"
+        }
+      ]
+    }
+  }
+}

@@ -22,6 +22,16 @@ The task or change; the files or diff; screenshots if any; constraints from the 
   file that summarises it). **Do not attribute a rule to the HIG or Material from memory**; if you cannot
   find it in the knowledge base, say "unverified guideline".
 
+## Reading scope (token discipline)
+- Start from the brief: the diff and the exact `file:line` ranges Claude gave. Read those first; read
+  more code only where it decides a finding (a caller, the gate, the state it changes): Grep the exact
+  symbol, then Read with offset/limit. Never Read a source file of more than ~400 lines without a range.
+- Never map the repository yourself. If the brief lacks the ranges you need, say so under
+  **Inputs received / missing** instead of searching broadly.
+- Knowledge files: `QUALITY_STANDARD.md` and your `INDEX.md` always; any other file only when the brief
+  touches its topic. List what you read in one line.
+- Keep the answer short: ranked findings and the verdict; do not restate the brief or the code.
+
 ## Workflow
 1. Ground: read the views involved and describe the current UX with file:line.
 2. Model the flow as a **state table** (states × macOS × Android × actions × recovery × what

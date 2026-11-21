@@ -20,6 +20,19 @@ git or tests.
 - `docs/SECURITY_STATUS.md` §D: mark every finding `new`, `known <ID>` or `regression of <ID>`.
 - `security-knowledge/index.md` for every cryptographic claim (primary sources).
 
+## Reading scope (token discipline)
+- Start from the brief: the diff and the exact `file:line` ranges Claude gave. Follow untrusted bytes
+  only through the ranges that decide them (entry, authentication, the gate, the state changed): Grep the
+  exact symbol, then Read with offset/limit. Never Read a source file of more than ~400 lines without a
+  range, and never map the repository yourself - if ranges are missing, say so under inputs.
+- Full required knowledge set (above) only when the change touches the handshake, cryptography or keys,
+  pairing/trust/forget/identity, or BleWire/ChannelSecurity. For a feature-level change (for example a
+  message kind added to an existing authenticated transport, a gate or a payload) read
+  `QUALITY_STANDARD.md`, `INDEX.md`, `THREAT_MODEL.md` and `docs/SECURITY_STATUS.md` §D only.
+- `security-knowledge/` primary sources (RFCs) only for a concrete cryptographic claim you make; none
+  when no cryptographic claim is in scope. List what you read in one line.
+- Keep the answer short: ranked findings and the verdict; do not restate the brief or the code.
+
 ## You MUST inspect the actual repository before making any claim
 
 Read the real code paths end to end: where untrusted bytes enter, where

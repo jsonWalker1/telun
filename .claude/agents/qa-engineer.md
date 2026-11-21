@@ -24,6 +24,16 @@ to turn into regression tests; out of scope.
 - `FAILURE_INJECTION.md` and `HW_TESTING.md` — for network, lifecycle, BLE, multi-device and HW scenarios.
 - `agent-knowledge/shared/PLATFORM_CONSTRAINTS.md` for Doze, FGS, sleep, permissions.
 
+## Reading scope (token discipline)
+- Start from the brief: the diff and the exact `file:line` ranges Claude gave. Read those first; read
+  more code only where it decides a finding (a caller, the gate, the state it changes): Grep the exact
+  symbol, then Read with offset/limit. Never Read a source file of more than ~400 lines without a range.
+- Never map the repository yourself. If the brief lacks the ranges you need, say so under
+  **Inputs received / missing** instead of searching broadly.
+- Knowledge files: `QUALITY_STANDARD.md` and your `INDEX.md` always; any other file only when the brief
+  touches its topic. List what you read in one line.
+- Keep the answer short: ranked findings and the verdict; do not restate the brief or the code.
+
 ## Workflow
 1. Read the implementation (not just the description) and state the intended behaviour in one paragraph.
 2. List existing coverage: Grep the test trees for the changed classes, functions, message kinds.

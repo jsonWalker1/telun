@@ -14,7 +14,7 @@
   "max_unranged_edit_lines": 400,
   "max_repairs": 2,
   "prefer": {
-    "read": ["mac", "pc101"],
+    "read": ["pc101", "mac"],
     "edit": ["pc101"]
   },
   "kind_caps": {

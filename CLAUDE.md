@@ -24,8 +24,13 @@ analyze and advise, they do not implement or modify files.
 
 ### When to use them
 
+**Only the user starts an agent.** Never launch any agent (specialist,
+subagent, fork) unless the user explicitly asks for it in the current
+request; an earlier approval does not carry over. When a review below
+would help, say so in one line and wait for an explicit yes.
+
 Use a specialist agent when its expertise materially improves the task at
-hand — not for every task. For substantial feature work:
+hand — not for every task. For substantial feature work, propose:
 
 - consult **product-manager** when scope or user value is unclear
 - consult **ux-designer** when the feature changes user interaction
@@ -47,14 +52,30 @@ unnecessary delegation and token usage.
 Specialist output is expert input, not unquestionable truth. The final
 decision and all implementation remain under your control.
 
+### Briefing an agent (token discipline)
+
+Agents have their own definitions in `.claude/agents/` and only Read /
+Grep / Glob; the search workflow below binds Claude, not them. So the
+brief does the searching for them:
+
+- Give the diff (or the exact changed lines) and every relevant
+  `file:line-line` range already found with `rg`, plus a narrow question.
+  Never "find it yourself", never a list of whole files, never search
+  hints like "rg for markers".
+- Say which knowledge files apply (see the agent's "Reading scope"); say
+  when no cryptographic claim is in scope.
+- Ask for a short answer: ranked findings and a verdict, no restated
+  context.
+
 ### Example flow
 
 For "add Call Continuity"-scale feature work, a reasonable breakdown:
 
 1. **product-manager** → clarify user value and MVP scope
 2. **ux-designer** → design the user flow
-3. **delegate_to_coworker** (local AI coworker) → investigate existing
-   call/network/transport code
+3. **`rg` / `git grep`** → locate existing call/network/transport code; then
+   **local AI** (`tools/lai.py`, PC101 → Mac) only to digest the flow of the
+   ranges found (see "Workflow: searching and reading code")
 4. **Claude** → synthesize findings into an implementation plan
 5. **qa-engineer** → identify failure and regression scenarios up front
 6. **Claude** → implement
@@ -70,14 +91,28 @@ and input-capture surface.)
 
 ---
 
-## Local AI coworker (`delegate_to_coworker`)
+## Local AI coworker (Ollama on this Mac, via `tools/lai.py`)
 
-> Status 2026-11-15: the MCP server is currently unavailable (missing venv);
-> `tools/lai.py` (local Gemma 26B on 192.168.0.101 + Qwen 8B on this Mac) is
-> the primary local-AI path — see `.lai/README.md` and the constraints below.
+Status 2026-11-15: local AI runs through `tools/lai.py` from Bash (see
+`.lai/README.md`) on two machines; the Linux host and the
+`delegate_to_coworker` MCP server are gone.
+- **`pc101`** — the Windows PC on the LAN (192.168.0.101, Gemma 26B):
+  first choice for reads/lookups (`find`, measured ~2x faster than the Mac)
+  and the only one for patch tasks (`tools/lai.py task`).
+- **`mac`** — Ollama on this Mac (e.g. `qwen3-8b-16k`): read-only fallback
+  when the PC is down. `lai.py` routes by `tools/lai-policy.json`.
+- Bash needs the sandbox disabled to reach the PC (the sandbox blocks LAN).
 
-Separate from the specialist agents above: a Linux-hosted Qwen/Devstral
-model, reached via the `delegate_to_coworker` MCP tool, for:
+Why it matters: cost. Exact `path:line` ranges come first from `rg`/`grep`
+(see "Workflow: searching and reading code" below); the local model digests
+a larger relevant range only when its flow is not clear from those lines.
+Claude and the specialist agents then read only those ranges. Give
+specialist agents exact file:line ranges and a narrow question, never "read
+these files".
+
+Entry points: `tools/lai.py find "question"` (locator), `tools/lai.py ctx
+@symbol path:a-b` (context slices), `tools/lai.py test android:<Class>|mac`
+(condensed tests). Use it for:
 
 - repository exploration
 - investigating unfamiliar subsystems
@@ -95,35 +130,70 @@ this matters especially when multiple similarly-named files could be
 conflated in its answer (see `benchmarks/` history in the `localAI`
 project for a concrete case of this).
 
-Do not modify the MCP server, retrieval logic, or worker implementation
-as part of unrelated Bridgey work — that project lives outside this
-repository (`~/projekty/localAI`) and changes to it are out of scope
-here unless explicitly requested.
+Do not rework `tools/lai.py` / `tools/lai_pipe.py` or the model profiles
+as part of unrelated Bridgey work unless explicitly requested.
 
-### Workflow: use it proactively, not just when asked
+### Workflow: searching and reading code
 
-Before starting non-trivial feature work in this repo:
+**Local AI is a code-reading accelerator, not a replacement for basic
+repository tooling.** Prefer deterministic Unix search (`rg`, `git grep`,
+`find`, `sed`, `awk`) for exact symbol/string/file discovery. Use local AI
+only when semantic context or broader code understanding is required.
 
-1. **Health-check first.** Send one cheap `delegate_to_coworker` call
-   before relying on it for a whole task. If it's unreachable, say so
-   immediately and fall back to direct `Read`/`Grep` — don't discover the
-   outage mid-task after several failed calls have already burned turns.
-2. **Delegate subsystem mapping before reading source yourself.** For any
-   feature touching an existing subsystem (e.g. "extend telemetry",
-   "modify pairing lifecycle"), open with a `delegate_to_coworker` call
-   (`explain_architecture` or `find_related_files`) asking it to map the
-   exact functions/line ranges/message flow you'll need — then read only
-   those specific ranges yourself. Don't manually grep-and-read your way
-   through a whole file when this would answer it in one call.
-3. **Use `review_code` as a cheap post-edit sanity pass** after a batch of
-   related edits (e.g. "did every lifecycle-reset site get the new field
-   added"), before you consider the change done. It's a first-pass check,
-   not a substitute for your own review of anything that actually matters
-   (security, correctness of the core logic, concurrency).
+Order for every search in this repo:
+
+```text
+1. rg / git grep / grep / find / sed / awk     exact symbols, strings, files
+        ↓
+2. the exact file + the relevant line range    read only that range
+        ↓
+3. local AI (tools/lai.py), only for broader context or flow
+   PC101 / Gemma 26B  →  Mac / Qwen 8B (fallback)
+        ↓
+4. specialist agent, only if local AI is unsuitable, unavailable, or the
+   files are excluded from it
+```
+
+1. **Unix search first.** Message kinds, functions, classes, constants and
+   their call sites are found with `rg` (or `git grep` / `grep` / `find`),
+   e.g. `rg "notifications\.post" android macos`, `rg "receiveCallAction" .`,
+   `rg "PeerDelivery" android macos`, `rg "acceptsOverLink" .`. Then open only
+   the relevant range (`sed -n '1340,1420p' path/to/file.kt` or a ranged
+   `Read`). Never call local AI just to find text that `rg` finds at once.
+2. **No duplicate reading.** Once `rg` has given `Pairing.swift:4507`, open
+   that range; do not ask local AI to find it again. Local AI answers "what
+   happens in this relevant code?", never "where is this string?".
+3. **Local AI is the second step**, through the existing `tools/lai.py` and
+   `tools/lai-policy.json` only (no new AI workflow): when a larger part of a
+   file must be understood, a flow traced across several symbols, a larger
+   relevant range digested, or several parts of the code compared, and grep
+   plus the ranges do not give enough context. PC101 / Gemma 26B is the
+   preferred reader; Mac / Qwen 8B is the fallback. Give it the ranges found
+   in step 1, not whole files. Health-check it with one cheap call before
+   relying on it for a task; if it is unreachable, say so and continue with
+   steps 1–2.
+4. **Specialist agent is the next step** when local AI is unavailable,
+   cannot see the needed files, the files are deliberately excluded from
+   it, or the problem needs specialised reasoning or review. Hand it the
+   exact files and line ranges, never the whole repository when a few
+   ranges suffice.
+5. **Forbidden paths stay forbidden.** Files local AI must not see
+   (`tools/lai-policy.json` "forbidden": crypto, handshake, pairing, trust,
+   identity, QR, BLE security, `docs/protocol.md`, security docs, …) are
+   never made reachable for convenience. There the order is
+   `rg`/`grep` → the exact place → Claude / security-reviewer.
+
+Example. Wrong: "find `notifications.post`" → local AI search → local AI
+search → agent → read the whole `Pairing.swift`. Right: `rg
+"notifications.post"` → `PairingCoordinator.kt:…` → `sed` that range → only
+if the flow is still unclear, a PC101/Gemma digest of that range → for a
+security question, Claude / security-reviewer.
 
 Its output is still a smaller model's first-pass draft — always verify
-before acting on a claim that matters. This workflow makes it the default
-first move for research/mapping, not an afterthought.
+before acting on a claim that matters. A local post-edit sanity pass after
+a batch of related edits (e.g. "did every lifecycle-reset site get the new
+field") is optional and never replaces your own review of anything that
+matters (security, core logic, concurrency).
 
 ---
 
