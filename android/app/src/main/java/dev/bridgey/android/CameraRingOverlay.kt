@@ -220,7 +220,9 @@ internal class CameraRingOverlay(private val service: AccessibilityService) {
             gravity = Gravity.TOP or Gravity.START
             layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS
             x = if (open) ring.centerX - islandWidth / 2 else ring.windowLeft
-            y = if (open) ring.centerY - ring.ringRadiusPx - (6 * density).toInt() else ring.windowTop
+            // Open: a floating pill a little below the screen edge (as the iPhone's Dynamic Island),
+            // still around the camera, which sits in its top band.
+            y = if (open) (6 * density).toInt() else ring.windowTop
             title = "Telun camera ring"
         }
     }
@@ -302,6 +304,11 @@ private fun RingContent(ui: RingUi, geometry: RingGeometry, island: @Composable 
             val topLeft = Offset(center.x - radius, center.y - radius)
             val arcSize = androidx.compose.ui.geometry.Size(radius * 2, radius * 2)
             val percent = ui.percent
+            // A black band under any signal, so the cream line reads on light wallpapers too and the
+            // ring looks like a little notch around the camera.
+            if (percent != null || alpha.value > 0f || ui.pending) {
+                drawCircle(Color.Black, radius, center, style = Stroke(width = 6.dp.toPx()))
+            }
             if (percent != null) {
                 // Transfer: an arc from the top, clockwise (a faint full ring when the size is unknown).
                 val fraction = if (percent < 0) 1f else percent / 100f
@@ -314,6 +321,8 @@ private fun RingContent(ui: RingUi, geometry: RingGeometry, island: @Composable 
             if (ui.pending) {
                 // Something new to open: a static dot top-right of the ring.
                 val angle = Math.toRadians(-45.0)
+                drawCircle(Color.Black, 5.dp.toPx(),
+                           Offset(center.x + radius * kotlin.math.cos(Math.toRadians(-45.0)).toFloat(), center.y + radius * kotlin.math.sin(Math.toRadians(-45.0)).toFloat()))
                 drawCircle(Ink.filament, 3.dp.toPx(),
                            Offset(center.x + radius * kotlin.math.cos(angle).toFloat(), center.y + radius * kotlin.math.sin(angle).toFloat()))
             }
@@ -332,18 +341,19 @@ private fun IslandContent(app: BridgeyApplication, onClose: () -> Unit) {
     Column(
         Modifier
             .fillMaxWidth()
-            .background(Color.Black, RoundedCornerShape(28.dp))
-            .padding(horizontal = 18.dp, vertical = 10.dp),
+            .background(Color.Black, RoundedCornerShape(32.dp))
+            .padding(horizontal = 18.dp, vertical = 12.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        // Top band: the Mac left of the camera, its battery right; a tap here closes the island.
+        // Top band around the camera: the state left of it, the battery right; a tap here closes the island.
         Row(Modifier.fillMaxWidth().height(28.dp).clickable(onClick = onClose), verticalAlignment = Alignment.CenterVertically) {
-            Text(device?.item?.name ?: ProductName.DISPLAY, color = Ink.ink, fontWeight = FontWeight.SemiBold, fontSize = 14.sp,
-                 maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
-            Spacer(Modifier.width(56.dp))
-            Text(device?.battery?.current?.let { "${it.level} %" } ?: if (device == null) "Not connected" else "",
-                 color = Ink.muted, fontSize = 13.sp, modifier = Modifier.weight(1f), textAlign = androidx.compose.ui.text.style.TextAlign.End)
+            Text(if (device == null) "Not connected" else if (device.item.bluetoothOnly) "Bluetooth" else "Connected",
+                 color = Ink.muted, fontSize = 13.sp, maxLines = 1, modifier = Modifier.weight(1f))
+            Text(device?.battery?.current?.let { "${it.level} %" } ?: "", color = Ink.muted, fontSize = 13.sp, maxLines = 1)
         }
+        // The Mac's full name gets its own line under the camera.
+        Text(device?.item?.name ?: ProductName.DISPLAY, color = Ink.ink, fontWeight = FontWeight.SemiBold, fontSize = 16.sp,
+             maxLines = 1, overflow = TextOverflow.Ellipsis)
         // One live item: the running transfer, else the newest received file.
         val transfer = state.transfers.firstOrNull { it.active }
         val file = state.recentFiles.firstOrNull()
