@@ -623,6 +623,7 @@ private fun BridgeyApp(
                 onPocketModeChanged = onRequestPocketMode,
                 onAutoPocketDetectionChanged = settings::setAutoPocketDetectionEnabled,
                 onRefuseSensitiveClipboardChanged = settings::setRefuseSensitiveClipboard,
+                onCameraRingChanged = settings::setCameraRingEnabled,
                 onOpenKvmAccessibilitySettings = onOpenKvmAccessibilitySettings,
                 kvmAccessibilityEnabled = kvmAccessibilityEnabled,
                 onForget = actions::forget,
@@ -921,6 +922,7 @@ private fun SettingsScreen(
     onPocketModeChanged: (Boolean) -> Unit,
     onAutoPocketDetectionChanged: (Boolean) -> Unit,
     onRefuseSensitiveClipboardChanged: (Boolean) -> Unit,
+    onCameraRingChanged: (Boolean) -> Unit,
     onOpenKvmAccessibilitySettings: () -> Unit,
     kvmAccessibilityEnabled: Boolean,
     onForget: (String) -> Unit,
@@ -1133,6 +1135,16 @@ private fun SettingsScreen(
 
             page == SettingsPage.LABS -> {
                 item { SettingsNote(null, "Early features. They may change or go away.") }
+                item { SettingsHeader("Camera ring") }
+                item {
+                    SettingsSwitch("Camera ring · Beta", "A thin ring around the camera shows what your Mac sends; tap it for your Mac, the last file and quick actions.",
+                                   state.cameraRingEnabled, true, onChanged = onCameraRingChanged)
+                }
+                // The ring is drawn by Telun's accessibility service (the same as Control from Mac).
+                if (state.cameraRingEnabled && !kvmAccessibilityEnabled) item {
+                    SettingsAction("Needs Telun's accessibility service", "Android draws over the status bar only for an accessibility service. It does not read the screen.",
+                                   "Open", onOpenKvmAccessibilitySettings)
+                }
                 item { SettingsHeader("Screen") }
                 item {
                     SettingsSwitch("Remote Start · Beta", "Let a trusted Mac start showing this phone's screen without opening ${ProductName.DISPLAY}.",

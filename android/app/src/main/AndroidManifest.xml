@@ -121,6 +121,14 @@
                 android:resource="@xml/share_targets" />
         </activity>
         <!-- "Send to Mac" in the text-selection menu: sends only the selected text, no UI. -->
+        <!-- The camera ring's "Send Files": the system picker, then the files go to that Mac. -->
+        <activity
+            android:name=".PickAndSendActivity"
+            android:excludeFromRecents="true"
+            android:exported="false"
+            android:noHistory="false"
+            android:taskAffinity="dev.bridgey.android.clipboard_action"
+            android:theme="@style/Theme.Bridgey.Transparent" />
         <activity
             android:name=".SendTextToMacActivity"
             android:excludeFromRecents="true"

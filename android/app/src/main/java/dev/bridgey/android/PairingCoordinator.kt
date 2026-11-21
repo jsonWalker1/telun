@@ -299,6 +299,10 @@ class PairingCoordinator(
     val fileTransfers: StateFlow<Map<String, FileTransferState>> = mutableFileTransfers.asStateFlow()
     private val recentFilesStore = RecentFiles.Store(context.applicationContext.getSharedPreferences("bridgey.recent_files", Context.MODE_PRIVATE))
     private val mutableRecentFiles = MutableStateFlow(recentFilesStore.load())
+    private val mutableClipboardArrivals = MutableStateFlow(0)
+    /** Bumped each time a Mac's clipboard lands on this phone (the camera ring blinks). */
+    val clipboardArrivals: StateFlow<Int> = mutableClipboardArrivals.asStateFlow()
+
     /** Home's Recently Received: files from Macs, newest first (the files stay in Download/Telun). */
     val recentFiles: StateFlow<List<RecentFile>> = mutableRecentFiles.asStateFlow()
 
@@ -3293,6 +3297,7 @@ class PairingCoordinator(
             ClipData.newPlainText("${ProductName.DISPLAY}", text)
         }
         appContext.getSystemService(ClipboardManager::class.java).setPrimaryClip(clip)
+        mutableClipboardArrivals.update { it + 1 }
         diagnostics.record("clipboard", if (rich) "rich_received" else "text_received", outcome = "ble")
         send(sender, "clipboard.ack", ByteArray(0), messageId, DeliveryClass.SMALL_CONTROL)
     }
@@ -3371,6 +3376,7 @@ class PairingCoordinator(
             ClipData.newPlainText("${ProductName.DISPLAY}", text)
         }
         appContext.getSystemService(ClipboardManager::class.java).setPrimaryClip(clip)
+        mutableClipboardArrivals.update { it + 1 }
         diagnostics.record("clipboard", if (rich) "rich_received" else "text_received")
         android.util.Log.i("Bridgey", "PLUGIN clipboard received")
         current.send(Message(kind = "clipboard.ack", sessionId = current.id, messageId = messageId))

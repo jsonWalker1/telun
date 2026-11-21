@@ -69,20 +69,28 @@ class BridgeyAccessibilityService : AccessibilityService() {
     private var scrollCurrentX = 0f
     private var scrollCurrentY = 0f
 
+    /** Labs: the camera ring + island (reskin §5.4) lives in this service's overlay window. */
+    private var cameraRing: CameraRingOverlay? = null
+
     override fun onServiceConnected() {
         super.onServiceConnected()
         instance = this
         Log.i(TAG, "KVM accessibility service connected")
+        cameraRing = CameraRingOverlay(this).also { it.start() }
     }
 
     override fun onUnbind(intent: android.content.Intent?): Boolean {
         Log.i(TAG, "KVM accessibility service disabled by user")
+        cameraRing?.stop()
+        cameraRing = null
         instance = null
         currentStroke = null
         return super.onUnbind(intent)
     }
 
     override fun onDestroy() {
+        cameraRing?.stop()
+        cameraRing = null
         instance = null
         currentStroke = null
         super.onDestroy()
