@@ -205,7 +205,8 @@ internal class CameraRingOverlay(private val service: AccessibilityService) {
         val ring = geometry!!
         val density = service.resources.displayMetrics.density
         val screenWidth = windowManager.currentWindowMetrics.bounds.width()
-        val islandWidth = minOf(screenWidth - (24 * density).toInt(), (340 * density).toInt())
+        // Wide enough to cover the status bar (clock, battery) under it: screen width − 2 × 8 dp.
+        val islandWidth = screenWidth - (16 * density).toInt()
         return WindowManager.LayoutParams(
             if (open) islandWidth else ring.windowSizePx,
             if (open) WindowManager.LayoutParams.WRAP_CONTENT else ring.windowSizePx,
@@ -294,43 +295,59 @@ private fun RingContent(ui: RingUi, geometry: RingGeometry, island: @Composable 
         Modifier
             .size(sizeDp)
             .clickable(onClick = onTap)
-            .semantics { contentDescription = "${ProductName.DISPLAY}: open the island" },
+            .semantics { contentDescription = "${ProductName.DISPLAY}: show your Mac" },
         contentAlignment = Alignment.Center,
     ) {
         Canvas(Modifier.fillMaxSize()) {
-            val radius = geometry.ringRadiusPx.toFloat()
+            // ux 2026-11-21: while there is a signal, a solid black disc around the camera (a little
+            // notch), the cream arc 2 dp wide, 3 dp inside its edge; nothing at all at rest.
+            val disc = geometry.ringRadiusPx + 3.dp.toPx()
+            val radius = disc - 4.dp.toPx()
             val center = Offset(size.width / 2, size.height / 2)
             val stroke = Stroke(width = 2.dp.toPx())
             val topLeft = Offset(center.x - radius, center.y - radius)
             val arcSize = androidx.compose.ui.geometry.Size(radius * 2, radius * 2)
             val percent = ui.percent
-            // A black band under any signal, so the cream line reads on light wallpapers too and the
-            // ring looks like a little notch around the camera.
-            if (percent != null || alpha.value > 0f || ui.pending) {
-                drawCircle(Color.Black, radius, center, style = Stroke(width = 6.dp.toPx()))
-            }
+            if (percent != null || alpha.value > 0f || ui.pending) drawCircle(Color.Black, disc, center)
             if (percent != null) {
-                // Transfer: an arc from the top, clockwise (a faint full ring when the size is unknown).
-                val fraction = if (percent < 0) 1f else percent / 100f
-                drawArc(Ink.filament.copy(alpha = if (percent < 0) 0.35f else 1f), -90f, 360f * fraction, false,
-                        topLeft, arcSize, style = stroke)
+                // Transfer: a faint track, the arc from the top, clockwise (at least 8° so it reads as progress).
+                drawCircle(Ink.filament.copy(alpha = 0.2f), radius, center, style = stroke)
+                val sweepDegrees = if (percent < 0) 0f else maxOf(8f, 360f * percent / 100f)
+                drawArc(Ink.filament, -90f, sweepDegrees, false, topLeft, arcSize, style = stroke)
             }
             if (alpha.value > 0f) {
                 drawArc(Ink.filament.copy(alpha = alpha.value), -90f, 360f * sweep.value, false, topLeft, arcSize, style = stroke)
             }
             if (ui.pending) {
-                // Something new to open: a static dot top-right of the ring.
+                // Something new to open: a 5 dp cream dot on the disc's rim at 45°, inside the black.
                 val angle = Math.toRadians(-45.0)
-                drawCircle(Color.Black, 5.dp.toPx(),
-                           Offset(center.x + radius * kotlin.math.cos(Math.toRadians(-45.0)).toFloat(), center.y + radius * kotlin.math.sin(Math.toRadians(-45.0)).toFloat()))
-                drawCircle(Ink.filament, 3.dp.toPx(),
+                drawCircle(Ink.filament, 2.5.dp.toPx(),
                            Offset(center.x + radius * kotlin.math.cos(angle).toFloat(), center.y + radius * kotlin.math.sin(angle).toFloat()))
             }
         }
     }
 }
 
-/** The island: the Mac (name, battery), one live item, the Mac's commands; the camera in the band. */
+/** The island's tiles (reskin §5.4): Clipboard · Send files · Link to Mac · Ring Mac. */
+internal enum class IslandTile(val title: String) {
+    CLIPBOARD("Clipboard"), SEND_FILES("Send files"), LINK("Link to Mac"), RING("Ring Mac"), STOP_RING("Stop ringing");
+
+    companion object {
+        /** What this Mac offers now, in the spec's order. */
+        fun of(device: DeviceState): List<IslandTile> = buildList {
+            if (DeviceCommand.CLIPBOARD in device.commands) add(CLIPBOARD)
+            if (DeviceCommand.SEND_FILE in device.commands) add(SEND_FILES)
+            if (device.takesWebLinks) add(LINK)
+            if (DeviceCommand.STOP_RING in device.commands) add(STOP_RING)
+            else if (DeviceCommand.RING in device.commands) add(RING)
+        }
+    }
+}
+
+/** A name as it is shown (runs of spaces collapsed). */
+internal fun shownName(name: String): String = name.trim().replace(Regex("\\s+"), " ")
+
+/** The island: state + Mac battery around the camera, the Mac's name, one live item, the tiles. */
 @Composable
 private fun IslandContent(app: BridgeyApplication, onClose: () -> Unit) {
     val store = remember { AppStateStore(app.pairing, app.discovery, app.settings) }
@@ -342,68 +359,131 @@ private fun IslandContent(app: BridgeyApplication, onClose: () -> Unit) {
         Modifier
             .fillMaxWidth()
             .background(Color.Black, RoundedCornerShape(32.dp))
-            .padding(horizontal = 18.dp, vertical = 12.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
+            .padding(horizontal = 20.dp, vertical = 12.dp),
     ) {
-        // Top band around the camera: the state left of it, the battery right; a tap here closes the island.
-        Row(Modifier.fillMaxWidth().height(28.dp).clickable(onClick = onClose), verticalAlignment = Alignment.CenterVertically) {
+        // Top band around the camera: the state left of it, the Mac's battery right; a tap here closes.
+        Row(
+            Modifier.fillMaxWidth().height(28.dp).clickable(onClickLabel = "Close", onClick = onClose),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
             Text(if (device == null) "Not connected" else if (device.item.bluetoothOnly) "Bluetooth" else "Connected",
                  color = Ink.muted, fontSize = 13.sp, maxLines = 1, modifier = Modifier.weight(1f))
-            Text(device?.battery?.current?.let { "${it.level} %" } ?: "", color = Ink.muted, fontSize = 13.sp, maxLines = 1)
-        }
-        // The Mac's full name gets its own line under the camera.
-        Text(device?.item?.name ?: ProductName.DISPLAY, color = Ink.ink, fontWeight = FontWeight.SemiBold, fontSize = 16.sp,
-             maxLines = 1, overflow = TextOverflow.Ellipsis)
-        // One live item: the running transfer, else the newest received file.
-        val transfer = state.transfers.firstOrNull { it.active }
-        val file = state.recentFiles.firstOrNull()
-        when {
-            transfer != null -> Text("${if (transfer.outgoing) "↑" else "↓"} ${transfer.name}  ${transfer.progressPercent?.let { "$it %" } ?: ""}",
-                                     color = Ink.ink, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            file != null -> Text("Last received: ${file.name}", color = Ink.ink, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis,
-                                 modifier = Modifier.fillMaxWidth().clickable {
-                                     onClose()
-                                     runCatching {
-                                         context.startActivity(Intent(Intent.ACTION_VIEW).setDataAndType(Uri.parse(file.uri), file.mimeType)
-                                             .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK))
-                                     }
-                                 })
-        }
-        if (device != null) {
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                device.commands.take(4).forEach { command ->
-                    val (title, label) = DeviceBand.look(command, device.item.name)
-                    Box(
-                        Modifier
-                            .weight(1f)
-                            .height(52.dp)
-                            .background(Ink.chip, RoundedCornerShape(14.dp))
-                            .clickable { onClose(); RingActions.run(context, app, command, device.id) }
-                            .semantics { contentDescription = label },
-                        contentAlignment = Alignment.Center,
-                    ) { Text(title, color = Ink.ink, fontSize = 12.sp, maxLines = 1) }
+            device?.battery?.current?.let { battery ->
+                Row(verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier.semantics(mergeDescendants = true) { contentDescription = "Mac battery ${battery.level} percent" }) {
+                    BatteryGlyph(battery.level)
+                    Spacer(Modifier.width(6.dp))
+                    Text("${battery.level} %", color = Ink.muted, fontSize = 13.sp)
                 }
             }
         }
-        Spacer(Modifier.height(2.dp))
+        Spacer(Modifier.height(4.dp))
+        // The Mac's name; a tap opens Telun.
+        Text(
+            device?.item?.name?.let(::shownName) ?: ProductName.DISPLAY,
+            color = Ink.ink, fontWeight = FontWeight.SemiBold, fontSize = 17.sp, maxLines = 1, overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.fillMaxWidth().clickable(onClickLabel = "Open ${ProductName.DISPLAY}") {
+                onClose()
+                context.startActivity(Intent(context, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+            },
+        )
+        Spacer(Modifier.height(12.dp))
+        // One live item: the running transfer (a thin bar), else the newest received file ("Open").
+        val transfer = state.transfers.firstOrNull { it.active }
+        val file = state.recentFiles.firstOrNull()
+        when {
+            transfer != null -> Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text("${if (transfer.outgoing) "Sending" else "Receiving"} · ${transfer.name}", color = Ink.ink, fontSize = 13.sp,
+                     maxLines = 1, overflow = TextOverflow.Ellipsis)
+                val percent = transfer.progressPercent
+                if (percent != null) {
+                    androidx.compose.material3.LinearProgressIndicator(progress = { percent / 100f }, color = Ink.filament,
+                        trackColor = Ink.chip, modifier = Modifier.fillMaxWidth().height(2.dp))
+                } else {
+                    androidx.compose.material3.LinearProgressIndicator(color = Ink.filament, trackColor = Ink.chip,
+                        modifier = Modifier.fillMaxWidth().height(2.dp))
+                }
+            }
+            file != null -> Row(
+                Modifier.fillMaxWidth().clickable(onClickLabel = "Open ${file.name}") {
+                    onClose()
+                    runCatching {
+                        context.startActivity(Intent(Intent.ACTION_VIEW).setDataAndType(Uri.parse(file.uri), file.mimeType)
+                            .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK))
+                    }
+                },
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text("Received · ${file.name}", color = Ink.ink, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                     modifier = Modifier.weight(1f))
+                Spacer(Modifier.width(12.dp))
+                Text("Open", color = Ink.filament, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+            }
+        }
+        if (device != null) {
+            Spacer(Modifier.height(12.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                IslandTile.of(device).forEach { tile ->
+                    Box(
+                        Modifier
+                            .weight(1f)
+                            .height(64.dp)
+                            .background(Ink.chip, RoundedCornerShape(16.dp))
+                            .clickable { onClose(); RingActions.run(context, app, tile, device.id) }
+                            .semantics { contentDescription = RingActions.label(tile, shownName(device.item.name)) },
+                        contentAlignment = Alignment.Center,
+                    ) { Text(tile.title, color = Ink.ink, fontSize = 14.sp, maxLines = 1, softWrap = false) }
+                }
+            }
+        }
+        Spacer(Modifier.height(4.dp))
     }
 }
 
-/** The island's commands: those that need this app in front (clipboard, file picker) open a small activity. */
+/** A small battery outline filled to [level] (the Mac's, beside its percent). */
+@Composable
+private fun BatteryGlyph(level: Int) {
+    Canvas(Modifier.size(width = 20.dp, height = 10.dp)) {
+        val body = androidx.compose.ui.geometry.Size(size.width - 2.dp.toPx(), size.height)
+        drawRoundRect(Ink.muted, size = body, cornerRadius = androidx.compose.ui.geometry.CornerRadius(2.dp.toPx()),
+                      style = Stroke(width = 1.dp.toPx()))
+        val inset = 2.dp.toPx()
+        drawRect(Ink.muted, Offset(inset, inset),
+                 androidx.compose.ui.geometry.Size((body.width - inset * 2) * level.coerceIn(0, 100) / 100f, body.height - inset * 2))
+        drawRect(Ink.muted, Offset(body.width + 0.5.dp.toPx(), size.height * 0.3f),
+                 androidx.compose.ui.geometry.Size(1.5.dp.toPx(), size.height * 0.4f))
+    }
+}
+
+/** The island's tiles: those that need this app in front (clipboard, a link, the file picker) open a small activity. */
 internal object RingActions {
-    fun run(context: Context, app: BridgeyApplication, command: DeviceCommand, deviceId: String) {
-        when (command) {
+    fun label(tile: IslandTile, macName: String): String = when (tile) {
+        IslandTile.CLIPBOARD -> "Send clipboard to $macName"
+        IslandTile.SEND_FILES -> "Send files to $macName"
+        IslandTile.LINK -> "Send the copied link to $macName"
+        IslandTile.RING -> "Ring $macName"
+        IslandTile.STOP_RING -> "Stop ringing $macName"
+    }
+
+    fun run(context: Context, app: BridgeyApplication, tile: IslandTile, deviceId: String) {
+        when (tile) {
             // Android lets an app read the clipboard only while it is in front.
-            DeviceCommand.CLIPBOARD -> context.startActivity(
+            IslandTile.CLIPBOARD -> context.startActivity(
                 Intent(context, ClipboardCaptureActivity::class.java)
                     .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_NO_ANIMATION),
             )
-            DeviceCommand.SEND_FILE -> if (app.pairing.requireNetwork(deviceId)) context.startActivity(
+            IslandTile.LINK -> context.startActivity(
+                Intent(context, ClipboardCaptureActivity::class.java)
+                    .putExtra(ClipboardCaptureActivity.EXTRA_LINK_TO, deviceId)
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_NO_ANIMATION),
+            )
+            IslandTile.SEND_FILES -> if (app.pairing.requireNetwork(deviceId)) context.startActivity(
                 Intent(context, PickAndSendActivity::class.java)
                     .putExtra(PickAndSendActivity.EXTRA_DEVICE_ID, deviceId)
                     .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
             )
-            else -> PairingActions(app.pairing).perform(command, deviceId)
+            IslandTile.RING -> PairingActions(app.pairing).perform(DeviceCommand.RING, deviceId)
+            IslandTile.STOP_RING -> PairingActions(app.pairing).perform(DeviceCommand.STOP_RING, deviceId)
         }
     }
 }

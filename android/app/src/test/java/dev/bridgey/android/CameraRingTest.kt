@@ -47,4 +47,8 @@ class CameraRingTest {
         assertFalse(RingEvents.pending(inputs, seenFile = "content://a"))
         assertFalse(RingEvents.pending(RingInputs(), seenFile = null))
     }
+
+    @Test fun namesShowWithSingleSpaces() {
+        assertEquals("Tomáš MacBook Air M4 můj", shownName(" Tomáš  MacBook Air M4 můj "))
+    }
 }
