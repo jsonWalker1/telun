@@ -156,7 +156,10 @@ internal class PhotoSyncManager(
         val projection = arrayOf(MediaStore.MediaColumns._ID, MediaStore.MediaColumns.DATE_MODIFIED, MediaStore.MediaColumns.SIZE)
         val results = mutableListOf<MediaAssetRef>()
         runCatching {
-            appContext.contentResolver.query(collection, projection, null, null, "${MediaStore.MediaColumns.DATE_MODIFIED} DESC")?.use { cursor ->
+            // Never this app's own files: a photo received from a Mac (Download/Telun) would otherwise
+            // go straight back to the Mac as a "new photo" (found on hardware 2026-11-21).
+            val (selection, args) = ownFilesExcluded(appContext.packageName)
+            appContext.contentResolver.query(collection, projection, selection, args, "${MediaStore.MediaColumns.DATE_MODIFIED} DESC")?.use { cursor ->
                 val idIndex = cursor.getColumnIndexOrThrow(MediaStore.MediaColumns._ID)
                 val dateIndex = cursor.getColumnIndexOrThrow(MediaStore.MediaColumns.DATE_MODIFIED)
                 val sizeIndex = cursor.getColumnIndexOrThrow(MediaStore.MediaColumns.SIZE)
@@ -169,6 +172,11 @@ internal class PhotoSyncManager(
     }
 
     private companion object {
+        fun ownFilesExcluded(packageName: String): Pair<String?, Array<String>?> =
+            if (android.os.Build.VERSION.SDK_INT >= 29) {
+                "${MediaStore.MediaColumns.OWNER_PACKAGE_NAME} IS NULL OR ${MediaStore.MediaColumns.OWNER_PACKAGE_NAME} != ?" to arrayOf(packageName)
+            } else null to null
+
         const val KEY_SYNCED = "synced_keys"
         const val KEY_BASELINE_SEEDED = "baseline_seeded"
     }

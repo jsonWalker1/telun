@@ -57,9 +57,11 @@ internal data class RingGeometry(val centerX: Int, val centerY: Int, val ringRad
         fun from(left: Int, top: Int, right: Int, bottom: Int, screenWidthPx: Int, ringPaddingPx: Int, hitPx: Int): RingGeometry? {
             val width = right - left
             val height = bottom - top
-            // A punch hole is roughly round and small; a wide notch or a waterfall edge is not one.
-            if (width <= 0 || height <= 0 || width > screenWidthPx / 4 || width > height * 2 || height > width * 2) return null
-            val radius = maxOf(width, height) / 2 + ringPaddingPx
+            // A punch hole is small; a wide notch or a waterfall edge is not one. Samsung reports the
+            // hole as a strip from the top edge to the status bar's bottom (S23 Ultra: 72 × 125 px),
+            // so the hole is the strip's width, centred in it.
+            if (width <= 0 || height <= 0 || width > screenWidthPx / 4 || width > height * 2) return null
+            val radius = minOf(width, height) / 2 + ringPaddingPx
             return RingGeometry((left + right) / 2, (top + bottom) / 2, radius, maxOf(hitPx, radius * 2 + ringPaddingPx * 2))
         }
     }

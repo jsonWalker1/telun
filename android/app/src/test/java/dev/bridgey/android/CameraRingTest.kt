@@ -18,6 +18,14 @@ class CameraRingTest {
         assertEquals(474, ring.windowLeft)
     }
 
+    @Test fun samsungsStripCutoutGivesARingAroundTheHoleNotTheStrip() {
+        // S23 Ultra (dumpsys): boundingRect 684,0 - 756,125, a 72 px wide strip down to the status bar's bottom.
+        val ring = RingGeometry.from(684, 0, 756, 125, 1440, ringPaddingPx = 19, hitPx = 180)!!
+        assertEquals(720, ring.centerX)
+        assertEquals(62, ring.centerY)
+        assertEquals(55, ring.ringRadiusPx)
+    }
+
     @Test fun aWideNotchOrNoCutoutGivesNoRing() {
         assertNull(RingGeometry.from(300, 0, 780, 80, 1080, 8, 132))
         assertNull(RingGeometry.from(null, 1080, 8, 132))
