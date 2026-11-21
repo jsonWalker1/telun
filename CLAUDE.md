@@ -18,9 +18,12 @@ Available specialist agents (project-local, `.claude/agents/`):
 - **security-reviewer** — security review against an explicit attacker
   model (handshake/crypto, pairing/trust, transport authorization,
   permissions/input capture, privacy of exports/logs)
+- **marketing-specialist** — go-to-market for Telun (positioning, launch
+  plan, landing/store copy, pricing, demo-video scripts)
 
-All five are read-only (Read/Grep/Glob only — no Edit/Write/Bash): they
-analyze and advise, they do not implement or modify files.
+All six are read-only (Read/Grep/Glob only — no Edit/Write/Bash; the
+marketing-specialist also has WebSearch/WebFetch for market research):
+they analyze and advise, they do not implement or modify files.
 
 ### When to use them
 
@@ -84,10 +87,11 @@ For "add Call Continuity"-scale feature work, a reasonable breakdown:
 For a trivial fix, skip straight to implementation.
 
 This is a small, useful engineering team — not an autonomous swarm. Do
-not add agents beyond these five without deliberate reconsideration of
+not add agents beyond these six without deliberate reconsideration of
 this document. (security-reviewer was added deliberately on 2026-10-23,
 at the user's request, because of Bridgey's custom crypto, BLE transport
-and input-capture surface.)
+and input-capture surface; marketing-specialist on 2026-11-22, at the
+user's request, for Telun's launch and promotion.)
 
 ---
 
@@ -217,6 +221,6 @@ matters (security, core logic, concurrency).
   SECURITY-TOUCH flag means read the whole diff and decide on security-reviewer.
 - One Claude session per batch: start from `.lai/HANDOFF.md` (git-excluded),
   not from the previous conversation; end the batch by updating it.
-- No additional specialist agents beyond the five listed above.
+- No additional specialist agents beyond the six listed above.
 - No autonomous multi-agent orchestration framework — keep delegation
   explicit and judgment-driven.
