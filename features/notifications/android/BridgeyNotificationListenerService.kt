@@ -95,6 +95,8 @@ class BridgeyNotificationListenerService : NotificationListenerService() {
             text = notification.extras.getCharSequence(Notification.EXTRA_TEXT)?.toString()?.trim().orEmpty(),
             shortcutId = notification.shortcutId,
             isTelephonyCall = notification.category == Notification.CATEGORY_CALL && isTelephonyCall(sbn),
+            isMediaPlayer = notification.extras.containsKey(Notification.EXTRA_MEDIA_SESSION) ||
+                notification.category == Notification.CATEGORY_TRANSPORT,
         )
     }
 
@@ -699,6 +701,8 @@ internal data class NotificationEligibilityInput(
     val shortcutId: String?,
     /** CATEGORY_CALL from the phone process or dialer ([isTelephonyCallSource]); false = VoIP. */
     val isTelephonyCall: Boolean = false,
+    /** A player's notification (it carries a media session): the Mac shows music in its player. */
+    val isMediaPlayer: Boolean = false,
 )
 
 /**
@@ -724,6 +728,9 @@ internal fun eligibleNotificationId(
     val isCall = input.category == Notification.CATEGORY_CALL
     if (input.flags and Notification.FLAG_GROUP_SUMMARY != 0 && !isCall) return null
     if (shouldIgnoreOngoingNotification(input.flags, input.category)) return null
+    // Spotify & co. repost their player notification on every play/pause (paused ones are not
+    // ongoing): never a Mac notification; the Mac's player and the notch show the music.
+    if (input.isMediaPlayer) return null
     if (input.visibility == Notification.VISIBILITY_SECRET) return null
     if (input.rankingImportance != null && input.rankingImportance <= NotificationManager.IMPORTANCE_MIN) return null
     if (input.title.isEmpty() && input.text.isEmpty()) return null

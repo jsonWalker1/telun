@@ -4868,6 +4868,11 @@ final class PairingCoordinator: ObservableObject {
         if resync { content.interruptionLevel = .passive }
         if lastNotificationSoundTimestamp.count > 500 { lastNotificationSoundTimestamp.removeAll() }
         lastNotificationSoundTimestamp[identifier] = max(lastNotificationSoundTimestamp[identifier] ?? 0, payload.timestamp)
+        // User decision 2026-11-20: with the notch on, the notch tells you everything and nothing goes
+        // to Notification Center (the moment above, history if it is on). Calls ring in the notch.
+        // Nothing already delivered is removed here: that would read as a Clear All and dismiss the
+        // phone's notifications.
+        if settings.notchIslandEnabled { return }
         if let attachment = notificationIconAttachment(for: payload) {
             content.attachments = [attachment]
         }

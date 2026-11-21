@@ -23,10 +23,17 @@ class NotificationReconciliationTest {
         text: String = "Ahoj",
         shortcutId: String? = "112575488491769@lid",
         isTelephonyCall: Boolean = false,
-    ) = NotificationEligibilityInput(key, packageName, flags, category, visibility, importance, title, text, shortcutId, isTelephonyCall)
+        isMediaPlayer: Boolean = false,
+    ) = NotificationEligibilityInput(key, packageName, flags, category, visibility, importance, title, text, shortcutId, isTelephonyCall, isMediaPlayer)
 
     private fun id(input: NotificationEligibilityInput, idleCall: Boolean = false, enabled: Boolean = true) =
         eligibleNotificationId(input, own, isApplicationEnabled = { enabled }, isIdleCall = { idleCall })
+
+    @Test fun aPlayersNotificationIsNeverMirroredEvenWhenPaused() {
+        // Paused Spotify: not ongoing, reposted on every play/pause.
+        assertNull(id(input(packageName = "com.spotify.music", category = Notification.CATEGORY_TRANSPORT, isMediaPlayer = true)))
+        assertNotNull(id(input()))
+    }
 
     // Identity
 
