@@ -25,6 +25,8 @@ class ManifestPermissionsTest {
                 "android.permission.WRITE_SECURE_SETTINGS",
                 "android.permission.CHANGE_WIFI_MULTICAST_STATE",
                 "android.permission.POST_NOTIFICATIONS",
+                // Android 16 Live Updates for file transfers (normal permission, 2026-11-21).
+                "android.permission.POST_PROMOTED_NOTIFICATIONS",
                 "android.permission.FOREGROUND_SERVICE",
                 "android.permission.FOREGROUND_SERVICE_CONNECTED_DEVICE",
                 "android.permission.FOREGROUND_SERVICE_MEDIA_PROJECTION",

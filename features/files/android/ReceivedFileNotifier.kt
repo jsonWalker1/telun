@@ -24,28 +24,46 @@ object ReceivedFileNotifier {
                 description = "Files received from paired ${ProductName.DISPLAY} devices"
             },
         )
-        val intent = Intent()
-            .setComponent(ComponentName(context, OpenReceivedFileActivity::class.java)).apply {
-            data = uri
-            putExtra(OpenReceivedFileActivity.EXTRA_MIME_TYPE, mimeType)
-            flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
-        }
-        val pendingIntent = PendingIntent.getActivity(
+        fun open(folder: Boolean, request: Int) = PendingIntent.getActivity(
             context,
-            uri.toString().hashCode(),
-            intent,
+            request,
+            Intent().setComponent(ComponentName(context, OpenReceivedFileActivity::class.java)).apply {
+                data = uri
+                putExtra(OpenReceivedFileActivity.EXTRA_MIME_TYPE, mimeType)
+                putExtra(OpenReceivedFileActivity.EXTRA_FOLDER, folder)
+                flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
+            },
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
         )
+        val id = uri.toString().hashCode()
+        val share = PendingIntent.getActivity(
+            context,
+            id + 2,
+            Intent.createChooser(
+                Intent(Intent.ACTION_SEND).setType(mimeType).putExtra(Intent.EXTRA_STREAM, uri)
+                    .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION),
+                null,
+            ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+        )
+        // A photo shows itself (thumbnail); tapping opens the file, as on the Mac's notch.
+        val thumbnail = if (android.os.Build.VERSION.SDK_INT >= 29) {
+            runCatching { context.contentResolver.loadThumbnail(uri, android.util.Size(256, 256), null) }.getOrNull()
+        } else null
         manager.notify(
-            uri.toString().hashCode(),
+            id,
             Notification.Builder(context, CHANNEL_ID)
                 .setSmallIcon(dev.bridgey.android.R.drawable.ic_bridgey_notification)
-                .setContentTitle("File received from $from")
-                .setContentText(name)
+                .setColor(Ink.FILAMENT.toInt())
+                .setContentTitle(name)
+                .setContentText("From $from")
                 .setSubText("Download/${ProductName.DISPLAY}")
-                .setContentIntent(pendingIntent)
+                .setLargeIcon(thumbnail)
+                .setContentIntent(open(folder = false, request = id))
+                .addAction(Notification.Action.Builder(null, "Share", share).build())
+                .addAction(Notification.Action.Builder(null, "Show in folder", open(folder = true, request = id + 1)).build())
                 .setAutoCancel(true)
-                .setCategory(Notification.CATEGORY_PROGRESS)
+                .setCategory(Notification.CATEGORY_STATUS)
                 .build(),
         )
     }
@@ -56,6 +74,7 @@ class OpenReceivedFileActivity : Activity() {
         super.onCreate(savedInstanceState)
         val fileUri = intent?.data
         val mimeType = intent?.getStringExtra(EXTRA_MIME_TYPE) ?: "application/octet-stream"
+        val wantsFolder = intent?.getBooleanExtra(EXTRA_FOLDER, false) == true
         val folderUri = DocumentsContract.buildDocumentUri(
             "com.android.externalstorage.documents",
             "primary:Download/${ProductName.DISPLAY}",
@@ -65,21 +84,23 @@ class OpenReceivedFileActivity : Activity() {
             addCategory(Intent.CATEGORY_OPENABLE)
             flags = Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK
         }
-        val openedFolder = folderIntent.resolveActivity(packageManager) != null &&
-            runCatching { startActivity(folderIntent) }.isSuccess
-        if (!openedFolder && fileUri != null) {
-            val fileIntent = Intent(Intent.ACTION_VIEW).apply {
-                setDataAndType(fileUri, mimeType)
+        val fileIntent = fileUri?.let {
+            Intent(Intent.ACTION_VIEW).apply {
+                setDataAndType(it, mimeType)
                 addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
             }
-            if (runCatching { startActivity(fileIntent) }.isFailure) {
-                Toast.makeText(this, "File saved to Download/${ProductName.DISPLAY}", Toast.LENGTH_LONG).show()
-            }
+        }
+        // The file itself first (folder only when asked or when no app opens the file).
+        val opened = if (wantsFolder) runCatching { startActivity(folderIntent) }.isSuccess
+        else fileIntent != null && runCatching { startActivity(fileIntent) }.isSuccess
+        if (!opened && !(runCatching { startActivity(folderIntent) }.isSuccess)) {
+            Toast.makeText(this, "File saved to Download/${ProductName.DISPLAY}", Toast.LENGTH_LONG).show()
         }
         finish()
     }
 
     companion object {
         const val EXTRA_MIME_TYPE = "dev.bridgey.android.extra.MIME_TYPE"
+        const val EXTRA_FOLDER = "dev.bridgey.android.extra.OPEN_FOLDER"
     }
 }

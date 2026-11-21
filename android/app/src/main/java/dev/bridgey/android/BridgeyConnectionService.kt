@@ -186,9 +186,20 @@ class BridgeyConnectionService : Service() {
                 .setOnlyAlertOnce(true)
                 .setOngoing(true)
                 .setCategory(android.app.Notification.CATEGORY_PROGRESS)
-                .addAction(android.R.drawable.ic_menu_close_clear_cancel, "Cancel this file", cancelTransfer)
-            transfer.progressPercent?.let { builder.setProgress(100, it, false) }
-                ?: builder.setProgress(0, 0, true)
+                .setColor(Ink.FILAMENT.toInt())
+                .addAction(android.R.drawable.ic_menu_close_clear_cancel, "Cancel", cancelTransfer)
+            if (android.os.Build.VERSION.SDK_INT >= 36) {
+                // Android 16 Live Update (status-bar chip, Samsung Now Bar where supported): a
+                // ProgressStyle notification that asks to be promoted; ignored where it isn't offered.
+                val style = android.app.Notification.ProgressStyle()
+                transfer.progressPercent?.let { style.setProgress(it) } ?: style.setProgressIndeterminate(true)
+                builder.setStyle(style)
+                transfer.progressPercent?.let { builder.setShortCriticalText("$it%") }
+                builder.addExtras(android.os.Bundle().apply { putBoolean(EXTRA_REQUEST_PROMOTED_ONGOING, true) })
+            } else {
+                transfer.progressPercent?.let { builder.setProgress(100, it, false) }
+                    ?: builder.setProgress(0, 0, true)
+            }
             notificationManager.notify(
                 notificationId,
                 builder.build(),
@@ -277,10 +288,15 @@ class BridgeyConnectionService : Service() {
                 .setAction(ACTION_TURN_OFF),
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
         )
+        val pairing = (application as BridgeyApplication).pairing
+        val connectedDeviceId = (pairing.state.value as? PairingState.Connected)?.deviceId
+        // Reskin §5.3: the Mac's name and one useful action ("Telun" only while no Mac is there).
+        val (title, text) = ongoingNotificationText(pairing.state.value, status)
         val notification = android.app.Notification.Builder(this, CHANNEL_ID)
             .setSmallIcon(dev.bridgey.android.R.drawable.ic_bridgey_notification)
-            .setContentTitle("${ProductName.DISPLAY}")
-            .setContentText(status)
+            .setColor(Ink.FILAMENT.toInt())
+            .setContentTitle(title)
+            .setContentText(text)
             .setCategory(android.app.Notification.CATEGORY_SERVICE)
             .setVisibility(android.app.Notification.VISIBILITY_PUBLIC)
             .setOnlyAlertOnce(true)
@@ -291,8 +307,6 @@ class BridgeyConnectionService : Service() {
         if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.S) {
             notification.setForegroundServiceBehavior(android.app.Notification.FOREGROUND_SERVICE_IMMEDIATE)
         }
-        val pairing = (application as BridgeyApplication).pairing
-        val connectedDeviceId = (pairing.state.value as? PairingState.Connected)?.deviceId
         if (connectedDeviceId != null && pairing.isFeatureAvailable(BridgeyFeature.CLIPBOARD)) {
             notification.addAction(android.R.drawable.ic_menu_send, "Send clipboard", pendingCapture)
         }
@@ -307,9 +321,9 @@ class BridgeyConnectionService : Service() {
                 PendingIntent.getActivity(this, 5, wifiSettings, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE),
             )
         }
-        return notification
-            .addAction(android.R.drawable.ic_menu_close_clear_cancel, "Turn off", turnOff)
-            .build()
+        // Turn off stays reachable while nothing is connected (Settings has it always).
+        if (connectedDeviceId == null) notification.addAction(android.R.drawable.ic_menu_close_clear_cancel, "Turn off", turnOff)
+        return notification.build()
     }
 
     private fun buildFindNotification(): android.app.Notification {
@@ -389,6 +403,14 @@ class BridgeyConnectionService : Service() {
 }
 
 internal const val NO_WIFI_STATUS = "No Wi-Fi · connect to the same Wi-Fi as your Mac"
+
+/** Android 16 key asking for a promoted (Live Update) notification; a plain extra on older SDK stubs. */
+internal const val EXTRA_REQUEST_PROMOTED_ONGOING = "android.requestPromotedOngoing"
+
+/** The ongoing notification: title = the connected Mac (else the product), text = the rest of the status. */
+internal fun ongoingNotificationText(state: PairingState, status: String): Pair<String, String> =
+    if (state is PairingState.Connected) state.peerName to "Connected"
+    else ProductName.DISPLAY to status
 
 internal fun bluetoothOnlyStatus(macName: String) = "Connected to $macName over Bluetooth · same Wi-Fi needed for files"
 

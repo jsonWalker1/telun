@@ -29,4 +29,10 @@ class ConnectionStatusTextTest {
         assertEquals("Connecting to Mac…", connectionStatusText(PairingState.Connecting("Mac"), wifiAvailable = true, hasTrustedMac = true))
         assertEquals("Not connected", connectionStatusText(PairingState.Failed("x"), wifiAvailable = true, hasTrustedMac = true))
     }
+
+    @Test
+    fun ongoingNotificationNamesTheMacWhenConnected() {
+        assertEquals("MacBook Pro" to "Connected", ongoingNotificationText(PairingState.Connected("id", "MacBook Pro"), "Connected to MacBook Pro"))
+        assertEquals(ProductName.DISPLAY to "Not connected", ongoingNotificationText(PairingState.Failed("x"), "Not connected"))
+    }
 }
