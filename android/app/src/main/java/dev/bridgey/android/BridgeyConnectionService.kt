@@ -105,6 +105,7 @@ class BridgeyConnectionService : Service() {
             }
         }
         serviceScope.launch { bridgey.pairing.fileTransfers.collect(::updateTransferNotifications) }
+        serviceScope.launch { bridgey.pairing.queuedFiles.collect(::updateQueuedNotifications) }
         serviceScope.launch {
             bridgey.pairing.phoneRinging.collect { ringing ->
                 if (ringing) notificationManager.notify(FIND_NOTIFICATION_ID, buildFindNotification())
@@ -152,69 +153,135 @@ class BridgeyConnectionService : Service() {
             .build()
     }
 
-    private val shownTransferNotifications = mutableSetOf<Int>()
-    private val transferNotificationUpdatedAt = mutableMapOf<String, Long>()
+    /** ux 2026-11-21: one Live Update per Mac and direction; the rows of its current batch. */
+    private val transferBatches = mutableMapOf<TransferBatchKey, MutableSet<String>>()
+    private val transferNotificationUpdatedAt = mutableMapOf<TransferBatchKey, Long>()
 
     private fun updateTransferNotifications(transfers: Map<String, FileTransferState>) {
-        val active = transfers.values.filter { it.active }
-        val activeIds = active.map { transferNotificationId(it.id) }.toSet()
-        (shownTransferNotifications - activeIds).forEach(notificationManager::cancel)
-        transferNotificationUpdatedAt.keys.retainAll(active.map { it.id }.toSet())
-        shownTransferNotifications.clear()
-        shownTransferNotifications.addAll(activeIds)
-        active.forEach { transfer ->
+        transfers.values.filter { it.active }.forEach { transferBatches.getOrPut(TransferBatchKey.of(it)) { mutableSetOf() } += it.id }
+        transferBatches.entries.toList().forEach { (key, ids) ->
+            val rows = ids.mapNotNull(transfers::get).sortedBy { it.startedAtMillis }
+            val batch = TransferBatch(rows)
+            val notificationId = key.notificationId
+            if (batch.active.isEmpty()) {
+                transferBatches.remove(key)
+                transferNotificationUpdatedAt.remove(key)
+                when (val text = TransferNotificationText.ended(batch)) {
+                    null -> notificationManager.cancel(notificationId)
+                    else -> notificationManager.notify(notificationId, endedTransferNotification(batch, text))
+                }
+                return@forEach
+            }
             val now = SystemClock.elapsedRealtime()
-            val previous = transferNotificationUpdatedAt[transfer.id] ?: 0L
+            val previous = transferNotificationUpdatedAt[key] ?: 0L
             if (now - previous < 1_000) return@forEach
-            transferNotificationUpdatedAt[transfer.id] = now
-            val notificationId = transferNotificationId(transfer.id)
-            val cancelTransfer = PendingIntent.getService(
-                this,
-                notificationId,
-                Intent()
-                    .setComponent(ComponentName(this, BridgeyConnectionService::class.java))
-                    .setAction(ACTION_CANCEL_TRANSFER)
-                    .putExtra(EXTRA_TRANSFER_ID, transfer.id),
+            transferNotificationUpdatedAt[key] = now
+            notificationManager.notify(notificationId, activeTransferNotification(batch, notificationId))
+        }
+    }
+
+    private fun transferIntent(action: String, requestCode: Int, ids: List<String>) = PendingIntent.getService(
+        this,
+        requestCode,
+        Intent()
+            .setComponent(ComponentName(this, BridgeyConnectionService::class.java))
+            .setAction(action)
+            .putExtra(EXTRA_TRANSFER_IDS, ids.toTypedArray()),
+        PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+    )
+
+    private fun activeTransferNotification(batch: TransferBatch, notificationId: Int): android.app.Notification {
+        val (title, text) = TransferNotificationText.active(batch)
+        val percent = batch.percent
+        val builder = android.app.Notification.Builder(this, TRANSFER_CHANNEL_ID)
+            .setSmallIcon(dev.bridgey.android.R.drawable.ic_bridgey_notification)
+            .setContentTitle(title)
+            .setContentText(text)
+            .setOnlyAlertOnce(true)
+            .setOngoing(true)
+            .setCategory(android.app.Notification.CATEGORY_PROGRESS)
+            .setContentIntent(openAppIntent())
+            .setPublicVersion(
+                android.app.Notification.Builder(this, TRANSFER_CHANNEL_ID)
+                    .setSmallIcon(dev.bridgey.android.R.drawable.ic_bridgey_notification)
+                    .setContentTitle(TransferNotificationText.publicTitle(batch))
+                    .build(),
+            )
+            .addAction(android.R.drawable.ic_menu_close_clear_cancel, "Cancel",
+                       transferIntent(ACTION_CANCEL_TRANSFER, notificationId, batch.active.map { it.id }))
+        if (android.os.Build.VERSION.SDK_INT >= 36) {
+            // Android 16 Live Update (status-bar chip, Samsung Now Bar where supported): a
+            // ProgressStyle notification that asks to be promoted; not colorized (a promoted one can't be).
+            val style = android.app.Notification.ProgressStyle()
+                .setProgressSegments(batch.rows.map { android.app.Notification.ProgressStyle.Segment(100) })
+            percent?.let { style.setProgress(it * batch.rows.size) } ?: style.setProgressIndeterminate(true)
+            builder.setStyle(style)
+            percent?.let { builder.setShortCriticalText("$it%") }
+            builder.addExtras(android.os.Bundle().apply { putBoolean(EXTRA_REQUEST_PROMOTED_ONGOING, true) })
+        } else {
+            builder.setColor(Ink.FILAMENT.toInt())
+            percent?.let { builder.setProgress(100, it, false) } ?: builder.setProgress(0, 0, true)
+        }
+        return builder.build()
+    }
+
+    /** Sent: a short confirmation that goes away by itself. Failed: says why, offers Try again. */
+    private fun endedTransferNotification(batch: TransferBatch, text: Pair<String, String>): android.app.Notification {
+        val builder = android.app.Notification.Builder(this, TRANSFER_CHANNEL_ID)
+            .setSmallIcon(dev.bridgey.android.R.drawable.ic_bridgey_notification)
+            .setContentTitle(text.first)
+            .setContentText(text.second)
+            .setColor(Ink.FILAMENT.toInt())
+            .setOnlyAlertOnce(true)
+            .setAutoCancel(true)
+            .setContentIntent(openAppIntent())
+        if (batch.failed.isEmpty()) builder.setTimeoutAfter(4_000)
+        val retry = batch.failed.filter { it.retryable }.map { it.id }
+        if (retry.isNotEmpty()) {
+            builder.addAction(android.R.drawable.ic_popup_sync, "Try again",
+                              transferIntent(ACTION_RETRY_TRANSFER, retry.hashCode(), retry))
+        }
+        return builder.build()
+    }
+
+    private val shownQueued = mutableSetOf<String>()
+
+    /** Files waiting for a Mac that is away: "Waiting for MacBook Pro · 2 files", Don't Send. */
+    private fun updateQueuedNotifications(queued: Map<String, Int>) {
+        val pairing = (application as BridgeyApplication).pairing
+        (shownQueued - queued.keys).forEach { notificationManager.cancel(queuedNotificationId(it)) }
+        shownQueued.clear()
+        shownQueued.addAll(queued.keys)
+        queued.forEach { (deviceId, count) ->
+            val name = pairing.deviceDirectory().firstOrNull { it.deviceId == deviceId }?.name ?: "your Mac"
+            val clear = PendingIntent.getService(
+                this, queuedNotificationId(deviceId),
+                Intent().setComponent(ComponentName(this, BridgeyConnectionService::class.java))
+                    .setAction(ACTION_CLEAR_QUEUED).putExtra(EXTRA_DEVICE_ID, deviceId),
                 PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
             )
-            val builder = android.app.Notification.Builder(this, TRANSFER_CHANNEL_ID)
-                .setSmallIcon(dev.bridgey.android.R.drawable.ic_bridgey_notification)
-                // MD-6: which peer the file goes to (→) or comes from (←).
-                .setContentTitle(if (transfer.peerName.isEmpty()) transfer.name else "${transfer.name} ${if (transfer.outgoing) "→" else "←"} ${transfer.peerName}")
-                .setContentText(compactTransferStatus(transfer))
-                .setSubText(transfer.progressPercent?.let { "$it%" })
-                .setOnlyAlertOnce(true)
-                .setOngoing(true)
-                .setCategory(android.app.Notification.CATEGORY_PROGRESS)
-                .setColor(Ink.FILAMENT.toInt())
-                .addAction(android.R.drawable.ic_menu_close_clear_cancel, "Cancel", cancelTransfer)
-            if (android.os.Build.VERSION.SDK_INT >= 36) {
-                // Android 16 Live Update (status-bar chip, Samsung Now Bar where supported): a
-                // ProgressStyle notification that asks to be promoted; ignored where it isn't offered.
-                val style = android.app.Notification.ProgressStyle()
-                transfer.progressPercent?.let { style.setProgress(it) } ?: style.setProgressIndeterminate(true)
-                builder.setStyle(style)
-                transfer.progressPercent?.let { builder.setShortCriticalText("$it%") }
-                builder.addExtras(android.os.Bundle().apply { putBoolean(EXTRA_REQUEST_PROMOTED_ONGOING, true) })
-            } else {
-                transfer.progressPercent?.let { builder.setProgress(100, it, false) }
-                    ?: builder.setProgress(0, 0, true)
-            }
             notificationManager.notify(
-                notificationId,
-                builder.build(),
+                queuedNotificationId(deviceId),
+                android.app.Notification.Builder(this, TRANSFER_CHANNEL_ID)
+                    .setSmallIcon(dev.bridgey.android.R.drawable.ic_bridgey_notification)
+                    .setColor(Ink.FILAMENT.toInt())
+                    .setContentTitle("Waiting for $name")
+                    .setContentText(if (count == 1) "1 file · sends when $name is back" else "$count files · send when $name is back")
+                    .setOnlyAlertOnce(true)
+                    .setContentIntent(openAppIntent())
+                    .addAction(android.R.drawable.ic_menu_close_clear_cancel, "Don't Send", clear)
+                    .build(),
             )
         }
     }
 
-    private fun compactTransferStatus(transfer: FileTransferState): String {
-        val detail = transfer.status.substringAfter(": ", transfer.status)
-        return detail
-            .replace(Regex("^(Sending|Receiving)\\s+${Regex.escape(transfer.name)}:?\\s*"), "")
-            .ifBlank { if (transfer.progressPercent == null) "Preparing…" else "Transferring…" }
-    }
+    private fun queuedNotificationId(deviceId: String) = 46_000 + (deviceId.hashCode() and 0x0fff)
 
-    private fun transferNotificationId(transferId: String) = 50_000 + (transferId.hashCode() and 0x0fff)
+    private fun openAppIntent(): PendingIntent = PendingIntent.getActivity(
+        this, 0,
+        Intent(this, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP),
+        PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+    )
 
     private fun currentStatus(): String {
         val pairing = (application as BridgeyApplication).pairing
@@ -358,9 +425,17 @@ class BridgeyConnectionService : Service() {
             }, 250)
             return START_NOT_STICKY
         }
+        if (intent?.action == ACTION_CLEAR_QUEUED) {
+            intent.getStringExtra(EXTRA_DEVICE_ID)?.let((application as BridgeyApplication).pairing::clearQueuedFiles)
+            return START_STICKY
+        }
+        if (intent?.action == ACTION_RETRY_TRANSFER) {
+            intent.getStringArrayExtra(EXTRA_TRANSFER_IDS)?.forEach((application as BridgeyApplication).pairing::retryFileTransfer)
+            return START_STICKY
+        }
         if (intent?.action == ACTION_CANCEL_TRANSFER) {
-            val transferId = intent.getStringExtra(EXTRA_TRANSFER_ID)
-            if (transferId != null) (application as BridgeyApplication).pairing.cancelFileTransfer(transferId)
+            val transferIds = intent.getStringArrayExtra(EXTRA_TRANSFER_IDS)
+            if (transferIds != null) transferIds.forEach((application as BridgeyApplication).pairing::cancelFileTransfer)
             else (application as BridgeyApplication).pairing.cancelFileTransfer()
             updateTransferNotifications((application as BridgeyApplication).pairing.fileTransfers.value)
             startForeground(NOTIFICATION_ID, buildNotification(lastStatus))
@@ -398,7 +473,70 @@ class BridgeyConnectionService : Service() {
         const val ACTION_TURN_OFF = "dev.bridgey.android.TURN_OFF"
         private const val ACTION_CANCEL_TRANSFER = "dev.bridgey.android.CANCEL_TRANSFER"
         private const val ACTION_STOP_FINDING = "dev.bridgey.android.STOP_FINDING"
-        private const val EXTRA_TRANSFER_ID = "dev.bridgey.android.extra.TRANSFER_ID"
+        private const val ACTION_RETRY_TRANSFER = "dev.bridgey.android.RETRY_TRANSFER"
+        private const val ACTION_CLEAR_QUEUED = "dev.bridgey.android.CLEAR_QUEUED"
+        private const val EXTRA_DEVICE_ID = "dev.bridgey.android.extra.DEVICE_ID"
+        private const val EXTRA_TRANSFER_IDS = "dev.bridgey.android.extra.TRANSFER_IDS"
+    }
+}
+
+internal data class TransferBatchKey(val deviceId: String, val outgoing: Boolean) {
+    val notificationId get() = 50_000 + ((deviceId.hashCode() * 2 + if (outgoing) 1 else 0) and 0x0fff)
+
+    companion object {
+        fun of(transfer: FileTransferState) = TransferBatchKey(transfer.deviceId, transfer.outgoing)
+    }
+}
+
+/** The rows of one batch (one Mac, one direction), oldest first. */
+internal class TransferBatch(val rows: List<FileTransferState>) {
+    val active = rows.filter { it.active }
+    val failed = rows.filter { !it.active && !it.succeeded && !it.status.contains("cancelled", ignoreCase = true) }
+    private val cancelled = rows.count { !it.active && !it.succeeded && it.status.contains("cancelled", ignoreCase = true) }
+    val outgoing = rows.firstOrNull()?.outgoing ?: true
+    val peer = rows.firstOrNull()?.peerName.orEmpty()
+    val allCancelled = rows.isNotEmpty() && cancelled == rows.size
+
+    /** The whole batch's progress: finished files count as 100; null while the current one has none yet. */
+    val percent: Int?
+        get() {
+            if (rows.isEmpty()) return null
+            val parts = rows.map { if (it.active) it.progressPercent else 100 }
+            if (parts.all { it == null }) return null
+            return parts.sumOf { it ?: 0 } / rows.size
+        }
+}
+
+/** Copy of the transfer notifications (ux 2026-11-21): no arrows, the bar carries the percent. */
+internal object TransferNotificationText {
+    fun active(batch: TransferBatch): Pair<String, String> {
+        val verb = if (batch.outgoing) "Sending" else "Receiving"
+        val current = batch.active.first()
+        val title = if (batch.rows.size == 1) "$verb ${current.name}" else "$verb ${batch.rows.size} files"
+        val position = batch.rows.indexOf(current) + 1
+        val peer = if (batch.peer.isEmpty()) "" else "${if (batch.outgoing) "To" else "From"} ${batch.peer}"
+        val count = if (batch.rows.size > 1) "$position of ${batch.rows.size}" else ""
+        return title to listOf(peer, count).filter { it.isNotEmpty() }.joinToString(" · ")
+    }
+
+    fun publicTitle(batch: TransferBatch): String {
+        val what = if (batch.rows.size == 1) "a file" else "${batch.rows.size} files"
+        val percent = batch.percent?.let { " · $it%" } ?: ""
+        return "${if (batch.outgoing) "Sending" else "Receiving"} $what$percent"
+    }
+
+    /** What a finished batch says, or null when nothing is left to say (received: its own notification). */
+    fun ended(batch: TransferBatch): Pair<String, String>? {
+        if (batch.rows.isEmpty() || batch.allCancelled) return null
+        val failed = batch.failed
+        if (failed.isEmpty()) {
+            if (!batch.outgoing) return null
+            val what = if (batch.rows.size == 1) batch.rows.first().name else "${batch.rows.size} files"
+            return "Sent to ${batch.peer.ifEmpty { "your Mac" }}" to what
+        }
+        val verb = if (batch.outgoing) "send" else "receive"
+        val title = if (failed.size == 1) "Couldn't $verb ${failed.first().name}" else "Couldn't $verb ${failed.size} files"
+        return title to failed.first().status
     }
 }
 

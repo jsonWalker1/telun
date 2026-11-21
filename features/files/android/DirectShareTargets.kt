@@ -19,10 +19,14 @@ object DirectShareTargets {
 
     fun deviceId(shortcutId: String?): String? = shortcutId?.takeIf { it.startsWith(PREFIX) }?.removePrefix(PREFIX)
 
-    fun publish(context: Context, devices: List<TrustedDevice>) {
+    /** ux 2026-11-21: a connected Mac first (rank 0), then the rest in the trusted list's order. */
+    fun ordered(devices: List<TrustedDevice>, connected: Set<String>): List<TrustedDevice> =
+        devices.sortedBy { if (it.id in connected) 0 else 1 }
+
+    fun publish(context: Context, devices: List<TrustedDevice>, connected: Set<String> = emptySet()) {
         if (Build.VERSION.SDK_INT < 29) return
         val manager = context.getSystemService(ShortcutManager::class.java) ?: return
-        val shortcuts = devices.take(manager.maxShortcutCountPerActivity.coerceAtMost(4)).mapIndexed { rank, device ->
+        val shortcuts = ordered(devices, connected).take(manager.maxShortcutCountPerActivity.coerceAtMost(4)).mapIndexed { rank, device ->
             ShortcutInfo.Builder(context, shortcutId(device.id))
                 .setShortLabel(device.name)
                 .setLongLabel("Send to ${device.name}")

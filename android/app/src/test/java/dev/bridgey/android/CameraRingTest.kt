@@ -36,6 +36,7 @@ class CameraRingTest {
         assertEquals(emptyList<RingSignal>(), RingEvents.diff(null, start))
         assertEquals(listOf(RingSignal.CONNECT), RingEvents.diff(RingInputs(), start))
         assertEquals(listOf(RingSignal.CLIPBOARD), RingEvents.diff(start, start.copy(clipboardArrivals = 1)))
+        assertEquals(listOf(RingSignal.CLIPBOARD_SENT), RingEvents.diff(start, start.copy(clipboardDeliveries = 1)))
         val running = start.copy(transferPercent = 40, activeTransferIds = setOf("t"))
         assertEquals(listOf(RingSignal.DONE), RingEvents.diff(running, start))
         assertEquals(emptyList<RingSignal>(), RingEvents.diff(start, running))
@@ -50,5 +51,20 @@ class CameraRingTest {
 
     @Test fun namesShowWithSingleSpaces() {
         assertEquals("Tomáš MacBook Air M4 můj", shownName(" Tomáš  MacBook Air M4 můj "))
+    }
+
+    @Test fun thePillShowsRingingFirstThenATransferThenTheMoment() {
+        val idle = RingInputs()
+        assertNull(RingPill.kind(idle, null))
+        assertEquals(PillKind.CLIPBOARD, RingPill.kind(idle, PillKind.CLIPBOARD))
+        assertEquals(PillKind.RECEIVING, RingPill.kind(idle.copy(transferPercent = 10, transferOutgoing = false), PillKind.CLIPBOARD))
+        assertEquals(PillKind.SENDING, RingPill.kind(idle.copy(transferPercent = -1), null))
+        assertEquals(PillKind.RINGING, RingPill.kind(idle.copy(phoneRinging = true, transferPercent = 10), null))
+    }
+
+    @Test fun aFinishedTransferIsReceivedOnlyWithANewFile() {
+        assertEquals(PillKind.RECEIVED, RingPill.moment(RingSignal.DONE, fileArrived = true))
+        assertEquals(PillKind.SENT, RingPill.moment(RingSignal.DONE, fileArrived = false))
+        assertEquals(PillKind.CONNECTED, RingPill.moment(RingSignal.CONNECT, fileArrived = false))
     }
 }

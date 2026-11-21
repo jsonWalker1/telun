@@ -13,6 +13,10 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.launch
 
+/**
+ * "Send to Mac" (ux 2026-11-21; was "Telun clipboard"): subtitle = the Mac it sends to; a tap opens
+ * a small sheet (Clipboard · Files · Link). Nothing connected: unavailable, a tap opens Telun.
+ */
 class ClipboardTileService : TileService() {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
     private var listening: Job? = null
@@ -22,19 +26,21 @@ class ClipboardTileService : TileService() {
         if (!app.isPrimaryUser) { qsTile?.apply { state = Tile.STATE_UNAVAILABLE; updateTile() }; return }
         listening?.cancel()
         listening = scope.launch {
-            combine(app.pairing.state, app.pairing.remoteFeatures, app.settings.state) { _, _, _ -> Unit }.collect {
+            combine(app.pairing.state, app.pairing.remoteFeatures, app.settings.state, app.pairing.deviceDirectoryRevision) { _, _, _, _ -> Unit }.collect {
                 qsTile?.apply {
-                    // MD-5: the tile sends without a picker, so it is ready only with exactly one eligible peer.
-                    val target = app.pairing.targets(FeatureApplicability.Feature.CLIPBOARD).singleOrNull()
-                    val ready = app.isBridgeyEnabled && app.pairing.state.value is PairingState.Connected && target != null
-                    state = if (ready) Tile.STATE_ACTIVE else Tile.STATE_INACTIVE
-                    label = "${ProductName.DISPLAY} clipboard"
-                    if (Build.VERSION.SDK_INT >= 29) subtitle = if (ready) "Send to ${target?.name}" else "Open ${ProductName.DISPLAY}"
+                    val target = target(app)
+                    state = if (target != null) Tile.STATE_ACTIVE else Tile.STATE_UNAVAILABLE
+                    label = "Send to Mac"
+                    if (Build.VERSION.SDK_INT >= 29) subtitle = target?.item?.name?.let(::shownName) ?: "Not connected"
                     updateTile()
                 }
             }
         }
     }
+    private fun target(app: BridgeyApplication): DeviceState? =
+        if (!app.isBridgeyEnabled) null
+        else SendToMac.target(AppStateStore(app.pairing, app.discovery, app.settings).current())
+
     override fun onStopListening() { listening?.cancel(); listening = null; super.onStopListening() }
     override fun onDestroy() { scope.cancel(); super.onDestroy() }
     @Suppress("DEPRECATION")
@@ -45,9 +51,7 @@ class ClipboardTileService : TileService() {
         unlockAndRun {
             val app = application as BridgeyApplication
             if (!app.isPrimaryUser) return@unlockAndRun
-            val ready = app.isBridgeyEnabled && app.pairing.state.value is PairingState.Connected &&
-                app.pairing.targets(FeatureApplicability.Feature.CLIPBOARD).size == 1
-            val activity = if (ready) ClipboardCaptureActivity::class.java else MainActivity::class.java
+            val activity = if (target(app) != null) SendToMacActivity::class.java else MainActivity::class.java
             val intent = Intent(this, activity).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
             if (Build.VERSION.SDK_INT >= 34) {
                 startActivityAndCollapse(PendingIntent.getActivity(this, 771, intent,

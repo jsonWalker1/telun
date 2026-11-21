@@ -52,6 +52,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.CompletableDeferred
+import java.io.File
 import kotlinx.coroutines.CoroutineStart
 import kotlin.coroutines.cancellation.CancellationException
 import kotlinx.coroutines.SupervisorJob
@@ -103,6 +104,8 @@ data class FileTransferState(
     val deviceId: String = "",
     val peerName: String = "",
     val outgoing: Boolean = true,
+    /** The file arrived (saved on the Mac / saved here), as opposed to failed or cancelled. */
+    val succeeded: Boolean = false,
 )
 
 data class TrustedDevice(val id: String, val name: String)
@@ -292,6 +295,10 @@ class PairingCoordinator(
     private val pendingFileAccepts = FileTransferTable<CompletableDeferred<Boolean>>()
     private val pendingFileCompletions = FileTransferTable<CompletableDeferred<Boolean>>()
     private val mutableFileTransferStatus = MutableStateFlow<String?>(null)
+    /** Files shared to a Mac while it was away, sent when it is back (ux 2026-11-21). */
+    private val outbox = FileOutbox(appContext)
+    private val mutableQueuedFiles = MutableStateFlow(outbox.counts())
+    val queuedFiles: StateFlow<Map<String, Int>> = mutableQueuedFiles.asStateFlow()
     val fileTransferStatus: StateFlow<String?> = mutableFileTransferStatus.asStateFlow()
     private val mutableFileTransferActive = MutableStateFlow(false)
     val fileTransferActive: StateFlow<Boolean> = mutableFileTransferActive.asStateFlow()
@@ -302,6 +309,9 @@ class PairingCoordinator(
     private val mutableClipboardArrivals = MutableStateFlow(0)
     /** Bumped each time a Mac's clipboard lands on this phone (the camera ring blinks). */
     val clipboardArrivals: StateFlow<Int> = mutableClipboardArrivals.asStateFlow()
+    /** Clipboard sends a Mac confirmed (the camera pill's "clipboard sent"). */
+    private val mutableClipboardDeliveries = MutableStateFlow(0)
+    val clipboardDeliveries: StateFlow<Int> = mutableClipboardDeliveries.asStateFlow()
 
     /** Home's Recently Received: files from Macs, newest first (the files stay in Download/Telun). */
     val recentFiles: StateFlow<List<RecentFile>> = mutableRecentFiles.asStateFlow()
@@ -553,6 +563,7 @@ class PairingCoordinator(
                 }
                 refreshNotificationTarget() // MD-9
                 refreshMediaTarget() // MD-10
+                sendQueuedFiles(deviceId)
             }
             override fun sessionEnded(deviceId: String) {
                 sessionSuspect.remove(deviceId)
@@ -564,6 +575,7 @@ class PairingCoordinator(
                 deviceAuthorizationChanged(deviceId)
                 refreshNotificationTarget() // MD-9: a Mac's notification capability or grant changed
                 refreshMediaTarget() // MD-10: a Mac's media capability or grant changed
+                sendQueuedFiles(deviceId)
             }
         })
         mediaRemote.start()
@@ -1039,6 +1051,7 @@ class PairingCoordinator(
     /** Completes one send if [transition] still finds it pending; runs its completion once. */
     private fun finishClipboardSend(messageId: String, result: ClipboardSendResult, status: String, transition: () -> Boolean) {
         if (!transition()) return
+        if (result == ClipboardSendResult.DELIVERED) mutableClipboardDeliveries.update { it + 1 }
         mutableClipboardStatus.value = status
         clipboardCompletions.remove(messageId)?.invoke(result)
     }
@@ -1920,8 +1933,13 @@ class PairingCoordinator(
     fun sendFile(deviceId: String, uri: Uri, onResult: ((Boolean) -> Unit)? = null) {
         val name = displayName(deviceId)
         if (peers.connectedSession(deviceId) == null) {
-            mutableFileTransferStatus.value = FileTransferText.notConnected(name)
-            onResult?.invoke(false)
+            // Not here now: queue it for this Mac (never another one) and send it when it's back.
+            scope.launch {
+                val queued = outbox.enqueue(deviceId, uri)
+                mutableQueuedFiles.value = outbox.counts()
+                mutableFileTransferStatus.value = if (queued) FileTransferText.queued(name) else FileTransferText.notConnected(name)
+                onResult?.invoke(false)
+            }
             return
         }
         if (applicability(FeatureApplicability.Feature.FILES, deviceId, localIsSource = true) != FeatureApplicabilityResult.OFFERED) {
@@ -1930,6 +1948,40 @@ class PairingCoordinator(
             return
         }
         startFileTransfer(deviceId, uri, assetKey = null, onResult = onResult)
+    }
+
+    /** The queue for [deviceId], once its session is up and it takes files (one pass at a time). */
+    private val sendingQueued = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
+
+    private fun sendQueuedFiles(deviceId: String) {
+        if (peers.connectedSession(deviceId) == null) return
+        if (applicability(FeatureApplicability.Feature.FILES, deviceId, localIsSource = true) != FeatureApplicabilityResult.OFFERED) return
+        if (!sendingQueued.add(deviceId)) return
+        scope.launch {
+            try {
+                outbox.prune()
+                outbox.take(deviceId).forEach { file ->
+                    if (peers.connectedSession(deviceId) == null) return@launch
+                    val done = CompletableDeferred<Boolean>()
+                    startFileTransfer(deviceId, Uri.fromFile(file), assetKey = null) { done.complete(it) }
+                    // Sent: gone from the queue. Failed: off the queue too, its row offers Try again.
+                    done.await()
+                    if (peers.connectedSession(deviceId) != null) outbox.done(file)
+                    mutableQueuedFiles.value = outbox.counts()
+                }
+            } finally {
+                sendingQueued.remove(deviceId)
+                mutableQueuedFiles.value = outbox.counts()
+            }
+        }
+    }
+
+    /** Drops the files waiting for [deviceId]. */
+    fun clearQueuedFiles(deviceId: String) {
+        scope.launch {
+            outbox.clear(deviceId)
+            mutableQueuedFiles.value = outbox.counts()
+        }
     }
 
     /** MD-8: the routed peer - Photo Sync's target only when no preferred Mac is configured. */
@@ -1973,6 +2025,7 @@ class PairingCoordinator(
             val metadata = runCatching {
                 var name = "file"
                 var size = -1L
+                if (uri.scheme == "file") uri.path?.let(::File)?.let { name = it.name; size = it.length() }
                 resolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME, OpenableColumns.SIZE), null, null, null)?.use { cursor ->
                     if (cursor.moveToFirst()) {
                         cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME).takeIf { it >= 0 }?.let { name = cursor.getString(it) ?: name }
@@ -2104,7 +2157,7 @@ class PairingCoordinator(
             }
             if (withTimeoutOrNull(15_000) { completed.await() } == true) {
                 outgoingFileSources.remove(key)
-                updateFileTransfer(key, metadata.first, FileTransferText.saved(metadata.first, peerName), false, outgoing = true)
+                updateFileTransfer(key, metadata.first, FileTransferText.saved(metadata.first, peerName), false, outgoing = true, succeeded = true)
                 diagnostics.record("transfer", "send_completed")
                 android.util.Log.i("Bridgey", "PLUGIN file sent name=${metadata.first} to=${deviceId.take(8)}")
                 succeeded = true
@@ -3501,7 +3554,7 @@ class PairingCoordinator(
             return failSession(current, "File verification failed")
         }
         val peerName = displayName(sender)
-        updateFileTransfer(key, transfer.displayName, FileTransferText.received(transfer.displayName, peerName), false, outgoing = false)
+        updateFileTransfer(key, transfer.displayName, FileTransferText.received(transfer.displayName, peerName), false, outgoing = false, succeeded = true)
         ReceivedFileNotifier.show(appContext, transfer.displayName, transfer.mimeType, savedUri, from = peerName)
         mutableRecentFiles.update {
             RecentFiles.adding(RecentFile(savedUri.toString(), transfer.displayName, transfer.mimeType, peerName, System.currentTimeMillis()), it)
@@ -3526,7 +3579,7 @@ class PairingCoordinator(
 
     // Rows are written from several session threads, IO jobs and the UI: every write is one atomic
     // update of the whole map (MD-6 makes concurrent transfers with several peers the normal case).
-    private fun updateFileTransfer(key: FileTransferKey, name: String, status: String, active: Boolean, outgoing: Boolean) {
+    private fun updateFileTransfer(key: FileTransferKey, name: String, status: String, active: Boolean, outgoing: Boolean, succeeded: Boolean = false) {
         // A late progress update of a cancelled/interrupted transfer must not make its row active again.
         if (active && key in cancelledFileTransfers) return
         val id = key.rowId
@@ -3545,6 +3598,7 @@ class PairingCoordinator(
                 deviceId = key.deviceId,
                 peerName = peerName,
                 outgoing = outgoing,
+                succeeded = succeeded,
             )))
         }
         refreshFileTransferSummary(status)

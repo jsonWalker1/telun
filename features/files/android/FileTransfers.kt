@@ -117,5 +117,6 @@ internal object FileTransferText {
     fun cancelledBy(peer: String) = "Transfer cancelled by $peer"
     fun notConnected(peer: String) = "$peer is not connected — file was not sent"
     fun reconnectToRetry(peer: String) = "Reconnect $peer to retry"
+    fun queued(peer: String) = "$peer isn't connected. ${ProductName.DISPLAY} will send it when it's back."
     const val CHOOSE_DEVICE = "Choose a device in Telun to send files"
 }

@@ -15,6 +15,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
 
 class BridgeyApplication : Application() {
@@ -75,9 +76,11 @@ class BridgeyApplication : Application() {
                     }
                 }
         }
-        // Direct Share: the share sheet's per-Mac targets follow the trusted list.
+        // Direct Share: the share sheet's per-Mac targets follow the trusted list, a connected Mac first.
         applicationScope.launch {
-            pairing.trustedDevices.collect { DirectShareTargets.publish(this@BridgeyApplication, it) }
+            kotlinx.coroutines.flow.combine(pairing.trustedDevices, pairing.deviceDirectoryRevision) { devices, _ ->
+                devices to pairing.deviceDirectory().filter { it.connection == PeerConnectionState.CONNECTED }.map { it.deviceId }.toSet()
+            }.distinctUntilChanged().collect { (devices, connected) -> DirectShareTargets.publish(this@BridgeyApplication, devices, connected) }
         }
         // Multi-device Core: the coordinator owns per-device reconnect; discovery only feeds presence.
         applicationScope.launch {

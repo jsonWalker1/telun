@@ -15,4 +15,11 @@ class DirectShareTargetsTest {
         assertNull(DirectShareTargets.deviceId(null))
         assertNull(DirectShareTargets.deviceId("compose"))
     }
+
+    @Test
+    fun aConnectedMacIsRankedFirst() {
+        val devices = listOf(TrustedDevice("a", "Work"), TrustedDevice("b", "Home"), TrustedDevice("c", "Old"))
+        assertEquals(listOf("b", "a", "c"), DirectShareTargets.ordered(devices, setOf("b")).map { it.id })
+        assertEquals(listOf("a", "b", "c"), DirectShareTargets.ordered(devices, emptySet()).map { it.id })
+    }
 }

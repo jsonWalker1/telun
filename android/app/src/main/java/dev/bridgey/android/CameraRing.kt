@@ -12,6 +12,8 @@ internal enum class RingSignal {
     DONE,
     /** The clipboard came from a Mac: the whole ring blinks twice. */
     CLIPBOARD,
+    /** This phone's clipboard reached a Mac. */
+    CLIPBOARD_SENT,
 }
 
 /** What the ring shows from app state (beside the one-off signals). */
@@ -21,11 +23,40 @@ internal data class RingInputs(
     val transferPercent: Int? = null,
     val activeTransferIds: Set<String> = emptySet(),
     val clipboardArrivals: Int = 0,
+    val clipboardDeliveries: Int = 0,
     /** A Mac rings this phone (Find): the ring blinks while it does. */
     val phoneRinging: Boolean = false,
     /** The newest received file (a new one leaves a dot until the island is opened). */
     val newestFile: String? = null,
+    /** Which way the running transfer goes (the pill's arrow). */
+    val transferOutgoing: Boolean = true,
 )
+
+/**
+ * The compact pill around the camera (user 2026-11-21: "like Spotify's island"): black, the camera
+ * in the middle, a glyph or thumbnail left of it, progress or state right. Live while a transfer
+ * runs or a Mac rings; a moment ([MOMENT_MS]) after connect, clipboard, sent, received.
+ */
+internal enum class PillKind { CONNECTED, CLIPBOARD, CLIPBOARD_SENT, SENT, RECEIVED, SENDING, RECEIVING, RINGING }
+
+internal object RingPill {
+    const val MOMENT_MS = 3_000L
+
+    /** Ringing wins, then a running transfer, then the latest moment. */
+    fun kind(inputs: RingInputs, moment: PillKind?): PillKind? = when {
+        inputs.phoneRinging -> PillKind.RINGING
+        inputs.transferPercent != null -> if (inputs.transferOutgoing) PillKind.SENDING else PillKind.RECEIVING
+        else -> moment
+    }
+
+    /** The moment a signal makes; a finished transfer is "received" when a new file came with it. */
+    fun moment(signal: RingSignal, fileArrived: Boolean): PillKind = when (signal) {
+        RingSignal.CONNECT -> PillKind.CONNECTED
+        RingSignal.CLIPBOARD -> PillKind.CLIPBOARD
+        RingSignal.CLIPBOARD_SENT -> PillKind.CLIPBOARD_SENT
+        RingSignal.DONE -> if (fileArrived) PillKind.RECEIVED else PillKind.SENT
+    }
+}
 
 internal object RingEvents {
     fun diff(old: RingInputs?, new: RingInputs): List<RingSignal> {
@@ -34,6 +65,7 @@ internal object RingEvents {
         if ((new.connectedIds - old.connectedIds).isNotEmpty()) signals += RingSignal.CONNECT
         if ((old.activeTransferIds - new.activeTransferIds).isNotEmpty() && new.activeTransferIds.isEmpty()) signals += RingSignal.DONE
         if (new.clipboardArrivals > old.clipboardArrivals) signals += RingSignal.CLIPBOARD
+        if (new.clipboardDeliveries > old.clipboardDeliveries) signals += RingSignal.CLIPBOARD_SENT
         return signals
     }
 

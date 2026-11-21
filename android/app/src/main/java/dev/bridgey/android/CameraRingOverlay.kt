@@ -10,6 +10,7 @@ import android.graphics.PixelFormat
 import android.net.Uri
 import android.provider.Settings
 import android.view.Gravity
+import android.view.KeyEvent
 import android.view.MotionEvent
 import android.view.Surface
 import android.view.View
@@ -42,11 +43,20 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.ComposeView
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.onClick
+import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -97,15 +107,18 @@ internal class CameraRingOverlay(private val service: AccessibilityService) {
         }
         scope.launch {
             val pairing = app.pairing
-            combine(pairing.fileTransfers, pairing.clipboardArrivals, pairing.phoneRinging, pairing.recentFiles, pairing.state) { transfers, clips, ringing, files, _ ->
+            val clipboard = combine(pairing.clipboardArrivals, pairing.clipboardDeliveries) { arrivals, deliveries -> arrivals to deliveries }
+            combine(pairing.fileTransfers, clipboard, pairing.phoneRinging, pairing.recentFiles, pairing.state) { transfers, clips, ringing, files, _ ->
                 val active = transfers.values.filter { it.active }
                 RingInputs(
                     connectedIds = pairing.deviceDirectory().filter { it.connection == PeerConnectionState.CONNECTED }.map { it.deviceId }.toSet(),
                     transferPercent = active.maxByOrNull { it.startedAtMillis }?.let { it.progressPercent ?: -1 },
                     activeTransferIds = active.map { it.id }.toSet(),
-                    clipboardArrivals = clips,
+                    clipboardArrivals = clips.first,
+                    clipboardDeliveries = clips.second,
                     phoneRinging = ringing,
                     newestFile = files.firstOrNull()?.uri,
+                    transferOutgoing = active.maxByOrNull { it.startedAtMillis }?.outgoing ?: true,
                 )
             }.collect(::inputsChanged)
         }
@@ -129,12 +142,35 @@ internal class CameraRingOverlay(private val service: AccessibilityService) {
         scope.cancel()
     }
 
+    private var moment: PillKind? = null
+    private var momentJob: Job? = null
+
     private fun inputsChanged(inputs: RingInputs) {
-        RingEvents.diff(lastInputs, inputs).forEach { ui.signal(it) }
+        val fileArrived = lastInputs != null && inputs.newestFile != null && inputs.newestFile != lastInputs?.newestFile
+        RingEvents.diff(lastInputs, inputs).lastOrNull()?.let { signal ->
+            moment = RingPill.moment(signal, fileArrived)
+            if (moment == PillKind.CONNECTED) ui.battery = SendToMac.target(AppStateStore(app.pairing, app.discovery, app.settings).current())?.battery?.current?.level
+            momentJob?.cancel()
+            momentJob = scope.launch {
+                delay(RingPill.MOMENT_MS)
+                moment = null
+                lastInputs?.let(::showPill)
+            }
+        }
         lastInputs = inputs
         ui.percent = inputs.transferPercent
-        ui.ringing = inputs.phoneRinging
+        ui.outgoing = inputs.transferOutgoing
+        ui.newestFile = inputs.newestFile
         ui.pending = RingEvents.pending(inputs, seenFile)
+        showPill(inputs)
+    }
+
+    /** The window grows to the pill while it shows and shrinks back to the camera square after. */
+    private fun showPill(inputs: RingInputs) {
+        val kind = RingPill.kind(inputs, moment)
+        if (kind == ui.pill) return
+        ui.pill = kind
+        if (!ui.open) view?.let { runCatching { windowManager.updateViewLayout(it, params(open = false)) } }
     }
 
     private fun shouldShow(): Boolean {
@@ -167,7 +203,11 @@ internal class CameraRingOverlay(private val service: AccessibilityService) {
                         ui = ui,
                         geometry = ring,
                         island = { IslandContent(app, onClose = ::collapse) },
+                        onIslandHidden = ::finishCollapse,
                         onTap = { if (ui.open) collapse() else expand() },
+                        // ux 2026-11-21: the ring sits on the status bar; a pull down from it still
+                        // opens the shade, as it would without the ring.
+                        onPullDown = { service.performGlobalAction(AccessibilityService.GLOBAL_ACTION_NOTIFICATIONS) },
                     )
                 }
             }
@@ -175,6 +215,14 @@ internal class CameraRingOverlay(private val service: AccessibilityService) {
             setOnTouchListener { _, event ->
                 if (event.action == MotionEvent.ACTION_OUTSIDE && ui.open) collapse()
                 false
+            }
+            // Back closes the open island (the window takes key focus only while it is open).
+            isFocusableInTouchMode = true
+            setOnKeyListener { _, keyCode, event ->
+                if (keyCode == KeyEvent.KEYCODE_BACK && ui.open) {
+                    if (event.action == KeyEvent.ACTION_UP) collapse()
+                    true
+                } else false
             }
         }
         view = compose
@@ -191,12 +239,23 @@ internal class CameraRingOverlay(private val service: AccessibilityService) {
 
     private fun expand() {
         ui.open = true
+        ui.islandShown = true
         seenFile = lastInputs?.newestFile
         ui.pending = false
-        view?.let { runCatching { windowManager.updateViewLayout(it, params(open = true)) } }
+        view?.let {
+            runCatching { windowManager.updateViewLayout(it, params(open = true)) }
+            it.requestFocus()
+        }
     }
 
+    /** The island goes back into the camera first; the window shrinks once it has ([finishCollapse]). */
     private fun collapse() {
+        if (!ui.open) return
+        ui.islandShown = false
+    }
+
+    private fun finishCollapse() {
+        if (ui.islandShown) return
         ui.open = false
         view?.let { runCatching { windowManager.updateViewLayout(it, params(open = false)) } }
     }
@@ -207,11 +266,13 @@ internal class CameraRingOverlay(private val service: AccessibilityService) {
         val screenWidth = windowManager.currentWindowMetrics.bounds.width()
         // Wide enough to cover the status bar (clock, battery) under it: screen width − 2 × 8 dp.
         val islandWidth = screenWidth - (16 * density).toInt()
+        val pill = !open && ui.pill != null
+        val pillWidth = (PILL_WIDTH_DP * density).toInt()
         return WindowManager.LayoutParams(
-            if (open) islandWidth else ring.windowSizePx,
+            if (open) islandWidth else if (pill) pillWidth else ring.windowSizePx,
             if (open) WindowManager.LayoutParams.WRAP_CONTENT else ring.windowSizePx,
             WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
-            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+            (if (open) 0 else WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE) or
                 WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or
                 WindowManager.LayoutParams.FLAG_WATCH_OUTSIDE_TOUCH or
                 WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
@@ -220,10 +281,10 @@ internal class CameraRingOverlay(private val service: AccessibilityService) {
         ).apply {
             gravity = Gravity.TOP or Gravity.START
             layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS
-            x = if (open) ring.centerX - islandWidth / 2 else ring.windowLeft
+            x = if (open) ring.centerX - islandWidth / 2 else if (pill) ring.centerX - pillWidth / 2 else ring.windowLeft
             // Open: a floating pill a little below the screen edge (as the iPhone's Dynamic Island),
             // still around the camera, which sits in its top band.
-            y = if (open) (6 * density).toInt() else ring.windowTop
+            y = if (open) (ISLAND_TOP_DP * density).toInt() else ring.windowTop
             title = "Telun camera ring"
         }
     }
@@ -232,16 +293,15 @@ internal class CameraRingOverlay(private val service: AccessibilityService) {
 /** The ring's state the window draws (Compose state, main thread only). */
 internal class RingUi {
     var open by mutableStateOf(false)
+    /** The island's target: grown out of the camera (true) or back in it (false, then the window shrinks). */
+    var islandShown by mutableStateOf(false)
     var percent by mutableStateOf<Int?>(null)
-    var ringing by mutableStateOf(false)
     var pending by mutableStateOf(false)
-    /** The latest one-off signal and a counter, so the same signal twice runs twice. */
-    var signal by mutableStateOf<Pair<RingSignal, Int>?>(null)
-        private set
-
-    fun signal(kind: RingSignal) {
-        signal = kind to ((signal?.second ?: 0) + 1)
-    }
+    var pill by mutableStateOf<PillKind?>(null)
+    var outgoing by mutableStateOf(true)
+    var newestFile by mutableStateOf<String?>(null)
+    /** The Mac's battery for the "connected" moment. */
+    var battery by mutableStateOf<Int?>(null)
 }
 
 /** No animation when the system has animations off (Reduce Motion): signals show statically. */
@@ -249,83 +309,272 @@ private fun animationsOff(context: Context): Boolean =
     Settings.Global.getFloat(context.contentResolver, Settings.Global.ANIMATOR_DURATION_SCALE, 1f) == 0f
 
 @Composable
-private fun RingContent(ui: RingUi, geometry: RingGeometry, island: @Composable () -> Unit, onTap: () -> Unit) {
-    val context = androidx.compose.ui.platform.LocalContext.current
-    val staticOnly = remember { animationsOff(context) }
-    val sweep = remember { Animatable(0f) }
-    val alpha = remember { Animatable(0f) }
-    LaunchedEffect(ui.signal) {
-        val (kind, _) = ui.signal ?: return@LaunchedEffect
-        if (staticOnly) {
-            sweep.snapTo(1f); alpha.snapTo(1f); delay(1_500); alpha.snapTo(0f); return@LaunchedEffect
-        }
-        when (kind) {
-            RingSignal.CONNECT -> {
-                alpha.snapTo(1f); sweep.snapTo(0f)
-                sweep.animateTo(1f, tween(700, easing = LinearEasing))
-                alpha.animateTo(0f, tween(400))
-            }
-            RingSignal.DONE -> {
-                sweep.snapTo(1f)
-                repeat(2) { alpha.animateTo(1f, tween(180)); alpha.animateTo(0.2f, tween(260)) }
-                alpha.animateTo(0f, tween(300))
-            }
-            RingSignal.CLIPBOARD -> {
-                sweep.snapTo(1f)
-                repeat(2) { alpha.snapTo(1f); delay(140); alpha.snapTo(0f); delay(140) }
-            }
-        }
-    }
-    // A Mac ringing this phone: the ring blinks while it does (static under Reduce Motion).
-    LaunchedEffect(ui.ringing) {
-        while (ui.ringing) {
-            sweep.snapTo(1f); alpha.snapTo(1f)
-            if (staticOnly) { delay(500); continue }
-            delay(400); alpha.snapTo(0.15f); delay(400)
-        }
-        if (!ui.ringing && ui.percent == null) alpha.snapTo(0f)
+private fun RingContent(
+    ui: RingUi,
+    geometry: RingGeometry,
+    island: @Composable () -> Unit,
+    onIslandHidden: () -> Unit,
+    onTap: () -> Unit,
+    onPullDown: () -> Unit,
+) {
+    if (ui.open) {
+        IslandReveal(ui, geometry, onIslandHidden, island)
+        return
     }
     val density = LocalDensity.current
-    val sizeDp = with(density) { geometry.windowSizePx.toDp() }
-    if (ui.open) {
-        island()
-        return
+    val heightDp = with(density) { geometry.windowSizePx.toDp() }
+    val pill = ui.pill
+    Box(
+        Modifier
+            .then(if (pill != null) Modifier.width(PILL_WIDTH_DP.dp) else Modifier.width(heightDp))
+            .height(heightDp)
+            .pointerInput(Unit) {
+                val pull = 16.dp.toPx()
+                awaitEachGesture {
+                    val down = awaitFirstDown()
+                    var pulled = false
+                    while (true) {
+                        val event = awaitPointerEvent()
+                        val change = event.changes.firstOrNull { it.id == down.id } ?: break
+                        if (!change.pressed) break
+                        if (!pulled && change.position.y - down.position.y > pull) {
+                            pulled = true
+                            onPullDown()
+                        }
+                    }
+                    if (!pulled) onTap()
+                }
+            }
+            .semantics {
+                contentDescription = pill?.let(::pillDescription) ?: "${ProductName.DISPLAY}: show your Mac"
+                role = Role.Button
+                onClick { onTap(); true }
+            },
+        contentAlignment = Alignment.Center,
+    ) {
+        if (pill != null) CameraPill(ui, pill, geometry)
+        else if (ui.pending) PendingDot(geometry)
+    }
+}
+
+/**
+ * The island grows out of the camera (user 2026-11-21: never in from the screen's edge): a rounded
+ * rect from the camera's circle to the whole island, the content revealed inside it; closing runs
+ * it back into the camera, then [onHidden]. With animations off it just appears and goes.
+ */
+@Composable
+private fun IslandReveal(ui: RingUi, geometry: RingGeometry, onHidden: () -> Unit, island: @Composable () -> Unit) {
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val staticOnly = remember { animationsOff(context) }
+    val progress = remember { Animatable(if (staticOnly) 1f else 0f) }
+    LaunchedEffect(ui.islandShown) {
+        val target = if (ui.islandShown) 1f else 0f
+        if (staticOnly) progress.snapTo(target)
+        else progress.animateTo(target,
+            if (ui.islandShown) androidx.compose.animation.core.spring(dampingRatio = 0.78f, stiffness = 380f)
+            else tween(220, easing = androidx.compose.animation.core.FastOutLinearInEasing))
+        if (!ui.islandShown) onHidden()
+    }
+    val density = LocalDensity.current
+    // The camera in the island's own coordinates: centred across, its centre below the island's top.
+    val cameraY = geometry.centerY - with(density) { ISLAND_TOP_DP.dp.toPx() }
+    val radius = geometry.ringRadiusPx.toFloat()
+    val corner = with(density) { 32.dp.toPx() }
+    val shape = androidx.compose.foundation.shape.GenericShape { size, _ ->
+        val p = progress.value.coerceIn(0f, 1f)
+        val cx = size.width / 2
+        fun lerp(a: Float, b: Float) = a + (b - a) * p
+        val r = lerp(radius, corner)
+        addRoundRect(androidx.compose.ui.geometry.RoundRect(
+            left = lerp(cx - radius, 0f), top = lerp(cameraY - radius, 0f),
+            right = lerp(cx + radius, size.width), bottom = lerp(cameraY + radius, size.height),
+            radiusX = r, radiusY = r,
+        ))
     }
     Box(
         Modifier
-            .size(sizeDp)
-            .clickable(onClick = onTap)
-            .semantics { contentDescription = "${ProductName.DISPLAY}: show your Mac" },
-        contentAlignment = Alignment.Center,
+            .clip(shape)
+            .graphicsLayer { alpha = (progress.value * 3f).coerceIn(0f, 1f) },
+    ) { island() }
+}
+
+/** The open island's gap below the screen's top edge (and the pill's), as the iPhone's. */
+internal const val ISLAND_TOP_DP = 6
+
+/** At rest with something new to open: a small black disc round the camera with a cream dot on its rim. */
+@Composable
+private fun PendingDot(geometry: RingGeometry) {
+    Canvas(Modifier.fillMaxSize()) {
+        val disc = geometry.ringRadiusPx + 3.dp.toPx()
+        val center = Offset(size.width / 2, size.height / 2)
+        drawCircle(Color.Black, disc, center)
+        val radius = disc - 4.dp.toPx()
+        val angle = Math.toRadians(-45.0)
+        drawCircle(Ink.filament, 2.5.dp.toPx(),
+                   Offset(center.x + radius * kotlin.math.cos(angle).toFloat(), center.y + radius * kotlin.math.sin(angle).toFloat()))
+    }
+}
+
+/** The pill's width (the camera in its middle); its height hugs the camera. */
+private const val PILL_WIDTH_DP = 196
+
+private fun pillDescription(kind: PillKind): String = when (kind) {
+    PillKind.CONNECTED -> "Mac connected"
+    PillKind.CLIPBOARD -> "Clipboard from your Mac"
+    PillKind.CLIPBOARD_SENT -> "Clipboard sent to your Mac"
+    PillKind.SENT -> "File sent"
+    PillKind.RECEIVED -> "File received"
+    PillKind.SENDING -> "Sending a file"
+    PillKind.RECEIVING -> "Receiving a file"
+    PillKind.RINGING -> "Your Mac is ringing this phone"
+}
+
+/**
+ * The compact pill (iPhone's / Spotify's island): leading content left of the camera, trailing right.
+ * It grows out of the camera when it appears (no growth with animations off).
+ */
+@Composable
+private fun CameraPill(ui: RingUi, kind: PillKind, geometry: RingGeometry) {
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val staticOnly = remember { animationsOff(context) }
+    val density = LocalDensity.current
+    // Centred on the camera with the island's gap above it, so it never touches the screen's edge.
+    val pillHeight = with(density) { (2 * (geometry.centerY - ISLAND_TOP_DP.dp.toPx())).toDp() }.coerceAtLeast(20.dp)
+    val grow = remember { Animatable(if (staticOnly) 1f else 0f) }
+    LaunchedEffect(Unit) { if (!staticOnly) grow.animateTo(1f, androidx.compose.animation.core.spring(dampingRatio = 0.75f, stiffness = 500f)) }
+    val width = pillHeight + (PILL_WIDTH_DP.dp - pillHeight) * grow.value
+    // A Mac ringing: the leading dot breathes.
+    val breathe = remember { Animatable(1f) }
+    LaunchedEffect(kind) {
+        if (kind != PillKind.RINGING || staticOnly) { breathe.snapTo(1f); return@LaunchedEffect }
+        while (true) { breathe.animateTo(0.3f, tween(450)); breathe.animateTo(1f, tween(450)) }
+    }
+    Row(
+        Modifier
+            .width(width)
+            .height(pillHeight)
+            .background(Color.Black, RoundedCornerShape(50))
+            .padding(horizontal = 10.dp),
+        verticalAlignment = Alignment.CenterVertically,
     ) {
-        Canvas(Modifier.fillMaxSize()) {
-            // ux 2026-11-21: while there is a signal, a solid black disc around the camera (a little
-            // notch), the cream arc 2 dp wide, 3 dp inside its edge; nothing at all at rest.
-            val disc = geometry.ringRadiusPx + 3.dp.toPx()
-            val radius = disc - 4.dp.toPx()
-            val center = Offset(size.width / 2, size.height / 2)
-            val stroke = Stroke(width = 2.dp.toPx())
-            val topLeft = Offset(center.x - radius, center.y - radius)
-            val arcSize = androidx.compose.ui.geometry.Size(radius * 2, radius * 2)
-            val percent = ui.percent
-            if (percent != null || alpha.value > 0f || ui.pending) drawCircle(Color.Black, disc, center)
-            if (percent != null) {
-                // Transfer: a faint track, the arc from the top, clockwise (at least 8° so it reads as progress).
-                drawCircle(Ink.filament.copy(alpha = 0.2f), radius, center, style = stroke)
-                val sweepDegrees = if (percent < 0) 0f else maxOf(8f, 360f * percent / 100f)
-                drawArc(Ink.filament, -90f, sweepDegrees, false, topLeft, arcSize, style = stroke)
+        if (grow.value < 0.6f) return@Row
+        Box(Modifier.weight(1f), contentAlignment = Alignment.CenterStart) {
+            when (kind) {
+                PillKind.RECEIVED -> PillThumbnail(ui.newestFile, pillHeight - 6.dp)
+                PillKind.RINGING -> Canvas(Modifier.size(10.dp)) { drawCircle(Ink.filament.copy(alpha = breathe.value)) }
+                else -> PillGlyph(kind, ui.outgoing)
             }
-            if (alpha.value > 0f) {
-                drawArc(Ink.filament.copy(alpha = alpha.value), -90f, 360f * sweep.value, false, topLeft, arcSize, style = stroke)
-            }
-            if (ui.pending) {
-                // Something new to open: a 5 dp cream dot on the disc's rim at 45°, inside the black.
-                val angle = Math.toRadians(-45.0)
-                drawCircle(Ink.filament, 2.5.dp.toPx(),
-                           Offset(center.x + radius * kotlin.math.cos(angle).toFloat(), center.y + radius * kotlin.math.sin(angle).toFloat()))
+        }
+        // The camera's own room in the middle.
+        Spacer(Modifier.width(with(density) { (geometry.ringRadiusPx * 2).toDp() }))
+        Box(Modifier.weight(1f), contentAlignment = Alignment.CenterEnd) {
+            when (kind) {
+                PillKind.SENDING, PillKind.RECEIVING -> PillProgress(ui.percent)
+                PillKind.CONNECTED -> ui.battery?.let { PillText("$it %") } ?: PillCheck()
+                // As a transfer (user 2026-11-21): the progress ring fills, then the check.
+                PillKind.CLIPBOARD, PillKind.CLIPBOARD_SENT -> PillFillThenCheck()
+                PillKind.RINGING -> PillText("Ringing")
+                PillKind.SENT, PillKind.RECEIVED -> PillCheck()
             }
         }
     }
+}
+
+@Composable
+private fun PillText(text: String) {
+    Text(text, color = Ink.filament, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, softWrap = false)
+}
+
+/** Progress as a small ring (unknown size: a quarter turning). */
+@Composable
+private fun PillProgress(percent: Int?) {
+    val spin = remember { Animatable(0f) }
+    LaunchedEffect(percent == null || percent < 0) {
+        if (percent == null || percent < 0) while (true) { spin.snapTo(0f); spin.animateTo(360f, tween(1_000, easing = LinearEasing)) }
+    }
+    Canvas(Modifier.size(18.dp)) {
+        val stroke = Stroke(width = 2.5.dp.toPx(), cap = androidx.compose.ui.graphics.StrokeCap.Round)
+        drawCircle(Ink.filament.copy(alpha = 0.25f), style = stroke)
+        if (percent == null || percent < 0) drawArc(Ink.filament, spin.value - 90f, 90f, false, style = stroke)
+        else drawArc(Ink.filament, -90f, maxOf(8f, 360f * percent / 100f), false, style = stroke)
+    }
+}
+
+/** A quick progress ring (as a transfer's) that turns into the check. */
+@Composable
+private fun PillFillThenCheck() {
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val staticOnly = remember { animationsOff(context) }
+    val fill = remember { Animatable(if (staticOnly) 1f else 0f) }
+    LaunchedEffect(Unit) { fill.animateTo(1f, tween(650, easing = androidx.compose.animation.core.FastOutSlowInEasing)) }
+    if (fill.value >= 1f) PillCheck() else PillProgress((fill.value * 100).toInt())
+}
+
+@Composable
+private fun PillCheck() {
+    Canvas(Modifier.size(16.dp)) {
+        val path = androidx.compose.ui.graphics.Path().apply {
+            moveTo(size.width * 0.15f, size.height * 0.55f)
+            lineTo(size.width * 0.42f, size.height * 0.8f)
+            lineTo(size.width * 0.88f, size.height * 0.22f)
+        }
+        drawPath(path, Ink.filament, style = Stroke(width = 2.5.dp.toPx(), cap = androidx.compose.ui.graphics.StrokeCap.Round,
+                                                    join = androidx.compose.ui.graphics.StrokeJoin.Round))
+    }
+}
+
+/** Leading glyphs, drawn (no icon font): an arrow up/down, a laptop, two clipboard sheets. */
+@Composable
+private fun PillGlyph(kind: PillKind, outgoing: Boolean) {
+    Canvas(Modifier.size(18.dp)) {
+        val stroke = Stroke(width = 2.dp.toPx(), cap = androidx.compose.ui.graphics.StrokeCap.Round,
+                            join = androidx.compose.ui.graphics.StrokeJoin.Round)
+        val w = size.width
+        val h = size.height
+        when (kind) {
+            PillKind.CONNECTED -> {
+                drawRoundRect(Ink.filament, Offset(w * 0.18f, h * 0.2f), androidx.compose.ui.geometry.Size(w * 0.64f, h * 0.46f),
+                              androidx.compose.ui.geometry.CornerRadius(2.dp.toPx()), style = stroke)
+                drawLine(Ink.filament, Offset(w * 0.05f, h * 0.8f), Offset(w * 0.95f, h * 0.8f), 2.dp.toPx(),
+                         androidx.compose.ui.graphics.StrokeCap.Round)
+            }
+            PillKind.CLIPBOARD, PillKind.CLIPBOARD_SENT -> {
+                drawRoundRect(Ink.filament.copy(alpha = 0.5f), Offset(w * 0.1f, h * 0.1f), androidx.compose.ui.geometry.Size(w * 0.55f, h * 0.62f),
+                              androidx.compose.ui.geometry.CornerRadius(2.dp.toPx()), style = stroke)
+                drawRoundRect(Ink.filament, Offset(w * 0.35f, h * 0.3f), androidx.compose.ui.geometry.Size(w * 0.55f, h * 0.62f),
+                              androidx.compose.ui.geometry.CornerRadius(2.dp.toPx()), style = stroke)
+            }
+            else -> {
+                val up = if (kind == PillKind.SENT || kind == PillKind.SENDING) true else if (kind == PillKind.RECEIVING) false else outgoing
+                val top = h * 0.12f
+                val bottom = h * 0.88f
+                drawLine(Ink.filament, Offset(w / 2, top), Offset(w / 2, bottom), 2.dp.toPx(), androidx.compose.ui.graphics.StrokeCap.Round)
+                val tip = if (up) top else bottom
+                val back = if (up) top + h * 0.3f else bottom - h * 0.3f
+                val path = androidx.compose.ui.graphics.Path().apply {
+                    moveTo(w * 0.2f, back); lineTo(w / 2, tip); lineTo(w * 0.8f, back)
+                }
+                drawPath(path, Ink.filament, style = stroke)
+            }
+        }
+    }
+}
+
+/** The received file's own thumbnail (a photo shows itself), else the down arrow. */
+@Composable
+private fun PillThumbnail(uri: String?, size: androidx.compose.ui.unit.Dp) {
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val bitmap by androidx.compose.runtime.produceState<android.graphics.Bitmap?>(null, uri) {
+        value = if (uri == null || android.os.Build.VERSION.SDK_INT < 29) null else kotlinx.coroutines.withContext(Dispatchers.IO) {
+            runCatching { context.contentResolver.loadThumbnail(Uri.parse(uri), android.util.Size(96, 96), null) }.getOrNull()
+        }
+    }
+    val image = bitmap
+    if (image != null) {
+        androidx.compose.foundation.Image(image.asImageBitmap(), contentDescription = null,
+            contentScale = androidx.compose.ui.layout.ContentScale.Crop,
+            modifier = Modifier.size(size).clip(RoundedCornerShape(50)))
+    } else PillGlyph(PillKind.RECEIVING, outgoing = false)
 }
 
 /** The island's tiles (reskin §5.4): Clipboard · Send files · Link to Mac · Ring Mac. */

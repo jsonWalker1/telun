@@ -7,11 +7,23 @@ import android.graphics.Bitmap
 import android.net.Uri
 import android.os.Build
 import android.util.Size
-import android.widget.Toast
+import android.content.ClipData
+import android.view.View
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.draganddrop.dragAndDropSource
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.awaitLongPressOrCancellation
+import androidx.compose.runtime.compositionLocalOf
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.ui.draganddrop.DragAndDropTransferData
+import androidx.compose.ui.semantics.CustomAccessibilityAction
+import androidx.compose.ui.semantics.customActions
+import kotlinx.coroutines.launch
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
-import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -53,18 +65,44 @@ import kotlinx.coroutines.withContext
 
 /**
  * Home's Recently Received (the Mac's twin, ux 2026-11-20): files from Macs as plain tiles, a
- * thumbnail and the name, no card. Tap opens it; long-press: Share…, Remove from List. "Clear"
+ * thumbnail and the name, no card. Tap opens it; long-press: Open, Share…, Save to…, Remove from
+ * List; long-press and move drags the file into another app (split screen, DeX). "Clear list"
  * empties the list; the files stay in Download/Telun.
  */
+
+/** Short messages for the screen's snackbar (ux 2026-11-21: snackbars, not toasts). */
+val LocalMessages = compositionLocalOf<(String) -> Unit> { {} }
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun RecentFilesSection(files: List<RecentFile>, onRemove: (Set<String>?) -> Unit) {
     val context = LocalContext.current
+    val message = LocalMessages.current
+    val scope = rememberCoroutineScope()
+    var saving by remember { mutableStateOf<RecentFile?>(null) }
+    val saveTo = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("*/*")) { target ->
+        val file = saving ?: return@rememberLauncherForActivityResult
+        saving = null
+        if (target == null) return@rememberLauncherForActivityResult
+        scope.launch {
+            val ok = withContext(Dispatchers.IO) {
+                runCatching {
+                    context.contentResolver.openInputStream(Uri.parse(file.uri))!!.use { input ->
+                        context.contentResolver.openOutputStream(target)!!.use { input.copyTo(it) }
+                    }
+                }.isSuccess
+            }
+            message(if (ok) "Saved ${file.name}" else "Couldn't save ${file.name}")
+        }
+    }
+    fun save(file: RecentFile) {
+        saving = file
+        runCatching { saveTo.launch(file.name) }.onFailure { saving = null; message("No app can save ${file.name}") }
+    }
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             Text("Recently Received", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
             Spacer(Modifier.weight(1f))
-            TextButton(onClick = { onRemove(null) }) { Text("Clear", color = Ink.muted) }
+            TextButton(onClick = { onRemove(null) }) { Text("Clear list", color = Ink.muted) }
         }
         LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             items(files, key = { it.uri }) { file ->
@@ -75,11 +113,36 @@ fun RecentFilesSection(files: List<RecentFile>, onRemove: (Set<String>?) -> Unit
                         modifier = Modifier
                             .width(88.dp)
                             .clip(RoundedCornerShape(10.dp))
-                            .combinedClickable(onClick = { open(context, file) { onRemove(setOf(file.uri)) } }, onLongClick = { menu = true })
+                            .dragAndDropSource {
+                                // Tap opens; a long press shows the menu, or drags the file out once it moves.
+                                awaitEachGesture {
+                                    val down = awaitFirstDown()
+                                    val long = awaitLongPressOrCancellation(down.id)
+                                    if (long == null) {
+                                        val up = currentEvent.changes.firstOrNull { it.id == down.id }
+                                        if (up != null && !up.pressed && !up.isConsumed) open(context, file, message) { onRemove(setOf(file.uri)) }
+                                        return@awaitEachGesture
+                                    }
+                                    val slop = viewConfiguration.touchSlop
+                                    while (true) {
+                                        val change = awaitPointerEvent().changes.firstOrNull { it.id == down.id } ?: break
+                                        if (!change.pressed) { menu = true; break }
+                                        if ((change.position - long.position).getDistance() > slop) {
+                                            startTransfer(dragData(context, file))
+                                            break
+                                        }
+                                    }
+                                }
+                            }
                             .padding(6.dp)
                             .semantics(mergeDescendants = true) {
                                 contentDescription = "${file.name}, from ${file.from}"
-                                onClick(label = "Open") { open(context, file) { onRemove(setOf(file.uri)) }; true }
+                                onClick(label = "Open") { open(context, file, message) { onRemove(setOf(file.uri)) }; true }
+                                customActions = listOf(
+                                    CustomAccessibilityAction("Share") { share(context, file); true },
+                                    CustomAccessibilityAction("Save to…") { save(file); true },
+                                    CustomAccessibilityAction("Remove from list") { onRemove(setOf(file.uri)); true },
+                                )
                             },
                     ) {
                         Thumbnail(file)
@@ -93,8 +156,9 @@ fun RecentFilesSection(files: List<RecentFile>, onRemove: (Set<String>?) -> Unit
                         )
                     }
                     DropdownMenu(expanded = menu, onDismissRequest = { menu = false }, containerColor = Ink.panel) {
-                        DropdownMenuItem(text = { Text("Open") }, onClick = { menu = false; open(context, file) { onRemove(setOf(file.uri)) } })
+                        DropdownMenuItem(text = { Text("Open") }, onClick = { menu = false; open(context, file, message) { onRemove(setOf(file.uri)) } })
                         DropdownMenuItem(text = { Text("Share…") }, onClick = { menu = false; share(context, file) })
+                        DropdownMenuItem(text = { Text("Save to…") }, onClick = { menu = false; save(file) })
                         DropdownMenuItem(text = { Text("Remove from List") }, onClick = { menu = false; onRemove(setOf(file.uri)) })
                     }
                 }
@@ -126,11 +190,18 @@ private fun Thumbnail(file: RecentFile) {
 internal fun extension(name: String): String =
     name.substringAfterLast('.', "").take(4).uppercase().ifEmpty { "FILE" }
 
-private fun open(context: Context, file: RecentFile, onGone: () -> Unit) {
+/** The file for another app: a global drag that lets the receiver read it (split screen, DeX). */
+@OptIn(ExperimentalFoundationApi::class)
+private fun dragData(context: Context, file: RecentFile) = DragAndDropTransferData(
+    clipData = ClipData.newUri(context.contentResolver, file.name, Uri.parse(file.uri)),
+    flags = View.DRAG_FLAG_GLOBAL or View.DRAG_FLAG_GLOBAL_URI_READ,
+)
+
+private fun open(context: Context, file: RecentFile, message: (String) -> Unit, onGone: () -> Unit) {
     val uri = Uri.parse(file.uri)
     // A file deleted or moved since: say so and take it off the list.
     if (runCatching { context.contentResolver.openFileDescriptor(uri, "r")?.close() }.isFailure) {
-        Toast.makeText(context, "${file.name} is no longer on this phone", Toast.LENGTH_SHORT).show()
+        message("${file.name} is no longer on this phone")
         onGone()
         return
     }
@@ -139,7 +210,7 @@ private fun open(context: Context, file: RecentFile, onGone: () -> Unit) {
     try {
         context.startActivity(intent)
     } catch (_: ActivityNotFoundException) {
-        Toast.makeText(context, "No app can open ${file.name}", Toast.LENGTH_SHORT).show()
+        message("No app can open ${file.name}")
     }
 }
 

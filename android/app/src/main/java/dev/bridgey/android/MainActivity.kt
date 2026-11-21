@@ -67,6 +67,8 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import kotlinx.coroutines.launch
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -537,8 +539,11 @@ private fun BridgeyApp(
         onStopOrDispose { actions.screenShows(null) }
     }
 
+    val snackbar = remember { androidx.compose.material3.SnackbarHostState() }
+    val messages = rememberCoroutineScope()
     Scaffold(
         containerColor = MaterialTheme.colorScheme.background,
+        snackbarHost = { androidx.compose.material3.SnackbarHost(snackbar) },
         topBar = {
             // Reskin §5.2: the product name with the status dot and words; Settings is its own screen
             // with a back arrow (system Back too).
@@ -575,6 +580,9 @@ private fun BridgeyApp(
             )
         },
     ) { padding ->
+      androidx.compose.runtime.CompositionLocalProvider(
+          LocalMessages provides { text: String -> messages.launch { snackbar.showSnackbar(text) } },
+      ) {
         if (qrState !is QrPhoneState.Idle) {
             // QR Pairing v1: the scanner and its states replace the screen until Cancel / Done.
             androidx.activity.compose.BackHandler { actions.closeQr() }
@@ -680,6 +688,7 @@ private fun BridgeyApp(
                 modifier = Modifier.padding(padding),
             )
         }
+      }
     }
 
     if (showOnboarding) {
@@ -787,6 +796,19 @@ private fun BridgeyApp(
                 content.files.forEach { actions.sendFile(direct, it) }
                 val name = recipients.first { it.deviceId == direct }.name
                 Toast.makeText(context, "Sending to $name", Toast.LENGTH_SHORT).show()
+                onSharedContentHandled()
+                (context as? Activity)?.moveTaskToBack(true)
+            }
+            return@let
+        }
+        // ux 2026-11-21: files shared to a Mac that is away wait for it and go when it's back.
+        val away = content.directDeviceId?.takeIf { content.files.isNotEmpty() && content.text == null }
+            ?.let { id -> appState.devices.firstOrNull { it.id == id && !it.item.isConnected } }
+        if (away != null) {
+            val context = LocalContext.current
+            LaunchedEffect(content) {
+                content.files.forEach { actions.sendFile(away.id, it) }
+                Toast.makeText(context, FileTransferText.queued(away.item.name), Toast.LENGTH_LONG).show()
                 onSharedContentHandled()
                 (context as? Activity)?.moveTaskToBack(true)
             }
@@ -1337,8 +1359,13 @@ private fun DeviceScreen(
     // Connected devices apart from devices that only need attention (never shown as connected or hidden).
     val connectedItems = deviceItems.filter { it.isConnected }
     val attentionItems = deviceItems.filter { !it.isConnected && it.needsAttention }
+    // Files dragged in from another app (split screen, DeX) go to the selected Mac, else the routed one.
+    val dropTarget = appState.fileTargets.firstOrNull { it.deviceId == selectedDeviceId }
+        ?: appState.fileTargets.firstOrNull { it.deviceId == appState.routedDeviceId }
+        ?: appState.fileTargets.singleOrNull()
+    FileDropBox(dropTarget?.name?.let(::shownName), { uris -> dropTarget?.let { t -> uris.forEach { actions.sendFile(t.deviceId, it) } } }, modifier.fillMaxSize()) {
     LazyColumn(
-        modifier = modifier.fillMaxSize(),
+        modifier = Modifier.fillMaxSize(),
         contentPadding = PaddingValues(horizontal = 18.dp, vertical = 12.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp),
     ) {
@@ -1552,6 +1579,7 @@ private fun DeviceScreen(
             }
         }
         item { Spacer(Modifier.height(12.dp)) }
+    }
     }
 }
 
