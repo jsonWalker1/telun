@@ -1358,6 +1358,16 @@ private fun DeviceScreen(
                 )
             }
         }
+        // Reskin §5.2: what needs the user comes first, as on the Mac panel.
+        if (attentionItems.isNotEmpty()) {
+            item { SectionTitle("Needs attention") }
+            items(attentionItems, key = { "attention-${it.deviceId}" }) { item ->
+                AttentionCard(
+                    item,
+                    onRepair = if (appState.device(item.deviceId)?.canRepair == true) ({ actions.scanPairingCode(repair = item.deviceId) }) else null,
+                )
+            }
+        }
         // MD-7: links from every Mac, each naming its sender (also after it disconnected).
         if (receivedLinks.isNotEmpty()) item { ReceivedLinksCard(features.quickActions) }
         if (connectedItems.isNotEmpty()) {
@@ -1447,17 +1457,14 @@ private fun DeviceScreen(
                 OutlinedButton(onClick = { actions.scanPairingCode() }, modifier = Modifier.fillMaxWidth()) { Text("Scan pairing code") }
             }
         }
-        if (attentionItems.isNotEmpty()) {
-            item { SectionTitle("Needs attention") }
-            items(attentionItems, key = { "attention-${it.deviceId}" }) { item ->
-                AttentionCard(
-                    item,
-                    onRepair = if (appState.device(item.deviceId)?.canRepair == true) ({ actions.scanPairingCode(repair = item.deviceId) }) else null,
-                )
-            }
-        }
 
-        if (appState.transfers.isNotEmpty()) {
+        // Files from Macs, to open or share on (the Mac's Recently Received).
+        if (appState.recentFiles.isNotEmpty()) item(key = "recent-files") {
+            RecentFilesSection(appState.recentFiles, actions::removeRecentFiles)
+        }
+        // Only what is still running or can be retried; finished incoming files are in Recently Received.
+        val transferRows = appState.transfers.filter { it.active || it.retryable || it.outgoing }
+        if (transferRows.isNotEmpty()) {
             item {
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                     SectionTitle("Recent transfers")
@@ -1467,7 +1474,7 @@ private fun DeviceScreen(
                     }
                 }
             }
-            items(appState.transfers, key = { it.id }) { transfer ->
+            items(transferRows, key = { it.id }) { transfer ->
                 TransferCard(
                     transfer = transfer,
                     cancel = { actions.cancelTransfer(transfer.id) },

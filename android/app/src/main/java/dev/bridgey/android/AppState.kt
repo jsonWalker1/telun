@@ -105,6 +105,8 @@ internal data class AppState(
     val knownDeviceNames: Map<String, String> = emptyMap(),
     /** File transfers, newest first. */
     val transfers: List<FileTransferState> = emptyList(),
+    /** Files received from Macs, newest first (Home's Recently Received). */
+    val recentFiles: List<RecentFile> = emptyList(),
     /** A Mac asked this phone to ring (Find). */
     val phoneRinging: Boolean = false,
     val notices: Notices = Notices(),
@@ -159,6 +161,7 @@ internal data class CoreSnapshot(
     val remoteRinging: Set<String> = emptySet(),
     val webLinksShown: Set<String> = emptySet(),
     val fileTransfers: Map<String, FileTransferState> = emptyMap(),
+    val recentFiles: List<RecentFile> = emptyList(),
     val phoneRinging: Boolean = false,
     val notices: Notices = Notices(),
     val trustedDevices: List<TrustedDevice> = emptyList(),
@@ -196,6 +199,7 @@ internal object AppStateProjector {
             trustedDeviceIds = core.trustedDeviceIds,
             knownDeviceNames = core.directory.associate { it.deviceId to it.name },
             transfers = core.fileTransfers.values.sortedByDescending(FileTransferState::startedAtMillis),
+            recentFiles = core.recentFiles,
             phoneRinging = core.phoneRinging,
             notices = core.notices,
             pairedDevices = core.trustedDevices.map { device ->
@@ -272,7 +276,7 @@ internal class AppStateStore(
         pairing.state, pairing.identityLost, pairing.blockedDeviceIds, pairing.peerIdentityLostDeviceIds,
         pairing.forgottenThereDeviceIds, pairing.stillPairedThere, pairing.devicesToPairAgain,
         pairing.bluetoothLinkedDeviceIds, pairing.trustedDeviceIds, pairing.telemetry,
-        pairing.deviceDirectoryRevision, pairing.remoteFeatures, pairing.remoteRinging, pairing.fileTransfers,
+        pairing.deviceDirectoryRevision, pairing.remoteFeatures, pairing.remoteRinging, pairing.fileTransfers, pairing.recentFiles,
         pairing.phoneRinging, pairing.clipboardStatus, pairing.pingStatus, pairing.wifiRequired, pairing.trustedDevices,
         pairing.screenCapture.isActive, settings.state, discovery.peers,
     )
@@ -320,6 +324,9 @@ internal interface AppActions {
     fun retryTransfer(id: String)
 
     fun clearTransferHistory()
+
+    /** Recently Received: off the list only (null: all); the files stay. */
+    fun removeRecentFiles(uris: Set<String>?)
 
     /** Stops Find on one Mac, or on every Mac (null) when Find is turned off. */
     fun stopFinding(deviceId: String?)
@@ -377,6 +384,8 @@ internal class PairingActions(private val pairing: PairingCoordinator) : AppActi
     override fun retryTransfer(id: String) = pairing.retryFileTransfer(id)
 
     override fun clearTransferHistory() = pairing.clearTransferHistory()
+
+    override fun removeRecentFiles(uris: Set<String>?) = pairing.removeRecentFiles(uris)
 
     override fun stopFinding(deviceId: String?) {
         if (deviceId == null) pairing.stopFinding() else pairing.stopFinding(deviceId)

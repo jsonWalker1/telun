@@ -297,6 +297,16 @@ class PairingCoordinator(
     val fileTransferActive: StateFlow<Boolean> = mutableFileTransferActive.asStateFlow()
     private val mutableFileTransfers = MutableStateFlow<Map<String, FileTransferState>>(emptyMap())
     val fileTransfers: StateFlow<Map<String, FileTransferState>> = mutableFileTransfers.asStateFlow()
+    private val recentFilesStore = RecentFiles.Store(context.applicationContext.getSharedPreferences("bridgey.recent_files", Context.MODE_PRIVATE))
+    private val mutableRecentFiles = MutableStateFlow(recentFilesStore.load())
+    /** Home's Recently Received: files from Macs, newest first (the files stay in Download/Telun). */
+    val recentFiles: StateFlow<List<RecentFile>> = mutableRecentFiles.asStateFlow()
+
+    /** null: clear the list. The files themselves are not touched. */
+    fun removeRecentFiles(uris: Set<String>?) {
+        mutableRecentFiles.update { RecentFiles.removing(uris, it) }
+        recentFilesStore.save(mutableRecentFiles.value)
+    }
     private val mutablePhoneRinging = MutableStateFlow(false)
     val phoneRinging: StateFlow<Boolean> = mutablePhoneRinging.asStateFlow()
     /** MD-3: Find Device state per device; [remoteRinging] = peers confirmed ringing for us. */
@@ -3487,6 +3497,10 @@ class PairingCoordinator(
         val peerName = displayName(sender)
         updateFileTransfer(key, transfer.displayName, FileTransferText.received(transfer.displayName, peerName), false, outgoing = false)
         ReceivedFileNotifier.show(appContext, transfer.displayName, transfer.mimeType, savedUri, from = peerName)
+        mutableRecentFiles.update {
+            RecentFiles.adding(RecentFile(savedUri.toString(), transfer.displayName, transfer.mimeType, peerName, System.currentTimeMillis()), it)
+        }
+        recentFilesStore.save(mutableRecentFiles.value)
         current.send(Message(kind = "files.complete.ack", sessionId = current.id, transferId = transferId))
         android.util.Log.i("Bridgey", "PLUGIN file received name=${transfer.displayName} from=${sender.take(8)}")
     }

@@ -31,6 +31,7 @@ internal fun PairingCoordinator.appStateSnapshot(discovered: List<DiscoveredPeer
         remoteRinging = remoteRinging.value,
         webLinksShown = ids.filter { shownOnCard(FeatureApplicability.Feature.WEB_HANDOFF, it) }.toSet(),
         fileTransfers = fileTransfers.value,
+        recentFiles = recentFiles.value,
         phoneRinging = phoneRinging.value,
         notices = Notices(clipboard = clipboardStatus.value, ping = pingStatus.value, wifiRequired = wifiRequired.value),
         trustedDevices = trustedDevices.value,
