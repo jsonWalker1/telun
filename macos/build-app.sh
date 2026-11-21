@@ -16,7 +16,9 @@ env \
 
 mkdir -p "$APP_PATH/Contents/MacOS"
 mkdir -p "$APP_PATH/Contents/Resources"
-cp "$PACKAGE_ROOT/.build/$CONFIGURATION/BridgeyMac" "$APP_PATH/Contents/MacOS/BridgeyMac"
+# The process is "Telun" (Activity Monitor, logs); the SwiftPM target keeps its BridgeyMac name.
+rm -f "$APP_PATH/Contents/MacOS/BridgeyMac"
+cp "$PACKAGE_ROOT/.build/$CONFIGURATION/BridgeyMac" "$APP_PATH/Contents/MacOS/Telun"
 cp "Resources/Info.plist" "$APP_PATH/Contents/Info.plist"
 for localization in Resources/*.lproj; do
   [ -d "$localization" ] || continue
