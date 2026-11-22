@@ -13,7 +13,7 @@ import Foundation
 
 /// A command on one device's card, in the card's order. What it does is AppActions' job.
 enum DeviceCommand: Equatable, CaseIterable {
-    case clipboard, sendFiles, ring, stopRing, ping, callFromClipboard, linkToPhone, screenShare
+    case clipboard, sendFiles, ring, stopRing, ping, callFromClipboard, linkToPhone, screenShare, webcam, stopWebcam
 }
 
 /// A telemetry value as the panel shows it: not offered, offered but not received yet, or received.
@@ -101,6 +101,11 @@ struct StillPairedDevice: Equatable {
 }
 
 /// Notch N2: the transfer in progress, for its compact state (name, direction, percent).
+struct FinishedSend: Equatable {
+    let name: String
+    let saved: Bool
+}
+
 struct TransferSummary: Equatable {
     let id: String
     let name: String
@@ -150,6 +155,8 @@ struct AppState: Equatable {
     var fileTransferCount = 0
     var fileTransferActive = false
     var activeTransfer: TransferSummary?
+    /// Finished sends by row id: the file's name and whether the phone saved it.
+    var finishedSends: [String: FinishedSend] = [:]
     var clipboardArrival: ClipboardArrival?
     var notificationArrival: NotificationArrival?
     /// Files received from phones, newest first (the panel lets you drag them out).
@@ -205,6 +212,10 @@ struct CoreSnapshot {
     var shownOnCard: [String: Set<FeatureApplicability.Feature>] = [:]
     /// Devices Find is ringing now.
     var ringing: Set<String> = []
+    /// The device whose webcam is waiting, on or paused (PairingCoordinator.webcam).
+    var webcamActive: Set<String> = []
+    /// Labs ▸ Webcam on this Mac.
+    var webcamEnabled = false
     /// Calls are on here and on the phone (PairingCoordinator.isFeatureAvailable(.calls)).
     var callsAvailable = false
     var notificationsAvailable = false
@@ -212,6 +223,8 @@ struct CoreSnapshot {
     var notificationPermissionDetermined = false
     var fileTransferCount = 0
     var activeTransfer: TransferSummary?
+    /// Finished sends by row id: the file's name and whether the phone saved it.
+    var finishedSends: [String: FinishedSend] = [:]
     var clipboardArrival: ClipboardArrival?
     var notificationArrival: NotificationArrival?
     var recentFiles: [RecentFile] = []
@@ -254,6 +267,7 @@ enum AppStateProjector {
         state.fileTransferCount = core.fileTransferCount
         state.fileTransferActive = core.fileTransferActive
         state.activeTransfer = core.activeTransfer
+        state.finishedSends = core.finishedSends
         state.clipboardArrival = core.clipboardArrival
         state.notificationArrival = core.notificationArrival
         state.recentFiles = RecentFiles.existing(core.recentFiles)
@@ -300,6 +314,10 @@ enum AppStateProjector {
         if eligible(.linkToPhone) { commands.append(.linkToPhone) }
         // M2: no BridgeyFeature gate yet; the window waits for a stream until Android starts one.
         if legacy { commands.append(.screenShare) }
+        // ux 2026-11-22: the routed phone's camera; Stop while it waits, runs or is paused.
+        if legacy && (core.webcamEnabled || core.webcamActive.contains(item.deviceID)) {
+            commands.append(core.webcamActive.contains(item.deviceID) ? .stopWebcam : .webcam)
+        }
         let offered: [FeatureApplicability.Feature] = [.clipboard, .files, .findDevice, .ping, .linkToPhone]
         return DeviceState(
             item: item,
@@ -460,12 +478,20 @@ struct PairingActions: AppActions {
         case .callFromClipboard: if pairing.requireNetwork(deviceID) { pairing.sendCallFromClipboard() }
         case .linkToPhone: if pairing.requireNetwork(deviceID) { pairing.quickActions.sendClipboardLink(to: deviceID) }
         case .screenShare: if pairing.requireNetwork(deviceID) { pairing.showScreenShareWindow() }
+        case .webcam: if pairing.requireNetwork(deviceID) { pairing.requestWebcam() }
+        case .stopWebcam: pairing.stopWebcam()
         }
     }
 
     func sendFiles(_ urls: [URL], to deviceID: String) {
         guard pairing.requireNetwork(deviceID) else { return }
-        for url in urls { pairing.sendFile(url, to: deviceID) }
+        for url in urls {
+            // A folder goes whole (ux 2026-11-22); a package (.pages) is a file to the user, so not here.
+            let values = try? url.resourceValues(forKeys: [.isDirectoryKey, .isPackageKey])
+            if values?.isPackage == true { pairing.sendPackage(url, to: deviceID) }
+            else if values?.isDirectory == true { pairing.sendFolder(url, to: deviceID) }
+            else { pairing.sendFile(url, to: deviceID) }
+        }
     }
 
     func disconnect(_ deviceID: String) { pairing.disconnect(deviceID: deviceID) }

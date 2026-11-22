@@ -23,7 +23,7 @@
     <key>NSLocalNetworkUsageDescription</key>
     <string>Telun discovers and connects to your paired Android devices on your local network.</string>
     <key>NSAppleEventsUsageDescription</key>
-    <string>When you enable media controls, Telun controls your selected Music or Spotify player and shares now-playing information with your paired phone.</string>
+    <string>When you enable media controls, Telun controls your selected Music or Spotify player and shares now-playing information with your paired phone. When you send a Pages, Numbers or Keynote document to your phone, Telun asks that app to make a Word, Excel or PowerPoint copy.</string>
     <key>NSPhotoLibraryAddUsageDescription</key>
     <string>When you turn on photo &amp; video sync, or adding received photos to Photos, Telun adds photos and videos from your paired phone to your Photos library.</string>
     <key>NSBonjourServices</key>

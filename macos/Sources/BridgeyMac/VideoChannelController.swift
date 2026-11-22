@@ -18,6 +18,8 @@ final class VideoChannelController {
 
     var onVideoFrame: (EncodedVideoFrame) -> Void = { _ in }
     var onInputEvent: (InputEvent) -> Void = { _ in }
+    /// A video offer was accepted; its `source` ("camera" for the Webcam POC, nil for Screen Share).
+    var onVideoOffer: (String?) -> Void = { _ in }
 
     private var videoState: ChannelState = .idle
     private var inputState: ChannelState = .idle
@@ -132,6 +134,7 @@ final class VideoChannelController {
             inputState = .connecting
         }
         _ = send("\(purpose).accept", ["version": 1, "channelId": channelId, "port": Int(port)])
+        if isVideo { onVideoOffer(payload["source"] as? String) }
         let thread = Thread { [weak self] in self?.acceptIncoming(isVideo: isVideo, listener: listener, security: security) }
         thread.name = "bridgey-\(purpose)-accept"
         thread.start()

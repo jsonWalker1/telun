@@ -137,6 +137,13 @@ final class BridgeySettings: ObservableObject {
     @Published private(set) var notchShowsMusic: Bool
     /// Files that arrive together show as one stack in the notch (ux 2026-11-22). On by default.
     @Published private(set) var groupReceivedFiles: Bool
+    /// Webcam (ux 2026-11-22): the lens and quality the Mac asks the phone for.
+    @Published private(set) var webcamLens: String
+    /// Labs (2026-11-23): the Webcam button in the notch and panel. Off.
+    @Published private(set) var webcamEnabled: Bool
+    @Published private(set) var webcamQuality: String
+    /// The notch suggests the file you're working on, to send in one click (ux 2026-11-22). On.
+    @Published private(set) var suggestWorkingFile: Bool
     /// Received photos and videos are also added to Photos (add-only; files stay in Downloads). Off.
     @Published private(set) var addReceivedToPhotos: Bool
     /// Labs: the corner a file can be dropped into to send it ("off", "bottomLeft", "bottomRight").
@@ -169,6 +176,10 @@ final class BridgeySettings: ObservableObject {
         notchIslandOnAllDisplays = storedDefaults.object(forKey: "settings.notch.allDisplays") as? Bool ?? true
         notchShowsMusic = storedDefaults.object(forKey: "settings.notch.music") as? Bool ?? true
         groupReceivedFiles = storedDefaults.object(forKey: "settings.files.groupReceived") as? Bool ?? true
+        webcamLens = storedDefaults.string(forKey: "settings.webcam.lens") ?? "1×"
+        webcamEnabled = storedDefaults.bool(forKey: "settings.labs.webcam")
+        webcamQuality = storedDefaults.string(forKey: "settings.webcam.quality") ?? "1080p"
+        suggestWorkingFile = storedDefaults.object(forKey: "settings.files.suggestWorking") as? Bool ?? true
         addReceivedToPhotos = storedDefaults.bool(forKey: "settings.files.addToPhotos")
         fileDropCorner = storedDefaults.string(forKey: "settings.drop.corner") ?? "bottomRight"
         refuseSensitiveClipboard = storedDefaults.object(forKey: "settings.clipboard.refuseSensitive") as? Bool ?? true
@@ -233,6 +244,26 @@ final class BridgeySettings: ObservableObject {
     func setFileDropCorner(_ corner: String) {
         defaults.set(corner, forKey: "settings.drop.corner")
         fileDropCorner = corner
+    }
+
+    func setSuggestWorkingFile(_ suggest: Bool) {
+        defaults.set(suggest, forKey: "settings.files.suggestWorking")
+        suggestWorkingFile = suggest
+    }
+
+    func setWebcamEnabled(_ enabled: Bool) {
+        defaults.set(enabled, forKey: "settings.labs.webcam")
+        webcamEnabled = enabled
+    }
+
+    func setWebcamLens(_ lens: String) {
+        defaults.set(lens, forKey: "settings.webcam.lens")
+        webcamLens = lens
+    }
+
+    func setWebcamQuality(_ quality: String) {
+        defaults.set(quality, forKey: "settings.webcam.quality")
+        webcamQuality = quality
     }
 
     func setGroupReceivedFiles(_ group: Bool) {

@@ -21,7 +21,11 @@ enum FileDropTargets {
 
     static func fileURLs(from pasteboard: NSPasteboard) -> [URL] {
         let urls = pasteboard.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL] ?? []
-        return urls.filter { (try? $0.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile) == true }
+        // Files, folders (sent whole) and packages such as a .pages document (sent zipped).
+        return urls.filter {
+            let values = try? $0.resourceValues(forKeys: [.isRegularFileKey, .isDirectoryKey])
+            return values?.isRegularFile == true || values?.isDirectory == true
+        }
     }
 }
 

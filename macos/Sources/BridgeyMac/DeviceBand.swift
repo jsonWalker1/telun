@@ -49,6 +49,8 @@ extension DeviceCommand {
         case .callFromClipboard: ("Call", "phone.arrow.up.right", "Call the phone number currently in the clipboard")
         case .linkToPhone: ("Link", "link", "Send the copied link to \(deviceName)")
         case .screenShare: ("Screen", "rectangle.on.rectangle", "Show the screen of \(deviceName)")
+        case .webcam: ("Webcam", "web.camera", "Use the camera of \(deviceName) as a webcam")
+        case .stopWebcam: ("Stop", "stop.circle", "Stop the webcam on \(deviceName)")
         }
     }
 }

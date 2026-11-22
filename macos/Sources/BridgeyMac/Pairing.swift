@@ -187,6 +187,10 @@ private struct FileOfferPayload: Codable {
     let size: Int64
     let sha256: String
     var assetKey: String? = nil
+    /// A file from a sent folder: its folder path ("Holiday/Day 1") and the folder's batch id, so
+    /// the phone rebuilds the folder and shows it as one batch. Older phones ignore both.
+    var folder: String? = nil
+    var folderBatch: String? = nil
 }
 
 private struct FileCompletePayload: Codable {
@@ -433,6 +437,12 @@ final class PairingCoordinator: ObservableObject {
     private var filePreparations: [UUID: (deviceID: String, cancellation: FileCancellationToken)] = [:]
     private var fileTransferWindow: FileTransferWindowController?
     private var screenShareWindow: ScreenShareWindowController?
+    /// Webcam POC (ux 2026-11-22): the phone's camera in its own window, which sends no input.
+    private var webcamWindow: ScreenShareWindowController?
+    private var webcamOrientation: Int64 = 0
+    /// The routed phone's webcam as it last reported it (webcam.state); nil when off and nothing to say.
+    @Published private(set) var webcam: WebcamStatus?
+    private let webcamControls = WebcamControlsModel()
     // Accessed from the call-domain extension in Calls.swift, hence not `private`.
     lazy var callOverlayWindow = CallOverlayWindowController(pairing: self)
     var hiddenCallOverlayIdentity: String?
@@ -578,8 +588,31 @@ final class PairingCoordinator: ObservableObject {
             return self.sendMediaRemoteAction(action: action, value: value, generation: generation, to: deviceID)
         }
         videoChannel.onVideoFrame = { [weak self] frame in
-            DispatchQueue.main.async { self?.screenStreamDecoder.handle(frame) }
+            DispatchQueue.main.async {
+                guard let self else { return }
+                // Webcam POC: the phone says in the stream id which way up and mirrored the picture
+                // is (bit 1: half a turn, bit 2: mirror); Screen Share always sends 0.
+                if frame.streamId != self.webcamOrientation {
+                    self.webcamOrientation = frame.streamId
+                    self.applyWebcamTransform()
+                }
+                self.screenStreamDecoder.handle(frame)
+            }
         }
+        videoChannel.onVideoOffer = { [weak self] source in
+            DispatchQueue.main.async {
+                guard let self else { return }
+                if source == "camera" { self.showWebcamWindow() } else {
+                    // Screen Share after a webcam: the picture is upright and not mirrored.
+                    self.webcamOrientation = 0
+                    self.screenStreamDecoder.displayLayer.setAffineTransform(.identity)
+                }
+            }
+        }
+        webcamControls.onLens = { [weak self] lens in self?.sendWebcamControl("lens", lens: lens) }
+        webcamControls.onPause = { [weak self] pause in self?.sendWebcamControl(pause ? "pause" : "resume") }
+        webcamControls.onStop = { [weak self] in self?.stopWebcam() }
+        webcamControls.onMirror = { [weak self] _ in self?.applyWebcamTransform() }
         screenStreamDecoder.requestKeyframe = { [weak self] in
             _ = self?.videoChannel.sendVideoFrame(
                 EncodedVideoFrame(type: VideoFrameType.keyframeRequest, streamId: 0, captureTimestampMs: Int64(Date().timeIntervalSince1970 * 1000), payload: Data()),
@@ -1953,7 +1986,57 @@ final class PairingCoordinator: ObservableObject {
         events.forEach { diagnostics.record($0) }
     }
 
-    private func prepareFile(_ url: URL, to deviceID: String) {
+    /// A folder (ux 2026-11-22): every file in it, the phone rebuilds the folder. Over the limits
+    /// the user can send it as one .zip instead.
+    func sendFolder(_ folder: URL, to deviceID: String) {
+        guard fileTargetAvailable(deviceID) else { return }
+        let name = folder.lastPathComponent
+        fileTransferStatus = "Preparing \(name)…"
+        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+            let plan = FolderSend.plan(folder)
+            DispatchQueue.main.async {
+                guard let self else { return }
+                switch plan {
+                case .empty:
+                    self.fileTransferStatus = "\(name) has no files to send"
+                case let .tooLarge(files, _):
+                    let alert = NSAlert()
+                    alert.messageText = files > FolderSend.maxFiles ? "\(name) has more than \(FolderSend.maxFiles.formatted()) files"
+                                                                     : "\(name) is larger than 4 GB"
+                    alert.informativeText = "\(ProductName.display) sends up to \(FolderSend.maxFiles.formatted()) files or 4 GB at a time. Send it as one .zip instead?"
+                    alert.addButton(withTitle: "Send as .zip")
+                    alert.addButton(withTitle: "Cancel")
+                    NSApp.activate(ignoringOtherApps: true)
+                    guard alert.runModal() == .alertFirstButtonReturn else { return }
+                    DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+                        let zip = FolderSend.zipWhole(folder)
+                        DispatchQueue.main.async {
+                            guard let self else { return }
+                            if let zip { self.prepareFile(zip, to: deviceID) } else { self.fileTransferStatus = "Couldn't zip \(name)" }
+                        }
+                    }
+                case let .files(items):
+                    let batch = UUID().uuidString.lowercased()
+                    for item in items { self.prepareFile(item.url, to: deviceID, folder: item.folder, folderBatch: batch) }
+                }
+            }
+        }
+    }
+
+    /// A package (a .pages document, an .app) is one item to the user: it goes as `<Name>.zip`.
+    func sendPackage(_ url: URL, to deviceID: String) {
+        guard fileTargetAvailable(deviceID) else { return }
+        fileTransferStatus = "Preparing \(url.lastPathComponent)…"
+        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+            let zip = FolderSend.zipWhole(url)
+            DispatchQueue.main.async {
+                guard let self else { return }
+                if let zip { self.prepareFile(zip, to: deviceID) } else { self.fileTransferStatus = "Couldn't zip \(url.lastPathComponent)" }
+            }
+        }
+    }
+
+    private func prepareFile(_ url: URL, to deviceID: String, folder: String? = nil, folderBatch: String? = nil) {
         let peerName = displayName(deviceID)
         let preparationID = UUID()
         let cancellation = FileCancellationToken()
@@ -1963,7 +2046,7 @@ final class PairingCoordinator: ObservableObject {
         diagnostics.record(category: "transfer", event: "send_started")
         DispatchQueue.global(qos: .userInitiated).async { [weak self] in
             do {
-                let transfer = try OutgoingFileTransfer(url: url, cancellation: cancellation)
+                let transfer = try OutgoingFileTransfer(url: url, cancellation: cancellation, folder: folder, folderBatch: folderBatch)
                 DispatchQueue.main.async {
                     guard let self, self.filePreparations.removeValue(forKey: preparationID) != nil else { return }
                     // The target was fixed when the user chose it; it is never replaced by another peer.
@@ -2100,6 +2183,101 @@ final class PairingCoordinator: ObservableObject {
             fileTransferWindow = FileTransferWindowController(pairing: self)
         }
         fileTransferWindow?.show()
+    }
+
+    /// Webcam (ux 2026-11-22): asks the routed phone, which shows a notification with Start; the
+    /// camera never turns on without that tap. The lens and quality come from Settings ▸ Webcam.
+    /// Labs ▸ Webcam on this Mac (the notch and panel show the button only then).
+    var webcamLabsEnabled: Bool { settings.webcamEnabled }
+
+    func requestWebcam() {
+        guard settings.webcamEnabled, case .connected = state, let current = activeSession,
+              let deviceID = peers.connectedDeviceID(of: current) else { return }
+        guard sendQuickPayload(kind: "webcam.request", payload: [
+            "version": 1, "lens": settings.webcamLens, "quality": settings.webcamQuality,
+        ]) else { return }
+        webcam = WebcamStatus(deviceID: deviceID, state: .waiting, lens: nil, lenses: [], notice: nil)
+        webcamControls.status = webcam
+        // A phone without Webcam never answers: the button comes back after a minute.
+        DispatchQueue.main.asyncAfter(deadline: .now() + 60) { [weak self] in
+            guard let self, self.webcam?.state == .waiting, self.webcam?.deviceID == deviceID else { return }
+            self.webcam = nil
+            self.webcamControls.status = nil
+        }
+    }
+
+    func stopWebcam() {
+        sendWebcamControl("stop")
+        if webcam?.state == .waiting { webcam = nil; webcamControls.status = nil }
+    }
+
+    private func sendWebcamControl(_ action: String, lens: String? = nil) {
+        var payload: [String: Any] = ["version": 1, "action": action]
+        if let lens { payload["lens"] = lens }
+        _ = sendQuickPayload(kind: "webcam.control", payload: payload)
+    }
+
+    private func receiveWebcamState(_ message: PairingMessage, current: Session) {
+        guard case .connected = state, activeSession?.id == current.id, message.sessionId == current.id,
+              let deviceID = peers.connectedDeviceID(of: current),
+              let key = current.pairingKey, let id = message.messageId, current.acceptMessageID(id),
+              let nonce = message.nonce, let ciphertext = message.ciphertext,
+              let data = try? decrypt(nonce: nonce, ciphertext: ciphertext, key: key), data.count <= 4096,
+              let payload = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],
+              let status = WebcamStatus(payload: payload, deviceID: deviceID) else { return }
+        // "off" from the phone while nothing was asked or running is just the phone's routine report.
+        if status.state == .off, webcam == nil, status.notice == nil { return }
+        NSLog("WEBCAM state=%@ lens=%@", status.state.rawValue, status.lens ?? "-")
+        webcam = status.state == .off && status.notice == nil ? nil : status
+        webcamControls.status = webcam
+        if status.state == .off {
+            // Stopped on the phone: the window goes, unless it says why (too warm), then it stays to say so.
+            if status.notice == nil { webcamWindow?.close() }
+            if status.notice != nil {
+                DispatchQueue.main.asyncAfter(deadline: .now() + 8) { [weak self] in
+                    guard let self, self.webcam?.state == .off else { return }
+                    self.webcam = nil
+                    self.webcamControls.status = nil
+                }
+            }
+        }
+    }
+
+    /// The phone's orientation bits (half a turn, mirror) and this Mac's Mirror preview, on the picture.
+    private func applyWebcamTransform() {
+        var transform = CGAffineTransform.identity
+        if webcamOrientation & 1 != 0 { transform = transform.rotated(by: .pi) }
+        if (webcamOrientation & 2 != 0) != webcamControls.mirror { transform = transform.scaledBy(x: -1, y: 1) }
+        screenStreamDecoder.displayLayer.setAffineTransform(transform)
+    }
+
+    /// The phone's camera (Webcam POC): the same decoder as Screen Share, a landscape window, no
+    /// pointer or keyboard forwarding; closing it stops the phone's camera.
+    func showWebcamWindow() {
+        if webcamWindow == nil {
+            webcamWindow = ScreenShareWindowController(
+                decoder: screenStreamDecoder,
+                onUserClosedWindow: { [weak self] in self?.stopWebcam(); self?.videoChannel.stopVideo() },
+                onPointerEvent: { _, _, _, _, _, _ in },
+                onGestureEvent: { _ in },
+                onKeyboardEvent: { _ in },
+                onSwitchKeyboardRequested: {},
+                onPasteRequested: {}
+            )
+        }
+        guard let window = webcamWindow?.window else { return }
+        if window.titlebarAccessoryViewControllers.isEmpty {
+            window.addTitlebarAccessoryViewController(WebcamControls.titlebarAccessory(model: webcamControls))
+        }
+        let phone = activeSession.flatMap { peers.connectedDeviceID(of: $0) }.map(displayName) ?? "Phone"
+        window.title = "\(phone) — Webcam"
+        window.setContentSize(NSSize(width: 960, height: 540))
+        window.minSize = NSSize(width: 480, height: 270)
+        window.contentAspectRatio = NSSize(width: 16, height: 9)
+        window.center()
+        NSApp.activate(ignoringOtherApps: true)
+        webcamWindow?.showWindow(nil)
+        window.makeKeyAndOrderFront(nil)
     }
 
     func showScreenShareWindow() {
@@ -3576,6 +3754,8 @@ final class PairingCoordinator: ObservableObject {
                 if capabilities[BridgeyFeature.findDevice.rawValue] == false, find.deviceEnded(current.remoteDeviceID) {
                     stopMacSound()
                 }
+            case "webcam.state":
+                receiveWebcamState(message, current: current)
             case "screenshare.remoteStartResult":
                 NSLog("REMOTE_START result from Android: %@", message.status ?? "unknown")
             case "ping.request":
@@ -5408,7 +5588,7 @@ private final class OutgoingFileTransfer {
         if isCancelled { throw PairingError.cancelled }
     }
 
-    init(url: URL, cancellation: FileCancellationToken) throws {
+    init(url: URL, cancellation: FileCancellationToken, folder: String? = nil, folderBatch: String? = nil) throws {
         displayName = url.lastPathComponent
         let handle = try OpenedFile.regular(url)
         self.handle = handle
@@ -5427,7 +5607,9 @@ private final class OutgoingFileTransfer {
             name: displayName,
             mimeType: values?.contentType?.preferredMIMEType ?? "application/octet-stream",
             size: size,
-            sha256: Data(digest.finalize()).base64EncodedString()
+            sha256: Data(digest.finalize()).base64EncodedString(),
+            folder: folder,
+            folderBatch: folderBatch
         )
     }
 

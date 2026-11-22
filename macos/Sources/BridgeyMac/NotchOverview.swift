@@ -123,7 +123,12 @@ final class NotchOverviewModel: ObservableObject {
             if previewURL != nil { previewURL = nil; return true }
             if let group = hoveredGroup { openBatch(group == BatchScope.moreID ? nil : group); return true }
             if let url = hoveredURL { previewURL = url; return true }
-            guard let first = groups.first else { return false }
+            // No batches known (grouping off, or files set directly): the first file.
+            guard let first = groups.first else {
+                guard let file = files.first else { return false }
+                previewURL = file
+                return true
+            }
             if first.files.count > 1 { openBatch(first.id) } else { previewURL = first.newest.url }
             return true
         case 0 where command:
@@ -247,6 +252,8 @@ struct NotchOverviewView: View {
     @State private var clearPending = false
     @State private var clearWork: DispatchWorkItem?
     @State private var hoverFiles = false
+    /// "Send the file you're working on" (ux 2026-11-22): found when the notch opens.
+    @State private var suggestions: [SuggestedFile] = []
     @State private var hoverNotes = false
 
     private var state: AppState { appState.state }
@@ -267,6 +274,7 @@ struct NotchOverviewView: View {
             VStack(alignment: .leading, spacing: 18) {
                 if connected.count > 1 { selector }
                 if let selected {
+                    if settings.suggestWorkingFile, !suggestions.isEmpty { suggestionChips(to: selected) }
                     // N5: the player of the phone the music comes from (as in the panel, MD-10).
                     if settings.notchShowsMusic, mediaRemote.deviceID == selected.id, mediaRemote.state.hasSession {
                         MediaRemoteCard(media: mediaRemote)
@@ -305,6 +313,9 @@ struct NotchOverviewView: View {
                 commitClear()
                 model.previewURL = nil
                 model.closeBatch()
+            } else if settings.suggestWorkingFile {
+                let folders = [settings.receiveFolderPath, settings.syncFolderPath].map { URL(fileURLWithPath: $0, isDirectory: true) }
+                Task { suggestions = await FileSuggester.suggestions(excluding: folders) }
             }
         }
         .onChange(of: selection.selectedDeviceID) { _ in
@@ -411,6 +422,24 @@ struct NotchOverviewView: View {
             .font(.callout)
             .foregroundStyle(Ink.muted)
             .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    // MARK: The file you're working on, one click to the phone (ux 2026-11-22)
+
+    /// ux 2026-11-22: one light row of up to three chips, no title; hover shows the details.
+    private func suggestionChips(to device: DeviceState) -> some View {
+        HStack(spacing: 6) {
+            ForEach(suggestions, id: \.url) { file in
+                SuggestionChip(file: file, device: device, activeTransfer: state.activeTransfer,
+                               finishedSends: state.finishedSends, actions: actions)
+            }
+        }
+        .frame(height: 28, alignment: .leading)
+    }
+
+    static func announce(_ text: String) {
+        NSAccessibility.post(element: NSApp as Any, notification: .announcementRequested,
+                             userInfo: [.announcement: text, .priority: NSAccessibilityPriorityLevel.medium.rawValue])
     }
 
     // MARK: Recently Received: plain icons like the desktop (Quick Look thumbnails); drag out, click: Finder
@@ -595,6 +624,106 @@ struct NotchOverviewView: View {
 private struct NotchOverviewHeightKey: PreferenceKey {
     static var defaultValue: CGFloat = 0
     static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) { value = max(value, nextValue()) }
+}
+
+/// One suggested file: icon + name; a click sends it to the device. The icon slot shows the state
+/// (a spinner, then a check for 3 s, or a warning to click again); the name stays.
+private struct SuggestionChip: View {
+    let file: SuggestedFile
+    let device: DeviceState
+    let activeTransfer: TransferSummary?
+    let finishedSends: [String: FinishedSend]
+    let actions: AppActions
+
+    enum Phase { case idle, preparing, sending, sent, failed }
+    @State private var phase = Phase.idle
+    @State private var percent = 0
+    /// Sends already finished when this one started (the new one is the result).
+    @State private var known: Set<String> = []
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    private var name: String { device.item.name }
+
+    var body: some View {
+        Button(action: send) {
+            HStack(spacing: 6) {
+                stateIcon.frame(width: 16, height: 16)
+                Text(file.sentName)
+                    .font(.system(size: 12))
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+                    .frame(maxWidth: 120, alignment: .leading)
+                    .fixedSize(horizontal: true, vertical: false)
+            }
+            .padding(.horizontal, 8)
+            .frame(height: 24)
+            .background(Ink.chip, in: Capsule())
+        }
+        .buttonStyle(.plain)
+        .disabled(phase == .preparing || phase == .sending)
+        .help(help)
+        .accessibilityLabel("Send \(file.sentName) to \(name)")
+        .accessibilityHint(FileSuggester.subtitle(file))
+        .onChange(of: activeTransfer) { transfer in
+            guard phase == .sending, let transfer, transfer.outgoing, transfer.name == file.sentName else { return }
+            percent = transfer.percent ?? percent
+        }
+        .onChange(of: finishedSends) { sends in
+            // The phone saved it (or the send ended otherwise): a small file never shows progress.
+            guard phase == .sending,
+                  let result = sends.first(where: { !known.contains($0.key) && $0.value.name == file.sentName })?.value else { return }
+            phase = result.saved ? .sent : .failed
+            NotchOverviewView.announce(result.saved ? "Sent \(file.sentName) to \(name)" : "Couldn't send \(file.sentName)")
+            if result.saved {
+                DispatchQueue.main.asyncAfter(deadline: .now() + 3) { if phase == .sent { phase = .idle } }
+            }
+        }
+    }
+
+    @ViewBuilder private var stateIcon: some View {
+        switch phase {
+        case .preparing, .sending:
+            ProgressView().controlSize(.mini)
+        case .sent:
+            Image(systemName: "checkmark.circle.fill").foregroundStyle(Ink.filament)
+        case .failed:
+            // The warning triangle is orange (reskin decision).
+            Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(Color(nsColor: .systemOrange))
+        case .idle:
+            Image(nsImage: NSWorkspace.shared.icon(forFile: file.url.path)).resizable()
+        }
+    }
+
+    private var help: String {
+        switch phase {
+        case .idle: "\u{201C}\(file.sentName)\u{201D} · \(FileSuggester.subtitle(file))"
+        case .preparing: "Making a \(file.export?.kind ?? "") copy…"
+        case .sending: percent > 0 ? "Sending to \(name)… \(percent)%" : "Sending to \(name)…"
+        case .sent: "Sent to \(name)"
+        case .failed: "Couldn't send to \(name) · Click to try again"
+        }
+    }
+
+    private func send() {
+        percent = 0
+        known = Set(finishedSends.keys)
+        NotchOverviewView.announce("Sending \(file.sentName)")
+        guard file.export != nil else {
+            phase = .sending
+            actions.sendFiles([file.url], to: device.id)
+            return
+        }
+        phase = .preparing
+        Task {
+            guard let copy = await FileSuggester.exportCopy(file) else {
+                phase = .failed
+                NotchOverviewView.announce("Couldn't make a copy for the phone")
+                return
+            }
+            phase = .sending
+            actions.sendFiles([copy], to: device.id)
+        }
+    }
 }
 
 /// One received file, like an icon on the desktop: a Quick Look thumbnail (the Finder icon until it

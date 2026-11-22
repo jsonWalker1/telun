@@ -141,6 +141,19 @@ final class AppStateProjectorTests: XCTestCase {
 
     // MARK: - Step 2: the card's commands
 
+    func testWebcamIsALabsButtonThatTurnsIntoStopWhileItWaitsOrRuns() {
+        let phone = "phone-1"
+        var core = CoreSnapshot()
+        core.directory = [entry(phone, "S23", routed: true)]
+        XCTAssertFalse(AppStateProjector.project(core).devices[0].commands.contains(.webcam), "Labs: off by default")
+        core.webcamEnabled = true
+        XCTAssertTrue(AppStateProjector.project(core).devices[0].commands.contains(.webcam))
+        core.webcamActive = [phone]
+        let commands = AppStateProjector.project(core).devices[0].commands
+        XCTAssertTrue(commands.contains(.stopWebcam))
+        XCTAssertFalse(commands.contains(.webcam))
+    }
+
     func testTheRoutedPhoneShowsItsOfferedCommandsInCardOrder() {
         var core = CoreSnapshot()
         core.directory = [entry(phone, "S23", routed: true)]

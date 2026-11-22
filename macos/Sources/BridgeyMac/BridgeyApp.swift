@@ -1159,6 +1159,16 @@ private struct SettingsView: View {
                 }
             }
             Toggle(isOn: Binding(
+                get: { settings.suggestWorkingFile },
+                set: { settings.setSuggestWorkingFile($0) }
+            )) {
+                VStack(alignment: .leading, spacing: 1) {
+                    Text("Suggest the file you're working on")
+                    Text("Shown only on this Mac. Nothing is sent until you click Send.")
+                        .font(.caption).foregroundStyle(.secondary)
+                }
+            }
+            Toggle(isOn: Binding(
                 get: { settings.groupReceivedFiles },
                 set: { settings.setGroupReceivedFiles($0) }
             )) {
@@ -1302,6 +1312,24 @@ private struct SettingsView: View {
     @ViewBuilder private var labs: some View {
         Section {
             Text("Early features. They may change or go away.").font(.caption).foregroundStyle(.secondary)
+        }
+        Section("Webcam") {
+            Toggle(isOn: Binding(get: { settings.webcamEnabled }, set: { settings.setWebcamEnabled($0) })) {
+                VStack(alignment: .leading, spacing: 1) {
+                    Text("Webcam · Labs")
+                    Text("A Webcam button in the notch shows your phone's camera here. Preparation for a coming feature; turn it on on the phone too (Labs).")
+                        .font(.caption).foregroundStyle(.secondary)
+                }
+            }
+            Picker("Default lens", selection: Binding(get: { settings.webcamLens }, set: { settings.setWebcamLens($0) })) {
+                ForEach(["0.6×", "1×", "3×", "Front"], id: \.self) { Text($0).tag($0) }
+            }
+            .disabled(!settings.webcamEnabled)
+            Picker("Quality", selection: Binding(get: { settings.webcamQuality }, set: { settings.setWebcamQuality($0) })) {
+                Text("1080p (recommended)").tag("1080p")
+                Text("720p").tag("720p")
+            }
+            .disabled(!settings.webcamEnabled)
         }
         Section {
             Toggle(isOn: Binding(

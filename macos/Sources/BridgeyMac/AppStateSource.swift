@@ -38,6 +38,8 @@ extension PairingCoordinator {
         core.shownOnCard = Dictionary(ids.map { id in (id, Set(cardFeatures.filter { shownOnCard($0, id) })) },
                                       uniquingKeysWith: { first, _ in first })
         core.ringing = Set(ids.filter(find.isRinging))
+        core.webcamEnabled = webcamLabsEnabled
+        core.webcamActive = webcam.flatMap { $0.isActive ? [$0.deviceID] : nil }.map(Set.init) ?? []
         core.callsAvailable = isFeatureAvailable(.calls)
         core.notificationsAvailable = isFeatureAvailable(.notifications)
         core.notificationsAuthorized = notificationsAuthorized
@@ -47,6 +49,9 @@ extension PairingCoordinator {
             TransferSummary(id: $0.id, name: $0.name, peerName: $0.peerName, outgoing: $0.outgoing,
                             percent: TransferSummary.percent(in: $0.status))
         }
+        core.finishedSends = Dictionary(uniqueKeysWithValues: fileTransfers.values.filter { $0.outgoing && !$0.active }.map {
+            ($0.id, FinishedSend(name: $0.name, saved: $0.status == FileTransferText.saved($0.name, on: $0.peerName)))
+        })
         core.clipboardArrival = clipboardArrival
         core.notificationArrival = notificationArrival
         core.recentFiles = recentFiles
