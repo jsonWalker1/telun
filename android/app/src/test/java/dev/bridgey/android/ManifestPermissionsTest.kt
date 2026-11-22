@@ -30,6 +30,8 @@ class ManifestPermissionsTest {
                 "android.permission.FOREGROUND_SERVICE",
                 "android.permission.FOREGROUND_SERVICE_CONNECTED_DEVICE",
                 "android.permission.FOREGROUND_SERVICE_MEDIA_PROJECTION",
+                // Webcam POC (2026-11-22): the camera-type service, started from a tap only. In the security backlog.
+                "android.permission.FOREGROUND_SERVICE_CAMERA",
                 "android.permission.CALL_PHONE",
                 "android.permission.READ_PHONE_STATE",
                 "android.permission.ANSWER_PHONE_CALLS",

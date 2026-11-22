@@ -34,6 +34,8 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_CONNECTED_DEVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PROJECTION" />
+    <!-- Webcam POC: the camera service the stream runs in (started from a tap in Telun only). -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_CAMERA" />
     <uses-permission android:name="android.permission.CALL_PHONE" />
     <uses-permission android:name="android.permission.READ_PHONE_STATE" />
     <uses-permission android:name="android.permission.ANSWER_PHONE_CALLS" />
@@ -136,6 +138,22 @@
             android:noHistory="false"
             android:taskAffinity="dev.bridgey.android.clipboard_action"
             android:theme="@style/Theme.Bridgey.Transparent" />
+        <activity
+            android:name=".WebcamActivity"
+            android:exported="false"
+            android:excludeFromRecents="true"
+            android:screenOrientation="sensorLandscape"
+            android:theme="@style/Theme.Bridgey" />
+        <service
+            android:name=".WebcamService"
+            android:exported="false"
+            android:foregroundServiceType="camera" />
+        <!-- ux 2026-11-22: files from Macs in batches (from a batch notification, the island, Home). -->
+        <activity
+            android:name=".ReceivedActivity"
+            android:exported="false"
+            android:label="Received"
+            android:theme="@style/Theme.Bridgey" />
         <activity
             android:name=".SendTextToMacActivity"
             android:excludeFromRecents="true"

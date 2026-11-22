@@ -179,6 +179,16 @@ class PairingCoordinator(
     )
     // M2: adapts the verified screen-capture PoC onto the M1 video channel above.
     internal val screenCapture = ScreenCaptureManager(appContext, videoChannel)
+    /** Webcam POC (ux 2026-11-22): the back camera on the same video channel, one stream at a time. */
+    internal val webcam = CameraStreamManager(appContext, videoChannel)
+    /** The routed Mac asked for the webcam (its name, lens, quality); the phone asks the user. */
+    data class WebcamRequest(val peerName: String, val lens: String?, val quality: String?)
+    private val mutableWebcamRequest = MutableStateFlow<WebcamRequest?>(null)
+    val webcamRequest: StateFlow<WebcamRequest?> = mutableWebcamRequest.asStateFlow()
+    fun clearWebcamRequest(declined: Boolean) {
+        mutableWebcamRequest.value = null
+        if (declined) sendWebcamState()
+    }
     // Part 3 KVM POC: binds the same-frozen input channel to real Android input injection -
     // independent of screenCapture above (see KvmInputInjector's doc comment).
     internal val kvmInput = KvmInputInjector(appContext, videoChannel)
@@ -367,6 +377,10 @@ class PairingCoordinator(
     private val mutableRemoteFeatures = MutableStateFlow(defaultFeatureState())
     val remoteFeatures: StateFlow<Map<BridgeyFeature, Boolean>> = mutableRemoteFeatures.asStateFlow()
     private val incomingFiles = FileTransferTable<IncomingFileTransfer>()
+    /** Macs whose last received file finished while more of their files were still coming. */
+    private val receivingMore = java.util.Collections.synchronizedSet(mutableSetOf<String>())
+    /** A folder batch's top folder as saved here ("sender:batch:Holiday" → "Holiday (2)"). */
+    private val folderRoots = java.util.concurrent.ConcurrentHashMap<String, String>()
     private val cancelledFileTransfers = CancelledFileTransfers()
     private val outgoingFileJobs = FileTransferTable<Job>()
     /** The source of each outgoing transfer, kept for Retry (to the same peer). */
@@ -546,6 +560,15 @@ class PairingCoordinator(
     }
 
     init {
+        // Webcam: every change (on, lens, pause, notice, off) goes to the routed Mac at once.
+        scope.launch {
+            kotlinx.coroutines.flow.combine(webcam.isActive, webcam.lens, webcam.paused, webcam.notice) { on, lens, paused, notice ->
+                listOf(on, lens, paused, notice)
+            }.distinctUntilChanged().collect {
+                if (webcam.isActive.value) mutableWebcamRequest.value = null
+                if (mutableState.value is PairingState.Connected) sendWebcamState()
+            }
+        }
         // PERSISTENT DIAGNOSTICS V1: the first event of this run (and how the previous run ended).
         diagnostics.recordStart(
             appVersion = runCatching { appContext.packageManager.getPackageInfo(appContext.packageName, 0).versionName }.getOrNull() ?: "unknown",
@@ -2977,6 +3000,7 @@ class PairingCoordinator(
             "find.started" -> receiveFindAcknowledgement(current, message, started = true)
             "find.stopped" -> receiveFindAcknowledgement(current, message, started = false)
             "screenshare.remoteStart" -> receiveRemoteScreenShareStart(current, message)
+            "webcam.request", "webcam.control" -> receiveWebcamMessage(current, message)
             "screenshare.remoteStop" -> receiveRemoteScreenShareStop(current, message)
             "kvm.switchKeyboard" -> receiveSwitchKeyboard(current, message)
             "ping.request" -> receivePing(current, message)
@@ -3242,6 +3266,52 @@ class PairingCoordinator(
     /** Dedicated control-channel dispatch for the video/input channel negotiation family
      * (video.offer/accept/reject/stop, input.offer/accept/reject/stop) - decrypts and hands the
      * plain JSON payload to VideoChannelManager, which owns all negotiation/establishment logic. */
+    /**
+     * Webcam (ux 2026-11-22), routed Mac only, over the encrypted session. A request never turns the
+     * camera on by itself: the phone shows a notification and the user taps Start (Android also
+     * allows a camera service to start only from the foreground). Controls act on a running webcam.
+     */
+    private fun receiveWebcamMessage(current: Session, message: Message) {
+        if (mutableState.value !is PairingState.Connected || message.sessionId != current.id || current != activeSession) return
+        val messageId = message.messageId ?: return
+        if (!current.acceptMessageId(messageId)) return
+        val plaintext = Crypto.decrypt(current.pairingKey!!, message.nonce ?: return, message.ciphertext ?: return) ?: return
+        if (plaintext.size > 4_096) return
+        val payload = runCatching { JSONObject(plaintext.toString(Charsets.UTF_8)) }.getOrNull() ?: return
+        if (payload.optInt("version") != 1) return
+        // Labs: with Webcam off on the phone, a request shows nothing (a running webcam still obeys Stop).
+        if (message.kind == "webcam.request" && !settings.state.value.webcamEnabled) return
+        if (message.kind == "webcam.request") {
+            if (webcam.isActive.value) { sendWebcamState(); return }
+            android.util.Log.i("Bridgey", "WEBCAM request from ${current.peerName}")
+            mutableWebcamRequest.value = WebcamRequest(current.peerName, payload.optString("lens").ifEmpty { null },
+                                                       payload.optString("quality").ifEmpty { null })
+            sendWebcamState()
+            return
+        }
+        when (payload.optString("action")) {
+            "stop" -> { if (mutableWebcamRequest.value != null) clearWebcamRequest(declined = true); webcam.stop() }
+            "pause" -> webcam.setPaused(true)
+            "resume" -> webcam.setPaused(false)
+            "lens" -> webcam.lenses().firstOrNull { it.label == payload.optString("lens") }?.let(webcam::switchTo)
+        }
+    }
+
+    /** The webcam as the Mac shows it: waiting for the user, on, paused or off, lens, notice. */
+    private fun sendWebcamState() {
+        val state = when {
+            webcam.isActive.value && webcam.paused.value -> "paused"
+            webcam.isActive.value -> "on"
+            mutableWebcamRequest.value != null -> "waiting"
+            else -> "off"
+        }
+        val payload = JSONObject().put("version", 1).put("state", state)
+            .put("lenses", org.json.JSONArray(webcam.lenses().map { it.label }))
+        webcam.lens.value?.let { payload.put("lens", it.label) }
+        (webcam.notice.value ?: if (state == "off") webcam.takeEndReason() else null)?.let { payload.put("notice", it) }
+        sendQuickPayload("webcam.state", payload)
+    }
+
     private fun receiveVideoChannelMessage(current: Session, message: Message) {
         if (mutableState.value !is PairingState.Connected || message.sessionId != current.id) return
         val messageId = message.messageId ?: return
@@ -3517,8 +3587,17 @@ class PairingCoordinator(
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) {
             return failSession(current, "Receiving files requires Android 10 or newer", LinkReason.LOCAL_ERROR)
         }
+        // A file from a sent folder: its checked path, the top folder renamed once per batch if a
+        // folder of that name is already there ("Holiday (2)"), never merged.
+        val folderBatch = payload.optString("folderBatch").takeIf { runCatching { UUID.fromString(it) }.isSuccess }
+        val folder = FolderPaths.safe(payload.optString("folder").takeIf { folderBatch != null })?.let { parts ->
+            val top = folderRoots.getOrPut("$sender:$folderBatch:${parts[0]}") {
+                FolderPaths.unique(parts[0]) { candidate -> IncomingFileTransfer.folderExists(appContext, candidate) }
+            }
+            (listOf(top) + parts.drop(1)).joinToString("/")
+        }
         val transfer = runCatching {
-            IncomingFileTransfer(appContext, transferId, name, mimeType, size, hash)
+            IncomingFileTransfer(appContext, transferId, name, mimeType, size, hash, folder, folderBatch)
         }.getOrElse { return failSession(current, "Could not create file in Downloads", LinkReason.LOCAL_ERROR) }
         val key = FileTransferKey(sender, transferId)
         incomingFiles.insert(key, transfer)
@@ -3587,9 +3666,21 @@ class PairingCoordinator(
         }
         val peerName = displayName(sender)
         updateFileTransfer(key, transfer.displayName, FileTransferText.received(transfer.displayName, peerName), false, outgoing = false, succeeded = true)
-        ReceivedFileNotifier.show(appContext, transfer.displayName, transfer.mimeType, savedUri, from = peerName)
+        // One batch while the Mac is still sending: large files take longer than the window.
+        val continuing = sender in receivingMore
+        if (incomingFiles.keys().any { it.deviceId == sender }) receivingMore.add(sender) else receivingMore.remove(sender)
         mutableRecentFiles.update {
-            RecentFiles.adding(RecentFile(savedUri.toString(), transfer.displayName, transfer.mimeType, peerName, System.currentTimeMillis()), it)
+            RecentFiles.adding(RecentFile(savedUri.toString(), transfer.displayName, transfer.mimeType, peerName, System.currentTimeMillis(),
+                                          batch = transfer.folderBatch.orEmpty(), folder = transfer.folder.orEmpty()),
+                               it, continuing)
+        }
+        // A sent folder arrives as one folder (user 2026-11-22): one notification for it, not one per file.
+        val folder = transfer.folder
+        if (folder != null && transfer.folderBatch != null) {
+            val count = mutableRecentFiles.value.count { it.batch == transfer.folderBatch }
+            ReceivedFileNotifier.showFolder(appContext, folder.substringBefore('/'), count, savedUri, transfer.folderBatch, from = peerName)
+        } else {
+            ReceivedFileNotifier.show(appContext, transfer.displayName, transfer.mimeType, savedUri, from = peerName)
         }
         recentFilesStore.save(mutableRecentFiles.value)
         current.send(Message(kind = "files.complete.ack", sessionId = current.id, transferId = transferId))
@@ -4691,6 +4782,9 @@ private class IncomingFileTransfer(
     val mimeType: String,
     val expectedSize: Long,
     private val expectedHash: String,
+    /** The checked folder path under Download/Telun ("Holiday (2)/Day 1"), for a folder send. */
+    val folder: String? = null,
+    val folderBatch: String? = null,
 ) {
     val displayName = sanitize(offeredName)
     val progress = TransferProgress(expectedSize)
@@ -4702,11 +4796,24 @@ private class IncomingFileTransfer(
         private set
     private var nextSequence = 0L
 
+    companion object {
+        /** Whether Download/Telun/<name>/ already holds something (a folder send never merges). */
+        fun folderExists(context: Context, name: String): Boolean = runCatching {
+            val base = "${Environment.DIRECTORY_DOWNLOADS}/${ProductName.DISPLAY}/$name/"
+            context.contentResolver.query(
+                MediaStore.Downloads.EXTERNAL_CONTENT_URI, arrayOf(MediaStore.Downloads._ID),
+                "${MediaStore.Downloads.RELATIVE_PATH} = ? OR ${MediaStore.Downloads.RELATIVE_PATH} LIKE ?",
+                arrayOf(base, "$base%"), null,
+            )?.use { it.count > 0 } ?: false
+        }.getOrDefault(false)
+    }
+
     init {
         val values = ContentValues().apply {
             put(MediaStore.Downloads.DISPLAY_NAME, displayName)
             put(MediaStore.Downloads.MIME_TYPE, mimeType.take(255))
-            put(MediaStore.Downloads.RELATIVE_PATH, "${Environment.DIRECTORY_DOWNLOADS}/${ProductName.DISPLAY}")
+            put(MediaStore.Downloads.RELATIVE_PATH,
+                "${Environment.DIRECTORY_DOWNLOADS}/${ProductName.DISPLAY}" + (folder?.let { "/$it" } ?: ""))
             put(MediaStore.Downloads.IS_PENDING, 1)
         }
         uri = resolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values)

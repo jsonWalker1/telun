@@ -35,6 +35,7 @@ internal class FileTransferTable<V> {
     @Synchronized fun contains(key: FileTransferKey): Boolean = key in entries
     @Synchronized fun isEmpty(): Boolean = entries.isEmpty()
     @Synchronized fun values(): List<V> = entries.values.toList()
+    @Synchronized fun keys(): List<FileTransferKey> = entries.keys.toList()
 
     /** False (and unchanged) when this peer already has a transfer with that id. */
     @Synchronized

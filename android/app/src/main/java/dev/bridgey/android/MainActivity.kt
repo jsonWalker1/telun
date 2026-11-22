@@ -631,7 +631,10 @@ private fun BridgeyApp(
                 onPocketModeChanged = onRequestPocketMode,
                 onAutoPocketDetectionChanged = settings::setAutoPocketDetectionEnabled,
                 onRefuseSensitiveClipboardChanged = settings::setRefuseSensitiveClipboard,
+                onOpenDocumentsInGoogleAppsChanged = settings::setOpenDocumentsInGoogleApps,
+                onFilesAppChanged = settings::setFilesApp,
                 onCameraRingChanged = settings::setCameraRingEnabled,
+                onWebcamChanged = settings::setWebcamEnabled,
                 onOpenKvmAccessibilitySettings = onOpenKvmAccessibilitySettings,
                 kvmAccessibilityEnabled = kvmAccessibilityEnabled,
                 onForget = actions::forget,
@@ -944,7 +947,10 @@ private fun SettingsScreen(
     onPocketModeChanged: (Boolean) -> Unit,
     onAutoPocketDetectionChanged: (Boolean) -> Unit,
     onRefuseSensitiveClipboardChanged: (Boolean) -> Unit,
+    onOpenDocumentsInGoogleAppsChanged: (Boolean) -> Unit,
+    onFilesAppChanged: (String) -> Unit,
     onCameraRingChanged: (Boolean) -> Unit,
+    onWebcamChanged: (Boolean) -> Unit,
     onOpenKvmAccessibilitySettings: () -> Unit,
     kvmAccessibilityEnabled: Boolean,
     onForget: (String) -> Unit,
@@ -982,6 +988,26 @@ private fun SettingsScreen(
             }
 
             page == SettingsPage.GENERAL -> {
+                item { SettingsHeader("Opening files") }
+                item {
+                    SettingsSwitch("Open documents in Google apps",
+                                   "PDFs in Drive; Word, Excel and PowerPoint files in Docs, Sheets and Slides, when installed. Otherwise your phone's default app opens them.",
+                                   state.openDocumentsInGoogleApps, true, onChanged = onOpenDocumentsInGoogleAppsChanged)
+                }
+                // "Show in Files" opens this app (user 2026-11-22). Drive is not offered: it can't show this phone's folders.
+                item { SettingsNote("Show in Files opens", "Google Drive isn't here: it shows only your cloud, not this phone's folders.") }
+                val filesChoices = FilesApp.choices(context)
+                val filesChosen = FilesApp.resolve(context, state.filesApp)
+                filesChoices.forEach { (value, label) ->
+                    item(key = "files-app-$value") {
+                        ListItem(
+                            headlineContent = { Text(label, color = Ink.ink) },
+                            trailingContent = { if (value == filesChosen) Text("✓", color = Ink.filament, fontWeight = FontWeight.SemiBold) },
+                            colors = ListItemDefaults.colors(containerColor = Color.Transparent),
+                            modifier = Modifier.selectable(selected = value == filesChosen, role = Role.RadioButton) { onFilesAppChanged(value) },
+                        )
+                    }
+                }
                 item { SettingsHeader("This phone") }
                 item {
                     Column(Modifier.padding(horizontal = 16.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -1166,6 +1192,17 @@ private fun SettingsScreen(
                 if (state.cameraRingEnabled && !kvmAccessibilityEnabled) item {
                     SettingsAction("Needs Telun's accessibility service", "Android draws over the status bar only for an accessibility service. It does not read the screen.",
                                    "Open", onOpenKvmAccessibilitySettings)
+                }
+                item { SettingsHeader("Webcam") }
+                item {
+                    SettingsSwitch("Webcam · Labs", "Use this phone's camera on your Mac. Preparation for a coming feature.",
+                                   state.webcamEnabled, true, onChanged = onWebcamChanged)
+                }
+                if (state.webcamEnabled) item {
+                    // Webcam (ux 2026-11-22): this tap is what lets Android start the camera service; the
+                    // Mac can also ask (its Webcam button), which shows a notification with Start.
+                    SettingsAction("Use as webcam", "Your Mac shows this phone's camera. Phone on its side, on a stand. You can also start it from the Mac.",
+                                   "Start", onClick = { WebcamService.start(context) })
                 }
                 item { SettingsHeader("Screen") }
                 item {

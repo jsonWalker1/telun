@@ -118,11 +118,38 @@ class BridgeyConnectionService : Service() {
             }
         }
         serviceScope.launch {
+            bridgey.pairing.webcamRequest.collect { request ->
+                if (request != null) notificationManager.notify(WEBCAM_REQUEST_NOTIFICATION_ID, buildWebcamRequestNotification(request.peerName))
+                else notificationManager.cancel(WEBCAM_REQUEST_NOTIFICATION_ID)
+            }
+        }
+        serviceScope.launch {
             bridgey.pairing.remoteScreenShareRequest.collect { peerName ->
                 if (peerName != null) notificationManager.notify(REMOTE_START_NOTIFICATION_ID, buildRemoteStartNotification(peerName))
                 else notificationManager.cancel(REMOTE_START_NOTIFICATION_ID)
             }
         }
+    }
+
+    /** Webcam (ux 2026-11-22): the Mac asked; Start opens the webcam screen, which turns the camera
+     *  on from the foreground (the only way Android allows); Not now tells the Mac. */
+    private fun buildWebcamRequestNotification(peerName: String): android.app.Notification {
+        val start = PendingIntent.getActivity(this, 7, WebcamActivity.startIntent(this),
+                                              PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
+        val decline = PendingIntent.getService(this, 8, Intent(this, WebcamService::class.java).setAction(WebcamService.ACTION_DECLINE),
+                                               PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
+        return android.app.Notification.Builder(this, REMOTE_START_CHANNEL_ID)
+            .setSmallIcon(dev.bridgey.android.R.drawable.ic_bridgey_notification)
+            .setContentTitle("$peerName wants to use this phone's camera")
+            .setContentText("Tap Start to use it as a webcam")
+            .setCategory(android.app.Notification.CATEGORY_CALL)
+            .setVisibility(android.app.Notification.VISIBILITY_PUBLIC)
+            .setOnlyAlertOnce(true)
+            .setAutoCancel(true)
+            .setContentIntent(start)
+            .addAction(android.R.drawable.ic_media_play, "Start", start)
+            .addAction(android.R.drawable.ic_menu_close_clear_cancel, "Not now", decline)
+            .build()
     }
 
     /** Advanced Screen Continuity - Remote Start, Case B (no MediaProjection session currently
@@ -482,6 +509,7 @@ class BridgeyConnectionService : Service() {
         private const val FIND_NOTIFICATION_ID = 42_459
         private const val REMOTE_START_CHANNEL_ID = "bridgey_remote_start_v1"
         private const val REMOTE_START_NOTIFICATION_ID = 42_461
+        private const val WEBCAM_REQUEST_NOTIFICATION_ID = 42_462
         private const val ACTION_RESTORE_NOTIFICATION = "dev.bridgey.android.RESTORE_NOTIFICATION"
         const val ACTION_TURN_OFF = "dev.bridgey.android.TURN_OFF"
         private const val ACTION_CANCEL_TRANSFER = "dev.bridgey.android.CANCEL_TRANSFER"

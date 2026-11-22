@@ -3,17 +3,17 @@ package dev.bridgey.android
 import org.junit.Assert.assertEquals
 import org.junit.Test
 
-/** Home's Recently Received: newest first, bounded, survives a restart, removal only from the list. */
+/** Recently Received: newest first, survives a restart, removal only from the list (bounds: RecentBatchesTest). */
 class RecentFilesTest {
     private fun file(n: Int) = RecentFile("content://media/external/downloads/$n", "f$n.jpg", "image/jpeg", "MacBook", n.toLong())
 
-    @Test fun newestFirstWithoutDuplicatesAndBounded() {
+    @Test fun newestFirstWithoutDuplicates() {
         var list = emptyList<RecentFile>()
         for (n in 0 until 10) list = RecentFiles.adding(file(n), list)
-        assertEquals((9 downTo 2).map { "f$it.jpg" }, list.map { it.name })
+        assertEquals((9 downTo 0).map { "f$it.jpg" }, list.map { it.name })
         list = RecentFiles.adding(file(5), list)
         assertEquals("f5.jpg", list.first().name)
-        assertEquals(RecentFiles.LIMIT, list.size)
+        assertEquals(10, list.size)
     }
 
     @Test fun removeOneOrAll() {

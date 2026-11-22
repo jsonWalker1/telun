@@ -24,6 +24,7 @@ import kotlinx.coroutines.launch
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -103,9 +104,31 @@ fun RecentFilesSection(files: List<RecentFile>, onRemove: (Set<String>?) -> Unit
             Text("Recently Received", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
             Spacer(Modifier.weight(1f))
             TextButton(onClick = { onRemove(null) }) { Text("Clear list", color = Ink.muted) }
+            TextButton(onClick = { context.startActivity(ReceivedActivity.intent(context)) }) { Text("See All", color = Ink.filament) }
         }
+        // A sent folder is one tile (user 2026-11-22); the newest plain files after it.
+        val folders = files.filter { it.folder.isNotEmpty() }.groupBy { it.batch }.values.toList()
+        val plain = files.filter { it.folder.isEmpty() }.take(RecentFiles.HOME_LIMIT)
         LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            items(files, key = { it.uri }) { file ->
+            items(folders, key = { "folder:" + it.first().batch }) { batch ->
+                val name = batch.first().folder.substringBefore('/')
+                Column(
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    modifier = Modifier
+                        .width(88.dp)
+                        .clip(RoundedCornerShape(10.dp))
+                        .clickable(onClickLabel = "Open folder $name") { context.startActivity(ReceivedActivity.intent(context, batch.first().uri)) }
+                        .padding(6.dp)
+                        .semantics(mergeDescendants = true) { contentDescription = "Folder $name, ${batch.size} files, from ${batch.first().from}" },
+                ) {
+                    Box(Modifier.size(56.dp).clip(RoundedCornerShape(8.dp)).background(Ink.chip), contentAlignment = Alignment.Center) {
+                        Text("${batch.size}", style = MaterialTheme.typography.labelMedium, color = Ink.muted, fontWeight = FontWeight.SemiBold)
+                    }
+                    Spacer(Modifier.size(4.dp))
+                    Text(name, style = MaterialTheme.typography.labelSmall, maxLines = 2, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center)
+                }
+            }
+            items(plain, key = { it.uri }) { file ->
                 var menu by remember { mutableStateOf(false) }
                 Box {
                     Column(
@@ -141,7 +164,7 @@ fun RecentFilesSection(files: List<RecentFile>, onRemove: (Set<String>?) -> Unit
                                 customActions = listOf(
                                     CustomAccessibilityAction("Share") { share(context, file); true },
                                     CustomAccessibilityAction("Save to…") { save(file); true },
-                                    CustomAccessibilityAction("Remove from list") { onRemove(setOf(file.uri)); true },
+                                    CustomAccessibilityAction("Remove from List") { onRemove(setOf(file.uri)); true },
                                 )
                             },
                     ) {
@@ -157,7 +180,8 @@ fun RecentFilesSection(files: List<RecentFile>, onRemove: (Set<String>?) -> Unit
                     }
                     DropdownMenu(expanded = menu, onDismissRequest = { menu = false }, containerColor = Ink.panel) {
                         DropdownMenuItem(text = { Text("Open") }, onClick = { menu = false; open(context, file, message) { onRemove(setOf(file.uri)) } })
-                        DropdownMenuItem(text = { Text("Share…") }, onClick = { menu = false; share(context, file) })
+                        DropdownMenuItem(text = { Text("Open with…") }, onClick = { menu = false; ReceivedFileActions.openWith(context, file) })
+                        DropdownMenuItem(text = { Text("Share") }, onClick = { menu = false; share(context, file) })
                         DropdownMenuItem(text = { Text("Save to…") }, onClick = { menu = false; save(file) })
                         DropdownMenuItem(text = { Text("Remove from List") }, onClick = { menu = false; onRemove(setOf(file.uri)) })
                     }
@@ -198,19 +222,14 @@ private fun dragData(context: Context, file: RecentFile) = DragAndDropTransferDa
 )
 
 private fun open(context: Context, file: RecentFile, message: (String) -> Unit, onGone: () -> Unit) {
-    val uri = Uri.parse(file.uri)
-    // A file deleted or moved since: say so and take it off the list.
-    if (runCatching { context.contentResolver.openFileDescriptor(uri, "r")?.close() }.isFailure) {
-        message("${file.name} is no longer on this phone")
-        onGone()
-        return
-    }
-    val intent = Intent(Intent.ACTION_VIEW).setDataAndType(uri, file.mimeType)
-        .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
-    try {
-        context.startActivity(intent)
-    } catch (_: ActivityNotFoundException) {
-        message("No app can open ${file.name}")
+    val googleApps = (context.applicationContext as BridgeyApplication).settings.state.value.openDocumentsInGoogleApps
+    when (ReceivedFileActions.open(context, file, googleApps)) {
+        // A file deleted or moved since: say so and take it off the list.
+        ReceivedFileActions.Opened.GONE -> { message("${file.name} is no longer on this phone"); onGone() }
+        ReceivedFileActions.Opened.NO_APP -> message("No app can open ${file.name}")
+        // An app to install: Received asks first.
+        ReceivedFileActions.Opened.NEEDS_CONFIRM -> context.startActivity(ReceivedActivity.intent(context, file.uri))
+        ReceivedFileActions.Opened.OPENED -> Unit
     }
 }
 

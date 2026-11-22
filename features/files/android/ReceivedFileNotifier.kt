@@ -36,6 +36,12 @@ object ReceivedFileNotifier {
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
         )
         val id = uri.toString().hashCode()
+        // ux 2026-11-22: an app to install never opens from a tap; Received shows it and asks first.
+        val installer = ReceivedFileActions.isInstaller(RecentFile(uri.toString(), name, mimeType, from, 0))
+        val received = PendingIntent.getActivity(
+            context, id + 3, ReceivedActivity.intent(context, uri.toString()),
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+        )
         val share = PendingIntent.getActivity(
             context,
             id + 2,
@@ -62,9 +68,10 @@ object ReceivedFileNotifier {
                 .setContentText("From $from")
                 .setSubText("Download › ${ProductName.DISPLAY}")
                 .setLargeIcon(thumbnail)
-                .setContentIntent(open(folder = false, request = id))
+                .setContentIntent(if (installer) received else open(folder = false, request = id))
+                // ux 2026-11-22: ready to use when leaving with it; the folder is in Received's menu.
+                .addAction(Notification.Action.Builder(null, "Open", if (installer) received else open(folder = false, request = id + 1)).build())
                 .addAction(Notification.Action.Builder(null, "Share", share).build())
-                .addAction(Notification.Action.Builder(null, "Show in Files", open(folder = true, request = id + 1)).build())
                 .setAutoCancel(true)
                 .build(),
         )
@@ -81,10 +88,43 @@ object ReceivedFileNotifier {
                     .setGroup(group)
                     .setGroupSummary(true)
                     .setGroupAlertBehavior(Notification.GROUP_ALERT_CHILDREN)
+                    // A batch opens Received on it, never a folder (ux 2026-11-22).
+                    .setContentIntent(received)
+                    .addAction(Notification.Action.Builder(null, "Show All", received).build())
                     .setAutoCancel(true)
                     .build(),
             )
         }
+    }
+
+    /** A sent folder: one notification, updated as its files arrive ("Holiday · 12 files from MacBook Pro"). */
+    fun showFolder(context: Context, folder: String, count: Int, anyFile: Uri, batch: String, from: String) {
+        val manager = context.getSystemService(NotificationManager::class.java)
+        manager.createNotificationChannel(
+            NotificationChannel(CHANNEL_ID, "Received files", NotificationManager.IMPORTANCE_DEFAULT).apply {
+                description = "Files received from paired ${ProductName.DISPLAY} devices"
+            },
+        )
+        val id = "folder:$batch".hashCode()
+        val open = PendingIntent.getActivity(
+            context, id, ReceivedActivity.intent(context, anyFile.toString()),
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+        )
+        manager.notify(
+            id,
+            Notification.Builder(context, CHANNEL_ID)
+                .setSmallIcon(dev.bridgey.android.R.drawable.ic_bridgey_notification)
+                .setColor(Ink.FILAMENT.toInt())
+                .setContentTitle(folder)
+                .setContentText("${if (count == 1) "1 file" else "$count files"} from $from")
+                .setSubText("Download › ${ProductName.DISPLAY} › $folder")
+                .setContentIntent(open)
+                .addAction(Notification.Action.Builder(null, "Open", open).build())
+                // Only the first file alerts; the rest update the same notification quietly.
+                .setOnlyAlertOnce(true)
+                .setAutoCancel(true)
+                .build(),
+        )
     }
 
     private fun summaryId(group: String) = "summary:$group".hashCode()
@@ -98,10 +138,10 @@ class OpenReceivedFileActivity : Activity() {
         val fileUri = intent?.data
         val mimeType = intent?.getStringExtra(EXTRA_MIME_TYPE) ?: "application/octet-stream"
         val wantsFolder = intent?.getBooleanExtra(EXTRA_FOLDER, false) == true
-        val folderUri = DocumentsContract.buildDocumentUri(
-            "com.android.externalstorage.documents",
-            "primary:Download/${ProductName.DISPLAY}",
-        )
+        // A received folder inside Download/Telun, checked again (it names a path).
+        val sub = FolderPaths.safe(intent?.getStringExtra(EXTRA_SUBFOLDER))?.joinToString("/")
+        val relative = "Download/${ProductName.DISPLAY}" + (sub?.let { "/$it" } ?: "")
+        val folderUri = DocumentsContract.buildDocumentUri("com.android.externalstorage.documents", "primary:$relative")
         val folderIntent = Intent(Intent.ACTION_VIEW).apply {
             setDataAndType(folderUri, DocumentsContract.Document.MIME_TYPE_DIR)
             addCategory(Intent.CATEGORY_OPENABLE)
@@ -113,14 +153,20 @@ class OpenReceivedFileActivity : Activity() {
                 addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
             }
         }
-        // Samsung's My Files opens the folder itself; DocumentsUI's folder view is the fallback.
+        // The files app the user chose (Settings ▸ General): My Files opens the folder itself, Files by
+        // Google and Android's Files take the folder's document; Android's Files is the fallback.
         val myFiles = Intent("samsung.myfiles.intent.action.LAUNCH_MY_FILES")
-            .setPackage("com.sec.android.app.myfiles")
-            .putExtra("samsung.myfiles.intent.extra.START_PATH",
-                      "${android.os.Environment.getExternalStorageDirectory().path}/${android.os.Environment.DIRECTORY_DOWNLOADS}/${ProductName.DISPLAY}")
+            .setPackage(FilesApp.MY_FILES_PACKAGE)
+            .putExtra("samsung.myfiles.intent.extra.START_PATH", "${android.os.Environment.getExternalStorageDirectory().path}/$relative")
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        val app = FilesApp.resolve(this, (application as BridgeyApplication).settings.state.value.filesApp)
+        val chosen = when (app) {
+            FilesApp.MY_FILES -> myFiles
+            FilesApp.GOOGLE_FILES -> Intent(folderIntent).setPackage(FilesApp.GOOGLE_FILES_PACKAGE)
+            else -> folderIntent
+        }
         // The file itself first (folder only when asked or when no app opens the file).
-        val opened = if (wantsFolder) runCatching { startActivity(myFiles) }.isSuccess || runCatching { startActivity(folderIntent) }.isSuccess
+        val opened = if (wantsFolder) runCatching { startActivity(chosen) }.isSuccess || runCatching { startActivity(folderIntent) }.isSuccess
         else fileIntent != null && runCatching { startActivity(fileIntent) }.isSuccess
         if (!opened && !(runCatching { startActivity(folderIntent) }.isSuccess)) {
             Toast.makeText(this, "File saved to Download/${ProductName.DISPLAY}", Toast.LENGTH_LONG).show()
@@ -131,5 +177,6 @@ class OpenReceivedFileActivity : Activity() {
     companion object {
         const val EXTRA_MIME_TYPE = "dev.bridgey.android.extra.MIME_TYPE"
         const val EXTRA_FOLDER = "dev.bridgey.android.extra.OPEN_FOLDER"
+        const val EXTRA_SUBFOLDER = "dev.bridgey.android.extra.SUBFOLDER"
     }
 }

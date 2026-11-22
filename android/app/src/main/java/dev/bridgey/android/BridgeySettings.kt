@@ -56,8 +56,14 @@ data class BridgeySettingsState(
     val pocketModeEnabled: Boolean,
     /** Clips the system marks sensitive (passwords) are never sent; on by default, can be turned off. */
     val refuseSensitiveClipboard: Boolean = true,
+    /** Received PDFs and Office files open in Google's apps when no default is set (ux 2026-11-22). Off. */
+    val openDocumentsInGoogleApps: Boolean = false,
+    /** Which app "Show in Files" opens (user 2026-11-22): see [FilesApp]. */
+    val filesApp: String = FilesApp.AUTO,
     /** Labs: the camera ring + island (reskin §5.4); needs the accessibility service. Off by default. */
     val cameraRingEnabled: Boolean = false,
+    /** Labs (2026-11-23): the phone as the Mac's webcam; off, the Mac's requests are ignored. */
+    val webcamEnabled: Boolean = false,
     val autoPocketDetectionEnabled: Boolean,
     /** Multi-device routing preference (no UI yet). Routing only: never identity or trust. */
     val deviceRoutingMode: DeviceRoutingMode = DeviceRoutingMode.SINGLE_ACTIVE,
@@ -154,10 +160,30 @@ class BridgeySettings internal constructor(private val preferences: SharedPrefer
         if (!enabled) setAutoPocketDetectionEnabled(false)
     }
 
+    fun setWebcamEnabled(enabled: Boolean) {
+        preferences.edit().putBoolean(KEY_WEBCAM_ENABLED, enabled).apply()
+        mutableState.value = mutableState.value.copy(webcamEnabled = enabled)
+    }
+
     fun setCameraRingEnabled(enabled: Boolean) {
         preferences.edit().putBoolean(KEY_CAMERA_RING_ENABLED, enabled).apply()
         mutableState.value = mutableState.value.copy(cameraRingEnabled = enabled)
     }
+
+    fun setFilesApp(app: String) {
+        preferences.edit().putString(KEY_FILES_APP, app).apply()
+        mutableState.value = mutableState.value.copy(filesApp = app)
+    }
+
+    fun setOpenDocumentsInGoogleApps(open: Boolean) {
+        preferences.edit().putBoolean(KEY_GOOGLE_DOCUMENT_APPS, open).apply()
+        mutableState.value = mutableState.value.copy(openDocumentsInGoogleApps = open)
+    }
+
+    /** The Received screen offers Google's apps once, the first time the picker would appear. */
+    var googleAppsOffered: Boolean
+        get() = preferences.getBoolean(KEY_GOOGLE_APPS_OFFERED, false)
+        set(value) { preferences.edit().putBoolean(KEY_GOOGLE_APPS_OFFERED, value).apply() }
 
     fun setRefuseSensitiveClipboard(refuse: Boolean) {
         preferences.edit().putBoolean(KEY_REFUSE_SENSITIVE_CLIPBOARD, refuse).apply()
@@ -249,7 +275,10 @@ class BridgeySettings internal constructor(private val preferences: SharedPrefer
             syncExistingLibraryEnabled = preferences.getBoolean(KEY_SYNC_EXISTING_LIBRARY, false),
             pocketModeEnabled = preferences.getBoolean(KEY_POCKET_MODE_ENABLED, false),
             refuseSensitiveClipboard = preferences.getBoolean(KEY_REFUSE_SENSITIVE_CLIPBOARD, true),
+            openDocumentsInGoogleApps = preferences.getBoolean(KEY_GOOGLE_DOCUMENT_APPS, false),
+            filesApp = preferences.getString(KEY_FILES_APP, FilesApp.AUTO) ?: FilesApp.AUTO,
             cameraRingEnabled = preferences.getBoolean(KEY_CAMERA_RING_ENABLED, false),
+            webcamEnabled = preferences.getBoolean(KEY_WEBCAM_ENABLED, false),
             autoPocketDetectionEnabled = preferences.getBoolean(KEY_AUTO_POCKET_DETECTION_ENABLED, false),
             deviceRoutingMode = DeviceRoutingMode.fromKey(preferences.getString(KEY_ROUTING_MODE, null)),
             preferredDeviceId = preferences.getString(KEY_PREFERRED_DEVICE_ID, null),
@@ -267,7 +296,11 @@ class BridgeySettings internal constructor(private val preferences: SharedPrefer
         private const val KEY_SYNC_EXISTING_LIBRARY = "photo_sync.include_existing_library"
         private const val KEY_POCKET_MODE_ENABLED = "pocket_mode.enabled"
         private const val KEY_REFUSE_SENSITIVE_CLIPBOARD = "clipboard.refuse_sensitive"
+        private const val KEY_GOOGLE_DOCUMENT_APPS = "files.google_document_apps"
+        private const val KEY_FILES_APP = "files.files_app"
+        private const val KEY_GOOGLE_APPS_OFFERED = "files.google_apps_offered"
         private const val KEY_CAMERA_RING_ENABLED = "camera_ring.enabled"
+        private const val KEY_WEBCAM_ENABLED = "labs.webcam.enabled"
         private const val KEY_AUTO_POCKET_DETECTION_ENABLED = "pocket_mode.auto_detection_enabled"
         private const val KEY_ROUTING_MODE = "routing.mode"
         private const val KEY_BLE_TRANSPORT_ENABLED = "transport.ble.enabled"

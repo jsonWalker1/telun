@@ -97,7 +97,9 @@ class BridgeyAccessibilityService : AccessibilityService() {
     }
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
-        // Gesture-dispatch-only service: no content inspection, nothing to react to here.
+        // No content inspection: the camera ring only needs which app is in front (its package name)
+        // to ignore the home screen's own drags.
+        if (event?.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) cameraRing?.onWindowChanged(event.packageName?.toString())
     }
 
     override fun onInterrupt() {}

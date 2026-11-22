@@ -39,7 +39,8 @@ internal class VideoChannelManager(
 
     // --- Outbound negotiation (this device is the initiator) ---
 
-    fun offerVideo(direction: String, width: Int, height: Int, bitrateKbps: Int, fps: Int) {
+    /** [source]: "camera" for the Webcam POC (the Mac then shows a webcam window, no input). */
+    fun offerVideo(direction: String, width: Int, height: Int, bitrateKbps: Int, fps: Int, source: String? = null) {
         if (!available() || videoState != ChannelState.IDLE) return
         val channelId = UUID.randomUUID().toString()
         videoChannelId = channelId
@@ -48,7 +49,8 @@ internal class VideoChannelManager(
         send(
             "video.offer",
             JSONObject().put("version", 1).put("channelId", channelId).put("direction", direction)
-                .put("width", width).put("height", height).put("bitrateKbps", bitrateKbps).put("fps", fps),
+                .put("width", width).put("height", height).put("bitrateKbps", bitrateKbps).put("fps", fps)
+                .apply { source?.let { put("source", it) } },
         )
     }
 

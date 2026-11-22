@@ -101,10 +101,27 @@ internal class CameraRingOverlay(private val service: AccessibilityService) {
     private var seenFile: String? = null
     private var watch: Job? = null
     private var dropDeviceId: String? = null
+    /** The app in front, from window changes (package names only, never content). */
+    private var foregroundPackage: String? = null
+    private val launcherPackage: String? by lazy {
+        service.packageManager.resolveActivity(
+            Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME), android.content.pm.PackageManager.MATCH_DEFAULT_ONLY,
+        )?.activityInfo?.packageName
+    }
+
+    /** Window changes tell which app is in front; the shade and Telun's own windows don't count. */
+    fun onWindowChanged(packageName: String?) {
+        if (packageName == null || packageName == service.packageName || packageName == "com.android.systemui") return
+        foregroundPackage = packageName
+    }
 
     fun start() {
         // Window metrics, the top cutout rect and the cutout mode it needs are Android 11+.
         if (!app.isPrimaryUser || android.os.Build.VERSION.SDK_INT < 30) return
+        service.serviceInfo?.let { info ->
+            info.eventTypes = info.eventTypes or android.view.accessibility.AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED
+            service.serviceInfo = info
+        }
         watch = scope.launch {
             app.settings.state.collect { refreshVisibility() }
         }
@@ -251,12 +268,14 @@ internal class CameraRingOverlay(private val service: AccessibilityService) {
         DragEvent.ACTION_DRAG_STARTED -> {
             val description = event.clipDescription
             val mimes = description?.let { d -> (0 until d.mimeTypeCount).map { d.getMimeType(it) } }.orEmpty()
-            android.util.Log.d("Bridgey", "RING drag started mimes=$mimes")
+            android.util.Log.d("Bridgey", "RING drag started mimes=$mimes label=${description?.label} extras=${description?.extras?.keySet()}")
             // Text and files of any type (user 2026-11-22: one PDF from My Files too); a file is sent
             // only if its app lets other apps read it.
             // Never an app, a shortcut or a task (user 2026-11-22: an app icon dragged on the home
             // screen must not grow the pill): those carry the launcher's own types only.
-            val accepted = mimes.any { it !in LAUNCHER_MIMES }
+            // One UI's home screen drags an app icon as plain text: nothing is dropped while the
+            // launcher is in front (user 2026-11-22: holding an app icon grew the pill).
+            val accepted = mimes.any { it !in LAUNCHER_MIMES } && foregroundPackage != launcherPackage
             val target = if (accepted && !ui.open) {
                 SendToMac.dropTarget(AppStateStore(app.pairing, app.discovery, app.settings).current(), app.settings.state.value.preferredDeviceId)
             } else null
@@ -813,20 +832,29 @@ private fun IslandContent(app: BridgeyApplication, onClose: () -> Unit) {
                         modifier = Modifier.fillMaxWidth().height(2.dp))
                 }
             }
-            file != null -> Row(
-                Modifier.fillMaxWidth().clickable(onClickLabel = "Open ${file.name}") {
+            file != null -> {
+                // ux 2026-11-22: a batch says its count; "Open" opens the newest, "Show All" the batch.
+                val batch = state.recentFiles.filter { it.batch.isNotEmpty() && it.batch == file.batch }
+                fun openNewest() {
                     onClose()
-                    runCatching {
-                        context.startActivity(Intent(Intent.ACTION_VIEW).setDataAndType(Uri.parse(file.uri), file.mimeType)
-                            .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK))
+                    val result = ReceivedFileActions.open(context, file, app.settings.state.value.openDocumentsInGoogleApps)
+                    if (result != ReceivedFileActions.Opened.OPENED) context.startActivity(ReceivedActivity.intent(context, file.uri))
+                }
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    Text(if (batch.size > 1) "Received ${batch.size} files · From ${file.from}" else "Received · ${file.name}",
+                         color = Ink.ink, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+                    Spacer(Modifier.width(12.dp))
+                    Text("Open", color = Ink.filament, fontSize = 13.sp, fontWeight = FontWeight.SemiBold,
+                         modifier = Modifier.clickable(onClickLabel = "Open ${file.name}") { openNewest() }.padding(4.dp))
+                    if (batch.size > 1) {
+                        Spacer(Modifier.width(8.dp))
+                        Text("Show All", color = Ink.filament, fontSize = 13.sp, fontWeight = FontWeight.SemiBold,
+                             modifier = Modifier.clickable(onClickLabel = "Show all ${batch.size} files") {
+                                 onClose()
+                                 context.startActivity(ReceivedActivity.intent(context, file.uri))
+                             }.padding(4.dp))
                     }
-                },
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Text("Received · ${file.name}", color = Ink.ink, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis,
-                     modifier = Modifier.weight(1f))
-                Spacer(Modifier.width(12.dp))
-                Text("Open", color = Ink.filament, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                }
             }
         }
         if (device != null) {
