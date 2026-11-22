@@ -1,0 +1,466 @@
+diff --git a/android/app/src/main/java/dev/bridgey/android/BridgeyAccessibilityService.kt b/android/app/src/main/java/dev/bridgey/android/BridgeyAccessibilityService.kt
+index 70657ae..7948539 100644
+--- a/android/app/src/main/java/dev/bridgey/android/BridgeyAccessibilityService.kt
++++ b/android/app/src/main/java/dev/bridgey/android/BridgeyAccessibilityService.kt
+@@ -97,7 +97,9 @@ class BridgeyAccessibilityService : AccessibilityService() {
+     }
+ 
+     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
+-        // Gesture-dispatch-only service: no content inspection, nothing to react to here.
++        // Only the camera pill's selected-text send (Labs, off by default) asks for events, and
++        // only while it is on; the KVM gestures react to none.
++        event?.let { cameraRing?.onAccessibilityEvent(it) }
+     }
+ 
+     override fun onInterrupt() {}
+diff --git a/android/app/src/main/java/dev/bridgey/android/BridgeySettings.kt b/android/app/src/main/java/dev/bridgey/android/BridgeySettings.kt
+index acd3ab2..ef53954 100644
+--- a/android/app/src/main/java/dev/bridgey/android/BridgeySettings.kt
++++ b/android/app/src/main/java/dev/bridgey/android/BridgeySettings.kt
+@@ -58,6 +58,8 @@ data class BridgeySettingsState(
+     val refuseSensitiveClipboard: Boolean = true,
+     /** Labs: the camera ring + island (reskin §5.4); needs the accessibility service. Off by default. */
+     val cameraRingEnabled: Boolean = false,
++    /** Labs: while text is selected the camera pill offers to send it (needs the camera ring). Off. */
++    val selectionPillEnabled: Boolean = false,
+     val autoPocketDetectionEnabled: Boolean,
+     /** Multi-device routing preference (no UI yet). Routing only: never identity or trust. */
+     val deviceRoutingMode: DeviceRoutingMode = DeviceRoutingMode.SINGLE_ACTIVE,
+@@ -154,6 +156,11 @@ class BridgeySettings internal constructor(private val preferences: SharedPrefer
+         if (!enabled) setAutoPocketDetectionEnabled(false)
+     }
+ 
++    fun setSelectionPillEnabled(enabled: Boolean) {
++        preferences.edit().putBoolean(KEY_SELECTION_PILL_ENABLED, enabled).apply()
++        mutableState.value = mutableState.value.copy(selectionPillEnabled = enabled)
++    }
++
+     fun setCameraRingEnabled(enabled: Boolean) {
+         preferences.edit().putBoolean(KEY_CAMERA_RING_ENABLED, enabled).apply()
+         mutableState.value = mutableState.value.copy(cameraRingEnabled = enabled)
+@@ -250,6 +257,7 @@ class BridgeySettings internal constructor(private val preferences: SharedPrefer
+             pocketModeEnabled = preferences.getBoolean(KEY_POCKET_MODE_ENABLED, false),
+             refuseSensitiveClipboard = preferences.getBoolean(KEY_REFUSE_SENSITIVE_CLIPBOARD, true),
+             cameraRingEnabled = preferences.getBoolean(KEY_CAMERA_RING_ENABLED, false),
++            selectionPillEnabled = preferences.getBoolean(KEY_SELECTION_PILL_ENABLED, false),
+             autoPocketDetectionEnabled = preferences.getBoolean(KEY_AUTO_POCKET_DETECTION_ENABLED, false),
+             deviceRoutingMode = DeviceRoutingMode.fromKey(preferences.getString(KEY_ROUTING_MODE, null)),
+             preferredDeviceId = preferences.getString(KEY_PREFERRED_DEVICE_ID, null),
+@@ -268,6 +276,7 @@ class BridgeySettings internal constructor(private val preferences: SharedPrefer
+         private const val KEY_POCKET_MODE_ENABLED = "pocket_mode.enabled"
+         private const val KEY_REFUSE_SENSITIVE_CLIPBOARD = "clipboard.refuse_sensitive"
+         private const val KEY_CAMERA_RING_ENABLED = "camera_ring.enabled"
++        private const val KEY_SELECTION_PILL_ENABLED = "camera_ring.selection"
+         private const val KEY_AUTO_POCKET_DETECTION_ENABLED = "pocket_mode.auto_detection_enabled"
+         private const val KEY_ROUTING_MODE = "routing.mode"
+         private const val KEY_BLE_TRANSPORT_ENABLED = "transport.ble.enabled"
+diff --git a/android/app/src/main/java/dev/bridgey/android/CameraRingOverlay.kt b/android/app/src/main/java/dev/bridgey/android/CameraRingOverlay.kt
+index a96731b..11192f9 100644
+--- a/android/app/src/main/java/dev/bridgey/android/CameraRingOverlay.kt
++++ b/android/app/src/main/java/dev/bridgey/android/CameraRingOverlay.kt
+@@ -10,6 +10,7 @@ import android.graphics.PixelFormat
+ import android.net.Uri
+ import android.provider.Settings
+ import android.view.DragEvent
++import android.view.accessibility.AccessibilityEvent
+ import android.view.Gravity
+ import android.view.KeyEvent
+ import android.view.MotionEvent
+@@ -79,6 +80,8 @@ import kotlinx.coroutines.SupervisorJob
+ import kotlinx.coroutines.cancel
+ import kotlinx.coroutines.delay
+ import kotlinx.coroutines.flow.combine
++import kotlinx.coroutines.flow.distinctUntilChanged
++import kotlinx.coroutines.flow.map
+ import kotlinx.coroutines.launch
+ 
+ /**
+@@ -105,6 +108,7 @@ internal class CameraRingOverlay(private val service: AccessibilityService) {
+     fun start() {
+         // Window metrics, the top cutout rect and the cutout mode it needs are Android 11+.
+         if (!app.isPrimaryUser || android.os.Build.VERSION.SDK_INT < 30) return
++        watchSelectionEvents()
+         watch = scope.launch {
+             app.settings.state.collect { refreshVisibility() }
+         }
+@@ -207,6 +211,8 @@ internal class CameraRingOverlay(private val service: AccessibilityService) {
+                         geometry = ring,
+                         island = { IslandContent(app, onClose = ::collapse) },
+                         onDropHidden = ::endDrop,
++                        selection = SelectionCallbacks(onTap = ::onSelectionTap, onDismiss = { hideSelection(dismissed = true) },
++                                                       onHidden = ::endSelection),
+                         onIslandHidden = ::finishCollapse,
+                         onTap = { if (ui.open) collapse() else expand() },
+                         // ux 2026-11-21: the ring sits on the status bar; a pull down from it still
+@@ -240,6 +246,10 @@ internal class CameraRingOverlay(private val service: AccessibilityService) {
+         view = null
+         ui.open = false
+         endDrop()
++        selectionDelay?.cancel()
++        selectionHold?.cancel()
++        ui.selectionShown = false
++        endSelection()
+         lifecycle.pause()
+     }
+ 
+@@ -305,6 +315,155 @@ internal class CameraRingOverlay(private val service: AccessibilityService) {
+         return readable.isNotEmpty() || (uris.isEmpty() && text.isNotEmpty())
+     }
+ 
++    // region Selected text (Labs, ux 2026-11-22): browsers never drag selected text out, so while
++    // text is selected the pill offers to send it. The text is only taken out of the event's own
++    // copy when the pill is tapped; it is never logged and is dropped when the pill goes.
++
++    private class Selection(val texts: List<CharSequence>, val from: Int, val to: Int, val key: String)
++
++    private var selection: Selection? = null
++    private var selectionShownKey: String? = null
++    private var selectionDeviceId: String? = null
++    private var selectionMac = ""
++    private var selectionShownAt = 0L
++    private var selectionFailed = false
++    private var selectionBusy = false
++    private var selectionDelay: Job? = null
++    private var selectionHold: Job? = null
++
++    /** The service turns the events this needs on only while the setting is on. */
++    private fun watchSelectionEvents() {
++        scope.launch {
++            app.settings.state.map { it.cameraRingEnabled && it.selectionPillEnabled }.distinctUntilChanged().collect { on ->
++                val info = service.serviceInfo ?: return@collect
++                info.eventTypes = if (on) {
++                    AccessibilityEvent.TYPE_VIEW_FOCUSED or AccessibilityEvent.TYPE_VIEW_TEXT_SELECTION_CHANGED or
++                        AccessibilityEvent.TYPE_VIEW_SCROLLED or AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED
++                } else AccessibilityEvent.TYPE_VIEW_FOCUSED
++                service.serviceInfo = info
++                if (!on) hideSelection(dismissed = false)
++            }
++        }
++    }
++
++    fun onAccessibilityEvent(event: AccessibilityEvent) {
++        if (!app.settings.state.value.selectionPillEnabled || view == null) return
++        val own = event.packageName?.toString() == service.packageName
++        when (event.eventType) {
++            AccessibilityEvent.TYPE_VIEW_TEXT_SELECTION_CHANGED -> if (!own) onSelectionChanged(event)
++            AccessibilityEvent.TYPE_VIEW_SCROLLED, AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED ->
++                if (!own && !selectionBusy) hideSelection(dismissed = false)
++        }
++    }
++
++    private fun onSelectionChanged(event: AccessibilityEvent) {
++        val from = event.fromIndex
++        val to = event.toIndex
++        // Lengths only, never the text.
++        android.util.Log.d("Bridgey", "RING selection pkg=${event.packageName} length=${to - from} password=${event.isPassword}")
++        // Never a password field; at least 3 characters; nothing while the island or a drag shows.
++        if (event.isPassword || from < 0 || to - from < MIN_SELECTION || ui.open || ui.dropTo != null) {
++            if (!selectionBusy) hideSelection(dismissed = false)
++            return
++        }
++        val key = "${event.packageName}:${event.className}:$from:$to:${event.itemCount}"
++        if (key == selectionShownKey) return
++        selection = Selection(ArrayList(event.text), from, to, key)
++        selectionDelay?.cancel()
++        // Only once the selection has settled.
++        selectionDelay = scope.launch {
++            delay(SELECTION_SETTLE_MS)
++            val target = SendToMac.dropTarget(AppStateStore(app.pairing, app.discovery, app.settings).current(), app.settings.state.value.preferredDeviceId)
++            // Text cannot wait in the queue: nothing at all while the chosen Mac is away.
++            if (target == null || !target.item.isConnected || ui.open || ui.dropTo != null) return@launch
++            showSelection(target.item.deviceId, shownName(target.item.name), key)
++        }
++    }
++
++    private fun showSelection(deviceId: String, mac: String, key: String) {
++        selectionShownKey = key
++        selectionDeviceId = deviceId
++        selectionMac = mac
++        selectionFailed = false
++        selectionBusy = false
++        ui.selectionPressed = false
++        setSelectionLabel("Send · $mac", "Send selected text to $mac")
++        ui.selectionShown = true
++        selectionShownAt = android.os.SystemClock.elapsedRealtime()
++        view?.let { runCatching { windowManager.updateViewLayout(it, params(open = false)) } }
++        holdSelection(SELECTION_IDLE_MS)
++    }
++
++    private fun setSelectionLabel(label: String, description: String = label) {
++        ui.selectionLabel = label
++        ui.selectionDescription = description
++    }
++
++    private fun holdSelection(millis: Long) {
++        selectionHold?.cancel()
++        selectionHold = scope.launch { delay(millis); hideSelection(dismissed = false) }
++    }
++
++    private fun onSelectionTap() {
++        // A tap in the first moments of the grow is the finger still on its way.
++        if (android.os.SystemClock.elapsedRealtime() - selectionShownAt < SELECTION_TAP_GUARD_MS || selectionBusy) return
++        val deviceId = selectionDeviceId ?: return
++        val current = selection
++        val text = current?.let { s ->
++            val all = s.texts.joinToString("")
++            if (s.to <= all.length) all.substring(s.from, s.to) else null
++        }?.takeIf { it.isNotBlank() }
++        if (text == null) {
++            setSelectionLabel("Use ⋮ › Send to Mac")
++            holdSelection(3_000)
++            return
++        }
++        view?.performHapticFeedback(if (android.os.Build.VERSION.SDK_INT >= 30) android.view.HapticFeedbackConstants.CONFIRM
++                                    else android.view.HapticFeedbackConstants.VIRTUAL_KEY)
++        selectionBusy = true
++        selectionHold?.cancel()
++        ui.selectionPressed = true
++        setSelectionLabel("Sending…")
++        app.pairing.sendText(deviceId, text) { result ->
++            scope.launch {
++                selectionBusy = false
++                ui.selectionPressed = false
++                if (result == ClipboardSendResult.DELIVERED) {
++                    val sent = if (text.length > 200) "Sent ${"%,d".format(text.length)} characters to $selectionMac" else "Sent to $selectionMac"
++                    setSelectionLabel("✓ $sent", sent)
++                    view?.announceForAccessibility("Sent to $selectionMac")
++                    holdSelection(1_200)
++                } else {
++                    selectionFailed = true
++                    setSelectionLabel("Couldn't send · Tap to retry")
++                    view?.announceForAccessibility("Couldn't send")
++                    holdSelection(4_000)
++                }
++            }
++        }
++    }
++
++    /** [dismissed]: the user closed it, so this selection does not bring it back. */
++    private fun hideSelection(dismissed: Boolean) {
++        selectionDelay?.cancel()
++        selectionHold?.cancel()
++        if (!dismissed) selection = null
++        if (ui.selectionLabel != null) ui.selectionShown = false
++    }
++
++    /** After the selection pill has gone back into the camera. */
++    private fun endSelection() {
++        if (ui.selectionShown) return
++        ui.selectionLabel = null
++        ui.selectionPressed = false
++        selection = null
++        selectionDeviceId = null
++        selectionBusy = false
++        view?.let { runCatching { windowManager.updateViewLayout(it, params(open = false)) } }
++    }
++
++    // endregion
++
+     /** After the drop pill has gone back into the camera (or at once when the window goes). */
+     private fun endDrop() {
+         if (ui.dropTo == null) return
+@@ -344,9 +503,10 @@ internal class CameraRingOverlay(private val service: AccessibilityService) {
+         val screenWidth = windowManager.currentWindowMetrics.bounds.width()
+         // Wide enough to cover the status bar (clock, battery) under it: screen width − 2 × 8 dp.
+         val islandWidth = screenWidth - (16 * density).toInt()
+-        val drop = !open && ui.dropTo != null
++        val selecting = !open && ui.dropTo == null && ui.selectionLabel != null
++        val drop = !open && (ui.dropTo != null || selecting)
+         val pill = !open && (ui.pill != null || drop)
+-        val pillWidth = ((if (drop) DROP_WIDTH_DP else PILL_WIDTH_DP) * density).toInt()
++        val pillWidth = ((if (selecting) SELECTION_WIDTH_DP else if (drop) DROP_WIDTH_DP else PILL_WIDTH_DP) * density).toInt()
+         return WindowManager.LayoutParams(
+             if (open) islandWidth else if (pill) pillWidth else ring.windowSizePx,
+             if (open) WindowManager.LayoutParams.WRAP_CONTENT
+@@ -385,6 +545,11 @@ internal class RingUi {
+     /** The Mac a text drag would go to, while another app drags text; null otherwise. */
+     var dropTo by mutableStateOf<String?>(null)
+     var dropHover by mutableStateOf(false)
++    /** The selected-text pill's label while it shows (Labs, ux 2026-11-22); null: not shown. */
++    var selectionLabel by mutableStateOf<String?>(null)
++    var selectionDescription by mutableStateOf("")
++    var selectionShown by mutableStateOf(false)
++    var selectionPressed by mutableStateOf(false)
+     /** The chosen Mac is away: files dropped now wait for it. */
+     var dropAway by mutableStateOf(false)
+     /** The drop pill's target: grown out of the camera (true) or back in it (then the window shrinks). */
+@@ -404,6 +569,7 @@ private fun RingContent(
+     onTap: () -> Unit,
+     onPullDown: () -> Unit,
+     onDropHidden: () -> Unit,
++    selection: SelectionCallbacks? = null,
+ ) {
+     if (ui.open) {
+         IslandReveal(ui, geometry, onIslandHidden, island)
+@@ -412,6 +578,15 @@ private fun RingContent(
+     val density = LocalDensity.current
+     val heightDp = with(density) { geometry.windowSizePx.toDp() }
+     ui.dropTo?.let { DropPill(ui, it, geometry, heightDp, onDropHidden); return }
++    if (ui.selectionLabel != null && selection != null) {
++        GrownPill(
++            label = ui.selectionLabel!!, description = ui.selectionDescription,
++            shown = ui.selectionShown, highlight = ui.selectionPressed, widthDp = SELECTION_WIDTH_DP,
++            geometry = geometry, windowHeight = heightDp, onHidden = selection.onHidden,
++            onTap = selection.onTap, onPullDown = selection.onDismiss,
++        )
++        return
++    }
+     val pill = ui.pill
+     Box(
+         Modifier
+@@ -516,26 +691,60 @@ private val LAUNCHER_MIMES = setOf(
+ /** The drop target while text is dragged: wider, and grown down by a line for its label. */
+ private const val DROP_WIDTH_DP = 260
+ private const val DROP_EXTRA_DP = 44
++private const val MIN_SELECTION = 3
++private const val SELECTION_SETTLE_MS = 700L
++private const val SELECTION_IDLE_MS = 6_000L
++private const val SELECTION_TAP_GUARD_MS = 250L
++
++/** What the selected-text pill does when tapped, pulled down, or gone back into the camera. */
++internal class SelectionCallbacks(val onTap: () -> Unit, val onDismiss: () -> Unit, val onHidden: () -> Unit)
++
++/** The selected-text pill: a little narrower than a drop target (ux 2026-11-22). */
++private const val SELECTION_WIDTH_DP = 232
+ 
+ /**
+  * The pill grown down into a drop target, as the Mac's notch grows for a drag. It grows out of the
+  * camera and goes back into it exactly as the island does on a tap ([IslandReveal]).
+  */
+ @Composable
+-private fun DropPill(ui: RingUi, macName: String, geometry: RingGeometry, windowHeight: androidx.compose.ui.unit.Dp, onHidden: () -> Unit) {
++private fun DropPill(ui: RingUi, macName: String, geometry: RingGeometry, windowHeight: androidx.compose.ui.unit.Dp, onHidden: () -> Unit) =
++    GrownPill(
++        // The chosen Mac is away: files wait for it in the queue (text cannot).
++        label = if (ui.dropAway) "Queue for $macName" else "Drop to send · $macName",
++        description = if (ui.dropAway) "Drop to send to $macName when it's back" else "Drop to send to $macName",
++        shown = ui.dropShown, highlight = ui.dropHover, widthDp = DROP_WIDTH_DP,
++        geometry = geometry, windowHeight = windowHeight, onHidden = onHidden,
++    )
++
++/**
++ * The pill grown down by a label line under the camera (a drop target, or the selected-text send):
++ * it grows out of the camera and goes back into it exactly as the island does on a tap.
++ */
++@Composable
++private fun GrownPill(
++    label: String,
++    description: String,
++    shown: Boolean,
++    highlight: Boolean,
++    widthDp: Int,
++    geometry: RingGeometry,
++    windowHeight: androidx.compose.ui.unit.Dp,
++    onHidden: () -> Unit,
++    onTap: (() -> Unit)? = null,
++    onPullDown: (() -> Unit)? = null,
++) {
+     val context = androidx.compose.ui.platform.LocalContext.current
+     val staticOnly = remember { animationsOff(context) }
+     val progress = remember { Animatable(if (staticOnly) 1f else 0f) }
+-    LaunchedEffect(ui.dropShown) {
+-        val target = if (ui.dropShown) 1f else 0f
++    LaunchedEffect(shown) {
++        val target = if (shown) 1f else 0f
+         if (staticOnly) progress.snapTo(target)
+         else progress.animateTo(target,
+-            if (ui.dropShown) androidx.compose.animation.core.spring(dampingRatio = 0.78f, stiffness = 380f)
++            if (shown) androidx.compose.animation.core.spring(dampingRatio = 0.78f, stiffness = 380f)
+             else tween(220, easing = androidx.compose.animation.core.FastOutLinearInEasing))
+-        if (!ui.dropShown) onHidden()
++        if (!shown) onHidden()
+     }
+     val density = LocalDensity.current
+-    val hover = ui.dropHover
+     val pillHeight = with(density) { (2 * (geometry.centerY - ISLAND_TOP_DP.dp.toPx())).toDp() }.coerceAtLeast(20.dp)
+     // The camera in the pill's own coordinates: centred across, its centre below the pill's top.
+     val cameraY = geometry.centerY - geometry.windowTop - with(density) { ISLAND_TOP_DP.dp.toPx() }
+@@ -552,26 +761,43 @@ private fun DropPill(ui: RingUi, macName: String, geometry: RingGeometry, window
+             radiusX = r, radiusY = r,
+         ))
+     }
+-    Box(Modifier.width(DROP_WIDTH_DP.dp).height(windowHeight + DROP_EXTRA_DP.dp), contentAlignment = Alignment.TopCenter) {
++    val touch = if (onTap == null) Modifier else Modifier.pointerInput(onTap) {
++        val pull = 16.dp.toPx()
++        awaitEachGesture {
++            val down = awaitFirstDown()
++            var pulled = false
++            while (true) {
++                val change = awaitPointerEvent().changes.firstOrNull { it.id == down.id } ?: break
++                if (!change.pressed) break
++                if (!pulled && change.position.y - down.position.y > pull) { pulled = true; onPullDown?.invoke() }
++            }
++            if (!pulled) onTap()
++        }
++    }
++    Box(Modifier.width(widthDp.dp).height(windowHeight + DROP_EXTRA_DP.dp), contentAlignment = Alignment.TopCenter) {
+         Column(
+             Modifier
+                 .padding(top = ISLAND_TOP_DP.dp)
+-                .width(if (hover) DROP_WIDTH_DP.dp else (DROP_WIDTH_DP - 16).dp)
++                .width(if (highlight) widthDp.dp else (widthDp - 16).dp)
+                 .clip(shape)
+                 .background(Color.Black, RoundedCornerShape(pillHeight / 2))
+-                .then(if (hover) Modifier.border(1.5.dp, Ink.filament, RoundedCornerShape(pillHeight / 2)) else Modifier)
++                .then(if (highlight) Modifier.border(1.5.dp, Ink.filament, RoundedCornerShape(pillHeight / 2)) else Modifier)
++                .then(touch)
+                 .padding(bottom = 10.dp)
+-                .semantics { contentDescription = if (ui.dropAway) "Drop to send to $macName when it's back" else "Drop to send to $macName" },
++                .semantics {
++                    contentDescription = description
++                    if (onTap != null) { role = Role.Button; onClick { onTap(); true } }
++                },
+             horizontalAlignment = Alignment.CenterHorizontally,
+         ) {
+             // The camera's own room on top, then the label under it.
+             Spacer(Modifier.height(pillHeight - ISLAND_TOP_DP.dp))
+             Text(
+-                // The chosen Mac is away: files wait for it in the queue (text cannot).
+-                if (ui.dropAway) "Queue for $macName" else "Drop to send · $macName",
+-                color = if (hover) Ink.filament else Ink.muted,
++                label,
++                color = if (highlight) Ink.filament else Ink.muted,
+                 fontSize = 13.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, softWrap = false,
+-                modifier = Modifier.graphicsLayer { alpha = ((progress.value - 0.5f) * 2f).coerceIn(0f, 1f) },
++                overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
++                modifier = Modifier.padding(horizontal = 12.dp).graphicsLayer { alpha = ((progress.value - 0.5f) * 2f).coerceIn(0f, 1f) },
+             )
+         }
+     }
+diff --git a/android/app/src/main/java/dev/bridgey/android/MainActivity.kt b/android/app/src/main/java/dev/bridgey/android/MainActivity.kt
+index 4248df6..46aa610 100644
+--- a/android/app/src/main/java/dev/bridgey/android/MainActivity.kt
++++ b/android/app/src/main/java/dev/bridgey/android/MainActivity.kt
+@@ -632,6 +632,7 @@ private fun BridgeyApp(
+                 onAutoPocketDetectionChanged = settings::setAutoPocketDetectionEnabled,
+                 onRefuseSensitiveClipboardChanged = settings::setRefuseSensitiveClipboard,
+                 onCameraRingChanged = settings::setCameraRingEnabled,
++                onSelectionPillChanged = settings::setSelectionPillEnabled,
+                 onOpenKvmAccessibilitySettings = onOpenKvmAccessibilitySettings,
+                 kvmAccessibilityEnabled = kvmAccessibilityEnabled,
+                 onForget = actions::forget,
+@@ -945,6 +946,7 @@ private fun SettingsScreen(
+     onAutoPocketDetectionChanged: (Boolean) -> Unit,
+     onRefuseSensitiveClipboardChanged: (Boolean) -> Unit,
+     onCameraRingChanged: (Boolean) -> Unit,
++    onSelectionPillChanged: (Boolean) -> Unit,
+     onOpenKvmAccessibilitySettings: () -> Unit,
+     kvmAccessibilityEnabled: Boolean,
+     onForget: (String) -> Unit,
+@@ -1163,8 +1165,15 @@ private fun SettingsScreen(
+                                    state.cameraRingEnabled, true, onChanged = onCameraRingChanged)
+                 }
+                 // The ring is drawn by Telun's accessibility service (the same as Control from Mac).
++                item {
++                    SettingsSwitch("Send selected text from the camera",
++                                   "When you select text and a Mac is connected, tap the pill to send it. ${ProductName.DISPLAY} reads the text only when you tap, and never from password fields.",
++                                   state.selectionPillEnabled, state.cameraRingEnabled, onChanged = onSelectionPillChanged)
++                }
+                 if (state.cameraRingEnabled && !kvmAccessibilityEnabled) item {
+-                    SettingsAction("Needs Telun's accessibility service", "Android draws over the status bar only for an accessibility service. It does not read the screen.",
++                    SettingsAction("Needs Telun's accessibility service",
++                                   if (state.selectionPillEnabled) "Android draws over the status bar only for an accessibility service. It reads the text you select, only when you tap the pill."
++                                   else "Android draws over the status bar only for an accessibility service. It does not read the screen.",
+                                    "Open", onOpenKvmAccessibilitySettings)
+                 }
+                 item { SettingsHeader("Screen") }

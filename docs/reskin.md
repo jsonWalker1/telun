@@ -410,6 +410,22 @@ From `v3-notch/android.html`, corrected by the brief:
 - Risk: Google Play policy on accessibility use (not an issue outside Play). S23 spike: cutout
   position, One UI with an overlay in the status bar, pulling down the shade.
 
+#### 5.4a Rolled back: selected-text pill (2026-11-22)
+
+- **Why it was tried.** Browsers on the phone (Brave, Chrome, Firefox) never start a system drag
+  for selected text, so dropping text on the camera works only in apps such as Samsung Notes.
+  The idea: while text is selected, the pill grows into "Send · <Mac>" and one tap sends it.
+- **Design.** ux-designer, 2026-11-22: Labs, off by default; shown 0.7 s after the selection
+  settles, at least 3 characters, never in password fields, only while the chosen Mac is
+  connected; text read only at tap time. Mockups: claude.ai/artifact/8GRM7wToUTSyKoUUYWXG9U.
+- **Decision (user, 2026-11-22).** Not worth it: rolled back before any hardware test. Selected
+  text goes to the Mac only through the system menu (Share ▸ Telun, or ⋮ ▸ Send to Mac).
+- **The code**, should it be revisited: `docs/rollbacks/2026-11-22-selection-pill.patch`
+  (applies to `a67985a`). It turned on selection events for the ring's accessibility service
+  only while the setting was on, without window-content access; whether browsers report
+  selections that way was never checked. Widening the service to window content would need
+  security-reviewer first.
+
 ## 6. Order
 
 | # | Step | Platform | Estimate |
