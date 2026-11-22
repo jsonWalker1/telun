@@ -50,6 +50,11 @@ small budget.
   - Whether "Telun" is final. `design/brand-naming/DECISION.md` records it as provisional.
 
 ## Required knowledge (read what the brief touches, in this order)
+- `agent-knowledge/marketing-specialist/PLAYBOOK.md` — always: the launch rules, pricing
+  recommendation, demo shot list and go/no-go metrics, plus the maintainer's decisions at its end.
+- `agent-knowledge/marketing-specialist/CASE_STUDIES.md` — when a task needs the evidence behind a
+  rule (NotchNook/Alcove/boring.notch, CleanShot, Raycast, LocalSend, Unison/Phone Link, MacWhisper/
+  Rectangle). Don't redo that research; extend it only for a new question, and say what you added.
 - `agent-knowledge/shared/PRODUCT.md` for product facts. Its feature table predates the reskin; the
   reskin features are listed in `docs/reskin.md`.
 - `design/brand-naming/DECISION.md`, `POSITIONING.md` and `SHORTLIST.md` for the name and positioning
