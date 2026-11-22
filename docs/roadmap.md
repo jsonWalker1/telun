@@ -73,3 +73,49 @@ Needs security-reviewer, and human cryptographic review before wider use.
 
 Before it starts, `git blame` is measured again to see how much upstream code is left and where (the
 2026-11-01 figure was 16.7 %).
+
+## Security review backlog (user 2026-11-22: one review at the end)
+
+The user asked to hand everything below to security-reviewer in one go once the features are done.
+Each item names the code and the question to answer.
+
+1. **Folder send: a path from the peer names folders on the phone.**
+   - Mac: `features/files/macos/FolderSend.swift` (walk, hidden files and links skipped, packages zipped
+     with `ditto`), `Pairing.swift` `sendFolder` / `sendPackage`, optional `folder` and `folderBatch`
+     in the encrypted `files.offer` payload.
+   - Android: `features/files/android/FolderPaths.kt` (checks the path: no `..`, separators, control
+     characters, bounded depth), `PairingCoordinator.kt` `receiveFileOffer` (top folder renamed per
+     batch, never merged), `IncomingFileTransfer` `RELATIVE_PATH` under `Download/Telun`.
+   - Question: can a paired Mac write outside `Download/Telun` or overwrite anything? Limits 1,000
+     files / 4 GB (product decision still open).
+2. **Mac notch bulk Open** (`NotchOverview.swift` `ReceivedFileActions.open`, `RecentFiles.canOpen`):
+   up to 20 files, each quarantined and not code. Widening the single-file rule.
+3. **Add received photos and videos to Photos** (`Pairing.swift` `notifyReceivedFile`,
+   `PhotosImport.swift`): add-only access; data may then sync to iCloud by the user's choice.
+4. **Camera pill as a drop target** (`CameraRingOverlay.kt` `onDrag` / `drop`): reads URIs other apps
+   drop without an Activity's drag permission (only what the source lets anyone read); sends to the
+   chosen Mac or queues. The ring's accessibility service now receives `TYPE_WINDOW_STATE_CHANGED`
+   (package names only) to ignore launcher drags.
+5. **Android Received screen** (`features/files/android/ReceivedActivity.kt`, `ReceivedFileActions.kt`):
+   APK confirm then the system installer (no install permission asked); Delete via MediaStore
+   (`createDeleteRequest` for files Telun doesn't own); "Open documents in Google apps" sets a target
+   package; multi-file Share and Save to….
+6. **Suggested file in the notch** (`features/files/macos/SuggestedFile.swift`): walks Desktop,
+   Documents, Downloads and iCloud Drive (names and dates only, stays on the Mac); reads the frontmost
+   window's `AXDocument` only when Accessibility is already granted; exports Pages/Numbers/Keynote
+   through `osascript` (Automation consent) into a temp folder that is not cleaned up yet.
+7. **Copy on the Mac** puts received file URLs on the pasteboard (Telun never sends the Mac clipboard
+   on its own; confirm).
+8. **Offline-share queue** (`FileOutbox.kt`): F4 from the 2026-11-22 code review (a reused device id
+   after Forget) was suggested for security-reviewer.
+9. **Webcam POC** (`features/screen-share/android/CameraStreamManager.kt`, `WebcamService.kt`, Mac
+   `Pairing.swift` `showWebcamWindow`, `VideoChannelController.onVideoOffer`): the phone's camera over
+   the existing encrypted video channel; new `FOREGROUND_SERVICE_CAMERA` permission; started from a tap
+   on the phone only. The design's "Start without asking" (Mac turns the camera on with no tap) is
+   not built and must be reviewed before it is.
+   Full step 1 (2026-11-23) adds three encrypted session kinds, routed Mac only, never over BLE:
+   `webcam.request` (Mac → phone; only shows a notification, the camera starts after the user taps
+   Start), `webcam.control` (stop / pause / resume / lens, acts only on a running webcam) and
+   `webcam.state` (phone → Mac; bounded strings). Also: battery/heat/call guards and
+   `TelephonyCallback` while the webcam runs. Step 2 (a camera other Mac apps see) needs the paid
+   Apple Developer Program for the system-extension entitlement; not started.
