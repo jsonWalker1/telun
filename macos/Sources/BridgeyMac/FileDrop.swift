@@ -218,19 +218,35 @@ private final class CornerDropView: NSView {
 /// SwiftUI's `onDrag` does not start reliably in a non-activating panel; an AppKit dragging session
 /// does, on the first mouse-down, without activating Telun. A click without a drag runs `onClick`.
 struct FileDragSource: NSViewRepresentable {
-    let url: URL
+    /// The files one drag carries (a stack or a selection drags several, as Finder does).
+    let urls: () -> [URL]
     var onClick: () -> Void = {}
+    /// A second click right after the first (the first still runs [onClick]).
+    var onDoubleClick: (() -> Void)?
+
+    init(url: URL, onClick: @escaping () -> Void = {}) {
+        self.urls = { [url] }
+        self.onClick = onClick
+    }
+
+    init(urls: @escaping () -> [URL], onClick: @escaping () -> Void = {}, onDoubleClick: (() -> Void)? = nil) {
+        self.urls = urls
+        self.onClick = onClick
+        self.onDoubleClick = onDoubleClick
+    }
 
     func makeNSView(context: Context) -> SourceView { SourceView() }
 
     func updateNSView(_ view: SourceView, context: Context) {
-        view.url = url
+        view.urls = urls
         view.onClick = onClick
+        view.onDoubleClick = onDoubleClick
     }
 
     final class SourceView: NSView, NSDraggingSource {
-        var url: URL?
+        var urls: () -> [URL] = { [] }
         var onClick: () -> Void = {}
+        var onDoubleClick: (() -> Void)?
         private var downEvent: NSEvent?
         /// The session outlives this view if the notch moment ends mid-drag.
         private static var active: SourceView?
@@ -240,21 +256,30 @@ struct FileDragSource: NSViewRepresentable {
         override func mouseDown(with event: NSEvent) { downEvent = event }
 
         override func mouseDragged(with event: NSEvent) {
-            guard let down = downEvent, let url else { return }
+            guard let down = downEvent else { return }
             let start = down.locationInWindow, now = event.locationInWindow
             guard hypot(now.x - start.x, now.y - start.y) > 3 else { return }
             downEvent = nil
-            let item = NSDraggingItem(pasteboardWriter: url as NSURL)
-            let icon = NSWorkspace.shared.icon(forFile: url.path)
+            let files = urls()
+            guard !files.isEmpty else { return }
             let size: CGFloat = 48
             let at = convert(down.locationInWindow, from: nil)
-            item.setDraggingFrame(CGRect(x: at.x - size / 2, y: at.y - size / 2, width: size, height: size), contents: icon)
+            let items = files.enumerated().map { index, url in
+                let item = NSDraggingItem(pasteboardWriter: url as NSURL)
+                let offset = CGFloat(min(index, 3)) * 4
+                item.setDraggingFrame(CGRect(x: at.x - size / 2 + offset, y: at.y - size / 2 - offset, width: size, height: size),
+                                      contents: NSWorkspace.shared.icon(forFile: url.path))
+                return item
+            }
             Self.active = self
-            beginDraggingSession(with: [item], event: down, source: self)
+            let session = beginDraggingSession(with: items, event: down, source: self)
+            session.draggingFormation = .stack
         }
 
         override func mouseUp(with event: NSEvent) {
-            if downEvent != nil { onClick() }
+            if downEvent != nil {
+                if event.clickCount == 2, let onDoubleClick { onDoubleClick() } else { onClick() }
+            }
             downEvent = nil
         }
 

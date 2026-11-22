@@ -373,13 +373,13 @@ final class NotchPanel: NSPanel {
             return CGRect(x: shapeLeft, y: y, width: 12 + wing, height: notch.height)
         }
         compactModel.onOpen = { [weak self] in self?.island.expand() }
-        island.onKey = { [weak self] code in
+        island.onKey = { [weak self] code, modifiers in
             guard let self, overviewModel.isOpen else { return false }
-            return overviewModel.handleKey(code)
+            return overviewModel.handleKey(code, modifiers: modifiers)
         }
         // A previewed file is the user's: keep the notch out of screen recordings and sharing meanwhile.
-        previewSink = overviewModel.$previewURL.sink { [weak self] url in
-            self?.sharingType = url == nil ? .readOnly : .none
+        previewSink = overviewModel.$previewURL.combineLatest(overviewModel.$batch).sink { [weak self] url, batch in
+            self?.sharingType = url == nil && batch == nil ? .readOnly : .none
         }
         island.addSubview(compact)
         island.onStateChange = { [weak self] _ in self?.refreshCompact() }
@@ -648,10 +648,10 @@ final class NotchIslandView: NSView {
     override var acceptsFirstResponder: Bool { true }
     override var needsPanelToBecomeKey: Bool { true }
     /// Keys for the overview first (the file preview: Space, ←/→, Esc), then Esc closes the overview.
-    var onKey: ((UInt16) -> Bool)?
+    var onKey: ((UInt16, NSEvent.ModifierFlags) -> Bool)?
 
     override func keyDown(with event: NSEvent) {
-        if onKey?(event.keyCode) == true { return }
+        if onKey?(event.keyCode, event.modifierFlags.intersection(.deviceIndependentFlagsMask)) == true { return }
         if event.keyCode == 53 { collapse() } else { super.keyDown(with: event) }
     }
     /// The panel is never key before the click, and that first click must open the overview.

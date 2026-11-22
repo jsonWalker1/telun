@@ -11,20 +11,147 @@ final class NotchOverviewModel: ObservableObject {
     @Published var isOpen = false
     /// The inline Quick Look preview of a received file (opened on purpose: Space or "Quick Look").
     @Published var previewURL: URL?
+    /// The batch preview (ux 2026-11-22): a stack's files, or every received file ("N more"), with a
+    /// filmstrip, a selection and bulk actions. Only one of [previewURL] and [batch] is open.
+    @Published var batch: BatchScope?
+    @Published var current: URL?
+    @Published var selected: Set<URL> = []
+    /// The batch shows one file large instead of the grid (Space or a double-click; Space goes back).
+    @Published var large = false
+    private var lastToggled: URL?
     /// The received files in tile order, and the one under the pointer (Space previews it).
     var files: [URL] = []
+    var groups: [RecentGroup] = []
     var hoveredURL: URL?
+    /// A stack's id, or [BatchScope.moreID] for the "N more" tile, under the pointer.
+    var hoveredGroup: String?
+    /// Set by the view: takes files off the Recently Received list (the files stay on disk).
+    var onRemove: ([URL]) -> Void = { _ in }
 
-    /// Space toggles the preview, ←/→ browse, Esc closes it; false: not handled here.
-    func handleKey(_ keyCode: UInt16) -> Bool {
+    struct BatchScope: Equatable {
+        static let moreID = "more"
+        /// nil: every received file.
+        let groupID: String?
+    }
+
+    /// The batch's files in filmstrip order.
+    var batchFiles: [URL] {
+        guard let batch else { return [] }
+        guard let id = batch.groupID else { return groups.flatMap(\.urls) }
+        return groups.first { $0.id == id }?.urls ?? []
+    }
+
+    /// What an action acts on: the selection, or with none the whole batch.
+    var scope: [URL] {
+        let all = batchFiles
+        return selected.isEmpty ? all : all.filter(selected.contains)
+    }
+
+    /// A drag from a selected file carries the selection (Finder's rule); otherwise that file.
+    func dragURLs(for url: URL) -> [URL] {
+        selected.contains(url) ? batchFiles.filter(selected.contains) : [url]
+    }
+
+    func openBatch(_ groupID: String?, selectAll: Bool = false) {
+        previewURL = nil
+        batch = BatchScope(groupID: groupID)
+        let all = batchFiles
+        current = all.first
+        selected = selectAll ? Set(all) : []
+        large = false
+        lastToggled = nil
+        guard let first = all.first else { return }
+        let header = groupID.flatMap { id in groups.first { $0.id == id } }.map { "\($0.label) from \($0.newest.from)" }
+            ?? "\(all.count) received files"
+        Self.announce("Preview, \(header)")
+        _ = first
+    }
+
+    func closeBatch() {
+        batch = nil
+        large = false
+        current = nil
+        selected = []
+        lastToggled = nil
+    }
+
+    /// Click toggles; Shift-click selects the range from the last toggled file.
+    func toggle(_ url: URL, range: Bool = false) {
+        let all = batchFiles
+        if range, let anchor = lastToggled, let a = all.firstIndex(of: anchor), let b = all.firstIndex(of: url) {
+            selected.formUnion(all[min(a, b)...max(a, b)])
+        } else if selected.contains(url) {
+            selected.remove(url)
+        } else {
+            selected.insert(url)
+        }
+        lastToggled = url
+        Self.announce("\(selected.count) selected")
+    }
+
+    func selectAll(_ on: Bool) {
+        selected = on ? Set(batchFiles) : []
+        Self.announce(on ? "\(selected.count) selected" : "Selection cleared")
+    }
+
+    func remove(_ urls: [URL]) {
+        guard !urls.isEmpty else { return }
+        onRemove(urls)
+        Self.announce("Removed \(urls.count) from list")
+    }
+
+    /// After the list changed: a gone batch closes, gone files leave the selection.
+    func reconcile(_ list: [RecentFile]) {
+        files = list.map(\.url)
+        groups = RecentFiles.groups(list)
+        if let url = previewURL, !files.contains(url) { previewURL = nil }
+        guard batch != nil else { return }
+        let all = batchFiles
+        if all.isEmpty { closeBatch(); return }
+        selected.formIntersection(all)
+        if let current, !all.contains(current) { self.current = all.first }
+    }
+
+    /// Space toggles a preview (a stack's or "N more": the batch preview), ←/→ browse, Esc closes;
+    /// in a preview Return shows in Finder, ⌘O opens, ⌘C copies, ⌫ removes from the list, ⌘A
+    /// selects. false: not handled here.
+    func handleKey(_ keyCode: UInt16, modifiers: NSEvent.ModifierFlags = []) -> Bool {
+        let command = modifiers.contains(.command), shift = modifiers.contains(.shift)
+        if batch != nil { return handleBatchKey(keyCode, command: command, shift: shift) }
         switch keyCode {
         case 49:
-            if previewURL != nil { previewURL = nil } else { previewURL = hoveredURL ?? files.first }
-            return previewURL != nil || !files.isEmpty
+            if previewURL != nil { previewURL = nil; return true }
+            if let group = hoveredGroup { openBatch(group == BatchScope.moreID ? nil : group); return true }
+            if let url = hoveredURL { previewURL = url; return true }
+            guard let first = groups.first else { return false }
+            if first.files.count > 1 { openBatch(first.id) } else { previewURL = first.newest.url }
+            return true
+        case 0 where command:
+            if let group = hoveredGroup { openBatch(group == BatchScope.moreID ? nil : group, selectAll: true); return true }
+            guard let url = previewURL ?? hoveredURL, let group = groups.first(where: { $0.urls.contains(url) }) else { return false }
+            openBatch(group.id, selectAll: true)
+            return true
         case 123, 124:
             guard let current = previewURL, let index = files.firstIndex(of: current) else { return false }
             let next = index + (keyCode == 123 ? -1 : 1)
             if files.indices.contains(next) { previewURL = files[next] }
+            return true
+        case 36, 76:
+            guard let url = previewURL else { return false }
+            ReceivedFileActions.showInFinder([url])
+            return true
+        case 31 where command:
+            guard let url = previewURL, RecentFiles.canOpen([url]) else { return previewURL != nil }
+            ReceivedFileActions.open([url])
+            return true
+        case 8 where command:
+            guard let url = previewURL else { return false }
+            ReceivedFileActions.copy([url])
+            return true
+        case 51:
+            guard let url = previewURL else { return false }
+            previewURL = nil
+            remove([url])
             return true
         case 53:
             guard previewURL != nil else { return false }
@@ -33,6 +160,72 @@ final class NotchOverviewModel: ObservableObject {
         default:
             return false
         }
+    }
+
+    private func handleBatchKey(_ keyCode: UInt16, command: Bool, shift: Bool) -> Bool {
+        let all = batchFiles
+        switch keyCode {
+        case 49:
+            if current == nil { current = all.first }
+            large.toggle()
+        case 53:
+            if large { large = false } else if selected.isEmpty { closeBatch() } else { selectAll(false) }
+        case 123, 124:
+            guard let current, let index = all.firstIndex(of: current) else { self.current = all.first; return true }
+            let next = index + (keyCode == 123 ? -1 : 1)
+            guard all.indices.contains(next) else { return true }
+            if shift { selected.insert(current); selected.insert(all[next]); lastToggled = all[next] }
+            self.current = all[next]
+        case 0 where command:
+            selectAll(!shift)
+        case 36, 76:
+            ReceivedFileActions.showInFinder(scope)
+        case 31 where command:
+            if RecentFiles.canOpen(scope) { ReceivedFileActions.open(scope) }
+        case 8 where command:
+            ReceivedFileActions.copy(scope)
+        case 51:
+            remove(scope)
+        default:
+            return false
+        }
+        return true
+    }
+
+    static func announce(_ text: String) {
+        NSAccessibility.post(element: NSApp as Any, notification: .announcementRequested,
+                             userInfo: [.announcement: text, .priority: NSAccessibilityPriorityLevel.medium.rawValue])
+    }
+}
+
+/// What the notch does with received files: the same for one file and for a batch.
+@MainActor
+enum ReceivedFileActions {
+    static func showInFinder(_ urls: [URL]) {
+        guard !urls.isEmpty else { return }
+        NSWorkspace.shared.activateFileViewerSelecting(urls)
+    }
+
+    /// Only when [RecentFiles.canOpen] allows it; each default app gets its files in one call (so
+    /// Preview opens one window for a batch of photos).
+    static func open(_ urls: [URL]) {
+        guard RecentFiles.canOpen(urls) else { return }
+        let byApp = Dictionary(grouping: urls) { NSWorkspace.shared.urlForApplication(toOpen: $0) }
+        for (app, files) in byApp {
+            if let app {
+                NSWorkspace.shared.open(files, withApplicationAt: app, configuration: NSWorkspace.OpenConfiguration())
+            } else {
+                showInFinder(files)
+            }
+        }
+    }
+
+    /// The files themselves on the pasteboard, to paste into Finder or Mail (Telun never sends the
+    /// Mac's clipboard on its own).
+    static func copy(_ urls: [URL]) {
+        guard !urls.isEmpty else { return }
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.writeObjects(urls.map { $0 as NSURL })
     }
 }
 
@@ -111,6 +304,7 @@ struct NotchOverviewView: View {
             if !open {
                 commitClear()
                 model.previewURL = nil
+                model.closeBatch()
             }
         }
         .onChange(of: selection.selectedDeviceID) { _ in
@@ -222,19 +416,32 @@ struct NotchOverviewView: View {
     // MARK: Recently Received: plain icons like the desktop (Quick Look thumbnails); drag out, click: Finder
 
     private var recentFiles: some View {
-        VStack(alignment: .leading, spacing: 6) {
+        let groups = RecentFiles.groups(state.recentFiles)
+        let hidden = groups.dropFirst(RecentFiles.visibleGroups)
+        return VStack(alignment: .leading, spacing: 6) {
             HStack(alignment: .top, spacing: 8) {
-                ForEach(state.recentFiles) { file in
-                    NotchFileTile(file: file, model: model) { actions.removeRecentFiles([file.url]) }
+                ForEach(groups.prefix(RecentFiles.visibleGroups)) { group in
+                    if group.files.count == 1 {
+                        NotchFileTile(file: group.newest, model: model) { actions.removeRecentFiles([group.newest.url]) }
+                    } else {
+                        NotchStackTile(group: group, model: model) { model.remove(group.urls) }
+                    }
+                }
+                if !hidden.isEmpty {
+                    NotchMoreTile(count: hidden.reduce(0) { $0 + $1.files.count }, model: model)
                 }
             }
-            if let url = model.previewURL, let file = state.recentFiles.first(where: { $0.url == url }) {
+            if let batch = model.batch {
+                NotchBatchPreview(model: model, header: batchHeader(batch, groups: groups))
+                    .transition(reduceMotion ? .identity : .opacity)
+            } else if let url = model.previewURL, let file = state.recentFiles.first(where: { $0.url == url }) {
                 NotchFilePreview(file: file, position: (state.recentFiles.firstIndex(of: file) ?? 0) + 1,
                                  count: state.recentFiles.count) { model.previewURL = nil }
                     .transition(reduceMotion ? .identity : .opacity)
             }
         }
         .animation(reduceMotion ? nil : .easeOut(duration: 0.2), value: model.previewURL)
+        .animation(reduceMotion ? nil : .easeOut(duration: 0.2), value: model.batch)
         .overlay(alignment: .topTrailing) {
             sectionAction("xmark.circle", label: "Clear Recently Received",
                           help: "Clear Recently Received. The files stay on this Mac.", visible: hoverFiles) {
@@ -243,15 +450,25 @@ struct NotchOverviewView: View {
             .offset(y: -20)
         }
         .onHover { hoverFiles = $0 }
-        .contextMenu { Button("Clear Recently Received") { actions.removeRecentFiles(nil) } }
+        .contextMenu {
+            Button("Show All in Finder") { ReceivedFileActions.showInFinder(state.recentFiles.map(\.url)) }
+            Button("Clear Recently Received") { actions.removeRecentFiles(nil) }
+        }
         .accessibilityElement(children: .contain)
         .accessibilityLabel("Recently Received")
         .accessibilityAction(named: "Clear Recently Received") { actions.removeRecentFiles(nil) }
-        .onAppear { model.files = state.recentFiles.map(\.url) }
-        .onChange(of: state.recentFiles) { files in
-            model.files = files.map(\.url)
-            if let url = model.previewURL, !model.files.contains(url) { model.previewURL = nil }
+        .onAppear {
+            model.onRemove = { [actions] urls in actions.removeRecentFiles(urls) }
+            model.reconcile(state.recentFiles)
         }
+        .onChange(of: state.recentFiles) { model.reconcile($0) }
+    }
+
+    private func batchHeader(_ batch: NotchOverviewModel.BatchScope, groups: [RecentGroup]) -> String {
+        guard let id = batch.groupID, let group = groups.first(where: { $0.id == id }) else {
+            return "Recently Received · \(model.batchFiles.count) files"
+        }
+        return "\(group.label) from \(group.newest.from) · \(NotchTime.short(group.start))"
     }
 
     // MARK: Notifications: the last three (history is opt-in; hidden when off or empty)
@@ -417,10 +634,14 @@ private struct NotchFileTile: View {
                     }
             }
         }
-        .overlay(FileDragSource(url: file.url) { NSWorkspace.shared.activateFileViewerSelecting([file.url]) })
+        // A click shows the file in the notch, as Space does (user 2026-11-22); Finder is in the menu.
+        .overlay(FileDragSource(url: file.url) {
+            model.closeBatch()
+            model.previewURL = model.previewURL == file.url ? nil : file.url
+        })
         .onHover { inside in
             hovering = inside
-            if inside { model.hoveredURL = file.url } else if model.hoveredURL == file.url { model.hoveredURL = nil }
+            if inside { model.hoveredURL = file.url; model.hoveredGroup = nil } else if model.hoveredURL == file.url { model.hoveredURL = nil }
             // While a preview is open, resting on another tile shows that file (150 ms intent).
             hoverSwitch?.cancel()
             guard inside, model.previewURL != nil, model.previewURL != file.url else { return }
@@ -435,12 +656,13 @@ private struct NotchFileTile: View {
             Divider()
             Button("Remove from List", action: onRemove)
         }
-        .help("\(file.name) — from \(file.from). Drag it anywhere; click to show it in Finder; press Space to preview.")
+        .help("\(file.name) — from \(file.from). Click to see it; drag it anywhere.")
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("\(file.name), received from \(file.from), \(file.at.formatted(.relative(presentation: .named)))")
-        .accessibilityHint("Drag to move a copy; activate to show in Finder")
+        .accessibilityHint("Activate to see it; drag to move a copy")
         .accessibilityAddTraits(.isButton)
-        .accessibilityAction { NSWorkspace.shared.activateFileViewerSelecting([file.url]) }
+        .accessibilityAction { model.previewURL = file.url }
+        .accessibilityAction(named: "Show in Finder") { NSWorkspace.shared.activateFileViewerSelecting([file.url]) }
         .accessibilityAction(named: "Quick Look") { model.previewURL = file.url }
         .task(id: file.url) { thumbnail = await NotchThumbnails.image(for: file.url) }
     }
@@ -453,6 +675,7 @@ enum NotchThumbnails {
 
     static func image(for url: URL) async -> NSImage? {
         if let cached = cache[url] { return cached }
+        if cache.count > 200 { cache.removeAll() }
         let scale = NSScreen.main?.backingScaleFactor ?? 2
         let request = QLThumbnailGenerator.Request(fileAt: url, size: CGSize(width: 56, height: 56), scale: scale,
                                                    representationTypes: .thumbnail)
@@ -469,6 +692,318 @@ enum NotchThumbnails {
                                                    representationTypes: .thumbnail)
         return try? await QLThumbnailGenerator.shared.generateBestRepresentation(for: request).nsImage
     }
+}
+
+/// A batch of received files as one stack (ux 2026-11-22): the newest file's thumbnail on two
+/// layers, a count badge, the batch's noun. Click shows them all in Finder; drag carries them all;
+/// Space previews and selects.
+private struct NotchStackTile: View {
+    let group: RecentGroup
+    @ObservedObject var model: NotchOverviewModel
+    let onRemove: () -> Void
+    @State private var thumbnail: NSImage?
+    @State private var hovering = false
+    @Environment(\.colorSchemeContrast) private var contrast
+
+    var body: some View {
+        VStack(spacing: 4) {
+            ZStack {
+                RoundedRectangle(cornerRadius: 5, style: .continuous).fill(Ink.line)
+                    .frame(width: 44, height: 44).offset(x: 6, y: -6)
+                RoundedRectangle(cornerRadius: 5, style: .continuous).fill(Ink.chip)
+                    .frame(width: 48, height: 48).offset(x: 3, y: -3)
+                Image(nsImage: thumbnail ?? NSWorkspace.shared.icon(forFile: group.newest.url.path))
+                    .resizable()
+                    .aspectRatio(contentMode: .fit)
+                    .frame(width: 52, height: 52)
+            }
+            .frame(width: 56, height: 56)
+            .overlay(alignment: .bottomTrailing) {
+                Text("\(group.files.count)")
+                    .font(.caption2.weight(.semibold))
+                    .monospacedDigit()
+                    .padding(.horizontal, 5)
+                    .padding(.vertical, 1)
+                    .background(Ink.chip, in: Capsule())
+                    .overlay { if contrast == .increased { Capsule().strokeBorder(Ink.muted, lineWidth: 1) } }
+                    .offset(x: 6, y: 4)
+            }
+            Text(group.label)
+                .font(.caption2)
+                .lineLimit(2)
+                .multilineTextAlignment(.center)
+                .frame(maxWidth: .infinity)
+        }
+        .padding(6)
+        .frame(width: 88, height: 96, alignment: .top)
+        .background {
+            if hovering || model.batch?.groupID == group.id {
+                RoundedRectangle(cornerRadius: Ink.Radius.tile, style: .continuous).fill(Ink.chip)
+            }
+        }
+        // A click shows the batch in the notch (user 2026-11-22), not in Finder.
+        // Closed: the stack drags all of its files, like a folder. Open: what the grid would act on,
+        // the selection or else the batch (ux 2026-11-22: dragging it then moved every photo).
+        .overlay(FileDragSource(urls: { model.batch?.groupID == group.id ? model.scope : group.urls }) { model.openBatch(group.id) })
+        .onHover { inside in
+            hovering = inside
+            if inside { model.hoveredGroup = group.id; model.hoveredURL = nil } else if model.hoveredGroup == group.id { model.hoveredGroup = nil }
+        }
+        .contextMenu {
+            Button("Quick Look") { model.openBatch(group.id) }
+            Button("Show All in Finder") { ReceivedFileActions.showInFinder(group.urls) }
+            Divider()
+            Button("Remove from List", action: onRemove)
+        }
+        .help("\(group.label) from \(group.newest.from). Click to see them; drag them anywhere.")
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("\(group.label) from \(group.newest.from), stack of \(group.files.count) files, \(group.start.formatted(.relative(presentation: .named)))")
+        .accessibilityHint("Opens the files in the notch")
+        .accessibilityAddTraits(.isButton)
+        .accessibilityAction { model.openBatch(group.id) }
+        .accessibilityAction(named: "Quick Look") { model.openBatch(group.id) }
+        .accessibilityAction(named: "Show All in Finder") { ReceivedFileActions.showInFinder(group.urls) }
+        .accessibilityAction(named: "Remove from List", onRemove)
+        .task(id: group.newest.url) { thumbnail = await NotchThumbnails.image(for: group.newest.url) }
+    }
+}
+
+/// The files past the visible groups: never gone silently. Click or Space previews all of them.
+private struct NotchMoreTile: View {
+    let count: Int
+    @ObservedObject var model: NotchOverviewModel
+    @State private var hovering = false
+
+    var body: some View {
+        Button { model.openBatch(nil) } label: {
+            VStack(spacing: 4) {
+                Image(systemName: "ellipsis")
+                    .font(.system(size: 18, weight: .semibold))
+                    .foregroundStyle(Ink.muted)
+                    .frame(width: 56, height: 56)
+                Text("\(count) more")
+                    .font(.caption2)
+                    .frame(maxWidth: .infinity)
+            }
+            .padding(6)
+            .frame(width: 88, height: 96, alignment: .top)
+            .background {
+                if hovering || (model.batch != nil && model.batch?.groupID == nil) {
+                    RoundedRectangle(cornerRadius: Ink.Radius.tile, style: .continuous).fill(Ink.chip)
+                }
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .onHover { inside in
+            hovering = inside
+            let id = NotchOverviewModel.BatchScope.moreID
+            if inside { model.hoveredGroup = id; model.hoveredURL = nil } else if model.hoveredGroup == id { model.hoveredGroup = nil }
+        }
+        .accessibilityLabel("\(count) more received files")
+        .accessibilityHint("Activate to preview all")
+    }
+}
+
+/// The batch preview (the user's idea, ux 2026-11-22): the current file large, a filmstrip to pick
+/// and select, and actions that act on the selection, or with none on the whole batch.
+private struct NotchBatchPreview: View {
+    @ObservedObject var model: NotchOverviewModel
+    let header: String
+    @State private var image: NSImage?
+    @State private var loaded = false
+    @StateObject private var shareAnchor = ViewAnchor()
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
+        let all = model.batchFiles
+        let scope = model.scope
+        VStack(spacing: 8) {
+            HStack(spacing: 10) {
+                Text(header)
+                    .font(.caption)
+                    .foregroundStyle(Ink.muted)
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+                Spacer(minLength: 8)
+                Button(model.selected.isEmpty ? "Select All" : "Deselect All") { model.selectAll(model.selected.isEmpty) }
+                    .buttonStyle(.plain)
+                    .font(.caption)
+                Button { model.closeBatch() } label: {
+                    Image(systemName: "xmark")
+                        .font(.system(size: 11, weight: .semibold))
+                        .frame(width: 24, height: 24)
+                        .background(Ink.chip, in: Circle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Close Preview")
+            }
+            // ux 2026-11-22: a grid that scrolls with the wheel (a horizontal strip cannot in the
+            // notch); Space or a double-click shows one file large in the same place.
+            if model.large {
+                largeView
+            } else {
+                ScrollViewReader { proxy in
+                    ScrollView(.vertical, showsIndicators: true) {
+                        LazyVGrid(columns: [GridItem(.adaptive(minimum: 64, maximum: 72), spacing: 6)], spacing: 6) {
+                            ForEach(Array(all.enumerated()), id: \.element) { index, url in
+                                NotchBatchCell(url: url, index: index, count: all.count, model: model).id(url)
+                            }
+                        }
+                        .padding(4)
+                    }
+                    .frame(height: 250)
+                    .onAppear { if let url = model.current { proxy.scrollTo(url) } }
+                    .onChange(of: model.current) { url in
+                        guard let url else { return }
+                        if reduceMotion { proxy.scrollTo(url) } else { withAnimation(.easeOut(duration: 0.15)) { proxy.scrollTo(url) } }
+                    }
+                }
+            }
+            HStack(spacing: 6) {
+                Text(model.selected.isEmpty ? "All \(all.count)" : "\(model.selected.count) of \(all.count) selected")
+                    .font(.caption)
+                    .foregroundStyle(Ink.muted)
+                    .monospacedDigit()
+                Spacer(minLength: 8)
+                Button("Show in Finder") { ReceivedFileActions.showInFinder(scope) }
+                    .accessibilityLabel("Show \(scope.count) in Finder")
+                Button("Open") { ReceivedFileActions.open(scope) }
+                    .disabled(!RecentFiles.canOpen(scope))
+                    .help(RecentFiles.canOpen(scope) ? "Open \(scope.count)" : "Some of these files can only be shown in Finder.")
+                Button("Copy") { ReceivedFileActions.copy(scope) }
+                Button("Share…") {
+                    guard let view = shareAnchor.view else { return }
+                    NSSharingServicePicker(items: scope.map { $0 as NSURL }).show(relativeTo: view.bounds, of: view, preferredEdge: .minY)
+                }
+                .background(ViewAnchorRepresentable(anchor: shareAnchor))
+                Button("Remove from List") { model.remove(scope) }
+            }
+            .buttonStyle(InkChipButtonStyle())
+            .controlSize(.small)
+        }
+        .task(id: model.current) {
+            image = nil
+            loaded = false
+            guard let url = model.current else { return }
+            image = await NotchThumbnails.preview(for: url)
+            loaded = true
+        }
+    }
+
+    private var largeView: some View {
+        VStack(spacing: 6) {
+            HStack {
+                Button { model.large = false } label: {
+                    Label("All Files", systemImage: "chevron.left").font(.caption)
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Back to All Files")
+                Spacer()
+                Text(model.current?.lastPathComponent ?? "")
+                    .font(.caption)
+                    .foregroundStyle(Ink.muted)
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+            }
+            Group {
+                if let image, let current = model.current {
+                    Image(nsImage: image)
+                        .resizable()
+                        .aspectRatio(contentMode: .fit)
+                        .overlay(FileDragSource(urls: { model.dragURLs(for: current) }, onClick: {}, onDoubleClick: {
+                            if RecentFiles.canOpen([current]) { ReceivedFileActions.open([current]) } else { ReceivedFileActions.showInFinder([current]) }
+                        }))
+                        .accessibilityLabel(current.lastPathComponent)
+                        .accessibilityHint("Press Space to go back")
+                } else {
+                    Text(loaded ? "No Preview Available" : "")
+                        .font(.callout)
+                        .foregroundStyle(Ink.muted)
+                }
+            }
+            .frame(maxWidth: .infinity)
+            .frame(height: 226)
+        }
+        .frame(height: 250)
+    }
+}
+
+/// One filmstrip cell: current file outlined, a selected one checked and tinted (never colour alone).
+private struct NotchBatchCell: View {
+    let url: URL
+    let index: Int
+    let count: Int
+    @ObservedObject var model: NotchOverviewModel
+    @State private var thumbnail: NSImage?
+    @State private var hovering = false
+    @Environment(\.colorSchemeContrast) private var contrast
+
+    var body: some View {
+        let isSelected = model.selected.contains(url)
+        let isCurrent = model.current == url
+        Image(nsImage: thumbnail ?? NSWorkspace.shared.icon(forFile: url.path))
+            .resizable()
+            .aspectRatio(contentMode: .fill)
+            .frame(width: 56, height: 56)
+            .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+            .overlay {
+                if isSelected { RoundedRectangle(cornerRadius: 6, style: .continuous).fill(Color.accentColor.opacity(0.28)) }
+            }
+            .overlay {
+                if isCurrent {
+                    RoundedRectangle(cornerRadius: 6, style: .continuous)
+                        .strokeBorder(contrast == .increased ? Ink.ink : Ink.muted, lineWidth: 2)
+                }
+            }
+            .overlay(FileDragSource(urls: { model.dragURLs(for: url) }, onClick: {
+                let flags = NSEvent.modifierFlags
+                if flags.contains(.shift) { model.toggle(url, range: true) }
+                else if flags.contains(.command) { model.toggle(url) }
+                else { model.current = url }
+            }, onDoubleClick: {
+                model.current = url
+                model.large = true
+            }))
+            .overlay(alignment: .bottomTrailing) {
+                if isSelected || hovering || !model.selected.isEmpty {
+                    Button { model.toggle(url) } label: {
+                        Image(systemName: isSelected ? "checkmark.circle.fill" : "circle")
+                            .font(.system(size: 14, weight: .semibold))
+                            .foregroundStyle(isSelected ? Color.accentColor : Color.white)
+                            .background(Circle().fill(Color.black.opacity(0.35)))
+                    }
+                    .buttonStyle(.plain)
+                    .padding(2)
+                    .accessibilityHidden(true)
+                }
+            }
+            .frame(width: 64, height: 64)
+            .onHover { hovering = $0 }
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel("\(url.lastPathComponent), \(index + 1) of \(count)\(isSelected ? ", selected" : "")")
+            .accessibilityAddTraits(isSelected ? [.isButton, .isSelected] : .isButton)
+            .accessibilityAction { model.current = url; model.large = true }
+            .accessibilityAction(named: isSelected ? "Deselect" : "Select") { model.toggle(url) }
+            .accessibilityAction(named: "Show in Finder") { ReceivedFileActions.showInFinder([url]) }
+            .task(id: url) { thumbnail = await NotchThumbnails.image(for: url) }
+    }
+}
+
+/// An AppKit view to anchor a popover (the share picker) on a SwiftUI button.
+@MainActor
+final class ViewAnchor: ObservableObject {
+    weak var view: NSView?
+}
+
+private struct ViewAnchorRepresentable: NSViewRepresentable {
+    let anchor: ViewAnchor
+    func makeNSView(context: Context) -> NSView {
+        let view = NSView()
+        anchor.view = view
+        return view
+    }
+    func updateNSView(_ view: NSView, context: Context) { anchor.view = view }
 }
 
 /// The inline preview under the tiles: the file fitted into 260 pt (images, a PDF's first page, a

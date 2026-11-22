@@ -135,6 +135,10 @@ final class BridgeySettings: ObservableObject {
     @Published private(set) var notchIslandOnAllDisplays: Bool
     /// N5: the phone's music in the notch (artwork + equaliser); the wings cover menu items, so a switch.
     @Published private(set) var notchShowsMusic: Bool
+    /// Files that arrive together show as one stack in the notch (ux 2026-11-22). On by default.
+    @Published private(set) var groupReceivedFiles: Bool
+    /// Received photos and videos are also added to Photos (add-only; files stay in Downloads). Off.
+    @Published private(set) var addReceivedToPhotos: Bool
     /// Labs: the corner a file can be dropped into to send it ("off", "bottomLeft", "bottomRight").
     @Published private(set) var fileDropCorner: String
     /// Passwords (concealed clipboard items) are never sent; on by default, can be turned off.
@@ -164,6 +168,8 @@ final class BridgeySettings: ObservableObject {
         notchIslandEnabled = storedDefaults.bool(forKey: "settings.notch.enabled")
         notchIslandOnAllDisplays = storedDefaults.object(forKey: "settings.notch.allDisplays") as? Bool ?? true
         notchShowsMusic = storedDefaults.object(forKey: "settings.notch.music") as? Bool ?? true
+        groupReceivedFiles = storedDefaults.object(forKey: "settings.files.groupReceived") as? Bool ?? true
+        addReceivedToPhotos = storedDefaults.bool(forKey: "settings.files.addToPhotos")
         fileDropCorner = storedDefaults.string(forKey: "settings.drop.corner") ?? "bottomRight"
         refuseSensitiveClipboard = storedDefaults.object(forKey: "settings.clipboard.refuseSensitive") as? Bool ?? true
         bleTransportEnabled = Self.bleTransportEnabled(in: storedDefaults)
@@ -227,6 +233,16 @@ final class BridgeySettings: ObservableObject {
     func setFileDropCorner(_ corner: String) {
         defaults.set(corner, forKey: "settings.drop.corner")
         fileDropCorner = corner
+    }
+
+    func setGroupReceivedFiles(_ group: Bool) {
+        defaults.set(group, forKey: "settings.files.groupReceived")
+        groupReceivedFiles = group
+    }
+
+    func setAddReceivedToPhotos(_ add: Bool) {
+        defaults.set(add, forKey: "settings.files.addToPhotos")
+        addReceivedToPhotos = add
     }
 
     func setNotchShowsMusic(_ shows: Bool) {

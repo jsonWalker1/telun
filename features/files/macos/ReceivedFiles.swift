@@ -210,20 +210,88 @@ struct RecentFile: Equatable, Identifiable {
     let url: URL
     let from: String
     let at: Date
+    /// The device it came from; its files within [ReceivedFilesBatch.window] of each other share a
+    /// batch, as the received-files notification does (ux 2026-11-22: one stack per batch).
+    var deviceID: String = ""
+    var batch: String = ""
 
     var id: String { url.path }
     var name: String { url.lastPathComponent }
 }
 
-enum RecentFiles {
-    static let limit = 5
+/// One batch of received files, newest first: a stack tile in the notch when it holds several.
+struct RecentGroup: Equatable, Identifiable {
+    let id: String
+    let files: [RecentFile]
 
-    static func adding(_ file: RecentFile, to list: [RecentFile]) -> [RecentFile] {
-        Array(([file] + list.filter { $0.url != file.url }).prefix(limit))
+    var newest: RecentFile { files[0] }
+    var start: Date { files.map(\.at).min() ?? newest.at }
+    var urls: [URL] { files.map(\.url) }
+    var label: String { RecentFiles.label(urls) }
+}
+
+enum RecentFiles {
+    /// Kept files; the notch shows the newest groups and "N more" for the rest.
+    static let limit = 100
+    /// Groups the notch shows before "N more".
+    static let visibleGroups = 6
+    /// Files a bulk Open may open at once (each must also pass [canOpen]).
+    static let openLimit = 20
+
+    /// [continuing]: the device's previous file finished while more of its files were still coming,
+    /// so this one belongs to the same batch however long it took (large photos take longer than
+    /// the window; user 2026-11-22: ten photos split into stacks of three).
+    static func adding(_ file: RecentFile, to list: [RecentFile], continuing: Bool = false, grouping: Bool = true) -> [RecentFile] {
+        var file = file
+        let rest = list.filter { $0.url != file.url }
+        if !grouping {
+            file.batch = UUID().uuidString
+        } else if let last = rest.first(where: { $0.deviceID == file.deviceID }), !last.batch.isEmpty, file.at >= last.at,
+           continuing || file.at.timeIntervalSince(last.at) <= ReceivedFilesBatch.window {
+            file.batch = last.batch
+        } else if file.batch.isEmpty {
+            file.batch = UUID().uuidString
+        }
+        var kept = [file] + rest
+        // Over the limit the oldest whole batch goes; a batch is never split while another remains.
+        while kept.count > limit, let oldest = kept.last?.batch, kept.contains(where: { $0.batch != oldest }) {
+            kept.removeAll { $0.batch == oldest }
+        }
+        return Array(kept.prefix(limit))
     }
 
     /// Only files still where they were saved (moved or deleted ones drop out).
     static func existing(_ list: [RecentFile]) -> [RecentFile] {
         list.filter { FileManager.default.fileExists(atPath: $0.url.path) }
+    }
+
+    /// Batches, newest first by when they started (a batch still growing does not jump).
+    static func groups(_ list: [RecentFile]) -> [RecentGroup] {
+        var order: [String] = []
+        var files: [String: [RecentFile]] = [:]
+        for file in list {
+            let key = file.batch.isEmpty ? file.url.path : file.batch
+            if files[key] == nil { order.append(key) }
+            files[key, default: []].append(file)
+        }
+        return order.map { RecentGroup(id: $0, files: files[$0]!) }.sorted { $0.start > $1.start }
+    }
+
+    /// "12 photos", "3 videos", "5 items" (photos and videos), "4 files"; one file: its name.
+    static func label(_ urls: [URL]) -> String {
+        if urls.count == 1 { return urls[0].lastPathComponent }
+        let types = urls.map { UTType(filenameExtension: $0.pathExtension.lowercased()) }
+        let images = types.allSatisfy { $0?.conforms(to: .image) == true }
+        let videos = types.allSatisfy { $0?.conforms(to: .audiovisualContent) == true }
+        let media = types.allSatisfy { $0?.conforms(to: .image) == true || $0?.conforms(to: .audiovisualContent) == true }
+        let noun = images ? "photos" : videos ? "videos" : media ? "items" : "files"
+        return "\(urls.count) \(noun)"
+    }
+
+    /// Open is offered for several files only when each one may be opened on its own (quarantined,
+    /// runs no code; ReceivedFilesBatch.handle) and there are at most [openLimit].
+    static func canOpen(_ urls: [URL]) -> Bool {
+        !urls.isEmpty && urls.count <= openLimit &&
+            urls.allSatisfy { !ReceivedFilesBatch.runsCode($0) && ReceivedFileMetadata.isQuarantined($0) }
     }
 }

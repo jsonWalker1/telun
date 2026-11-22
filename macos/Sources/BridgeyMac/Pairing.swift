@@ -421,6 +421,8 @@ final class PairingCoordinator: ObservableObject {
     private var notificationPostedAt: [String: Date] = [:]
     // MD-6: every transfer belongs to one peer and is keyed (deviceId, transferId).
     private var incomingFiles = FileTransferTable<IncomingFileTransfer>()
+    /// Devices whose last received file finished while more of their files were still coming.
+    private var receivingMore: Set<String> = []
     private var incomingSyncAssets: [FileTransferKey: (assetKey: String, isVideo: Bool)] = [:]
     /// M1: the latest received-files notification, extended while files keep arriving from one device.
     private var receivedFilesBatch: ReceivedFilesBatch?
@@ -1878,7 +1880,18 @@ final class PairingCoordinator: ObservableObject {
     /// opening Finder and taking focus.
     private func notifyReceivedFile(_ url: URL, from deviceID: String) {
         guard let file = ReceivedFilesBatch.File(url) else { return }
-        recentFiles = RecentFiles.adding(RecentFile(url: url, from: displayName(deviceID), at: Date()), to: recentFiles)
+        // One batch while the phone is still sending: a file that finishes with more of the same
+        // device's files in flight keeps the batch open for the next one.
+        let continuing = receivingMore.contains(deviceID)
+        if incomingFiles.keys.contains(where: { $0.deviceID == deviceID }) { receivingMore.insert(deviceID) } else { receivingMore.remove(deviceID) }
+        recentFiles = RecentFiles.adding(RecentFile(url: url, from: displayName(deviceID), at: Date(), deviceID: deviceID),
+                                         to: recentFiles, continuing: continuing, grouping: settings.groupReceivedFiles)
+        // Settings ▸ Features: a received photo or video is also added to Photos (a copy; the file
+        // stays here). Photo Sync's own files never come through here, so nothing is added twice.
+        if settings.addReceivedToPhotos, let type = UTType(filenameExtension: url.pathExtension.lowercased()),
+           type.conforms(to: .image) || type.conforms(to: .audiovisualContent) {
+            PhotosImport.importAsset(at: url, isVideo: type.conforms(to: .audiovisualContent)) { _ in }
+        }
         // The notch says "Received" and the panel keeps the file to drag out: no banner on top.
         if settings.notchIslandEnabled { return }
         let batch = ReceivedFilesBatch.adding(file, deviceID: deviceID, at: ProcessInfo.processInfo.systemUptime, to: receivedFilesBatch)

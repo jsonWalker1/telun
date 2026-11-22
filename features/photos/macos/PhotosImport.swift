@@ -5,6 +5,13 @@ import Photos
 /// reads or browses the library) so it shows up in Photos.app and syncs via iCloud Photos like
 /// any other import, in addition to the plain-folder copy the sync folder already keeps.
 enum PhotosImport {
+    /// Asks for add-only access when it is not decided yet; true when Telun may add.
+    static func requestAccess(completion: @escaping (Bool) -> Void) {
+        PHPhotoLibrary.requestAuthorization(for: .addOnly) { status in
+            DispatchQueue.main.async { completion(status == .authorized || status == .limited) }
+        }
+    }
+
     static func importAsset(at url: URL, isVideo: Bool, completion: @escaping (Bool) -> Void) {
         PHPhotoLibrary.requestAuthorization(for: .addOnly) { status in
             guard status == .authorized || status == .limited else {

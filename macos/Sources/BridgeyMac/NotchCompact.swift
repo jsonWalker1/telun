@@ -45,7 +45,10 @@ enum NotchEvents {
             events.append(.finished(outgoing: true, name: ended.name, peer: ended.peerName))
         }
         if let file = new.recentFiles.first, file.at > (old.recentFiles.first?.at ?? .distantPast) {
-            events.append(.finished(outgoing: false, name: file.name, peer: file.from))
+            // A batch says its count ("12 photos") instead of a name per file (ux 2026-11-22).
+            let group = RecentFiles.groups(new.recentFiles).first { $0.files.contains(file) }
+            let name = (group?.files.count ?? 1) > 1 ? group!.label : file.name
+            events.append(.finished(outgoing: false, name: name, peer: file.from))
         }
         return events
     }

@@ -243,7 +243,8 @@ private struct BridgeyPanel: View {
         VStack(alignment: .leading, spacing: 0) {
             PanelSeparator()
             PanelSectionHeader(title: "Recently Received")
-            ForEach(state.recentFiles) { file in
+            // The panel stays short: the newest five (the notch shows them all, in batches).
+            ForEach(state.recentFiles.prefix(5)) { file in
                 Button { NSWorkspace.shared.activateFileViewerSelecting([file.url]) } label: {
                     HStack(spacing: 10) {
                         Image(nsImage: NSWorkspace.shared.icon(forFile: file.url.path))
@@ -937,6 +938,7 @@ private struct SettingsView: View {
     @State private var editedName = ""
     @FocusState private var nameFocused: Bool
     @State private var forgetTarget: PairedDevice?
+    @State private var photosDenied = false
     @State private var selectedDeviceID: String?
     @State private var phoneLinkStatus: String?
     @State private var showingHistory = false
@@ -1154,6 +1156,40 @@ private struct SettingsView: View {
                 VStack(alignment: .leading, spacing: 1) {
                     Text("Allow file transfers with other Macs")
                     Text("Off by default. Android devices are not affected.").font(.caption).foregroundStyle(.secondary)
+                }
+            }
+            Toggle(isOn: Binding(
+                get: { settings.groupReceivedFiles },
+                set: { settings.setGroupReceivedFiles($0) }
+            )) {
+                VStack(alignment: .leading, spacing: 1) {
+                    Text("Group files received together")
+                    Text("Photos and files that arrive together appear as one stack in the notch.")
+                        .font(.caption).foregroundStyle(.secondary)
+                }
+            }
+            Toggle(isOn: Binding(
+                get: { settings.addReceivedToPhotos },
+                set: { on in
+                    guard on else { settings.setAddReceivedToPhotos(false); return }
+                    // Asked when switched on, not on the first photo; a refusal turns it back off.
+                    PhotosImport.requestAccess { granted in
+                        photosDenied = !granted
+                        settings.setAddReceivedToPhotos(granted)
+                    }
+                }
+            )) {
+                VStack(alignment: .leading, spacing: 1) {
+                    Text("Add received photos and videos to Photos")
+                    Text("Photos and videos sent from your phone are also added to your Photos library. The files stay in Downloads ▸ Bridgey. If iCloud Photos is on, they sync to your other devices.")
+                        .font(.caption).foregroundStyle(.secondary)
+                }
+            }
+            if photosDenied {
+                Text("\(ProductName.display) can't add to Photos. Allow it in System Settings ▸ Privacy & Security ▸ Photos.")
+                    .font(.caption).foregroundStyle(.secondary)
+                Button("Open System Settings…") {
+                    if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Photos") { NSWorkspace.shared.open(url) }
                 }
             }
         }
