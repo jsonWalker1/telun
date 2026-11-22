@@ -48,6 +48,8 @@ class TransferNotificationTextTest {
         val receive = TransferBatchKey.of(row("b", true, outgoing = false))
         assertTrue(send != receive && send.notificationId != receive.notificationId)
         assertEquals(send, TransferBatchKey.of(row("c", true)))
+        // A finished batch's notice has its own id: the next batch doesn't overwrite "Couldn't send".
+        assertTrue(send.endedNotificationId != send.notificationId && send.endedNotificationId !in 50_000..54_095)
     }
 
     @Test

@@ -9,6 +9,7 @@ import android.content.IntentFilter
 import android.graphics.PixelFormat
 import android.net.Uri
 import android.provider.Settings
+import android.view.DragEvent
 import android.view.Gravity
 import android.view.KeyEvent
 import android.view.MotionEvent
@@ -20,6 +21,7 @@ import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -98,6 +100,7 @@ internal class CameraRingOverlay(private val service: AccessibilityService) {
     private var lastInputs: RingInputs? = null
     private var seenFile: String? = null
     private var watch: Job? = null
+    private var dropDeviceId: String? = null
 
     fun start() {
         // Window metrics, the top cutout rect and the cutout mode it needs are Android 11+.
@@ -203,6 +206,7 @@ internal class CameraRingOverlay(private val service: AccessibilityService) {
                         ui = ui,
                         geometry = ring,
                         island = { IslandContent(app, onClose = ::collapse) },
+                        onDropHidden = ::endDrop,
                         onIslandHidden = ::finishCollapse,
                         onTap = { if (ui.open) collapse() else expand() },
                         // ux 2026-11-21: the ring sits on the status bar; a pull down from it still
@@ -216,6 +220,7 @@ internal class CameraRingOverlay(private val service: AccessibilityService) {
                 if (event.action == MotionEvent.ACTION_OUTSIDE && ui.open) collapse()
                 false
             }
+            setOnDragListener { _, event -> onDrag(event) }
             // Back closes the open island (the window takes key focus only while it is open).
             isFocusableInTouchMode = true
             setOnKeyListener { _, keyCode, event ->
@@ -234,7 +239,80 @@ internal class CameraRingOverlay(private val service: AccessibilityService) {
         view?.let { runCatching { windowManager.removeView(it) } }
         view = null
         ui.open = false
+        endDrop()
         lifecycle.pause()
+    }
+
+    /**
+     * Selected text dragged onto the camera goes to the Mac (user 2026-11-22), as a drop on the Mac's
+     * notch does the other way: while any app drags text, the pill grows into a drop target.
+     */
+    private fun onDrag(event: DragEvent): Boolean = when (event.action) {
+        DragEvent.ACTION_DRAG_STARTED -> {
+            val description = event.clipDescription
+            val mimes = description?.let { d -> (0 until d.mimeTypeCount).map { d.getMimeType(it) } }.orEmpty()
+            android.util.Log.d("Bridgey", "RING drag started mimes=$mimes")
+            // Text and files of any type (user 2026-11-22: one PDF from My Files too); a file is sent
+            // only if its app lets other apps read it.
+            // Never an app, a shortcut or a task (user 2026-11-22: an app icon dragged on the home
+            // screen must not grow the pill): those carry the launcher's own types only.
+            val accepted = mimes.any { it !in LAUNCHER_MIMES }
+            val target = if (accepted && !ui.open) {
+                SendToMac.dropTarget(AppStateStore(app.pairing, app.discovery, app.settings).current(), app.settings.state.value.preferredDeviceId)
+            } else null
+            if (target == null) false else {
+                dropDeviceId = target.item.deviceId
+                ui.dropTo = shownName(target.item.name)
+                ui.dropAway = !target.item.isConnected
+                ui.dropShown = true
+                view?.let { runCatching { windowManager.updateViewLayout(it, params(open = false)) } }
+                true
+            }
+        }
+        DragEvent.ACTION_DRAG_ENTERED -> { ui.dropHover = true; true }
+        DragEvent.ACTION_DRAG_EXITED -> { ui.dropHover = false; true }
+        DragEvent.ACTION_DROP -> drop(event)
+        DragEvent.ACTION_DRAG_ENDED -> { ui.dropShown = false; ui.dropHover = false; true }
+        else -> true
+    }
+
+    private fun drop(event: DragEvent): Boolean {
+        val clip = event.clipData ?: return false
+        val deviceId = dropDeviceId ?: return false
+        val context = service.applicationContext
+        val items = (0 until clip.itemCount).map { clip.getItemAt(it) }
+        val uris = items.mapNotNull { it.uri }
+        val text = items.filter { it.uri == null }.mapNotNull { it.text?.toString()?.trim() }.filter { it.isNotEmpty() }.joinToString("\n")
+        // Probe: a window without an Activity cannot ask for the drag's read grant, so only a source
+        // that already lets anyone read its URIs works; the log says which.
+        val readable = uris.filter { uri ->
+            runCatching { context.contentResolver.openInputStream(uri)?.close(); true }
+                .onFailure { android.util.Log.d("Bridgey", "RING drop uri unreadable ${it.javaClass.simpleName}") }
+                .getOrDefault(false)
+        }
+        android.util.Log.d("Bridgey", "RING drop items=${items.size} uris=${uris.size} readable=${readable.size} text=${text.length}")
+        readable.forEach { app.pairing.sendFile(deviceId, it) }
+        if (uris.isNotEmpty() && readable.isEmpty()) {
+            android.widget.Toast.makeText(context, "This app doesn't let ${ProductName.DISPLAY} read what you dropped", android.widget.Toast.LENGTH_SHORT).show()
+        }
+        if (uris.isEmpty() && text.isNotEmpty()) {
+            app.pairing.sendText(deviceId, text) { result ->
+                if (result != ClipboardSendResult.DELIVERED) scope.launch {
+                    android.widget.Toast.makeText(context, ClipboardSensitivity.message(result, "Text"), android.widget.Toast.LENGTH_SHORT).show()
+                }
+            }
+        }
+        return readable.isNotEmpty() || (uris.isEmpty() && text.isNotEmpty())
+    }
+
+    /** After the drop pill has gone back into the camera (or at once when the window goes). */
+    private fun endDrop() {
+        if (ui.dropTo == null) return
+        ui.dropTo = null
+        ui.dropShown = false
+        ui.dropHover = false
+        dropDeviceId = null
+        view?.let { runCatching { windowManager.updateViewLayout(it, params(open = false)) } }
     }
 
     private fun expand() {
@@ -266,11 +344,13 @@ internal class CameraRingOverlay(private val service: AccessibilityService) {
         val screenWidth = windowManager.currentWindowMetrics.bounds.width()
         // Wide enough to cover the status bar (clock, battery) under it: screen width − 2 × 8 dp.
         val islandWidth = screenWidth - (16 * density).toInt()
-        val pill = !open && ui.pill != null
-        val pillWidth = (PILL_WIDTH_DP * density).toInt()
+        val drop = !open && ui.dropTo != null
+        val pill = !open && (ui.pill != null || drop)
+        val pillWidth = ((if (drop) DROP_WIDTH_DP else PILL_WIDTH_DP) * density).toInt()
         return WindowManager.LayoutParams(
             if (open) islandWidth else if (pill) pillWidth else ring.windowSizePx,
-            if (open) WindowManager.LayoutParams.WRAP_CONTENT else ring.windowSizePx,
+            if (open) WindowManager.LayoutParams.WRAP_CONTENT
+            else if (drop) ring.windowSizePx + (DROP_EXTRA_DP * density).toInt() else ring.windowSizePx,
             WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
             (if (open) 0 else WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE) or
                 WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or
@@ -302,6 +382,13 @@ internal class RingUi {
     var newestFile by mutableStateOf<String?>(null)
     /** The Mac's battery for the "connected" moment. */
     var battery by mutableStateOf<Int?>(null)
+    /** The Mac a text drag would go to, while another app drags text; null otherwise. */
+    var dropTo by mutableStateOf<String?>(null)
+    var dropHover by mutableStateOf(false)
+    /** The chosen Mac is away: files dropped now wait for it. */
+    var dropAway by mutableStateOf(false)
+    /** The drop pill's target: grown out of the camera (true) or back in it (then the window shrinks). */
+    var dropShown by mutableStateOf(false)
 }
 
 /** No animation when the system has animations off (Reduce Motion): signals show statically. */
@@ -316,6 +403,7 @@ private fun RingContent(
     onIslandHidden: () -> Unit,
     onTap: () -> Unit,
     onPullDown: () -> Unit,
+    onDropHidden: () -> Unit,
 ) {
     if (ui.open) {
         IslandReveal(ui, geometry, onIslandHidden, island)
@@ -323,6 +411,7 @@ private fun RingContent(
     }
     val density = LocalDensity.current
     val heightDp = with(density) { geometry.windowSizePx.toDp() }
+    ui.dropTo?.let { DropPill(ui, it, geometry, heightDp, onDropHidden); return }
     val pill = ui.pill
     Box(
         Modifier
@@ -417,6 +506,77 @@ private fun PendingDot(geometry: RingGeometry) {
 
 /** The pill's width (the camera in its middle); its height hugs the camera. */
 private const val PILL_WIDTH_DP = 196
+/** What the launcher drags (apps, shortcuts, tasks for split screen; the first three are hidden constants). */
+private val LAUNCHER_MIMES = setOf(
+    "application/vnd.android.activity",
+    "application/vnd.android.shortcut",
+    "application/vnd.android.task",
+    android.content.ClipDescription.MIMETYPE_TEXT_INTENT,
+)
+/** The drop target while text is dragged: wider, and grown down by a line for its label. */
+private const val DROP_WIDTH_DP = 260
+private const val DROP_EXTRA_DP = 44
+
+/**
+ * The pill grown down into a drop target, as the Mac's notch grows for a drag. It grows out of the
+ * camera and goes back into it exactly as the island does on a tap ([IslandReveal]).
+ */
+@Composable
+private fun DropPill(ui: RingUi, macName: String, geometry: RingGeometry, windowHeight: androidx.compose.ui.unit.Dp, onHidden: () -> Unit) {
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val staticOnly = remember { animationsOff(context) }
+    val progress = remember { Animatable(if (staticOnly) 1f else 0f) }
+    LaunchedEffect(ui.dropShown) {
+        val target = if (ui.dropShown) 1f else 0f
+        if (staticOnly) progress.snapTo(target)
+        else progress.animateTo(target,
+            if (ui.dropShown) androidx.compose.animation.core.spring(dampingRatio = 0.78f, stiffness = 380f)
+            else tween(220, easing = androidx.compose.animation.core.FastOutLinearInEasing))
+        if (!ui.dropShown) onHidden()
+    }
+    val density = LocalDensity.current
+    val hover = ui.dropHover
+    val pillHeight = with(density) { (2 * (geometry.centerY - ISLAND_TOP_DP.dp.toPx())).toDp() }.coerceAtLeast(20.dp)
+    // The camera in the pill's own coordinates: centred across, its centre below the pill's top.
+    val cameraY = geometry.centerY - geometry.windowTop - with(density) { ISLAND_TOP_DP.dp.toPx() }
+    val radius = geometry.ringRadiusPx.toFloat()
+    val corner = with(density) { (pillHeight / 2).toPx() }
+    val shape = androidx.compose.foundation.shape.GenericShape { size, _ ->
+        val p = progress.value.coerceIn(0f, 1f)
+        val cx = size.width / 2
+        fun lerp(a: Float, b: Float) = a + (b - a) * p
+        val r = lerp(radius, corner)
+        addRoundRect(androidx.compose.ui.geometry.RoundRect(
+            left = lerp(cx - radius, 0f), top = lerp(cameraY - radius, 0f),
+            right = lerp(cx + radius, size.width), bottom = lerp(cameraY + radius, size.height),
+            radiusX = r, radiusY = r,
+        ))
+    }
+    Box(Modifier.width(DROP_WIDTH_DP.dp).height(windowHeight + DROP_EXTRA_DP.dp), contentAlignment = Alignment.TopCenter) {
+        Column(
+            Modifier
+                .padding(top = ISLAND_TOP_DP.dp)
+                .width(if (hover) DROP_WIDTH_DP.dp else (DROP_WIDTH_DP - 16).dp)
+                .clip(shape)
+                .background(Color.Black, RoundedCornerShape(pillHeight / 2))
+                .then(if (hover) Modifier.border(1.5.dp, Ink.filament, RoundedCornerShape(pillHeight / 2)) else Modifier)
+                .padding(bottom = 10.dp)
+                .semantics { contentDescription = if (ui.dropAway) "Drop to send to $macName when it's back" else "Drop to send to $macName" },
+            horizontalAlignment = Alignment.CenterHorizontally,
+        ) {
+            // The camera's own room on top, then the label under it.
+            Spacer(Modifier.height(pillHeight - ISLAND_TOP_DP.dp))
+            Text(
+                // The chosen Mac is away: files wait for it in the queue (text cannot).
+                if (ui.dropAway) "Queue for $macName" else "Drop to send · $macName",
+                color = if (hover) Ink.filament else Ink.muted,
+                fontSize = 13.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, softWrap = false,
+                modifier = Modifier.graphicsLayer { alpha = ((progress.value - 0.5f) * 2f).coerceIn(0f, 1f) },
+            )
+        }
+    }
+}
+
 
 private fun pillDescription(kind: PillKind): String = when (kind) {
     PillKind.CONNECTED -> "Mac connected"

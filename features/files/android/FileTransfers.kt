@@ -118,5 +118,9 @@ internal object FileTransferText {
     fun notConnected(peer: String) = "$peer is not connected — file was not sent"
     fun reconnectToRetry(peer: String) = "Reconnect $peer to retry"
     fun queued(peer: String) = "$peer isn't connected. ${ProductName.DISPLAY} will send it when it's back."
+    const val QUEUE_TOO_LARGE = "Files over 2 GB can't wait for a Mac. Connect it, then share again."
+    const val QUEUE_FULL = "Too much is waiting to be sent. Connect your Mac, then share again."
+    const val QUEUE_NO_SPACE = "Not enough storage to keep the file until your Mac is back"
+    const val QUEUE_UNREADABLE = "Could not read the shared file"
     const val CHOOSE_DEVICE = "Choose a device in Telun to send files"
 }

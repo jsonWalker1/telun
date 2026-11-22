@@ -105,7 +105,12 @@ class BridgeyConnectionService : Service() {
             }
         }
         serviceScope.launch { bridgey.pairing.fileTransfers.collect(::updateTransferNotifications) }
-        serviceScope.launch { bridgey.pairing.queuedFiles.collect(::updateQueuedNotifications) }
+        serviceScope.launch {
+            bridgey.pairing.queuedFiles.collect {
+                updateQueuedNotifications(it)
+                updateTransferNotifications(bridgey.pairing.fileTransfers.value)
+            }
+        }
         serviceScope.launch {
             bridgey.pairing.phoneRinging.collect { ringing ->
                 if (ringing) notificationManager.notify(FIND_NOTIFICATION_ID, buildFindNotification())
@@ -163,13 +168,15 @@ class BridgeyConnectionService : Service() {
             val rows = ids.mapNotNull(transfers::get).sortedBy { it.startedAtMillis }
             val batch = TransferBatch(rows)
             val notificationId = key.notificationId
+            // Queued files go one after another: the batch stays one notification until the queue
+            // for that (still connected) Mac is empty.
+            if (batch.active.isEmpty() && key.outgoing && queueStillSending(key.deviceId)) return@forEach
             if (batch.active.isEmpty()) {
                 transferBatches.remove(key)
                 transferNotificationUpdatedAt.remove(key)
-                when (val text = TransferNotificationText.ended(batch)) {
-                    null -> notificationManager.cancel(notificationId)
-                    else -> notificationManager.notify(notificationId, endedTransferNotification(batch, text))
-                }
+                notificationManager.cancel(notificationId)
+                // Its own id: the next batch to this Mac doesn't overwrite a "Couldn't send · Try again".
+                TransferNotificationText.ended(batch)?.let { notificationManager.notify(key.endedNotificationId, endedTransferNotification(batch, it)) }
                 return@forEach
             }
             val now = SystemClock.elapsedRealtime()
@@ -178,6 +185,12 @@ class BridgeyConnectionService : Service() {
             transferNotificationUpdatedAt[key] = now
             notificationManager.notify(notificationId, activeTransferNotification(batch, notificationId))
         }
+    }
+
+    private fun queueStillSending(deviceId: String): Boolean {
+        val pairing = (application as BridgeyApplication).pairing
+        return (pairing.queuedFiles.value[deviceId] ?: 0) > 0 &&
+            pairing.deviceDirectory().any { it.deviceId == deviceId && it.connection == PeerConnectionState.CONNECTED }
     }
 
     private fun transferIntent(action: String, requestCode: Int, ids: List<String>) = PendingIntent.getService(
@@ -275,7 +288,7 @@ class BridgeyConnectionService : Service() {
         }
     }
 
-    private fun queuedNotificationId(deviceId: String) = 46_000 + (deviceId.hashCode() and 0x0fff)
+    private fun queuedNotificationId(deviceId: String) = 44_000 + (deviceId.hashCode() and 0x0fff)
 
     private fun openAppIntent(): PendingIntent = PendingIntent.getActivity(
         this, 0,
@@ -481,7 +494,10 @@ class BridgeyConnectionService : Service() {
 }
 
 internal data class TransferBatchKey(val deviceId: String, val outgoing: Boolean) {
-    val notificationId get() = 50_000 + ((deviceId.hashCode() * 2 + if (outgoing) 1 else 0) and 0x0fff)
+    /** Ids: queued 44 000–48 095, active 50 000–54 095, ended 56 000–60 095 (no overlaps). */
+    val notificationId get() = 50_000 + slot
+    val endedNotificationId get() = 56_000 + slot
+    private val slot get() = (deviceId.hashCode() * 2 + if (outgoing) 1 else 0) and 0x0fff
 
     companion object {
         fun of(transfer: FileTransferState) = TransferBatchKey(transfer.deviceId, transfer.outgoing)

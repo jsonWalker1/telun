@@ -297,7 +297,7 @@ class PairingCoordinator(
     private val mutableFileTransferStatus = MutableStateFlow<String?>(null)
     /** Files shared to a Mac while it was away, sent when it is back (ux 2026-11-21). */
     private val outbox = FileOutbox(appContext)
-    private val mutableQueuedFiles = MutableStateFlow(outbox.counts())
+    private val mutableQueuedFiles = MutableStateFlow(outbox.apply { prune() }.counts())
     val queuedFiles: StateFlow<Map<String, Int>> = mutableQueuedFiles.asStateFlow()
     val fileTransferStatus: StateFlow<String?> = mutableFileTransferStatus.asStateFlow()
     private val mutableFileTransferActive = MutableStateFlow(false)
@@ -935,6 +935,9 @@ class PairingCoordinator(
         if (settings.state.value.preferredDeviceId == deviceId) settings.setPreferredDevice(null)
         reconnectJobs.remove(deviceId)?.cancel()
         reconnectAttempts.remove(deviceId)
+        // Files shared to it while it was away are never sent to whatever pairs with that id later.
+        outbox.clear(deviceId)
+        mutableQueuedFiles.value = outbox.counts()
     }
 
     fun updateDeviceName(value: String) {
@@ -1933,12 +1936,26 @@ class PairingCoordinator(
     fun sendFile(deviceId: String, uri: Uri, onResult: ((Boolean) -> Unit)? = null) {
         val name = displayName(deviceId)
         if (peers.connectedSession(deviceId) == null) {
+            // Files turned off for this Mac here: never queued (the connected path refuses it too).
+            if (!settings.isEnabled(BridgeyFeature.FILES, deviceId)) {
+                mutableFileTransferStatus.value = FileTransferText.turnedOff(name)
+                onResult?.invoke(false)
+                return
+            }
             // Not here now: queue it for this Mac (never another one) and send it when it's back.
             scope.launch {
-                val queued = outbox.enqueue(deviceId, uri)
+                val result = outbox.enqueue(deviceId, uri)
                 mutableQueuedFiles.value = outbox.counts()
-                mutableFileTransferStatus.value = if (queued) FileTransferText.queued(name) else FileTransferText.notConnected(name)
+                mutableFileTransferStatus.value = when (result) {
+                    FileOutbox.Result.QUEUED -> FileTransferText.queued(name)
+                    FileOutbox.Result.TOO_LARGE -> FileTransferText.QUEUE_TOO_LARGE
+                    FileOutbox.Result.FULL -> FileTransferText.QUEUE_FULL
+                    FileOutbox.Result.NO_SPACE -> FileTransferText.QUEUE_NO_SPACE
+                    FileOutbox.Result.UNREADABLE -> FileTransferText.QUEUE_UNREADABLE
+                }
                 onResult?.invoke(false)
+                // The Mac may have come back while the file was being copied.
+                if (result == FileOutbox.Result.QUEUED) sendQueuedFiles(deviceId)
             }
             return
         }
@@ -1953,20 +1970,28 @@ class PairingCoordinator(
     /** The queue for [deviceId], once its session is up and it takes files (one pass at a time). */
     private val sendingQueued = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
 
+    private fun filesOffered(deviceId: String) =
+        applicability(FeatureApplicability.Feature.FILES, deviceId, localIsSource = true) == FeatureApplicabilityResult.OFFERED
+
+    /**
+     * The queue owns its files (code review 2026-11-22): their rows never offer Try again. A file
+     * leaves the queue when it was sent, or when it failed on a session that is still up (the Mac
+     * refused or never confirmed it); a failure because the session went keeps it for the next one.
+     */
     private fun sendQueuedFiles(deviceId: String) {
-        if (peers.connectedSession(deviceId) == null) return
-        if (applicability(FeatureApplicability.Feature.FILES, deviceId, localIsSource = true) != FeatureApplicabilityResult.OFFERED) return
+        if (peers.connectedSession(deviceId) == null || !filesOffered(deviceId)) return
         if (!sendingQueued.add(deviceId)) return
         scope.launch {
             try {
                 outbox.prune()
-                outbox.take(deviceId).forEach { file ->
-                    if (peers.connectedSession(deviceId) == null) return@launch
+                for (file in outbox.take(deviceId)) {
+                    val session = peers.connectedSession(deviceId) ?: break
+                    // Re-checked per file: Don't Send, Forget, or Files turned off mid-pass stop it.
+                    if (!file.exists() || !filesOffered(deviceId)) break
                     val done = CompletableDeferred<Boolean>()
-                    startFileTransfer(deviceId, Uri.fromFile(file), assetKey = null) { done.complete(it) }
-                    // Sent: gone from the queue. Failed: off the queue too, its row offers Try again.
-                    done.await()
-                    if (peers.connectedSession(deviceId) != null) outbox.done(file)
+                    startFileTransfer(deviceId, Uri.fromFile(file), assetKey = null, keepForRetry = false) { done.complete(it) }
+                    val sent = done.await()
+                    if (sent || peers.connectedSession(deviceId) === session) outbox.done(file)
                     mutableQueuedFiles.value = outbox.counts()
                 }
             } finally {
@@ -2005,7 +2030,13 @@ class PairingCoordinator(
     }
 
     /** One outgoing transfer, bound to [deviceId]'s session for its whole lifetime. */
-    private fun startFileTransfer(deviceId: String, uri: Uri, assetKey: String?, onResult: ((Boolean) -> Unit)?) {
+    private fun startFileTransfer(
+        deviceId: String,
+        uri: Uri,
+        assetKey: String?,
+        keepForRetry: Boolean = true,
+        onResult: ((Boolean) -> Unit)?,
+    ) {
         val connectedSession = peers.connectedSession(deviceId)
         if (connectedSession == null) {
             mutableFileTransferStatus.value = FileTransferText.notConnected(displayName(deviceId))
@@ -2015,7 +2046,8 @@ class PairingCoordinator(
         val peerName = displayName(deviceId)
         val key = FileTransferKey(deviceId, UUID.randomUUID().toString())
         val transferId = key.transferId
-        outgoingFileSources[key] = uri
+        // A queued file is the queue's to retry, never the row's (it may be gone by then).
+        if (keepForRetry) outgoingFileSources[key] = uri
         diagnostics.record("transfer", "send_started")
         updateFileTransfer(key, "Selected file", "Preparing…", true, outgoing = true)
         var succeeded = false
