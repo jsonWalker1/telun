@@ -268,7 +268,7 @@ internal class CameraRingOverlay(private val service: AccessibilityService) {
         DragEvent.ACTION_DRAG_STARTED -> {
             val description = event.clipDescription
             val mimes = description?.let { d -> (0 until d.mimeTypeCount).map { d.getMimeType(it) } }.orEmpty()
-            android.util.Log.d("Bridgey", "RING drag started mimes=$mimes label=${description?.label} extras=${description?.extras?.keySet()}")
+            android.util.Log.d("Bridgey", "RING drag started mimes=${mimes.size}")
             // Text and files of any type (user 2026-11-22: one PDF from My Files too); a file is sent
             // only if its app lets other apps read it.
             // Never an app, a shortcut or a task (user 2026-11-22: an app icon dragged on the home
@@ -300,7 +300,11 @@ internal class CameraRingOverlay(private val service: AccessibilityService) {
         val deviceId = dropDeviceId ?: return false
         val context = service.applicationContext
         val items = (0 until clip.itemCount).map { clip.getItemAt(it) }
-        val uris = items.mapNotNull { it.uri }
+        // Only another app's content (review 2026-11-23, D1): never file:// and never Telun's own
+        // provider, which Telun could read on another app's behalf.
+        val uris = items.mapNotNull { it.uri }.filter { uri ->
+            uri.scheme == android.content.ContentResolver.SCHEME_CONTENT && uri.authority?.startsWith(context.packageName) != true
+        }
         val text = items.filter { it.uri == null }.mapNotNull { it.text?.toString()?.trim() }.filter { it.isNotEmpty() }.joinToString("\n")
         // Probe: a window without an Activity cannot ask for the drag's read grant, so only a source
         // that already lets anyone read its URIs works; the log says which.

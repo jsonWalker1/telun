@@ -276,16 +276,17 @@
              switch to this keyboard under Settings > System > Languages & input > Manage keyboards -
              the same standard mechanism any third-party keyboard app uses. -->
         <!-- BRIDGEY SMB POC (feasibility spike only, see SmbPocServer.kt's doc comment). Launch via
-             `adb shell am start -n dev.bridgey.android/.SmbPocActivity` - never linked from any
+             a debug build's own code only (not exported since the 2026-11-23 security review: any app
+             could start it, and its credentials are in the repo) - never linked from any
              production UI. Delete this activity + the service below + the three Smb*.kt files to
              remove the POC entirely. -->
         <activity
             android:name=".SmbPocActivity"
-            android:exported="true"
+            android:exported="false"
             android:label="Telun SMB POC" />
         <service
             android:name=".SmbPocService"
-            android:exported="true"
+            android:exported="false"
             android:foregroundServiceType="dataSync" />
         <service
             android:name=".BridgeyInputMethodService"

@@ -119,3 +119,38 @@ Each item names the code and the question to answer.
    `webcam.state` (phone → Mac; bounded strings). Also: battery/heat/call guards and
    `TelephonyCallback` while the webcam runs. Step 2 (a camera other Mac apps see) needs the paid
    Apple Developer Program for the system-extension entitlement; not started.
+
+### Review results 2026-11-23 (code-reviewer + security-reviewer, one pass)
+
+Verdict of both: merge to main after fixes. Fixed the same night (uncommitted at writing):
+- **W1 (High) webcam to a Mac the user did not choose**: a request is bound to its Mac and expires
+  (2 min); cleared on that Mac's session end and on a route change; Start refuses a request that is not
+  the routed Mac's; the Mac accepts a `camera` offer only when it asked or has Labs ▸ Webcam on.
+- **W2 (sec) the Mac could lift the user's or a call's pause**: pauses remember who made them.
+- **W2/W5 (code) Mac button stuck on Stop, early timeout**: reset on session end and route change; a
+  generation per request.
+- **W3/W4 (code)** camera thread joined on finish; a second Start no longer stops the running service;
+  Android taking the camera ends the webcam.
+- **W3 (sec)** only the Start button starts the camera (not the notification body); 30 s cooldown
+  after Not now.
+- **D1** the camera pill takes only other apps' `content://` URIs (never `file://`, never Telun's own
+  provider); **D2** the drag label is no longer logged.
+- **X1 (outside the backlog, also on main)** `SmbPocActivity` / `SmbPocService` were exported with
+  repo credentials: now `exported="false"`. Delete the SMB POC before launch.
+- **F1 (code)** a folder goes 8 transfers at a time; **F1-a/F1-b** folder names reserved per batch and
+  dropped with the session; **Q1** `FileOutbox.clear` synchronized; router: a missing message id is
+  ignored (as before), the unused any-peer mode removed.
+- **S1** leftover zips and iWork exports are removed at launch.
+
+Still open:
+- Before launch: delete temp copies right after the transfer (not only at launch); AX call timeout in
+  the suggested file (`AXUIElementSetMessagingTimeout`); bulk Open blocklist → allowlist of document
+  and media types; Google apps `setPackage` without a
+  signing-certificate check; outbox keyed by the pin fingerprint instead of the device id (Q1 rest);
+  router handlers get the checked session instead of re-reading `activeSession` (R1).
+- Decided 2026-11-23 and done: a received folder stops at 5 GB (Settings ▸ General: 1/5/10/25 GB or no
+  limit; the rest of the batch is cancelled); Photos takes only HEIC/HEIF/JPEG/PNG/GIF/WebP/DNG and
+  MOV/MP4/M4V.
+- Product decisions: stop or pause the webcam when the phone locks; whether the suggested-file walk may trigger new macOS privacy prompts (S1 code).
+- Tests missing: webcam request lifecycle (stale request + route change), Mac webcam reset; HW: Start
+  twice then background, a 500-file folder.

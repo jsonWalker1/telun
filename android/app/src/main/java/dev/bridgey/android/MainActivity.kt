@@ -633,6 +633,7 @@ private fun BridgeyApp(
                 onRefuseSensitiveClipboardChanged = settings::setRefuseSensitiveClipboard,
                 onOpenDocumentsInGoogleAppsChanged = settings::setOpenDocumentsInGoogleApps,
                 onFilesAppChanged = settings::setFilesApp,
+                onFolderLimitChanged = settings::setFolderLimitGb,
                 onCameraRingChanged = settings::setCameraRingEnabled,
                 onWebcamChanged = settings::setWebcamEnabled,
                 onOpenKvmAccessibilitySettings = onOpenKvmAccessibilitySettings,
@@ -949,6 +950,7 @@ private fun SettingsScreen(
     onRefuseSensitiveClipboardChanged: (Boolean) -> Unit,
     onOpenDocumentsInGoogleAppsChanged: (Boolean) -> Unit,
     onFilesAppChanged: (String) -> Unit,
+    onFolderLimitChanged: (Int) -> Unit,
     onCameraRingChanged: (Boolean) -> Unit,
     onWebcamChanged: (Boolean) -> Unit,
     onOpenKvmAccessibilitySettings: () -> Unit,
@@ -1005,6 +1007,18 @@ private fun SettingsScreen(
                             trailingContent = { if (value == filesChosen) Text("✓", color = Ink.filament, fontWeight = FontWeight.SemiBold) },
                             colors = ListItemDefaults.colors(containerColor = Color.Transparent),
                             modifier = Modifier.selectable(selected = value == filesChosen, role = Role.RadioButton) { onFilesAppChanged(value) },
+                        )
+                    }
+                }
+                // User 2026-11-23: a folder from a Mac stops at this size (5 GB by default).
+                item { SettingsNote("Folders from a Mac stop at", "Files already saved stay in Download. The rest of the folder isn't sent.") }
+                BridgeySettings.FOLDER_LIMIT_CHOICES_GB.forEach { gb ->
+                    item(key = "folder-limit-$gb") {
+                        ListItem(
+                            headlineContent = { Text(if (gb == 0) "No limit" else "$gb GB", color = Ink.ink) },
+                            trailingContent = { if (gb == state.folderLimitGb) Text("✓", color = Ink.filament, fontWeight = FontWeight.SemiBold) },
+                            colors = ListItemDefaults.colors(containerColor = Color.Transparent),
+                            modifier = Modifier.selectable(selected = gb == state.folderLimitGb, role = Role.RadioButton) { onFolderLimitChanged(gb) },
                         )
                     }
                 }

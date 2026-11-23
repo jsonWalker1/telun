@@ -92,7 +92,8 @@ internal class FileOutbox(
         file.parentFile?.deleteRecursively()
     }
 
-    fun clear(deviceId: String) {
+    /** Synchronized with [enqueue], so a copy still running during Forget cannot land after it (review Q1). */
+    @Synchronized fun clear(deviceId: String) {
         File(root, hex(deviceId)).deleteRecursively()
     }
 

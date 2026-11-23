@@ -69,8 +69,8 @@ internal class CameraStreamManager(
     @Volatile private var lastConfigFrame: EncodedVideoFrame? = null
     /** Orientation bits sent as each frame's stream id. */
     @Volatile private var orientation = 0L
-    private var camera: CameraDevice? = null
-    private var session: CameraCaptureSession? = null
+    @Volatile private var camera: CameraDevice? = null
+    @Volatile private var session: CameraCaptureSession? = null
     private var request: CaptureRequest? = null
     private var cameraThread: HandlerThread? = null
     private var handler: Handler? = null
@@ -78,7 +78,9 @@ internal class CameraStreamManager(
     @Volatile private var height = 1080
     @Volatile private var bitrate = BITRATE
     /** Paused by a phone call (not by the user): resumes when the call ends. */
-    @Volatile private var pausedByCall = false
+    /** Who paused (review 2026-11-23, W2): the Mac may lift only its own pause. */
+    enum class PauseBy { USER, CALL, MAC }
+    @Volatile private var pausedBy: PauseBy? = null
     @Volatile private var batteryLevel = 100
     @Volatile private var charging = true
     @Volatile private var thermal = PowerManager.THERMAL_STATUS_NONE
@@ -140,7 +142,7 @@ internal class CameraStreamManager(
         if (quality == "720p") { width = 1280; height = 720; bitrate = 5_000_000 } else { width = 1920; height = 1080; bitrate = BITRATE }
         running = true
         endReason = null
-        pausedByCall = false
+        pausedBy = null
         mutableNotice.value = null
         mutableActive.value = true
         mutablePaused.value = false
@@ -170,9 +172,12 @@ internal class CameraStreamManager(
     }
 
     /** Pause: the camera stops feeding the encoder (the Mac keeps the last picture); resume restarts it. */
-    fun setPaused(pause: Boolean) {
-        pausedByCall = false
+    fun setPaused(pause: Boolean, by: PauseBy = PauseBy.USER) {
+        if (!pause && by == PauseBy.MAC && pausedBy != PauseBy.MAC) return
+        if (pause && pausedBy != null) return
+        pausedBy = if (pause) by else null
         applyPaused(pause)
+        guard()
     }
 
     private fun applyPaused(pause: Boolean) {
@@ -273,7 +278,8 @@ internal class CameraStreamManager(
                         override fun onConfigureFailed(s: CameraCaptureSession) { Log.e(TAG, "camera session failed"); stop() }
                     }, handler)
                 }
-                override fun onDisconnected(device: CameraDevice) { Log.w(TAG, "camera disconnected"); device.close() }
+                // Android took the camera (background, another app): the webcam ends instead of freezing (W4).
+                override fun onDisconnected(device: CameraDevice) { Log.w(TAG, "camera disconnected"); device.close(); stop() }
                 override fun onError(device: CameraDevice, error: Int) { Log.e(TAG, "camera error $error"); device.close(); stop() }
             }, handler)
         }.onFailure { Log.e(TAG, "openCamera failed: ${it.message}"); stop() }
@@ -296,16 +302,23 @@ internal class CameraStreamManager(
         return (if (needed == 180) ORIENTATION_ROTATE_180 else 0L) or (if (lens.front) ORIENTATION_MIRROR else 0L)
     }
 
-    /** Releases everything on the pipeline thread, the one that used the encoder. */
+    /**
+     * Releases everything on the pipeline thread, the one that used the encoder. The camera closes on
+     * its own thread first, and that thread is joined, so a later start never shares it (review W3).
+     */
     private fun finish() {
-        val handler = handler
-        handler?.post {
+        val thread = cameraThread
+        val cameraHandler = handler
+        this.handler = null
+        cameraThread = null
+        cameraHandler?.post {
             runCatching { session?.close() }
             runCatching { camera?.close() }
             session = null
             camera = null
-            cameraThread?.quitSafely()
-        }
+            thread?.quitSafely()
+        } ?: thread?.quitSafely()
+        runCatching { thread?.join(2_000) }
         runCatching { displays.unregisterDisplayListener(displayListener) }
         runCatching { context.unregisterReceiver(batteryReceiver) }
         runCatching { power.removeThermalStatusListener(thermalListener) }
@@ -316,8 +329,6 @@ internal class CameraStreamManager(
         encoder = null
         input = null
         lastConfigFrame = null
-        this.handler = null
-        cameraThread = null
         running = false
         mutableLens.value = null
         mutablePaused.value = false
@@ -343,7 +354,7 @@ internal class CameraStreamManager(
         val target = if (low || hot) bitrate / 2 else bitrate
         runCatching { encoder?.setParameters(Bundle().apply { putInt(MediaCodec.PARAMETER_KEY_VIDEO_BITRATE, target) }) }
         mutableNotice.value = when {
-            pausedByCall -> "Paused — call on this phone"
+            pausedBy == PauseBy.CALL -> "Paused — call on this phone"
             hot -> "Lower quality to cool the phone"
             !charging && batteryLevel <= 20 -> "Phone is at $batteryLevel%. Connect a charger to keep the webcam on."
             else -> null
@@ -356,8 +367,8 @@ internal class CameraStreamManager(
         val callback = object : TelephonyCallback(), TelephonyCallback.CallStateListener {
             override fun onCallStateChanged(state: Int) {
                 val inCall = state != TelephonyManager.CALL_STATE_IDLE
-                if (inCall && !mutablePaused.value) { pausedByCall = true; applyPaused(true) }
-                if (!inCall && pausedByCall) { pausedByCall = false; applyPaused(false) }
+                if (inCall && pausedBy == null) { pausedBy = PauseBy.CALL; applyPaused(true) }
+                if (!inCall && pausedBy == PauseBy.CALL) { pausedBy = null; applyPaused(false) }
                 guard()
             }
         }

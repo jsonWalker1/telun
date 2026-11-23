@@ -114,6 +114,8 @@ internal object FileTransferText {
     fun notConfirmed(peer: String) = "$peer did not confirm the saved file"
     fun receiving(file: String, peer: String, progress: String) = "Receiving $file ← $peer: $progress"
     fun received(file: String, peer: String) = "$file from $peer saved to Download/${ProductName.DISPLAY}"
+    fun folderLimit(folder: String, peer: String, gb: Int) =
+        "$folder from $peer stopped at $gb GB. Change the limit in Settings ▸ General."
     fun turnedOff(peer: String) = "File transfer is turned off on $peer"
     fun cancelledBy(peer: String) = "Transfer cancelled by $peer"
     fun notConnected(peer: String) = "$peer is not connected — file was not sent"

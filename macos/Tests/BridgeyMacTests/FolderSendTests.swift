@@ -25,3 +25,16 @@ final class FolderSendTests: XCTestCase {
         XCTAssertEqual(FolderSend.plan(empty), .empty)
     }
 }
+
+final class FolderSendLeftoverTests: XCTestCase {
+    func testLeftoverZipsAndExportsGoAndNothingElse() throws {
+        let tmp = FileManager.default.temporaryDirectory.appendingPathComponent("leftover-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: tmp, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tmp) }
+        for name in ["Telun-folder-1", "Telun-export-2", "Keep-me"] {
+            try FileManager.default.createDirectory(at: tmp.appendingPathComponent(name), withIntermediateDirectories: true)
+        }
+        FolderSend.removeLeftoverCopies(in: tmp)
+        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: tmp.path), ["Keep-me"])
+    }
+}

@@ -443,6 +443,7 @@ final class PairingCoordinator: ObservableObject {
     /// The routed phone's webcam as it last reported it (webcam.state); nil when off and nothing to say.
     @Published private(set) var webcam: WebcamStatus?
     private let webcamControls = WebcamControlsModel()
+    private var webcamRequestGeneration = 0
     // Accessed from the call-domain extension in Calls.swift, hence not `private`.
     lazy var callOverlayWindow = CallOverlayWindowController(pairing: self)
     var hiddenCallOverlayIdentity: String?
@@ -587,6 +588,8 @@ final class PairingCoordinator: ObservableObject {
             guard let deviceID, let self else { return nil }
             return self.sendMediaRemoteAction(action: action, value: value, generation: generation, to: deviceID)
         }
+        // Copies a previous run made for sending (zips, iWork exports) go at launch (review S1).
+        DispatchQueue.global(qos: .utility).async { FolderSend.removeLeftoverCopies() }
         videoChannel.onVideoFrame = { [weak self] frame in
             DispatchQueue.main.async {
                 guard let self else { return }
@@ -602,7 +605,12 @@ final class PairingCoordinator: ObservableObject {
         videoChannel.onVideoOffer = { [weak self] source in
             DispatchQueue.main.async {
                 guard let self else { return }
-                if source == "camera" { self.showWebcamWindow() } else {
+                if source == "camera" {
+                    // Only a webcam this Mac asked for, or one the user started on the phone with
+                    // Webcam on in Labs here; anything else is refused (review 2026-11-23, W1).
+                    guard self.webcam != nil || self.webcamLabsEnabled else { self.videoChannel.stopVideo(); return }
+                    self.showWebcamWindow()
+                } else {
                     // Screen Share after a webcam: the picture is upright and not mirrored.
                     self.webcamOrientation = 0
                     self.screenStreamDecoder.displayLayer.setAffineTransform(.identity)
@@ -1742,6 +1750,7 @@ final class PairingCoordinator: ObservableObject {
     /// MD-3: a device's session ended - drop only that device's Ping and Find state.
     private func deviceSessionEnded(_ deviceID: String) {
         lastSentBattery[deviceID] = nil
+        if webcam?.deviceID == deviceID { endWebcam() }
         endFileTransfers(of: deviceID) // MD-6
         quickActions.deviceEnded(deviceID) // MD-7
         sessionNoLongerSuspect(deviceID)
@@ -1921,9 +1930,8 @@ final class PairingCoordinator: ObservableObject {
                                          to: recentFiles, continuing: continuing, grouping: settings.groupReceivedFiles)
         // Settings ▸ Features: a received photo or video is also added to Photos (a copy; the file
         // stays here). Photo Sync's own files never come through here, so nothing is added twice.
-        if settings.addReceivedToPhotos, let type = UTType(filenameExtension: url.pathExtension.lowercased()),
-           type.conforms(to: .image) || type.conforms(to: .audiovisualContent) {
-            PhotosImport.importAsset(at: url, isVideo: type.conforms(to: .audiovisualContent)) { _ in }
+        if settings.addReceivedToPhotos, let isVideo = PhotosImport.isVideo(url) {
+            PhotosImport.importAsset(at: url, isVideo: isVideo) { _ in }
         }
         // The notch says "Received" and the panel keeps the file to drag out: no banner on top.
         if settings.notchIslandEnabled { return }
@@ -2016,12 +2024,28 @@ final class PairingCoordinator: ObservableObject {
                         }
                     }
                 case let .files(items):
-                    let batch = UUID().uuidString.lowercased()
-                    for item in items { self.prepareFile(item.url, to: deviceID, folder: item.folder, folderBatch: batch) }
+                    self.sendFolderItems(items[...], to: deviceID, batch: UUID().uuidString.lowercased())
                 }
             }
         }
     }
+
+    /// A folder's files a few at a time (review 2026-11-23, F1): each open transfer holds a file
+    /// handle, and a thousand at once would exhaust them. The rest wait until some finish.
+    private func sendFolderItems(_ items: ArraySlice<FolderSend.Item>, to deviceID: String, batch: String) {
+        guard !items.isEmpty, peers.connectedSession(for: deviceID) != nil else { return }
+        let inFlight = filePreparations.values.filter { $0.0 == deviceID }.count +
+            fileTransfers.values.filter { $0.outgoing && $0.active && $0.deviceID == deviceID }.count
+        let room = max(0, Self.folderSendConcurrency - inFlight)
+        for item in items.prefix(room) { prepareFile(item.url, to: deviceID, folder: item.folder, folderBatch: batch) }
+        let rest = items.dropFirst(room)
+        guard !rest.isEmpty else { return }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { [weak self] in
+            self?.sendFolderItems(rest, to: deviceID, batch: batch)
+        }
+    }
+
+    private static let folderSendConcurrency = 8
 
     /// A package (a .pages document, an .app) is one item to the user: it goes as `<Name>.zip`.
     func sendPackage(_ url: URL, to deviceID: String) {
@@ -2198,12 +2222,21 @@ final class PairingCoordinator: ObservableObject {
         ]) else { return }
         webcam = WebcamStatus(deviceID: deviceID, state: .waiting, lens: nil, lenses: [], notice: nil)
         webcamControls.status = webcam
-        // A phone without Webcam never answers: the button comes back after a minute.
+        webcamRequestGeneration += 1
+        let generation = webcamRequestGeneration
+        // A phone without Webcam never answers: the button comes back after a minute (this request only).
         DispatchQueue.main.asyncAfter(deadline: .now() + 60) { [weak self] in
-            guard let self, self.webcam?.state == .waiting, self.webcam?.deviceID == deviceID else { return }
+            guard let self, generation == self.webcamRequestGeneration, self.webcam?.state == .waiting else { return }
             self.webcam = nil
             self.webcamControls.status = nil
         }
+    }
+
+    /// The session or the route went: no button stuck on Stop, no window on a frozen picture.
+    private func endWebcam() {
+        webcam = nil
+        webcamControls.status = nil
+        webcamWindow?.close()
     }
 
     func stopWebcam() {
@@ -3475,6 +3508,8 @@ final class PairingCoordinator: ObservableObject {
         if previous != nil { interruptFeatureTransfers() }
         // MD-7: handoff cards and links belong to their own peer, not to the routed one.
         mediaController.reset()
+        // Webcam: it belongs to the Mac's routed phone; a new route starts from nothing (review W2).
+        if webcam != nil { endWebcam() }
         videoChannel.reset()
         screenStreamDecoder.reset()
         // MD-9: a notification call card belongs to its own phone (it goes with that phone's session

@@ -64,6 +64,8 @@ data class BridgeySettingsState(
     val cameraRingEnabled: Boolean = false,
     /** Labs (2026-11-23): the phone as the Mac's webcam; off, the Mac's requests are ignored. */
     val webcamEnabled: Boolean = false,
+    /** User 2026-11-23: a folder from a Mac stops at this size; 0 = no limit. */
+    val folderLimitGb: Int = BridgeySettings.DEFAULT_FOLDER_LIMIT_GB,
     val autoPocketDetectionEnabled: Boolean,
     /** Multi-device routing preference (no UI yet). Routing only: never identity or trust. */
     val deviceRoutingMode: DeviceRoutingMode = DeviceRoutingMode.SINGLE_ACTIVE,
@@ -163,6 +165,12 @@ class BridgeySettings internal constructor(private val preferences: SharedPrefer
     fun setWebcamEnabled(enabled: Boolean) {
         preferences.edit().putBoolean(KEY_WEBCAM_ENABLED, enabled).apply()
         mutableState.value = mutableState.value.copy(webcamEnabled = enabled)
+    }
+
+    fun setFolderLimitGb(gb: Int) {
+        val value = gb.takeIf { it in FOLDER_LIMIT_CHOICES_GB } ?: DEFAULT_FOLDER_LIMIT_GB
+        preferences.edit().putInt(KEY_FOLDER_LIMIT_GB, value).apply()
+        mutableState.value = mutableState.value.copy(folderLimitGb = value)
     }
 
     fun setCameraRingEnabled(enabled: Boolean) {
@@ -279,6 +287,8 @@ class BridgeySettings internal constructor(private val preferences: SharedPrefer
             filesApp = preferences.getString(KEY_FILES_APP, FilesApp.AUTO) ?: FilesApp.AUTO,
             cameraRingEnabled = preferences.getBoolean(KEY_CAMERA_RING_ENABLED, false),
             webcamEnabled = preferences.getBoolean(KEY_WEBCAM_ENABLED, false),
+            folderLimitGb = preferences.getInt(KEY_FOLDER_LIMIT_GB, DEFAULT_FOLDER_LIMIT_GB)
+                .takeIf { it in FOLDER_LIMIT_CHOICES_GB } ?: DEFAULT_FOLDER_LIMIT_GB,
             autoPocketDetectionEnabled = preferences.getBoolean(KEY_AUTO_POCKET_DETECTION_ENABLED, false),
             deviceRoutingMode = DeviceRoutingMode.fromKey(preferences.getString(KEY_ROUTING_MODE, null)),
             preferredDeviceId = preferences.getString(KEY_PREFERRED_DEVICE_ID, null),
@@ -301,6 +311,10 @@ class BridgeySettings internal constructor(private val preferences: SharedPrefer
         private const val KEY_GOOGLE_APPS_OFFERED = "files.google_apps_offered"
         private const val KEY_CAMERA_RING_ENABLED = "camera_ring.enabled"
         private const val KEY_WEBCAM_ENABLED = "labs.webcam.enabled"
+        private const val KEY_FOLDER_LIMIT_GB = "files.folder.limit.gb"
+        const val DEFAULT_FOLDER_LIMIT_GB = 5
+        /** The choices in Settings ▸ General; 0 = no limit. */
+        val FOLDER_LIMIT_CHOICES_GB = listOf(1, 5, 10, 25, 0)
         private const val KEY_AUTO_POCKET_DETECTION_ENABLED = "pocket_mode.auto_detection_enabled"
         private const val KEY_ROUTING_MODE = "routing.mode"
         private const val KEY_BLE_TRANSPORT_ENABLED = "transport.ble.enabled"

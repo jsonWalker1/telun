@@ -42,10 +42,14 @@ class WebcamService : Service() {
             stopSelf()
             return START_NOT_STICKY
         }
+        // Already streaming: this Start changes nothing, and the running stream keeps its service (W4).
+        if (app.pairing.webcam.isActive.value) return START_NOT_STICKY
         startForegroundNotification()
-        val request = app.pairing.webcamRequest.value
-        app.pairing.clearWebcamRequest(declined = false)
+        val fromRequest = intent?.getBooleanExtra(EXTRA_FROM_REQUEST, false) == true
+        val request = if (fromRequest) app.pairing.takeWebcamRequest() else null
         val reason = when {
+            // From the Mac's notification: only that Mac, still routed, still fresh (review W1).
+            fromRequest && request == null -> "The Mac's request is no longer valid. Ask again from your Mac."
             checkSelfPermission(Manifest.permission.CAMERA) != PackageManager.PERMISSION_GRANTED -> "Telun needs camera access"
             app.pairing.screenCapture.isActive.value -> "Screen sharing is on. Stop it to use the webcam."
             !app.pairing.webcam.start(request?.lens, request?.quality) -> "The webcam is already on, or there is no back camera"
@@ -97,9 +101,11 @@ class WebcamService : Service() {
         const val ACTION_STOP = "dev.bridgey.android.WEBCAM_STOP"
         const val ACTION_DECLINE = "dev.bridgey.android.WEBCAM_DECLINE"
         const val EXTRA_FROM_SCREEN = "fromScreen"
+        private const val EXTRA_FROM_REQUEST = "fromRequest"
 
-        fun start(context: Context, fromScreen: Boolean = false) =
-            context.startForegroundService(Intent(context, WebcamService::class.java).putExtra(EXTRA_FROM_SCREEN, fromScreen))
+        fun start(context: Context, fromScreen: Boolean = false, fromRequest: Boolean = false) =
+            context.startForegroundService(Intent(context, WebcamService::class.java)
+                .putExtra(EXTRA_FROM_SCREEN, fromScreen).putExtra(EXTRA_FROM_REQUEST, fromRequest))
         fun stop(context: Context) = context.startService(Intent(context, WebcamService::class.java).setAction(ACTION_STOP))
     }
 }

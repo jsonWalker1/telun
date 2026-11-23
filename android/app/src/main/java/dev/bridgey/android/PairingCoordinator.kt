@@ -181,13 +181,53 @@ class PairingCoordinator(
     internal val screenCapture = ScreenCaptureManager(appContext, videoChannel)
     /** Webcam POC (ux 2026-11-22): the back camera on the same video channel, one stream at a time. */
     internal val webcam = CameraStreamManager(appContext, videoChannel)
-    /** The routed Mac asked for the webcam (its name, lens, quality); the phone asks the user. */
-    data class WebcamRequest(val peerName: String, val lens: String?, val quality: String?)
+    /** The routed Mac asked for the webcam (who, lens, quality, when); the phone asks the user. */
+    data class WebcamRequest(val deviceId: String, val peerName: String, val lens: String?, val quality: String?,
+                             val atMillis: Long = System.currentTimeMillis())
+    /** After "Not now", that Mac's next requests wait this long (security review 2026-11-23, W3). */
+    private val webcamDeclinedAt = java.util.concurrent.ConcurrentHashMap<String, Long>()
     private val mutableWebcamRequest = MutableStateFlow<WebcamRequest?>(null)
     val webcamRequest: StateFlow<WebcamRequest?> = mutableWebcamRequest.asStateFlow()
+    /** UP-3 POC: feature messages checked in one place (see FeatureRouter). Registered in init. */
+    private val features = FeatureRouter(Crypto::decrypt)
+
+    private fun routerView(current: Session) = object : FeatureRouter.SessionView {
+        override val id get() = current.id
+        override val pairingKey get() = current.pairingKey
+        override val connected get() = mutableState.value is PairingState.Connected
+        override val routed get() = current === activeSession
+        override val senderDeviceId get() = peers.connectedDeviceId(current)
+        override fun acceptMessageId(id: String) = current.acceptMessageId(id)
+    }
+
+    private fun registerFeatureRoutes() {
+        features.register("webcam.request", "webcam.control", maxBytes = 4_096, handle = ::receiveWebcamMessage)
+        features.register("video.offer", "video.accept", "video.reject", "video.stop",
+                          "input.offer", "input.accept", "input.reject", "input.stop", handle = ::receiveVideoChannelMessage)
+        features.register("screenshare.remoteStart", invalid = FeatureRouter.Invalid.END_SESSION, handle = ::receiveRemoteScreenShareStart)
+        features.register("screenshare.remoteStop", invalid = FeatureRouter.Invalid.END_SESSION, handle = ::receiveRemoteScreenShareStop)
+    }
+
     fun clearWebcamRequest(declined: Boolean) {
+        val request = mutableWebcamRequest.value
         mutableWebcamRequest.value = null
-        if (declined) sendWebcamState()
+        if (declined) {
+            request?.let { webcamDeclinedAt[it.deviceId] = System.currentTimeMillis() }
+            sendWebcamState()
+        }
+    }
+
+    /**
+     * Start from the request's notification (review 2026-11-23, W1): the request must still be the
+     * routed Mac's own, fresh, with Webcam on in Labs; otherwise null and the camera does not start.
+     * The stream always goes to the routed Mac, so a request from a Mac that is no longer routed is void.
+     */
+    fun takeWebcamRequest(): WebcamRequest? {
+        val request = mutableWebcamRequest.value ?: return null
+        mutableWebcamRequest.value = null
+        val routed = activeSession?.let { peers.connectedDeviceId(it) }
+        val fresh = System.currentTimeMillis() - request.atMillis < WEBCAM_REQUEST_TTL_MS
+        return request.takeIf { it.deviceId == routed && fresh && settings.state.value.webcamEnabled }
     }
     // Part 3 KVM POC: binds the same-frozen input channel to real Android input injection -
     // independent of screenCapture above (see KvmInputInjector's doc comment).
@@ -381,6 +421,9 @@ class PairingCoordinator(
     private val receivingMore = java.util.Collections.synchronizedSet(mutableSetOf<String>())
     /** A folder batch's top folder as saved here ("sender:batch:Holiday" → "Holiday (2)"). */
     private val folderRoots = java.util.concurrent.ConcurrentHashMap<String, String>()
+    /** Bytes offered per folder batch ("sender:batch"), and the batches stopped at the limit. */
+    private val folderBatchBytes = java.util.concurrent.ConcurrentHashMap<String, Long>()
+    private val folderBatchStopped = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
     private val cancelledFileTransfers = CancelledFileTransfers()
     private val outgoingFileJobs = FileTransferTable<Job>()
     /** The source of each outgoing transfer, kept for Retry (to the same peer). */
@@ -560,6 +603,7 @@ class PairingCoordinator(
     }
 
     init {
+        registerFeatureRoutes()
         // Webcam: every change (on, lens, pause, notice, off) goes to the routed Mac at once.
         scope.launch {
             kotlinx.coroutines.flow.combine(webcam.isActive, webcam.lens, webcam.paused, webcam.notice) { on, lens, paused, notice ->
@@ -590,6 +634,10 @@ class PairingCoordinator(
             }
             override fun sessionEnded(deviceId: String) {
                 sessionSuspect.remove(deviceId)
+                if (mutableWebcamRequest.value?.deviceId == deviceId) mutableWebcamRequest.value = null
+                folderRoots.keys.removeAll { it.startsWith("$deviceId:") } // review 2026-11-23, F1-a
+                folderBatchBytes.keys.removeAll { it.startsWith("$deviceId:") }
+                folderBatchStopped.removeAll { it.startsWith("$deviceId:") }
                 deviceSessionEnded(deviceId)
                 refreshNotificationTarget() // MD-9
                 refreshMediaTarget() // MD-10
@@ -1362,22 +1410,14 @@ class PairingCoordinator(
      *  cryptographically bound to it, so requiring a successful decrypt (not just a sessionId match)
      *  is what actually proves the sender holds the shared secret from the real ECDH+SAS-verified
      *  handshake, rather than a LAN observer who merely saw/replayed those plaintext envelope fields. */
-    private fun receiveRemoteScreenShareStart(current: Session, message: Message) {
+    /** UP-3: checked by [features] (session, replay, decrypt, version 1); a broken one ends the session, as before. */
+    private fun receiveRemoteScreenShareStart(inbound: FeatureRouter.Inbound) {
+        val current = activeSession ?: return
+        val messageId = inbound.messageId
         if (!featureEnabled(BridgeyFeature.REMOTE_SCREEN_SHARE, current)) {
             android.util.Log.w("Bridgey", "REMOTE_START rejected: feature disabled locally")
             sendFeatureState()
             return
-        }
-        if (mutableState.value !is PairingState.Connected || message.sessionId != current.id) return
-        val messageId = message.messageId ?: return
-        if (!current.acceptMessageId(messageId)) return
-        val plaintext = Crypto.decrypt(
-            current.pairingKey!!,
-            message.nonce ?: return failSession(current, "Invalid encrypted remote-start request"),
-            message.ciphertext ?: return failSession(current, "Invalid encrypted remote-start request"),
-        ) ?: return failSession(current, "Invalid encrypted remote-start request")
-        if (runCatching { JSONObject(plaintext.toString(Charsets.UTF_8)).getInt("version") }.getOrNull() != 1) {
-            return failSession(current, "Invalid remote-start request")
         }
         android.util.Log.i("Bridgey", "REMOTE_START request received from trusted peer=${current.peerName}")
         if (screenCapture.isActive.value) {
@@ -1396,19 +1436,9 @@ class PairingCoordinator(
         current.send(Message(kind = "screenshare.remoteStartResult", sessionId = current.id, messageId = messageId, status = "needs_user_action"))
     }
 
-    private fun receiveRemoteScreenShareStop(current: Session, message: Message) {
+    private fun receiveRemoteScreenShareStop(@Suppress("UNUSED_PARAMETER") inbound: FeatureRouter.Inbound) {
+        val current = activeSession ?: return
         if (!featureEnabled(BridgeyFeature.REMOTE_SCREEN_SHARE, current)) return
-        if (mutableState.value !is PairingState.Connected || message.sessionId != current.id) return
-        val messageId = message.messageId ?: return
-        if (!current.acceptMessageId(messageId)) return
-        val plaintext = Crypto.decrypt(
-            current.pairingKey!!,
-            message.nonce ?: return failSession(current, "Invalid encrypted remote-stop request"),
-            message.ciphertext ?: return failSession(current, "Invalid encrypted remote-stop request"),
-        ) ?: return failSession(current, "Invalid encrypted remote-stop request")
-        if (runCatching { JSONObject(plaintext.toString(Charsets.UTF_8)).getInt("version") }.getOrNull() != 1) {
-            return failSession(current, "Invalid remote-stop request")
-        }
         android.util.Log.i("Bridgey", "REMOTE_STOP request received from trusted peer=${current.peerName}, active=${screenCapture.isActive.value}")
         if (screenCapture.isActive.value) screenCapture.stop()
         clearRemoteScreenShareRequest()
@@ -2713,6 +2743,9 @@ class PairingCoordinator(
         // MD-6: file transfers are not part of it - they belong to their own peer.
         // MD-7: neither are handoff links; only the routed peer's media state goes.
         quickActions.routedPeerChanged()
+        // Webcam: a request or a stream belongs to the Mac that was routed (review 2026-11-23, W1).
+        mutableWebcamRequest.value = null
+        webcam.stop()
         videoChannel.reset()
         mutableRemoteFeatures.value = defaultFeatureState()
         val current = activeSession
@@ -2840,6 +2873,16 @@ class PairingCoordinator(
                 diagnostics.record("routing", "inactive_peer_feature_message", "not_consumed")
             }
             return
+        }
+        // UP-3 POC: kinds moved to the router are checked once there; the rest still goes through the `when`.
+        when (val outcome = features.dispatch(routerView(current), message.kind, message.sessionId, message.messageId, message.nonce, message.ciphertext)) {
+            FeatureRouter.Outcome.NotMine -> Unit
+            FeatureRouter.Outcome.Handled -> return
+            is FeatureRouter.Outcome.Dropped -> {
+                android.util.Log.i("Bridgey", "ROUTER dropped ${message.kind}: ${outcome.reason}")
+                return
+            }
+            is FeatureRouter.Outcome.EndSession -> return failSession(current, "Invalid ${message.kind}")
         }
         when (message.kind) {
             "quick.request", "quick.result", "media.state" -> receiveQuickPayload(current, message)
@@ -2993,15 +3036,10 @@ class PairingCoordinator(
             "calls.request" -> receiveCallRequest(current, message)
             "calls.action" -> receiveCallAction(current, message)
             "media.remote.action" -> receiveMediaRemoteAction(current, message)
-            "video.offer", "video.accept", "video.reject", "video.stop",
-            "input.offer", "input.accept", "input.reject", "input.stop" -> receiveVideoChannelMessage(current, message)
             "find.start" -> receiveFindCommand(current, message, start = true)
             "find.stop" -> receiveFindCommand(current, message, start = false)
             "find.started" -> receiveFindAcknowledgement(current, message, started = true)
             "find.stopped" -> receiveFindAcknowledgement(current, message, started = false)
-            "screenshare.remoteStart" -> receiveRemoteScreenShareStart(current, message)
-            "webcam.request", "webcam.control" -> receiveWebcamMessage(current, message)
-            "screenshare.remoteStop" -> receiveRemoteScreenShareStop(current, message)
             "kvm.switchKeyboard" -> receiveSwitchKeyboard(current, message)
             "ping.request" -> receivePing(current, message)
             "ping.ack" -> receivePingAcknowledgement(current, message)
@@ -3271,28 +3309,26 @@ class PairingCoordinator(
      * camera on by itself: the phone shows a notification and the user taps Start (Android also
      * allows a camera service to start only from the foreground). Controls act on a running webcam.
      */
-    private fun receiveWebcamMessage(current: Session, message: Message) {
-        if (mutableState.value !is PairingState.Connected || message.sessionId != current.id || current != activeSession) return
-        val messageId = message.messageId ?: return
-        if (!current.acceptMessageId(messageId)) return
-        val plaintext = Crypto.decrypt(current.pairingKey!!, message.nonce ?: return, message.ciphertext ?: return) ?: return
-        if (plaintext.size > 4_096) return
-        val payload = runCatching { JSONObject(plaintext.toString(Charsets.UTF_8)) }.getOrNull() ?: return
-        if (payload.optInt("version") != 1) return
+    private fun receiveWebcamMessage(inbound: FeatureRouter.Inbound) {
+        val payload = inbound.payload
         // Labs: with Webcam off on the phone, a request shows nothing (a running webcam still obeys Stop).
-        if (message.kind == "webcam.request" && !settings.state.value.webcamEnabled) return
-        if (message.kind == "webcam.request") {
+        if (inbound.kind == "webcam.request" && !settings.state.value.webcamEnabled) return
+        if (inbound.kind == "webcam.request") {
             if (webcam.isActive.value) { sendWebcamState(); return }
-            android.util.Log.i("Bridgey", "WEBCAM request from ${current.peerName}")
-            mutableWebcamRequest.value = WebcamRequest(current.peerName, payload.optString("lens").ifEmpty { null },
-                                                       payload.optString("quality").ifEmpty { null })
+            val declined = webcamDeclinedAt[inbound.sender]
+            if (declined != null && System.currentTimeMillis() - declined < WEBCAM_DECLINE_COOLDOWN_MS) { sendWebcamState(); return }
+            val peerName = displayName(inbound.sender)
+            android.util.Log.i("Bridgey", "WEBCAM request from ${inbound.sender.take(8)}")
+            mutableWebcamRequest.value = WebcamRequest(inbound.sender, peerName, payload.optString("lens").ifEmpty { null }?.take(12),
+                                                       payload.optString("quality").ifEmpty { null }?.take(12))
             sendWebcamState()
             return
         }
         when (payload.optString("action")) {
             "stop" -> { if (mutableWebcamRequest.value != null) clearWebcamRequest(declined = true); webcam.stop() }
-            "pause" -> webcam.setPaused(true)
-            "resume" -> webcam.setPaused(false)
+            "pause" -> webcam.setPaused(true, CameraStreamManager.PauseBy.MAC)
+            // The Mac lifts only its own pause, never the user's on the phone or a call's (W2).
+            "resume" -> webcam.setPaused(false, CameraStreamManager.PauseBy.MAC)
             "lens" -> webcam.lenses().firstOrNull { it.label == payload.optString("lens") }?.let(webcam::switchTo)
         }
     }
@@ -3312,21 +3348,14 @@ class PairingCoordinator(
         sendQuickPayload("webcam.state", payload)
     }
 
-    private fun receiveVideoChannelMessage(current: Session, message: Message) {
-        if (mutableState.value !is PairingState.Connected || message.sessionId != current.id) return
-        val messageId = message.messageId ?: return
-        if (!current.acceptMessageId(messageId)) return
-        val nonce = message.nonce ?: return
-        val ciphertext = message.ciphertext ?: return
-        val plaintext = Crypto.decrypt(current.pairingKey!!, nonce, ciphertext) ?: return
-        if (plaintext.size > 8_192) return
-        val payload = runCatching { JSONObject(plaintext.toString(Charsets.UTF_8)) }.getOrNull() ?: return
+    private fun receiveVideoChannelMessage(inbound: FeatureRouter.Inbound) {
+        val payload = inbound.payload
         // KVM PART 3: unlike video (only Android ever offers), Mac is the initiator of "input.offer"
         // - so unlike video's channel-level available() (connection-only), an incoming input.offer
         // must additionally be gated on the user having explicitly opted in to KVM_INPUT. A rejected
         // offer is answered exactly the way VideoChannelManager itself would (same wire shape), so
         // the channel cleanly settles back to idle on the Mac side too.
-        if (message.kind == "input.offer" && !settings.isEnabled(BridgeyFeature.KVM_INPUT, current.remoteDeviceId)) {
+        if (inbound.kind == "input.offer" && !settings.isEnabled(BridgeyFeature.KVM_INPUT, inbound.sender)) {
             val channelId = payload.optString("channelId")
             if (channelId.isNotEmpty()) {
                 sendQuickPayload(
@@ -3336,7 +3365,7 @@ class PairingCoordinator(
             }
             return
         }
-        videoChannel.receive(message.kind, payload)
+        videoChannel.receive(inbound.kind, payload)
     }
 
     // region BLE CONTROL PLANE: messages from a Mac over its authenticated BLE link (no session envelope:
@@ -3590,9 +3619,18 @@ class PairingCoordinator(
         // A file from a sent folder: its checked path, the top folder renamed once per batch if a
         // folder of that name is already there ("Holiday (2)"), never merged.
         val folderBatch = payload.optString("folderBatch").takeIf { runCatching { UUID.fromString(it) }.isSuccess }
+        // User 2026-11-23: a folder stops at the limit in Settings ▸ General (5 GB by default); the
+        // files already saved stay, the rest of the batch is cancelled.
+        if (folderBatch != null && !folderBatchFits(sender, folderBatch, size, payload.optString("folder"))) {
+            current.send(Message(kind = "files.cancel", sessionId = current.id, transferId = transferId))
+            return
+        }
         val folder = FolderPaths.safe(payload.optString("folder").takeIf { folderBatch != null })?.let { parts ->
             val top = folderRoots.getOrPut("$sender:$folderBatch:${parts[0]}") {
-                FolderPaths.unique(parts[0]) { candidate -> IncomingFileTransfer.folderExists(appContext, candidate) }
+                // Also a name another batch is still filling (its rows are pending, MediaStore hides them).
+                FolderPaths.unique(parts[0]) { candidate ->
+                    candidate in folderRoots.values || IncomingFileTransfer.folderExists(appContext, candidate)
+                }
             }
             (listOf(top) + parts.drop(1)).joinToString("/")
         }
@@ -3605,6 +3643,20 @@ class PairingCoordinator(
         updateFileTransfer(key, transfer.displayName, status, true, outgoing = false)
         current.send(Message(kind = "files.accept", sessionId = current.id, transferId = transferId))
         android.util.Log.i("Bridgey", "PLUGIN file accepted name=${transfer.displayName} size=$size from=${sender.take(8)}")
+    }
+
+    private fun folderBatchFits(sender: String, folderBatch: String, size: Long, folder: String): Boolean {
+        val batch = "$sender:$folderBatch"
+        if (batch in folderBatchStopped) return false
+        val limitGb = settings.state.value.folderLimitGb
+        val total = folderBatchBytes.merge(batch, size, Long::plus) ?: size
+        if (limitGb <= 0 || total <= limitGb * 1024L * 1024 * 1024) return true
+        folderBatchStopped += batch
+        val name = FolderPaths.safe(folder)?.firstOrNull() ?: "A folder"
+        updateFileTransfer(FileTransferKey(sender, "limit-$folderBatch"), name,
+                           FileTransferText.folderLimit(name, displayName(sender), limitGb), false, outgoing = false)
+        android.util.Log.i("Bridgey", "PLUGIN folder stopped at the limit (${limitGb} GB) from=${sender.take(8)}")
+        return false
     }
 
     private fun receiveFileChunk(current: Session, message: Message) {
@@ -4649,6 +4701,8 @@ class PairingCoordinator(
         const val FEATURE_STATE_GRACE_MILLIS = 3_000L
         /** `pairing.cancel` status: the sender lost its own security key (in recovery). A hint only. */
         const val IDENTITY_LOST_STATUS = "identity_lost"
+        private const val WEBCAM_REQUEST_TTL_MS = 120_000L
+        private const val WEBCAM_DECLINE_COOLDOWN_MS = 30_000L
         private const val KEY_IDENTITY_CREATED = "identity.keyCreated"
         /** F15: how long a verification code stays on screen (docs/protocol.md: two minutes). */
         const val VERIFICATION_TIMEOUT_MILLIS = 120_000L

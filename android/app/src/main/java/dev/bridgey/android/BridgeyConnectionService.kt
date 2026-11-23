@@ -146,7 +146,7 @@ class BridgeyConnectionService : Service() {
             .setVisibility(android.app.Notification.VISIBILITY_PUBLIC)
             .setOnlyAlertOnce(true)
             .setAutoCancel(true)
-            .setContentIntent(start)
+            // Only the Start button starts the camera; a tap on the body does nothing (review W3).
             .addAction(android.R.drawable.ic_media_play, "Start", start)
             .addAction(android.R.drawable.ic_menu_close_clear_cancel, "Not now", decline)
             .build()

@@ -50,7 +50,7 @@ class WebcamActivity : ComponentActivity() {
         val lenses = webcam.lenses()
         // From the Mac's request notification: this screen is in the foreground, so the camera may start.
         if (savedInstanceState == null && intent.getBooleanExtra(EXTRA_START, false) && !webcam.isActive.value) {
-            WebcamService.start(this, fromScreen = true)
+            WebcamService.start(this, fromScreen = true, fromRequest = true)
         }
         setContent { InkTheme { WebcamScreen(webcam, lenses, onDone = ::finish) } }
     }
