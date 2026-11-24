@@ -33,6 +33,11 @@ class ManifestPermissionsTest {
                 // Webcam POC (2026-11-22): the camera-type service, started from a tap only. In the security backlog.
                 "android.permission.FOREGROUND_SERVICE_CAMERA",
                 "android.permission.CALL_PHONE",
+                // Labs, Phone & Messages on the Mac (2026-11-23): runtime-asked only when turned on.
+                "android.permission.READ_CONTACTS",
+                "android.permission.READ_CALL_LOG",
+                "android.permission.READ_SMS",
+                "android.permission.SEND_SMS",
                 "android.permission.READ_PHONE_STATE",
                 "android.permission.ANSWER_PHONE_CALLS",
                 "android.permission.READ_MEDIA_IMAGES",

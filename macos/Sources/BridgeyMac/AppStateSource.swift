@@ -39,6 +39,7 @@ extension PairingCoordinator {
                                       uniquingKeysWith: { first, _ in first })
         core.ringing = Set(ids.filter(find.isRinging))
         core.webcamEnabled = webcamLabsEnabled
+        core.phoneAppsEnabled = phoneAppsLabsEnabled
         core.webcamActive = webcam.flatMap { $0.isActive ? [$0.deviceID] : nil }.map(Set.init) ?? []
         core.callsAvailable = isFeatureAvailable(.calls)
         core.notificationsAvailable = isFeatureAvailable(.notifications)
@@ -54,6 +55,7 @@ extension PairingCoordinator {
         })
         core.clipboardArrival = clipboardArrival
         core.notificationArrival = notificationArrival
+        core.notificationStack = notificationStack
         core.recentFiles = recentFiles
         core.finishedCall = finishedRemoteCall
         core.remoteCall = remoteCall

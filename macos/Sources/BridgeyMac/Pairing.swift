@@ -141,6 +141,8 @@ struct RemoteNotificationPayload: Codable {
     /// BRIDGEY NOTIFICATION++ RECONCILIATION: `true` = a re-post of an existing notification
     /// (reconnect/reconciliation) - replace it silently, no banner and no sound.
     let resync: Bool?
+    /// With `resync`: it alerted on the phone while no Mac was connected (the notch says "N missed").
+    let missed: Bool?
     /// TAP ROUTING POC: Android `Notification.shortcutId` (conversation id), when the app sets one.
     let conversationId: String?
 
@@ -304,6 +306,11 @@ final class PairingCoordinator: ObservableObject {
     @Published private(set) var clipboardArrival: ClipboardArrival?
     /// Notch: the last phone notification that alerted here (UI signal only; app and sender).
     @Published private(set) var notificationArrival: NotificationArrival?
+    /// PROD-10: the phones' notification shades as they are now, for the notch overview (memory only).
+    @Published private(set) var notificationStack = NotificationStack()
+    /// Messages marked `missed` in the current reconciliation burst, said once when it settles.
+    private var missedBurst: [(app: String, sender: String)] = []
+    private var missedBurstWork: DispatchWorkItem?
     /// The panel's "Recently Received" (UI signal; the files themselves stay where they were saved).
     @Published private(set) var recentFiles: [RecentFile] = []
 
@@ -329,7 +336,10 @@ final class PairingCoordinator: ObservableObject {
     @Published private(set) var deviceDirectoryRevision = 0
     @Published private(set) var remoteFeatures = defaultRemoteFeatureState()
     @Published private(set) var notificationHistory: [NotificationHistoryItem] = []
-    @Published var remoteCall: RemoteCallStatus?
+    @Published var remoteCall: RemoteCallStatus? {
+        // The Phone window shows the call too (an in-call screen while it lasts).
+        didSet { if oldValue != remoteCall { phoneApps.callChanged(remoteCall) } }
+    }
     /// CALLS MVP A: the short "Call ended" / "Missed call" card (Calls.swift finishRemoteCall).
     @Published var finishedRemoteCall: FinishedRemoteCall?
     /// Reskin N3: true while the notch island shows calls (then the call overlay stays hidden).
@@ -443,6 +453,21 @@ final class PairingCoordinator: ObservableObject {
     /// The routed phone's webcam as it last reported it (webcam.state); nil when off and nothing to say.
     @Published private(set) var webcam: WebcamStatus?
     private let webcamControls = WebcamControlsModel()
+    /// Labs, Phone & Messages: the routed phone's contacts, calls and SMS (memory only), and the calendar.
+    let phoneApps = PhoneAppsStore()
+    let calendarAvailability = CalendarAvailability()
+    private var phoneAppsWindowsStorage: PhoneAppsWindows?
+    private var phoneAppsWindows: PhoneAppsWindows {
+        if let windows = phoneAppsWindowsStorage { return windows }
+        let windows = PhoneAppsWindows(store: phoneApps, calendar: calendarAvailability) { [weak self] in
+            PhoneAppsActions(dial: { number, sim in
+                self?.phoneApps.startedDialing(number)
+                self?.sendCall(number, subID: sim)
+            }, message: { self?.showMessagesApp(address: $0) }, callAction: { self?.performRemoteCallAction($0) })
+        }
+        phoneAppsWindowsStorage = windows
+        return windows
+    }
     private var webcamRequestGeneration = 0
     // Accessed from the call-domain extension in Calls.swift, hence not `private`.
     lazy var callOverlayWindow = CallOverlayWindowController(pairing: self)
@@ -984,6 +1009,7 @@ final class PairingCoordinator: ObservableObject {
     private func resetDeviceState(_ deviceID: String) {
         // P5: nothing of this phone is held over BLE once it is forgotten (before its session ends).
         releaseMediaPlayer(of: deviceID)
+        notificationStack.removeDevice(deviceID)
         bleLinkedDeviceIDs.remove(deviceID)
         bleCentral?.closeDevice(deviceID)
         linkCapabilities.forget(deviceID)
@@ -1035,7 +1061,7 @@ final class PairingCoordinator: ObservableObject {
         DispatchQueue.main.asyncAfter(deadline: .now() + 30, execute: expiry)
     }
 
-    func sendCall(_ value: String) {
+    func sendCall(_ value: String, subID: Int? = nil) {
         callStatusClearWorkItem?.cancel()
         callStatusClearWorkItem = nil
         guard isFeatureAvailable(.calls) else {
@@ -1047,7 +1073,7 @@ final class PairingCoordinator: ObservableObject {
             return
         }
         guard let current = activeSession, case .connected = state,
-              let plaintext = try? JSONEncoder().encode(CallRequestPayload(number: number)),
+              let plaintext = try? JSONEncoder().encode(CallRequestPayload(number: number, subId: subID)),
               let encrypted = try? encrypt(plaintext, key: current.pairingKey!) else {
             setTransientCallStatus("Android is not connected")
             return
@@ -2214,6 +2240,81 @@ final class PairingCoordinator: ObservableObject {
     /// Labs ▸ Webcam on this Mac (the notch and panel show the button only then).
     var webcamLabsEnabled: Bool { settings.webcamEnabled }
 
+    // MARK: Labs, Phone & Messages (features/phone-apps)
+
+    var phoneAppsLabsEnabled: Bool { settings.phoneAppsEnabled }
+
+    func showPhoneApp() {
+        guard preparePhoneApps() else { return }
+        phoneAppsWindows.showPhone()
+    }
+
+    func showMessagesApp(address: String? = nil) {
+        guard preparePhoneApps() else { return }
+        phoneAppsWindows.showMessages(address: address)
+    }
+
+    /// Requests go to the routed phone; the store starts empty for another phone (it checks on every request).
+    private func preparePhoneApps() -> Bool {
+        guard settings.phoneAppsEnabled else { return false }
+        phoneApps.currentPhone = { [weak self] in
+            guard let self else { return nil }
+            if let phone = self.activeSession.flatMap({ self.peers.connectedDeviceID(of: $0) }) { return phone }
+            // No session (Labs 2026-11-24): the phone shown here while its BLE link is up, else the only
+            // linked phone. A phone answers over its link only the Mac it prefers.
+            if let bound = self.phoneApps.boundPhone, self.bleLinkReady(bound) { return bound }
+            let linked = self.registry.trustedDeviceIDs.filter { self.registry.device($0)?.platform == "android" && self.bleLinkReady($0) }
+            return linked.count == 1 ? linked.first : nil
+        }
+        phoneApps.phoneName = phoneApps.currentPhone().map(displayName) ?? "Phone"
+        phoneApps.send = { [weak self] kind, payload in
+            guard let self, self.settings.phoneAppsEnabled, let bound = self.phoneApps.boundPhone,
+                  self.phoneApps.currentPhone() == bound,
+                  let data = try? JSONSerialization.data(withJSONObject: payload),
+                  // A photo's pieces need the session; over the BLE link a message is at most 8 KiB.
+                  data.count <= (self.phoneApps.onWifi() ? 48_000 : BleWire.maxMessagePlaintext) else { return false }
+            // Its session when connected, else its BLE link (PeerDelivery); never another phone.
+            return self.send(to: bound, kind: kind, payload: data, deliveryClass: .smallControl)
+        }
+        phoneApps.onWifi = { [weak self] in
+            guard let self, let bound = self.phoneApps.boundPhone else { return false }
+            return self.peers.connectedSession(for: bound) != nil && !self.sessionSuspect.contains(bound)
+        }
+        return true
+    }
+
+    /// From the Telun Phone / Telun Messages launchers. With Labs off, it says where to turn it on.
+    func openAppLink(_ link: TelunAppLink) {
+        guard settings.phoneAppsEnabled else {
+            NSApp.activate(ignoringOtherApps: true)
+            let alert = NSAlert()
+            alert.messageText = "Phone & Messages is off"
+            alert.informativeText = "Turn it on in Telun Settings ▸ Labs on this Mac, and in Telun ▸ Settings ▸ Labs on your phone."
+            alert.runModal()
+            return
+        }
+        switch link {
+        case .phone: showPhoneApp()
+        case let .messages(to): showMessagesApp(address: to)
+        }
+    }
+
+    /// Turned off here: the windows close and nothing of the phone's stays in memory.
+    func phoneAppsTurnedOff() {
+        phoneAppsWindowsStorage?.closeAll()
+        phoneApps.reset()
+    }
+
+    /// `phone.page`, `phone.changed`, `sms.sent`: only from the routed phone the data belongs to.
+    private func receivePhoneApps(_ message: PairingMessage, current: Session) {
+        guard settings.phoneAppsEnabled, case .connected = state, activeSession?.id == current.id, message.sessionId == current.id,
+              let deviceID = peers.connectedDeviceID(of: current), deviceID == phoneApps.boundPhone,
+              let key = current.pairingKey, let id = message.messageId, current.acceptMessageID(id),
+              let nonce = message.nonce, let ciphertext = message.ciphertext,
+              let data = try? decrypt(nonce: nonce, ciphertext: ciphertext, key: key), data.count <= 60_000 else { return }
+        phoneApps.receive(kind: message.kind, data: data)
+    }
+
     func requestWebcam() {
         guard settings.webcamEnabled, case .connected = state, let current = activeSession,
               let deviceID = peers.connectedDeviceID(of: current) else { return }
@@ -2930,6 +3031,16 @@ final class PairingCoordinator: ObservableObject {
             receiveBleNotification(deviceID: deviceID, kind: kind, plaintext: plaintext)
             return
         }
+        if kind.hasPrefix("phone.") || kind == "sms.sent" {
+            // Phone & Messages over the link: only the phone whose data the windows show.
+            guard settings.phoneAppsEnabled, deviceID == phoneApps.boundPhone else {
+                diagnostics.record(category: "phone_apps", event: "ble_message_ignored", outcome: "not_bound", peer: deviceID)
+                return
+            }
+            peerReachedOverLink(deviceID)
+            phoneApps.receive(kind: kind, data: plaintext)
+            return
+        }
         if !kind.hasPrefix("media.") {
             receiveBleControlMessage(deviceID: deviceID, kind: kind, plaintext: plaintext)
             return
@@ -2985,6 +3096,7 @@ final class PairingCoordinator: ObservableObject {
             }
             peerReachedOverLink(deviceID)
             recordNotificationHistory(payload, deviceID: deviceID)
+            recordNotificationStack(payload, deviceID: deviceID)
             updateRemoteCall(payload, deviceID: deviceID) // a call: its card (Calls.swift), as over TCP
             if shouldUseSystemNotification(callType: payload.callType) { postNotification(payload, deviceID: deviceID) }
         case "notifications.remove":
@@ -3791,6 +3903,8 @@ final class PairingCoordinator: ObservableObject {
                 }
             case "webcam.state":
                 receiveWebcamState(message, current: current)
+            case "phone.page", "phone.changed", "sms.sent", "phone.media":
+                receivePhoneApps(message, current: current)
             case "screenshare.remoteStartResult":
                 NSLog("REMOTE_START result from Android: %@", message.status ?? "unknown")
             case "ping.request":
@@ -3919,6 +4033,7 @@ final class PairingCoordinator: ObservableObject {
                     throw PairingError.invalidMessage
                 }
                 recordNotificationHistory(payload, deviceID: sender)
+                recordNotificationStack(payload, deviceID: sender)
                 updateRemoteCall(payload, deviceID: sender)
                 if shouldUseSystemNotification(callType: payload.callType) {
                     postNotification(payload, deviceID: sender)
@@ -5094,6 +5209,9 @@ final class PairingCoordinator: ObservableObject {
                                                       appName: payload.applicationName, sender: payload.title)
         }
         if resync { content.interruptionLevel = .passive }
+        if resync, payload.missed == true, payload.callType == nil {
+            noteMissedNotification(app: payload.applicationName, sender: payload.title)
+        }
         if lastNotificationSoundTimestamp.count > 500 { lastNotificationSoundTimestamp.removeAll() }
         lastNotificationSoundTimestamp[identifier] = max(lastNotificationSoundTimestamp[identifier] ?? 0, payload.timestamp)
         // User decision 2026-11-20: with the notch on, the notch tells you everything and nothing goes
@@ -5135,6 +5253,98 @@ final class PairingCoordinator: ObservableObject {
     func clearNotificationHistory() {
         notificationHistoryStore.clear()
         notificationHistory = []
+    }
+
+    /// PROD-10: every message (not a call) goes into the notch stack, with the notch on or off.
+    private func recordNotificationStack(_ payload: RemoteNotificationPayload, deviceID: String) {
+        guard payload.callType == nil else { return }
+        let actions = (payload.actions ?? []).filter { $0.actionToken.range(of: "^[0-9a-f]{64}$", options: .regularExpression) != nil }
+        notificationStack.upsert(PhoneNotification(
+            id: remoteNotificationRequestIdentifier(deviceID: deviceID, notificationID: payload.notificationId),
+            deviceID: deviceID,
+            notificationID: payload.notificationId,
+            packageName: String(payload.packageName.prefix(256)),
+            applicationName: String(payload.applicationName.prefix(128)),
+            title: String(payload.title.prefix(1_024)),
+            text: String(payload.text.prefix(8_192)),
+            conversationID: payload.conversationId,
+            // The phone's post time: a reconnect re-posts everything and must not reorder the stack.
+            postedAt: Date(timeIntervalSince1970: TimeInterval(payload.timestamp) / 1_000),
+            openToken: actions.first { $0.title == "Open" && !$0.allowsReply }?.actionToken,
+            replyToken: actions.first(where: \.allowsReply)?.actionToken
+        ))
+    }
+
+    /// A reconciliation re-posts everything at once; the missed ones are said once, when it settles.
+    private func noteMissedNotification(app: String, sender: String) {
+        missedBurst.append((app: app, sender: sender))
+        missedBurstWork?.cancel()
+        let work = DispatchWorkItem { [weak self] in
+            guard let self else { return }
+            let missed = self.missedBurst
+            self.missedBurst = []
+            guard let moment = missedNotificationMoment(missed) else { return }
+            NSLog("PLUGIN notification missed while offline count=%d", missed.count)
+            self.notificationArrival = NotificationArrival(count: (self.notificationArrival?.count ?? 0) + 1,
+                                                           appName: moment.app, sender: moment.sender)
+        }
+        missedBurstWork = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.0, execute: work)
+    }
+
+    /// PROD-10 notch stack: Dismiss here also clears it on the phone (one message or a whole group).
+    func dismissPhoneNotifications(_ items: [PhoneNotification]) {
+        // A phone that cannot hear it keeps the notification here too, or it would come back (QA D4).
+        for (deviceID, group) in Dictionary(grouping: items, by: \.deviceID) where notificationCommandReachable(deviceID) {
+            group.forEach { notificationStack.remove(id: $0.id) }
+            let ids = group.map(\.notificationID)
+            if ids.count == 1 { dismissAndroidNotification(ids[0], deviceID: deviceID) }
+            else { sendNotificationDismissMany(ids, deviceID: deviceID) }
+        }
+    }
+
+    /// A click on a message in the notch stack: what a click in Notification Center does (HW
+    /// 2026-11-24) - the app's rule in Settings ▸ Notification click actions (a Mac app, a URL, the
+    /// phone, ask), with the same "clear" behaviour.
+    func clickPhoneNotification(_ item: PhoneNotification) {
+        let content = UNMutableNotificationContent()
+        content.title = item.applicationName
+        var info: [String: Any] = ["androidPackage": item.packageName]
+        if let conversation = item.conversationID, !conversation.isEmpty { info["androidConversationId"] = conversation }
+        content.userInfo = info
+        let context = NotificationClickContext(
+            androidPackage: item.packageName,
+            conversationID: item.conversationID,
+            canOpenOnPhone: item.openToken != nil && notificationCommandSession(for: item.deviceID) != nil
+        )
+        let decision = notificationActions.route(context)
+        NSLog("PLUGIN notch click package=%@ decision=%@", item.packageName, String(describing: decision))
+        switch decision {
+        case .doNothing:
+            return
+        case let .openOnPhone(clear):
+            openPhoneNotification(item)
+            if clear { dismissPhoneNotifications([item]) }
+        case .openApplication, .openURL:
+            openNotificationClickTarget(decision) { [weak self] success, detail in
+                NSLog("PLUGIN notch click open success=%@ detail=%@", String(success), detail)
+                if success && decision.clears { self?.dismissPhoneNotifications([item]) }
+            }
+        case let .ask(clear):
+            askNotificationClick(identifier: item.id, notificationID: item.notificationID, deviceID: item.deviceID, content: content,
+                                 context: context, phoneOpenToken: item.openToken, clear: clear)
+        }
+    }
+
+    func openPhoneNotification(_ item: PhoneNotification) {
+        guard let token = item.openToken else { return }
+        performAndroidNotificationAction(item.notificationID, deviceID: item.deviceID, actionToken: token, replyText: nil)
+    }
+
+    func replyToPhoneNotification(_ item: PhoneNotification, text: String) {
+        let text = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let token = item.replyToken, !text.isEmpty else { return }
+        performAndroidNotificationAction(item.notificationID, deviceID: item.deviceID, actionToken: token, replyText: text)
     }
 
     private func recordNotificationHistory(_ payload: RemoteNotificationPayload, deviceID: String) {
@@ -5287,6 +5497,7 @@ final class PairingCoordinator: ObservableObject {
             scheduleRemoteCallFinish(call)
         }
         let identifier = remoteNotificationRequestIdentifier(deviceID: deviceID, notificationID: notificationID)
+        notificationStack.remove(id: identifier)
         let center = UNUserNotificationCenter.current()
         center.removeDeliveredNotifications(withIdentifiers: [identifier])
         center.removePendingNotificationRequests(withIdentifiers: [identifier])
@@ -5303,6 +5514,7 @@ final class PairingCoordinator: ObservableObject {
            !snapshot.contains(call.notificationID) {
             removeRemoteNotification(call.notificationID, deviceID: deviceID)
         }
+        notificationStack.sync(deviceID: deviceID, keeping: snapshot)
         let appliedAt = Date()
         removeDeliveredRemoteNotifications(reason: "sync") { [weak self] delivered in
             staleRemoteNotificationIdentifiers(delivered: delivered, deviceID: deviceID, snapshot: snapshot).filter { identifier in

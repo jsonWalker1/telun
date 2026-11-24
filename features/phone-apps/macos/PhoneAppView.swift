@@ -1,0 +1,587 @@
+import AppKit
+import SwiftUI
+
+/// What the two apps ask of Telun: calls go through `calls.request` (the phone dials; you tap Call
+/// there unless direct calls are on), a message opens the Messages window on that conversation.
+struct PhoneAppsActions {
+    /// [subID]: the SIM to call from (dual SIM); nil lets the phone choose.
+    var dial: (_ number: String, _ subID: Int?) -> Void
+    var message: (_ number: String) -> Void
+    /// A button of the call in progress (Hang Up, Speaker, Answer…), as the phone offers them.
+    var callAction: (RemoteCallAction) -> Void = { _ in }
+    /// The window's subtitle: the phone, and your next meeting.
+    var subtitle: (_ text: String) -> Void = { _ in }
+
+    func call(_ number: String, sim: Int? = nil) { dial(number, sim) }
+}
+
+/// A SIM's slot number in its colour, as Samsung marks them; its name on hover.
+struct SimBadge: View {
+    let sim: PhoneSim
+
+    var body: some View {
+        Text("\(sim.slot + 1)")
+            .font(.system(size: 9, weight: .bold)).foregroundStyle(.white)
+            .frame(width: 13, height: 13)
+            .background(RoundedRectangle(cornerRadius: 3).fill(Color(nsColor: NSColor(hex: sim.color))))
+            .help(sim.name)
+            .accessibilityLabel("SIM \(sim.slot + 1), \(sim.name)")
+    }
+}
+
+/// Call buttons for a number: one, or one per SIM with two SIMs (like the phone's dialer).
+struct CallMenu<Label: View>: View {
+    @ObservedObject var store: PhoneAppsStore
+    let number: String
+    let actions: PhoneAppsActions
+    /// The SIM this number was last called or texted from, offered first.
+    var preferred: Int? = nil
+    @ViewBuilder let label: () -> Label
+
+    var body: some View {
+        if store.dualSIM {
+            Menu {
+                ForEach(store.sims.sorted { a, b in (a.subID == preferred) && (b.subID != preferred) }) { sim in
+                    Button("Call from \(sim.name)") { actions.call(number, sim: sim.subID) }
+                }
+            } label: { label() }
+            .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
+        } else {
+            Button { actions.call(number) } label: { label() }.buttonStyle(.borderless)
+        }
+    }
+}
+
+extension NSColor {
+    convenience init(hex: String) {
+        let value = UInt32(hex.dropFirst(), radix: 16) ?? 0x8E8E93
+        self.init(srgbRed: CGFloat((value >> 16) & 0xFF) / 255, green: CGFloat((value >> 8) & 0xFF) / 255,
+                  blue: CGFloat(value & 0xFF) / 255, alpha: 1)
+    }
+}
+
+private func copyToPasteboard(_ text: String) {
+    NSPasteboard.general.clearContents()
+    NSPasteboard.general.setString(text, forType: .string)
+}
+
+/// The phone's Phone app as a compact Mac window: Recents, Contacts and Keypad in a segmented
+/// control (⌘1–⌘3); a click selects, a double-click or Return calls (or opens a contact).
+struct PhoneAppView: View {
+    @ObservedObject var store: PhoneAppsStore
+    @ObservedObject var calendar: CalendarAvailability
+    let actions: PhoneAppsActions
+
+    enum Tab: Hashable { case recents, contacts, keypad }
+
+    @State private var tab = Tab.recents
+    @State private var number = ""
+    @State private var search = ""
+    @State private var openContact: PhoneContact?
+    @State private var selectedCall: Int64?
+    @State private var selectedContact: Int64?
+    @State private var hoveredCall: Int64?
+    @FocusState private var numberFocused: Bool
+    @FocusState private var searchFocused: Bool
+
+    var body: some View {
+        VStack(spacing: 0) {
+            if store.call != nil || store.dialing != nil {
+                InCallView(store: store, actions: actions)
+            } else if let contact = openContact {
+                ContactDetailView(contact: contact, store: store, calendar: calendar, actions: actions) { openContact = nil }
+            } else {
+                bar
+                Divider()
+                switch tab {
+                case .recents: recents
+                case .contacts: contacts
+                case .keypad: keypad
+                }
+            }
+        }
+        .background(Color(nsColor: .windowBackgroundColor))
+        .background { shortcuts }
+        .onAppear {
+            store.refresh("sims")
+            store.refresh("calls")
+            store.refresh("contacts")
+            updateSubtitle()
+        }
+        .onChange(of: calendar.revision) { _ in updateSubtitle() }
+        .onChange(of: store.contacts) { _ in updateSubtitle() }
+    }
+
+    private func updateSubtitle() {
+        let theirs = Set(store.contacts.flatMap(\.emails))
+        actions.subtitle(PhoneAppsFormat.windowSubtitle(phone: store.phoneName, meeting: calendar.nextMeeting(excludingEmails: theirs)))
+    }
+
+    /// ⌘1–⌘3 for the tabs, ⌘F for search (hidden buttons carry the shortcuts).
+    private var shortcuts: some View {
+        Group {
+            Button("") { tab = .recents }.keyboardShortcut("1", modifiers: .command)
+            Button("") { tab = .contacts }.keyboardShortcut("2", modifiers: .command)
+            Button("") { tab = .keypad }.keyboardShortcut("3", modifiers: .command)
+            Button("") { tab = .contacts; searchFocused = true }.keyboardShortcut("f", modifiers: .command)
+        }
+        .hidden()
+    }
+
+    private var bar: some View {
+        HStack {
+            Spacer()
+            Picker("", selection: $tab) {
+                Text("Recents").tag(Tab.recents)
+                Text("Contacts").tag(Tab.contacts)
+                Text("Keypad").tag(Tab.keypad)
+            }
+            .pickerStyle(.segmented)
+            .labelsHidden()
+            .fixedSize()
+            Spacer()
+        }
+        .overlay(alignment: .trailing) {
+            if calendar.access == .unknown {
+                Button { calendar.requestAccess() } label: { Image(systemName: "calendar.badge.plus") }
+                    .buttonStyle(.borderless)
+                    .help("Show Availability from Calendar")
+                    .accessibilityLabel("Show Availability from Calendar")
+            }
+        }
+        .padding(.horizontal, 12).padding(.vertical, 8)
+    }
+
+    private func dial(_ value: String, sim: Int? = nil) {
+        let trimmed = value.trimmingCharacters(in: .whitespaces)
+        guard !trimmed.isEmpty else { return }
+        actions.call(trimmed, sim: sim)
+    }
+
+    private func availabilityLine(emails: [String]) -> String? {
+        calendar.availability(emails: emails).map(CalendarMath.describe)
+    }
+
+    // MARK: Recents
+
+    private var recents: some View {
+        Group {
+            if store.calls.isEmpty {
+                PhoneAppsStatusView(status: store.status(of: "calls"), empty: "No Recent Calls") { store.refresh("calls") }
+            } else {
+                List(selection: $selectedCall) {
+                    ForEach(groupedCalls, id: \.day) { group in
+                        Section(PhoneAppsFormat.dayHeader(group.day)) {
+                            ForEach(group.calls) { call in recentRow(call).tag(call.id) }
+                        }
+                    }
+                }
+                .listStyle(.inset)
+                .contextMenu(forSelectionType: Int64.self) { ids in
+                    if let call = store.calls.first(where: { ids.contains($0.id) }) { recentMenu(call) }
+                } primaryAction: { ids in
+                    if let call = store.calls.first(where: { ids.contains($0.id) }) { dial(call.number, sim: call.subID) }
+                }
+            }
+        }
+    }
+
+    private var groupedCalls: [(day: Date, calls: [PhoneCall])] {
+        let calendar = Calendar.current
+        var groups: [(day: Date, calls: [PhoneCall])] = []
+        for call in store.calls {
+            let day = calendar.startOfDay(for: call.date)
+            if groups.last?.day == day { groups[groups.count - 1].calls.append(call) } else { groups.append((day, [call])) }
+        }
+        return groups
+    }
+
+    private static func kindWord(_ kind: PhoneCall.Kind) -> String {
+        switch kind {
+        case .incoming: "Incoming"
+        case .outgoing: "Outgoing"
+        case .missed: "Missed"
+        case .rejected: "Declined"
+        case .other: "Call"
+        }
+    }
+
+    @ViewBuilder private func recentMenu(_ call: PhoneCall) -> some View {
+        if store.dualSIM {
+            ForEach(store.sims) { sim in Button("Call from \(sim.name)") { dial(call.number, sim: sim.subID) } }
+        } else {
+            Button("Call") { dial(call.number) }
+        }
+        Button("Message") { actions.message(call.number) }
+        if let contact = store.contact(forNumber: call.number) { Button("View Contact") { openContact = contact } }
+        Button("Copy Number") { copyToPasteboard(call.number) }
+    }
+
+    private func recentRow(_ call: PhoneCall) -> some View {
+        let name = call.name.isEmpty ? store.displayName(forNumber: call.number) : call.name
+        let contact = store.contact(forNumber: call.number)
+        var detail = Self.kindWord(call.kind)
+        if call.duration > 0 { detail += " · \(PhoneAppsFormat.duration(call.duration))" }
+        let availability = contact.flatMap { availabilityLine(emails: $0.emails) }
+        return HStack(spacing: 10) {
+            PhoneAvatar(name: name)
+            VStack(alignment: .leading, spacing: 1) {
+                Text(name.isEmpty ? call.number : name).font(.body)
+                    .foregroundStyle(call.kind == .missed ? PhoneAppsStyle.missed : Color.primary).lineLimit(1)
+                HStack(spacing: 4) {
+                    Text(detail)
+                    if let availability { Text("·"); Image(systemName: "calendar"); Text(availability) }
+                }
+                .font(.subheadline).foregroundStyle(PhoneAppsStyle.secondary).lineLimit(1)
+            }
+            Spacer(minLength: 6)
+            if store.dualSIM, let sim = store.sim(call.subID) { SimBadge(sim: sim) }
+            Text(call.date.formatted(date: .omitted, time: .shortened)).font(.subheadline).foregroundStyle(PhoneAppsStyle.secondary)
+            if let contact, hoveredCall == call.id || selectedCall == call.id {
+                Button { openContact = contact } label: { Image(systemName: "info.circle") }
+                    .buttonStyle(.borderless).foregroundStyle(Color.accentColor)
+                    .help("Details").accessibilityLabel("Details for \(name)")
+            }
+        }
+        .padding(.vertical, 4)
+        .onHover { hoveredCall = $0 ? call.id : (hoveredCall == call.id ? nil : hoveredCall) }
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel([name.isEmpty ? call.number : name, "\(Self.kindWord(call.kind).lowercased()) call",
+                             call.date.formatted(date: .omitted, time: .shortened), availability].compactMap { $0 }.joined(separator: ", "))
+    }
+
+    // MARK: Contacts
+
+    private var filteredContacts: [PhoneContact] {
+        let query = search.trimmingCharacters(in: .whitespaces).lowercased()
+        guard !query.isEmpty else { return store.contacts }
+        let digits = query.filter(\.isNumber)
+        return store.contacts.filter { contact in
+            contact.name.lowercased().contains(query) || (!digits.isEmpty && contact.numbers.contains { $0.number.filter(\.isNumber).contains(digits) })
+        }
+    }
+
+    private var contacts: some View {
+        VStack(spacing: 0) {
+            PhoneSearchField(prompt: "Search Contacts", text: $search, focus: $searchFocused).padding(10)
+            if store.contacts.isEmpty {
+                PhoneAppsStatusView(status: store.status(of: "contacts"), empty: "No Contacts") { store.refresh("contacts") }
+            } else if filteredContacts.isEmpty {
+                PhoneAppsStatusView(status: .ready, empty: "No results for “\(search)”") {}
+            } else {
+                let list = filteredContacts
+                List(selection: $selectedContact) {
+                    let favorites = search.isEmpty ? list.filter(\.starred) : []
+                    if !favorites.isEmpty {
+                        Section("Favorites") { ForEach(favorites) { contactRow($0).tag($0.id) } }
+                    }
+                    ForEach(letterGroups(list), id: \.letter) { group in
+                        Section(group.letter) { ForEach(group.contacts) { contactRow($0).tag($0.id) } }
+                    }
+                }
+                .listStyle(.inset)
+                .contextMenu(forSelectionType: Int64.self) { ids in
+                    if let contact = store.contacts.first(where: { ids.contains($0.id) }) {
+                        ForEach(contact.numbers, id: \.self) { number in
+                            Button("Call \(number.label.isEmpty ? number.number : number.label)") { dial(number.number) }
+                        }
+                        Button("Message") { actions.message(contact.numbers[0].number) }
+                        Button("Copy Number") { copyToPasteboard(contact.numbers[0].number) }
+                    }
+                } primaryAction: { ids in
+                    openContact = store.contacts.first { ids.contains($0.id) }
+                }
+            }
+        }
+    }
+
+    private func letterGroups(_ contacts: [PhoneContact]) -> [(letter: String, contacts: [PhoneContact])] {
+        var groups: [(letter: String, contacts: [PhoneContact])] = []
+        for contact in contacts {
+            let letter = contact.name.first.map { $0.isLetter ? String($0).uppercased() : "#" } ?? "#"
+            if groups.last?.letter == letter { groups[groups.count - 1].contacts.append(contact) } else { groups.append((letter, [contact])) }
+        }
+        return groups
+    }
+
+    private func contactRow(_ contact: PhoneContact) -> some View {
+        let availability = availabilityLine(emails: contact.emails)
+        return HStack(spacing: 10) {
+            PhoneAvatar(name: contact.name)
+            VStack(alignment: .leading, spacing: 1) {
+                Text(contact.name).font(.body).lineLimit(1)
+                if let availability { AvailabilityLabel(text: availability) }
+            }
+            Spacer()
+        }
+        .padding(.vertical, 4)
+        .accessibilityElement(children: .combine)
+    }
+
+    // MARK: Keypad
+
+    private static let keys: [(String, String)] = [
+        ("1", ""), ("2", "ABC"), ("3", "DEF"), ("4", "GHI"), ("5", "JKL"), ("6", "MNO"),
+        ("7", "PQRS"), ("8", "TUV"), ("9", "WXYZ"), ("*", ""), ("0", "+"), ("#", ""),
+    ]
+
+    private var keypad: some View {
+        VStack(spacing: 12) {
+            Spacer(minLength: 8)
+            TextField("Number", text: Binding(get: { number }, set: { number = String($0.filter { "0123456789*#+".contains($0) }.prefix(32)) }))
+                .textFieldStyle(.plain)
+                .font(.system(size: 28, weight: .light).monospacedDigit())
+                .multilineTextAlignment(.center)
+                .focused($numberFocused)
+                .onSubmit { dial(number) } // Return dials; the one path (ux 2026-11-23)
+                .padding(.horizontal, 24)
+            Group {
+                if let match = keypadMatch {
+                    Button { number = match.contact.numbers.first { $0.number.filter(\.isNumber).contains(number.filter(\.isNumber)) }?.number ?? number } label: {
+                        HStack(spacing: 4) {
+                            Text(match.contact.name).foregroundStyle(Color.primary)
+                            if let line = availabilityLine(emails: match.contact.emails) { Text("· \(line)") }
+                        }
+                    }
+                    .buttonStyle(.plain)
+                } else {
+                    Text(" ")
+                }
+            }
+            .font(.subheadline).foregroundStyle(PhoneAppsStyle.secondary).frame(height: 18)
+            Grid(horizontalSpacing: 12, verticalSpacing: 12) {
+                ForEach(0..<4) { row in
+                    GridRow {
+                        ForEach(0..<3) { column in
+                            let key = Self.keys[row * 3 + column]
+                            Button { number.append(key.0) } label: {
+                                VStack(spacing: -1) {
+                                    Text(key.0).font(.title2.weight(.light))
+                                    Text(key.1.isEmpty ? " " : key.1).font(.system(size: 9, weight: .semibold)).foregroundStyle(PhoneAppsStyle.secondary)
+                                }
+                                .frame(width: 60, height: 60)
+                                .background(Circle().fill(PhoneAppsStyle.key))
+                                .contentShape(Circle())
+                            }
+                            .buttonStyle(.plain)
+                            .accessibilityLabel(key.1.isEmpty ? key.0 : "\(key.0) \(key.1)")
+                        }
+                    }
+                }
+                GridRow {
+                    Color.clear.frame(width: 60, height: 60)
+                    if store.dualSIM {
+                        // One green button per SIM, as on the phone's dialer.
+                        HStack(spacing: 6) {
+                            ForEach(store.sims.prefix(2)) { sim in
+                                Button { dial(number, sim: sim.subID) } label: {
+                                    VStack(spacing: 1) {
+                                        Image(systemName: "phone.fill").font(.body)
+                                        Text("\(sim.slot + 1)").font(.system(size: 10, weight: .bold))
+                                    }
+                                    .foregroundStyle(.white)
+                                    .frame(width: 44, height: 60).background(Capsule().fill(PhoneAppsStyle.call))
+                                }
+                                .buttonStyle(.plain)
+                                .help("Call from \(sim.name)")
+                                .accessibilityLabel("Call from \(sim.name)")
+                            }
+                        }
+                        .frame(width: 100)
+                        .disabled(number.isEmpty)
+                    } else {
+                    Button { dial(number) } label: {
+                        Image(systemName: "phone.fill").font(.title2).foregroundStyle(.white)
+                            .frame(width: 60, height: 60).background(Circle().fill(PhoneAppsStyle.call))
+                    }
+                    .buttonStyle(.plain)
+                    .disabled(number.isEmpty)
+                    .accessibilityLabel("Call")
+                    }
+                    Button { if !number.isEmpty { number.removeLast() } } label: {
+                        Image(systemName: "delete.left").font(.title3).foregroundStyle(PhoneAppsStyle.secondary).frame(width: 60, height: 60)
+                    }
+                    .buttonStyle(.plain)
+                    .opacity(number.isEmpty ? 0 : 1)
+                    .accessibilityLabel("Delete")
+                }
+            }
+            Spacer(minLength: 8)
+        }
+        .onAppear { numberFocused = true }
+    }
+
+    private var keypadMatch: (contact: PhoneContact, Void)? {
+        let digits = number.filter(\.isNumber)
+        guard digits.count >= 3 else { return nil }
+        return store.contacts.first { $0.numbers.contains { $0.number.filter(\.isNumber).contains(digits) } }.map { ($0, ()) }
+    }
+}
+
+/// One contact: avatar, name, whether they are in a meeting, the actions, then their numbers.
+struct ContactDetailView: View {
+    let contact: PhoneContact
+    @ObservedObject var store: PhoneAppsStore
+    @ObservedObject var calendar: CalendarAvailability
+    let actions: PhoneAppsActions
+    var onBack: (() -> Void)?
+
+    var body: some View {
+        VStack(spacing: 0) {
+            if let onBack {
+                HStack {
+                    Button(action: onBack) { Label("Back", systemImage: "chevron.left") }
+                        .buttonStyle(.borderless)
+                        .keyboardShortcut(.escape, modifiers: [])
+                    Button("") { onBack() }.keyboardShortcut("[", modifiers: .command).hidden()
+                    Spacer()
+                }
+                .padding(.horizontal, 12).padding(.vertical, 8)
+                Divider()
+            }
+            ScrollView {
+                VStack(spacing: 10) {
+                    PhoneAvatar(name: contact.name, size: 72).padding(.top, 18)
+                    Text(contact.name).font(.title).multilineTextAlignment(.center)
+                    if let availability = calendar.availability(emails: contact.emails) {
+                        AvailabilityLabel(text: CalendarMath.describe(availability))
+                    }
+                    if let first = contact.numbers.first {
+                        HStack(spacing: 8) {
+                            CallMenu(store: store, number: first.number, actions: actions) { Label("Call", systemImage: "phone.fill") }
+                            Button { actions.message(first.number) } label: { Label("Message", systemImage: "message.fill") }
+                            Button { copyToPasteboard(first.number) } label: { Label("Copy Number", systemImage: "doc.on.doc") }
+                        }
+                        .buttonStyle(.bordered).controlSize(.large)
+                        .padding(.vertical, 6)
+                    }
+                    Form {
+                        Section {
+                            ForEach(contact.numbers, id: \.self) { number in
+                                LabeledContent(number.label.isEmpty ? "phone" : number.label) {
+                                    HStack(spacing: 12) {
+                                        Text(number.number).textSelection(.enabled)
+                                        Button { actions.message(number.number) } label: { Image(systemName: "message") }
+                                            .buttonStyle(.borderless).accessibilityLabel("Message \(number.number)")
+                                        CallMenu(store: store, number: number.number, actions: actions) { Image(systemName: "phone") }
+                                            .accessibilityLabel("Call \(number.number)")
+                                    }
+                                }
+                            }
+                        }
+                        if !contact.emails.isEmpty {
+                            Section {
+                                ForEach(contact.emails, id: \.self) { email in
+                                    LabeledContent("email") { Text(email).textSelection(.enabled) }
+                                }
+                            }
+                        }
+                    }
+                    .formStyle(.grouped)
+                    .scrollDisabled(true)
+                    .frame(minHeight: CGFloat(contact.numbers.count + contact.emails.count) * 36 + 80)
+                }
+                .padding(.horizontal, 8)
+            }
+        }
+        .background(Color(nsColor: .windowBackgroundColor))
+    }
+}
+
+/// The call in progress, as on the phone: who, how long (or what it is doing), and the phone's own
+/// buttons for it (Hang Up, Speaker, Mute, Answer…). The audio stays on the phone.
+struct InCallView: View {
+    @ObservedObject var store: PhoneAppsStore
+    let actions: PhoneAppsActions
+
+    private var name: String {
+        if let call = store.call { return call.caller.isEmpty ? "Unknown" : call.caller }
+        return store.dialing.map { store.displayName(forNumber: $0.number) } ?? ""
+    }
+
+    var body: some View {
+        TimelineView(.periodic(from: .now, by: 1)) { context in
+            VStack(spacing: 10) {
+                Spacer()
+                PhoneAvatar(name: name, size: 88)
+                Text(name).font(.title2.weight(.semibold)).lineLimit(1).padding(.horizontal, 20)
+                Text(status(at: context.date))
+                    .font(.body).monospacedDigit().foregroundStyle(store.dialing?.failed != nil ? PhoneAppsStyle.missed : PhoneAppsStyle.secondary)
+                    .multilineTextAlignment(.center).padding(.horizontal, 24)
+                Spacer()
+                buttons
+                Text("Audio stays on your phone").font(.caption).foregroundStyle(PhoneAppsStyle.secondary).padding(.top, 6)
+            }
+            .frame(maxWidth: .infinity)
+            .padding(.bottom, 24)
+        }
+        .accessibilityElement(children: .contain)
+    }
+
+    private func status(at now: Date) -> String {
+        if let call = store.call {
+            let app = call.applicationName.isEmpty || call.applicationName == "Phone" ? "" : "\(call.applicationName) · "
+            switch call.type {
+            case "incoming": return app + "Incoming call"
+            case "ongoing":
+                let time = store.callStartedAt.map { PhoneAppsFormat.duration(now.timeIntervalSince($0)) } ?? ""
+                let detail = call.detail.trimmingCharacters(in: .whitespaces)
+                return app + ([detail, time].filter { !$0.isEmpty }.joined(separator: " · "))
+            default: return app + "Call"
+            }
+        }
+        if let dialing = store.dialing { return dialing.failed ?? "Calling \(dialing.number)…" }
+        return ""
+    }
+
+    @ViewBuilder private var buttons: some View {
+        if let call = store.call {
+            HStack(spacing: 22) {
+                ForEach(call.actions) { action in
+                    let style = InCallButtonStyle.of(action.title)
+                    Button { actions.callAction(action) } label: {
+                        VStack(spacing: 6) {
+                            Image(systemName: style.symbol)
+                                .font(.system(size: 22, weight: .semibold))
+                                .foregroundStyle(style.tint == nil ? Color.primary : .white)
+                                .frame(width: 58, height: 58)
+                                .background(Circle().fill(style.tint ?? Color(nsColor: .quaternaryLabelColor)))
+                            Text(action.title).font(.caption).lineLimit(1)
+                        }
+                    }
+                    .buttonStyle(.plain)
+                    .disabled(call.actionSent)
+                    .keyboardShortcut(style.isHangUp ? .cancelAction : nil)
+                    .accessibilityLabel(action.title)
+                }
+            }
+            .opacity(call.actionSent ? 0.5 : 1)
+        } else if store.dialing?.failed != nil {
+            Button("Close") { store.dismissDialing() }.keyboardShortcut(.cancelAction)
+        } else {
+            // The phone has not reported the call yet: nothing to hang up here, the phone shows it.
+            ProgressView().controlSize(.small)
+            Button("Hide") { store.dismissDialing() }.buttonStyle(.link)
+        }
+    }
+}
+
+/// How a phone's call button looks, from its title (the phone's language: English and Czech).
+struct InCallButtonStyle: Equatable {
+    let symbol: String
+    let tint: Color?
+    let isHangUp: Bool
+
+    static func of(_ title: String) -> InCallButtonStyle {
+        let t = title.lowercased()
+        func has(_ words: String...) -> Bool { words.contains { t.contains($0) } }
+        if has("hang", "end", "decline", "reject", "ukonč", "zavěs", "odmít") {
+            return InCallButtonStyle(symbol: "phone.down.fill", tint: Color(nsColor: .systemRed), isHangUp: true)
+        }
+        if has("answer", "accept", "přijm", "přijí") { return InCallButtonStyle(symbol: "phone.fill", tint: PhoneAppsStyle.call, isHangUp: false) }
+        if has("speaker", "reproduktor") { return InCallButtonStyle(symbol: "speaker.wave.2.fill", tint: nil, isHangUp: false) }
+        if has("mute", "ztlum", "vypnout mikrofon") { return InCallButtonStyle(symbol: "mic.slash.fill", tint: nil, isHangUp: false) }
+        if has("video") { return InCallButtonStyle(symbol: "video.fill", tint: nil, isHangUp: false) }
+        return InCallButtonStyle(symbol: "circle.grid.2x2", tint: nil, isHangUp: false)
+    }
+}

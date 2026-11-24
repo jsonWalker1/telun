@@ -479,9 +479,12 @@ Android mirrors its notifications to exactly one Mac at a time, by choosing the
 session it sends on; the payloads are unchanged.
 
 - The target is the phone's preferred Mac while it is connected and notification
-  mirroring is offered to it. If a preferred Mac is set but offline or not
-  eligible, there is no target: nothing is sent to any other Mac. Only when no
-  Mac is preferred does the routed Mac serve as the target.
+  mirroring is offered to it. If it is offline or not eligible, the routed Mac is
+  the target, else the first eligible Mac (since 2026-11-23; before, a preferred
+  Mac that was offline meant no target at all). It is still exactly one Mac.
+  When the preferred Mac returns it is the target again: the fallback Mac gets
+  the empty `notifications.sync` below and the preferred one is reconciled. Media
+  Continuity keeps the strict rule (no fallback).
 - When a Mac becomes the target (including when it reconnects), Android re-posts
   every eligible notification as `resync` followed by a `notifications.sync`, all
   on that one session.
@@ -508,6 +511,62 @@ receivers ignore the field.
 re-post of a notification that already existed (reconnect or reconciliation):
 macOS replaces its delivered notification without a banner or sound. Absent or
 `false` keeps the normal alerting behaviour. Older receivers ignore the field.
+
+Together with `resync`, `notifications.post` may carry an optional boolean
+`missed`: the notification alerted on the phone while no Mac was the target.
+macOS still shows no banner or sound, but says once, after the reconciliation,
+how many were missed (one notch moment). Older receivers ignore the field.
+
+#### Phone & Messages on the Mac (Labs, 2026-11-23)
+
+Off by default on both devices (Android `labs.phoneApps.enabled`, which also needs
+READ_CONTACTS, READ_CALL_LOG, READ_SMS and SEND_SMS; macOS `settings.labs.phoneApps`).
+All five kinds travel only on the encrypted session with the routed peer (Android's
+FeatureRouter; macOS accepts them only from the routed session it asked).
+
+- `phone.request` (macOS → Android): `{"version":1,"what":"contacts|calls|threads|messages","requestId":"…","threadId":7,"before":<ms>}`.
+  `threadId` is required for `messages`; `before` pages older messages.
+- `phone.page` (Android → macOS): `{"version":1,"what":…,"requestId":…,"page":0,"pages":N,"more":false,"items":[…]}`,
+  each page under 24 KB of JSON so it fits one frame; or `{"version":1,"error":"off|permission|invalid|read_failed",…}`.
+  Contacts carry name, up to 6 numbers and 4 e-mails (the e-mails let the Mac match a
+  calendar in its own Calendar; they are never sent onwards). Calls: the last 200.
+  Threads: SMS conversations (MMS and RCS are not in the SMS provider). Messages: 60 per page.
+- `phone.changed` (Android → macOS): `{"version":1,"what":"messages|calls"}` after the SMS or
+  call log changed (debounced 1 s); the Mac asks again.
+- `sms.send` (macOS → Android): `{"version":1,"address":"+420…","body":"…","clientId":"…"}`;
+  the address must be 3–20 digits with an optional +, the body at most 2,000 characters.
+- `sms.sent` (Android → macOS): `{"version":1,"clientId":…,"ok":true}` or with `"error"`.
+
+Calls from these windows use `calls.request` as before. Nothing is stored on the Mac.
+
+MMS (2026-11-24, session only, never over BLE):
+
+- A message item may carry `"attachments":[{"part":<id>,"type":"image/jpeg","name":"…"}]`;
+  an MMS item's id is its MMS id + 2^40 and its `body` is its text. `phone.request` with
+  `"what":"media","part":<id>` is answered by `phone.media`
+  `{"version":1,"requestId":…,"part":…,"type":…,"index":i,"count":n,"data":"<base64>"}` —
+  at most 24,000 raw bytes per piece and 5 MB per part — or a `phone.page` error.
+- `mms.send` (macOS → Android) `{"version":1,"clientId":…,"address":…,"body":…,"type":…,"name":…,"size":n}`
+  is followed by `mms.chunk` `{"version":1,"clientId":…,"index":i,"data":"<base64>"}` in
+  order (24,000 raw bytes each). One attachment, at most 2 MB, of image/jpeg, png, gif,
+  audio/mp4, aac, amr, 3gpp, mpeg, video/mp4 or 3gpp. The phone builds an m-send-req and
+  sends it through SmsManager.sendMultimediaMessage; the answer is `sms.sent` (with
+  `"error":"too_large","max":<carrier limit>` when it does not fit).
+
+Dual SIM (2026-11-24): `phone.request` `"what":"sims"` returns the active SIMs
+(`subId`, `slot`, `name`, `color` "#RRGGBB", `defaultSms`, `defaultVoice`; never a number);
+message items and call items carry `subId` when the phone knows it. `sms.send`, `mms.send`
+and `calls.request` take an optional `subId`: an inactive one is refused (`"error":"sim"`;
+a call falls back to the phone's choice), and without it the phone chooses as before.
+
+Over the BLE link (2026-11-24): `phone.request` and `sms.send` (macOS → Android) and
+`phone.page`, `phone.changed` and `sms.sent` (Android → macOS) are in the BLE tables and
+travel over the link only while the phone has no session to that Mac. The phone answers
+only its preferred Mac there (the notification rule); macOS accepts them only from the
+phone its windows show. A link answer is one page of at most 4,000 bytes of items (the
+newest; `more` says older ones exist), a text in it is cut to 1,000 characters, and
+`contacts` and `calls` are refused with `"error":"wifi"`. Every message stays within the
+link's 8 KiB plaintext limit.
 
 #### macOS Clear All (`notifications.dismissMany`)
 

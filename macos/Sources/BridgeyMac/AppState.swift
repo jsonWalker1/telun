@@ -14,6 +14,8 @@ import Foundation
 /// A command on one device's card, in the card's order. What it does is AppActions' job.
 enum DeviceCommand: Equatable, CaseIterable {
     case clipboard, sendFiles, ring, stopRing, ping, callFromClipboard, linkToPhone, screenShare, webcam, stopWebcam
+    /// Labs: the routed phone's Phone and Messages apps.
+    case phoneApp, messagesApp
 }
 
 /// A telemetry value as the panel shows it: not offered, offered but not received yet, or received.
@@ -159,6 +161,7 @@ struct AppState: Equatable {
     var finishedSends: [String: FinishedSend] = [:]
     var clipboardArrival: ClipboardArrival?
     var notificationArrival: NotificationArrival?
+    var notificationStack = NotificationStack()
     /// Files received from phones, newest first (the panel lets you drag them out).
     var recentFiles: [RecentFile] = []
     /// Notch N3: the call that just ended or was missed (shown briefly).
@@ -216,6 +219,7 @@ struct CoreSnapshot {
     var webcamActive: Set<String> = []
     /// Labs ▸ Webcam on this Mac.
     var webcamEnabled = false
+    var phoneAppsEnabled = false
     /// Calls are on here and on the phone (PairingCoordinator.isFeatureAvailable(.calls)).
     var callsAvailable = false
     var notificationsAvailable = false
@@ -227,6 +231,7 @@ struct CoreSnapshot {
     var finishedSends: [String: FinishedSend] = [:]
     var clipboardArrival: ClipboardArrival?
     var notificationArrival: NotificationArrival?
+    var notificationStack = NotificationStack()
     var recentFiles: [RecentFile] = []
     var finishedCall: FinishedRemoteCall?
     var remoteCall: RemoteCallStatus?
@@ -270,6 +275,7 @@ enum AppStateProjector {
         state.finishedSends = core.finishedSends
         state.clipboardArrival = core.clipboardArrival
         state.notificationArrival = core.notificationArrival
+        state.notificationStack = core.notificationStack
         state.recentFiles = RecentFiles.existing(core.recentFiles)
         state.finishedCall = core.finishedCall
         state.remoteCall = core.remoteCall
@@ -318,6 +324,7 @@ enum AppStateProjector {
         if legacy && (core.webcamEnabled || core.webcamActive.contains(item.deviceID)) {
             commands.append(core.webcamActive.contains(item.deviceID) ? .stopWebcam : .webcam)
         }
+        if legacy && core.phoneAppsEnabled { commands += [.phoneApp, .messagesApp] }
         let offered: [FeatureApplicability.Feature] = [.clipboard, .files, .findDevice, .ping, .linkToPhone]
         return DeviceState(
             item: item,
@@ -455,6 +462,14 @@ protocol AppActions {
     func announceDeviceName(_ name: String)
     func applyCallAppVisibility()
     func clearNotificationHistory()
+    /// Labs, Phone & Messages turned off: windows close, the phone's data is dropped.
+    func phoneAppsTurnedOff()
+    /// PROD-10 notch stack: Dismiss also clears them on the phone.
+    func dismissPhoneNotifications(_ items: [PhoneNotification])
+    func openPhoneNotification(_ item: PhoneNotification)
+    /// A click on a message in the notch: the app's click rule (a Mac app, a URL, the phone, ask).
+    func clickPhoneNotification(_ item: PhoneNotification)
+    func replyToPhoneNotification(_ item: PhoneNotification, text: String)
     /// Recently Received: off the list only, the files stay where they were saved.
     func removeRecentFiles(_ urls: [URL]?)
     func exportDiagnostics()
@@ -480,6 +495,8 @@ struct PairingActions: AppActions {
         case .screenShare: if pairing.requireNetwork(deviceID) { pairing.showScreenShareWindow() }
         case .webcam: if pairing.requireNetwork(deviceID) { pairing.requestWebcam() }
         case .stopWebcam: pairing.stopWebcam()
+        case .phoneApp: pairing.showPhoneApp()
+        case .messagesApp: pairing.showMessagesApp()
         }
     }
 
@@ -521,6 +538,11 @@ struct PairingActions: AppActions {
     func announceDeviceName(_ name: String) { pairing.updateDeviceName(name) }
     func applyCallAppVisibility() { pairing.applyCallAppVisibility() }
     func clearNotificationHistory() { pairing.clearNotificationHistory() }
+    func phoneAppsTurnedOff() { pairing.phoneAppsTurnedOff() }
+    func dismissPhoneNotifications(_ items: [PhoneNotification]) { pairing.dismissPhoneNotifications(items) }
+    func openPhoneNotification(_ item: PhoneNotification) { pairing.openPhoneNotification(item) }
+    func clickPhoneNotification(_ item: PhoneNotification) { pairing.clickPhoneNotification(item) }
+    func replyToPhoneNotification(_ item: PhoneNotification, text: String) { pairing.replyToPhoneNotification(item, text: text) }
     func removeRecentFiles(_ urls: [URL]?) { pairing.removeRecentFiles(urls) }
     func exportDiagnostics() { pairing.exportDiagnostics() }
     func revealDiagnostics() { pairing.revealDiagnosticsFolder() }

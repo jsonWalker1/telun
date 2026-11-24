@@ -51,6 +51,8 @@ extension DeviceCommand {
         case .screenShare: ("Screen", "rectangle.on.rectangle", "Show the screen of \(deviceName)")
         case .webcam: ("Webcam", "web.camera", "Use the camera of \(deviceName) as a webcam")
         case .stopWebcam: ("Stop", "stop.circle", "Stop the webcam on \(deviceName)")
+        case .phoneApp: ("Phone", "phone", "Open the Phone app of \(deviceName)")
+        case .messagesApp: ("Messages", "message", "Open the messages of \(deviceName)")
         }
     }
 }

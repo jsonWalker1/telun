@@ -14,7 +14,8 @@ import PackageDescription
 // file changes, so directories discovered at evaluation time would go unnoticed after a move.
 
 /// Feature domains that have moved into features/<name>/ (keep in sync with android/app/build.gradle.kts).
-let features = ["calls", "clipboard", "files", "find", "handoff", "media", "notifications", "photos", "ping", "screen-share", "telemetry"]
+/// A new features/<name>/tests directory is seen only after the manifest is evaluated again (edit this file).
+let features = ["calls", "clipboard", "files", "find", "handoff", "media", "notifications", "phone-apps", "photos", "ping", "screen-share", "telemetry"]
 
 /// Platform adapter directories that have moved into platform/macos/.
 let platformSources = ["platform/macos/transport"]

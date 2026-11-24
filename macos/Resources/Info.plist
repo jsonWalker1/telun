@@ -24,6 +24,12 @@
     <string>Telun discovers and connects to your paired Android devices on your local network.</string>
     <key>NSAppleEventsUsageDescription</key>
     <string>When you enable media controls, Telun controls your selected Music or Spotify player and shares now-playing information with your paired phone. When you send a Pages, Numbers or Keynote document to your phone, Telun asks that app to make a Word, Excel or PowerPoint copy.</string>
+    <key>NSCalendarsFullAccessUsageDescription</key>
+    <string>Telun shows your next meeting next to a call, and whether the person you call is in a meeting when their calendar is in Calendar. It stays on this Mac.</string>
+    <key>NSMicrophoneUsageDescription</key>
+    <string>Telun uses the microphone only while you record a voice message in Messages, and sends it to your phone as an MMS. Nothing is kept on this Mac.</string>
+    <key>NSCalendarsUsageDescription</key>
+    <string>Telun shows your next meeting next to a call, and whether the person you call is in a meeting when their calendar is in Calendar. It stays on this Mac.</string>
     <key>NSPhotoLibraryAddUsageDescription</key>
     <string>When you turn on photo &amp; video sync, or adding received photos to Photos, Telun adds photos and videos from your paired phone to your Photos library.</string>
     <key>NSBonjourServices</key>
@@ -51,6 +57,14 @@
             <string>dev.bridgey.mac.phone</string>
             <key>CFBundleURLSchemes</key>
             <array><string>tel</string></array>
+        </dict>
+        <dict>
+            <key>CFBundleTypeRole</key>
+            <string>Viewer</string>
+            <key>CFBundleURLName</key>
+            <string>dev.bridgey.mac.apps</string>
+            <key>CFBundleURLSchemes</key>
+            <array><string>telun</string></array>
         </dict>
     </array>
     <!-- Share ▸ Telun: macOS lets a sandboxed Share Extension hand files only to an app that

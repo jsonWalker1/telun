@@ -141,6 +141,8 @@ final class BridgeySettings: ObservableObject {
     @Published private(set) var webcamLens: String
     /// Labs (2026-11-23): the Webcam button in the notch and panel. Off.
     @Published private(set) var webcamEnabled: Bool
+    /// Labs (2026-11-23): the phone's Phone and Messages apps in their own windows.
+    @Published private(set) var phoneAppsEnabled: Bool
     @Published private(set) var webcamQuality: String
     /// The notch suggests the file you're working on, to send in one click (ux 2026-11-22). On.
     @Published private(set) var suggestWorkingFile: Bool
@@ -178,6 +180,7 @@ final class BridgeySettings: ObservableObject {
         groupReceivedFiles = storedDefaults.object(forKey: "settings.files.groupReceived") as? Bool ?? true
         webcamLens = storedDefaults.string(forKey: "settings.webcam.lens") ?? "1×"
         webcamEnabled = storedDefaults.bool(forKey: "settings.labs.webcam")
+        phoneAppsEnabled = storedDefaults.bool(forKey: "settings.labs.phoneApps")
         webcamQuality = storedDefaults.string(forKey: "settings.webcam.quality") ?? "1080p"
         suggestWorkingFile = storedDefaults.object(forKey: "settings.files.suggestWorking") as? Bool ?? true
         addReceivedToPhotos = storedDefaults.bool(forKey: "settings.files.addToPhotos")
@@ -249,6 +252,11 @@ final class BridgeySettings: ObservableObject {
     func setSuggestWorkingFile(_ suggest: Bool) {
         defaults.set(suggest, forKey: "settings.files.suggestWorking")
         suggestWorkingFile = suggest
+    }
+
+    func setPhoneAppsEnabled(_ enabled: Bool) {
+        defaults.set(enabled, forKey: "settings.labs.phoneApps")
+        phoneAppsEnabled = enabled
     }
 
     func setWebcamEnabled(_ enabled: Bool) {

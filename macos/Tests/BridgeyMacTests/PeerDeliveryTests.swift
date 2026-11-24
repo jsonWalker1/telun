@@ -124,12 +124,12 @@ final class PeerDeliveryTests: XCTestCase {
         XCTAssertEqual(PeerDelivery.bleKindsMacToPhone,
                        ["media.remote.action", "notifications.action", "notifications.dismiss", "notifications.dismissMany", "clipboard.update", "clipboard.rich", "clipboard.ack",
                         "clipboard.rejected", "battery.update", "telemetry.update", "telemetry.subscribe", "telemetry.unsubscribe",
-                        "find.start", "find.stop", "find.started", "find.stopped"])
+                        "find.start", "find.stop", "find.started", "find.stopped", "phone.request", "sms.send"])
         XCTAssertEqual(PeerDelivery.bleKindsPhoneToMac,
                        ["media.remote.state", "media.remote.action.ack", "notifications.post", "notifications.remove",
                        "clipboard.update", "clipboard.rich", "clipboard.ack", "clipboard.rejected", "battery.update",
                        "telemetry.update", "telemetry.subscribe", "telemetry.unsubscribe",
-                       "find.start", "find.stop", "find.started", "find.stopped"])
+                       "find.start", "find.stop", "find.started", "find.stopped", "phone.page", "phone.changed", "sms.sent"])
         // BLE CONTROL PLANE: never sync, large data or session control (dismissals: D3, Mac -> phone only).
         for kind in ["notifications.sync", "files.offer", "files.chunk",
                      "video.offer", "input.offer", "calls.request", "features.update", "ping.request"] {

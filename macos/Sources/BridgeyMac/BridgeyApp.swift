@@ -70,7 +70,8 @@ struct BridgeyApp: App {
                                                             remoteRoutable: { [weak pairing] in pairing?.mediaRemoteRoutable() ?? false },
                                                             record: { [weak pairing] event, outcome in pairing?.recordMediaDiagnostic(event: event, outcome: outcome) })
         phoneURLHandler.configure(onCall: { [weak pairing] number in pairing?.sendCallWhenConnected(number) },
-                                  onFiles: { [weak fileSend] urls in fileSend?.send(urls) })
+                                  onFiles: { [weak fileSend] urls in fileSend?.send(urls) },
+                                  onAppLink: { [weak pairing] link in pairing?.openAppLink(link) })
     }
 
     var body: some Scene {
@@ -941,6 +942,7 @@ private struct SettingsView: View {
     @State private var photosDenied = false
     @State private var selectedDeviceID: String?
     @State private var phoneLinkStatus: String?
+    @State private var launcherStatus: String?
     @State private var showingHistory = false
 
     private var state: AppState { appState.state }
@@ -1312,6 +1314,31 @@ private struct SettingsView: View {
     @ViewBuilder private var labs: some View {
         Section {
             Text("Early features. They may change or go away.").font(.caption).foregroundStyle(.secondary)
+        }
+        Section("Phone & Messages") {
+            Toggle(isOn: Binding(get: { settings.phoneAppsEnabled }, set: { enabled in
+                settings.setPhoneAppsEnabled(enabled)
+                if !enabled { actions.phoneAppsTurnedOff() }
+            })) {
+                VStack(alignment: .leading, spacing: 1) {
+                    Text("Phone & Messages · Labs")
+                    Text("Your phone's Phone and Messages apps on this Mac: keypad, recent calls, contacts and text messages (SMS). Calls start on your phone; tap Call there. Chats (RCS) and MMS are not shown. Meetings come from Calendar on this Mac. Turn it on on the phone too (Labs). Nothing is stored on this Mac.")
+                        .font(.caption).foregroundStyle(.secondary)
+                }
+            }
+            if settings.phoneAppsEnabled {
+                LabeledContent {
+                    Button(PhoneAppsLaunchers.installed ? "Update" : "Add to Applications") {
+                        launcherStatus = PhoneAppsLaunchers.install() ?? "Added to Applications in your home folder. Drag them to the Dock to keep them there."
+                    }
+                } label: {
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text("Telun Phone and Telun Messages")
+                        Text(launcherStatus ?? "Their own icons in Launchpad, Spotlight and the Dock. They open these windows in Telun.")
+                            .font(.caption).foregroundStyle(.secondary)
+                    }
+                }
+            }
         }
         Section("Webcam") {
             Toggle(isOn: Binding(get: { settings.webcamEnabled }, set: { settings.setWebcamEnabled($0) })) {

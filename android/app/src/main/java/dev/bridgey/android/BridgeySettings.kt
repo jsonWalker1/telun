@@ -64,6 +64,8 @@ data class BridgeySettingsState(
     val cameraRingEnabled: Boolean = false,
     /** Labs (2026-11-23): the phone as the Mac's webcam; off, the Mac's requests are ignored. */
     val webcamEnabled: Boolean = false,
+    /** Labs (2026-11-23): this phone's Phone and Messages apps on the Mac; needs contacts, call log and SMS. */
+    val phoneAppsEnabled: Boolean = false,
     /** User 2026-11-23: a folder from a Mac stops at this size; 0 = no limit. */
     val folderLimitGb: Int = BridgeySettings.DEFAULT_FOLDER_LIMIT_GB,
     val autoPocketDetectionEnabled: Boolean,
@@ -165,6 +167,11 @@ class BridgeySettings internal constructor(private val preferences: SharedPrefer
     fun setWebcamEnabled(enabled: Boolean) {
         preferences.edit().putBoolean(KEY_WEBCAM_ENABLED, enabled).apply()
         mutableState.value = mutableState.value.copy(webcamEnabled = enabled)
+    }
+
+    fun setPhoneAppsEnabled(enabled: Boolean) {
+        preferences.edit().putBoolean(KEY_PHONE_APPS_ENABLED, enabled).apply()
+        mutableState.value = mutableState.value.copy(phoneAppsEnabled = enabled)
     }
 
     fun setFolderLimitGb(gb: Int) {
@@ -287,6 +294,7 @@ class BridgeySettings internal constructor(private val preferences: SharedPrefer
             filesApp = preferences.getString(KEY_FILES_APP, FilesApp.AUTO) ?: FilesApp.AUTO,
             cameraRingEnabled = preferences.getBoolean(KEY_CAMERA_RING_ENABLED, false),
             webcamEnabled = preferences.getBoolean(KEY_WEBCAM_ENABLED, false),
+            phoneAppsEnabled = preferences.getBoolean(KEY_PHONE_APPS_ENABLED, false),
             folderLimitGb = preferences.getInt(KEY_FOLDER_LIMIT_GB, DEFAULT_FOLDER_LIMIT_GB)
                 .takeIf { it in FOLDER_LIMIT_CHOICES_GB } ?: DEFAULT_FOLDER_LIMIT_GB,
             autoPocketDetectionEnabled = preferences.getBoolean(KEY_AUTO_POCKET_DETECTION_ENABLED, false),
@@ -311,6 +319,7 @@ class BridgeySettings internal constructor(private val preferences: SharedPrefer
         private const val KEY_GOOGLE_APPS_OFFERED = "files.google_apps_offered"
         private const val KEY_CAMERA_RING_ENABLED = "camera_ring.enabled"
         private const val KEY_WEBCAM_ENABLED = "labs.webcam.enabled"
+        private const val KEY_PHONE_APPS_ENABLED = "labs.phoneApps.enabled"
         private const val KEY_FOLDER_LIMIT_GB = "files.folder.limit.gb"
         const val DEFAULT_FOLDER_LIMIT_GB = 5
         /** The choices in Settings ▸ General; 0 = no limit. */

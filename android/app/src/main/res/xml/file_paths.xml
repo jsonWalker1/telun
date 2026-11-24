@@ -3,4 +3,8 @@
     <cache-path
         name="diagnostics"
         path="diagnostics/" />
+    <!-- Phone & Messages: an outgoing MMS for the phone's MMS service, deleted once sent. -->
+    <cache-path
+        name="mms"
+        path="mms/" />
 </paths>

@@ -32,7 +32,8 @@ internal fun normalizedPhoneNumber(value: String): String? {
 }
 
 internal class RemoteCallRequest(private val context: Context) {
-    fun execute(number: String, directEnabled: Boolean): RemoteCallResult {
+    /** [account]: the SIM to call from (dual SIM); null lets the phone choose. */
+    fun execute(number: String, directEnabled: Boolean, account: android.telecom.PhoneAccountHandle? = null): RemoteCallResult {
         val normalized = normalizedPhoneNumber(number) ?: return RemoteCallResult.REJECTED
         val uri = Uri.fromParts("tel", normalized, null)
         val canCallDirectly = directEnabled &&
@@ -40,7 +41,8 @@ internal class RemoteCallRequest(private val context: Context) {
             !isEmergencyNumber(normalized)
         if (canCallDirectly) {
             return runCatching {
-                context.getSystemService(TelecomManager::class.java).placeCall(uri, android.os.Bundle.EMPTY)
+                val extras = android.os.Bundle().apply { account?.let { putParcelable(TelecomManager.EXTRA_PHONE_ACCOUNT_HANDLE, it) } }
+                context.getSystemService(TelecomManager::class.java).placeCall(uri, extras)
                 RemoteCallResult.STARTED
             }.getOrDefault(RemoteCallResult.REJECTED)
         }
@@ -55,6 +57,7 @@ internal class RemoteCallRequest(private val context: Context) {
         dialIntent.setClass(context, ConfirmCallActivity::class.java)
         dialIntent.data = uri // Distinct PendingIntent identity for each validated number.
         dialIntent.putExtra("number", normalized)
+        account?.let { dialIntent.putExtra(TelecomManager.EXTRA_PHONE_ACCOUNT_HANDLE, it) }
         dialIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         val pendingIntent = PendingIntent.getActivity(
             context,
@@ -101,7 +104,11 @@ class ConfirmCallActivity : android.app.Activity() {
         super.onCreate(savedInstanceState)
         val number = intent.getStringExtra("number")?.let(::normalizedPhoneNumber)
         if (number != null) {
-            runCatching { startActivity(Intent(Intent.ACTION_DIAL, Uri.fromParts("tel", number, null))) }
+            val dial = Intent(Intent.ACTION_DIAL, Uri.fromParts("tel", number, null))
+            // The SIM chosen on the Mac, when there was one (the dialer may still ask).
+            @Suppress("DEPRECATION") intent.getParcelableExtra<android.telecom.PhoneAccountHandle>(TelecomManager.EXTRA_PHONE_ACCOUNT_HANDLE)
+                ?.let { dial.putExtra(TelecomManager.EXTRA_PHONE_ACCOUNT_HANDLE, it) }
+            runCatching { startActivity(dial) }
                 .onFailure { android.widget.Toast.makeText(this, "No dialer available", android.widget.Toast.LENGTH_SHORT).show() }
         }
         finish()

@@ -135,12 +135,14 @@ class PeerDeliveryTest {
             "clipboard.update", "clipboard.rich", "clipboard.ack", "clipboard.rejected",
             "battery.update", "telemetry.update", "telemetry.subscribe", "telemetry.unsubscribe",
             "find.start", "find.stop", "find.started", "find.stopped",
+            "phone.request", "sms.send",
         ), PeerDelivery.BLE_KINDS_MAC_TO_PHONE)
         assertEquals(
             setOf("media.remote.state", "media.remote.action.ack", "notifications.post", "notifications.remove",
                 "clipboard.update", "clipboard.rich", "clipboard.ack", "clipboard.rejected", "battery.update",
                 "telemetry.update", "telemetry.subscribe", "telemetry.unsubscribe",
-                "find.start", "find.stop", "find.started", "find.stopped"),
+                "find.start", "find.stop", "find.started", "find.stopped",
+                "phone.page", "phone.changed", "sms.sent"),
             PeerDelivery.BLE_KINDS_PHONE_TO_MAC,
         )
         // BLE CONTROL PLANE: never sync; large data never (dismissals: D3, Mac -> phone only).

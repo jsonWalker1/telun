@@ -51,6 +51,8 @@ internal object PeerDelivery {
         // Telemetry of the shown peer (subscribe/unsubscribe, small state values); both ways.
         "telemetry.update", "telemetry.subscribe", "telemetry.unsubscribe",
         "find.start", "find.stop", "find.started", "find.stopped",
+        // Phone & Messages (Labs): the preferred Mac's requests and texts over its link (PhoneAppsProtocol.kt).
+        "phone.request", "sms.send",
     )
     val BLE_KINDS_PHONE_TO_MAC: Set<String> = setOf(
         "media.remote.state", "media.remote.action.ack",
@@ -61,6 +63,8 @@ internal object PeerDelivery {
         // Telemetry of the shown peer (subscribe/unsubscribe, small state values); both ways.
         "telemetry.update", "telemetry.subscribe", "telemetry.unsubscribe",
         "find.start", "find.stop", "find.started", "find.stopped",
+        // Phone & Messages (Labs): one small page per request, change hints, the text's outcome.
+        "phone.page", "phone.changed", "sms.sent",
     )
 
     /**

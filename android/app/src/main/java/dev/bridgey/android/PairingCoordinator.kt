@@ -190,6 +190,8 @@ class PairingCoordinator(
     val webcamRequest: StateFlow<WebcamRequest?> = mutableWebcamRequest.asStateFlow()
     /** UP-3 POC: feature messages checked in one place (see FeatureRouter). Registered in init. */
     private val features = FeatureRouter(Crypto::decrypt)
+    /** Labs: this phone's Phone and Messages apps on the routed Mac (PhoneAppsProtocol). */
+    private val phoneApps = PhoneAppsData(appContext)
 
     private fun routerView(current: Session) = object : FeatureRouter.SessionView {
         override val id get() = current.id
@@ -206,6 +208,200 @@ class PairingCoordinator(
                           "input.offer", "input.accept", "input.reject", "input.stop", handle = ::receiveVideoChannelMessage)
         features.register("screenshare.remoteStart", invalid = FeatureRouter.Invalid.END_SESSION, handle = ::receiveRemoteScreenShareStart)
         features.register("screenshare.remoteStop", invalid = FeatureRouter.Invalid.END_SESSION, handle = ::receiveRemoteScreenShareStop)
+        features.register("phone.request", "sms.send", maxBytes = 8_192, handle = ::receivePhoneAppsMessage)
+        // MMS from the Mac: the header, then the attachment in pieces (base64), over the session only.
+        features.register("mms.send", "mms.chunk", maxBytes = 48_000, handle = ::receivePhoneAppsMessage)
+    }
+
+    /**
+     * Labs, Phone & Messages on the Mac: answers the routed Mac's `phone.request` in pages and sends
+     * an SMS on `sms.send`. Off, or without the permissions, the Mac is told why and nothing is read.
+     */
+    /** Where a Phone & Messages request came from, and where its answers go: that session, or the
+     *  preferred Mac's BLE link while there is no session (Labs 2026-11-24). */
+    private sealed interface PhoneAppsOrigin {
+        data class OverSession(val session: Session) : PhoneAppsOrigin
+        data class OverLink(val deviceId: String) : PhoneAppsOrigin
+    }
+
+    private fun receivePhoneAppsMessage(inbound: FeatureRouter.Inbound) {
+        // The router hands over only the routed Mac's messages, on its reader thread: every answer is
+        // bound to this session and dropped if the route moves while the phone reads or sends (QA D1).
+        val origin = activeSession ?: return
+        handlePhoneApps(PhoneAppsOrigin.OverSession(origin), inbound.kind, inbound.payload)
+    }
+
+    /** Over BLE only the preferred Mac, as for notifications (NotificationBle.kt). */
+    private fun phoneAppsLinkAllowed(deviceId: String): Boolean = deviceId == settings.state.value.preferredDeviceId
+
+    private fun receiveLinkPhoneApps(sender: String, kind: String, plaintext: ByteArray) {
+        if (!phoneAppsLinkAllowed(sender)) {
+            diagnostics.record("phone_apps", "ble_message_ignored", outcome = "not_preferred", peer = sender)
+            return
+        }
+        val payload = runCatching { JSONObject(plaintext.toString(Charsets.UTF_8)) }.getOrNull() ?: return
+        handlePhoneApps(PhoneAppsOrigin.OverLink(sender), kind, payload)
+    }
+
+    private fun handlePhoneApps(origin: PhoneAppsOrigin, kind: String, payload: JSONObject) {
+        val overLink = origin is PhoneAppsOrigin.OverLink
+        val request = if (kind == "phone.request") PhoneAppsProtocol.parseRequest(payload) else null
+        val refusal = when {
+            !settings.state.value.phoneAppsEnabled -> "off"
+            !phoneApps.hasPermissions() -> "permission"
+            else -> null
+        }
+        if (kind == "mms.send" || kind == "mms.chunk") {
+            if (origin is PhoneAppsOrigin.OverSession) receiveMms(origin, kind, payload, refusal)
+            return
+        }
+        if (kind == "sms.send") {
+            val send = PhoneAppsProtocol.parseSend(payload)
+            val clientId = send?.clientId ?: payload.optString("clientId").take(64)
+            fun answer(ok: Boolean, error: String?) = sendPhoneApps(origin, "sms.sent",
+                JSONObject().put("version", 1).put("clientId", clientId).put("ok", ok).apply { error?.let { put("error", it) } })
+            when {
+                refusal != null -> answer(false, refusal)
+                send == null -> answer(false, "invalid")
+                send.subId != null && !phoneApps.isActiveSim(send.subId) -> answer(false, "sim")
+                else -> {
+                    android.util.Log.i("Bridgey", "PHONE_APPS sms send parts=${send.body.length / 153 + 1} link=$overLink")
+                    phoneApps.sendSms(send.address, send.body, send.subId) { ok, error -> answer(ok, error) }
+                }
+            }
+            return
+        }
+        if (refusal != null || request == null) {
+            sendPhoneApps(origin, "phone.page", PhoneAppsProtocol.errorPayload(request, refusal ?: "invalid"))
+            return
+        }
+        if (overLink && !PhoneAppsProtocol.fitsLink(request.what)) {
+            sendPhoneApps(origin, "phone.page", PhoneAppsProtocol.errorPayload(request, "wifi"))
+            return
+        }
+        if (request.what == PhoneAppsProtocol.What.MEDIA) {
+            scope.launch {
+                val media = phoneApps.mediaPart(request.part!!)
+                if (media == null) {
+                    sendPhoneApps(origin, "phone.page", PhoneAppsProtocol.errorPayload(request, "media_unavailable"))
+                    return@launch
+                }
+                val (type, bytes) = media
+                val count = maxOf(1, (bytes.size + MmsOutgoing.CHUNK_BYTES - 1) / MmsOutgoing.CHUNK_BYTES)
+                for (index in 0 until count) {
+                    val piece = bytes.copyOfRange(index * MmsOutgoing.CHUNK_BYTES, minOf(bytes.size, (index + 1) * MmsOutgoing.CHUNK_BYTES))
+                    sendPhoneApps(origin, "phone.media", PhoneAppsProtocol.mediaPayload(request, type, index, count, piece))
+                }
+                android.util.Log.i("Bridgey", "PHONE_APPS media sent bytes=${bytes.size} pieces=$count")
+            }
+            return
+        }
+        scope.launch {
+            val (items, more) = runCatching {
+                when (request.what) {
+                    PhoneAppsProtocol.What.CONTACTS -> phoneApps.contacts() to false
+                    PhoneAppsProtocol.What.CALLS -> phoneApps.calls() to false
+                    PhoneAppsProtocol.What.THREADS -> phoneApps.threads() to false
+                    PhoneAppsProtocol.What.MESSAGES -> phoneApps.messages(request.threadId!!, request.before)
+                    PhoneAppsProtocol.What.MEDIA -> emptyList<JSONObject>() to false
+                    PhoneAppsProtocol.What.SIMS -> phoneApps.sims() to false
+                }
+            }.getOrElse {
+                android.util.Log.w("Bridgey", "PHONE_APPS read failed what=${request.what.wire} error=${it.javaClass.simpleName}")
+                sendPhoneApps(origin, "phone.page", PhoneAppsProtocol.errorPayload(request, "read_failed"))
+                return@launch
+            }
+            val hidden = if (request.what == PhoneAppsProtocol.What.MESSAGES && request.before == null) phoneApps.hiddenInThread(request.threadId!!) else 0
+            if (overLink) {
+                val (page, cut) = PhoneAppsProtocol.linkPage(items)
+                sendPhoneApps(origin, "phone.page", PhoneAppsProtocol.pagePayload(request, 0, 1, page, more = more || cut, hidden = hidden))
+                android.util.Log.i("Bridgey", "PHONE_APPS answered over link what=${request.what.wire} items=${page.size} of=${items.size}")
+                return@launch
+            }
+            val pages = PhoneAppsProtocol.pages(items)
+            pages.forEachIndexed { index, page ->
+                sendPhoneApps(origin, "phone.page", PhoneAppsProtocol.pagePayload(request, index, pages.size, page, more = more && index == pages.lastIndex,
+                                                                                  hidden = if (index == 0) hidden else 0))
+            }
+            android.util.Log.i("Bridgey", "PHONE_APPS answered what=${request.what.wire} items=${items.size} pages=${pages.size}")
+        }
+    }
+
+    /** The MMS the Mac is sending right now (one at a time; a new one replaces it). */
+    private var mmsIncoming: MmsOutgoing? = null
+    private val mmsLock = Any()
+
+    private fun receiveMms(origin: PhoneAppsOrigin.OverSession, kind: String, payload: JSONObject, refusal: String?) {
+        val clientId = payload.optString("clientId").take(64)
+        fun answer(ok: Boolean, error: String?, max: Int? = null) = sendPhoneApps(origin, "sms.sent",
+            JSONObject().put("version", 1).put("clientId", clientId).put("ok", ok)
+                .apply { error?.let { put("error", it) }; max?.let { put("max", it) } })
+        if (refusal != null) { answer(false, refusal); return }
+        val ready: MmsOutgoing = synchronized(mmsLock) {
+            if (kind == "mms.send") {
+                val mms = MmsOutgoing.parse(payload) ?: run { answer(false, "invalid"); return }
+                if (mms.subId != null && !phoneApps.isActiveSim(mms.subId)) { answer(false, "sim"); return }
+                val max = phoneApps.maxMmsBytes()
+                // The SMIL, headers and text take about a kilobyte besides the attachment.
+                if (mms.size + mms.body.toByteArray().size + 1_024 > max) { answer(false, "too_large", max); return }
+                mmsIncoming = mms
+                return
+            }
+            val mms = mmsIncoming?.takeIf { it.clientId == clientId && System.currentTimeMillis() - it.createdAt < 180_000 }
+                ?: return
+            val bytes = runCatching { android.util.Base64.decode(payload.optString("data"), android.util.Base64.NO_WRAP) }.getOrNull()
+            if (bytes == null || bytes.size > MmsOutgoing.CHUNK_BYTES || !mms.add(payload.optInt("index", -1), bytes)) {
+                mmsIncoming = null
+                answer(false, "invalid")
+                return
+            }
+            if (!mms.complete) return
+            mmsIncoming = null
+            mms
+        }
+        val pdu = MmsPdu.sendRequest(ready.address, ready.body, listOf(ready.part()))
+        android.util.Log.i("Bridgey", "PHONE_APPS mms send type=${ready.contentType} bytes=${pdu.size}")
+        phoneApps.sendMms(pdu, ready.subId) { ok, error ->
+            android.util.Log.i("Bridgey", "PHONE_APPS mms sent ok=$ok error=${error ?: "-"}")
+            answer(ok, error)
+        }
+    }
+
+    /** Where a change hint goes: the routed session, else the preferred Mac's BLE link. */
+    private fun phoneAppsWatchOrigin(): PhoneAppsOrigin? {
+        activeSession?.let { return PhoneAppsOrigin.OverSession(it) }
+        val preferred = settings.state.value.preferredDeviceId ?: return null
+        val linked = synchronized(bleLock) { blePeripheral }?.status()?.links?.containsKey(preferred) == true
+        return if (linked) PhoneAppsOrigin.OverLink(preferred) else null
+    }
+
+    /** Session: in order on its outbox (pages must arrive in sequence), only while it is still the
+     *  routed session. Link: one message to the preferred Mac, within the link's message size. */
+    private fun sendPhoneApps(origin: PhoneAppsOrigin?, kind: String, payload: JSONObject) {
+        val bytes = payload.toString().toByteArray(Charsets.UTF_8)
+        when (origin) {
+            null -> return
+            is PhoneAppsOrigin.OverLink -> {
+                if (!phoneAppsLinkAllowed(origin.deviceId)) return
+                if (bytes.size > BleWire.MAX_MESSAGE_PLAINTEXT) {
+                    diagnostics.record("phone_apps", "ble_message_not_sent", outcome = "too_large", peer = origin.deviceId)
+                    return
+                }
+                synchronized(bleLock) { blePeripheral }?.sendMessage(origin.deviceId, kind, bytes)
+            }
+            is PhoneAppsOrigin.OverSession -> {
+                val current = origin.session
+                if (activeSession !== current) return
+                val key = current.pairingKey ?: return
+                if (mutableState.value !is PairingState.Connected) return
+                current.outbox.enqueue {
+                    if (activeSession !== current) return@enqueue
+                    val encrypted = Crypto.encrypt(key, bytes)
+                    current.send(Message(kind = kind, sessionId = current.id, messageId = UUID.randomUUID().toString(),
+                                         nonce = encrypted.nonce, ciphertext = encrypted.ciphertext))
+                }
+            }
+        }
     }
 
     fun clearWebcamRequest(declined: Boolean) {
@@ -604,6 +800,13 @@ class PairingCoordinator(
 
     init {
         registerFeatureRoutes()
+        // Labs, Phone & Messages: a new text or call tells the routed Mac to refresh (debounced).
+        scope.launch {
+            settings.state.map { it.phoneAppsEnabled }.distinctUntilChanged().collect { enabled ->
+                if (enabled) phoneApps.watch { what -> sendPhoneApps(phoneAppsWatchOrigin(), "phone.changed", JSONObject().put("version", 1).put("what", what)) }
+                else phoneApps.stopWatching()
+            }
+        }
         // Webcam: every change (on, lens, pause, notice, off) goes to the routed Mac at once.
         scope.launch {
             kotlinx.coroutines.flow.combine(webcam.isActive, webcam.lens, webcam.paused, webcam.notice) { on, lens, paused, notice ->
@@ -1525,6 +1728,7 @@ class PairingCoordinator(
         availableAudioRoutes: List<String>? = null,
         bluetoothRouteName: String? = null,
         resync: Boolean = false,
+        missed: Boolean = false,
         conversationId: String? = null,
         deviceId: String? = null,
     ) {
@@ -1553,6 +1757,8 @@ class PairingCoordinator(
                         put("bluetoothRouteName", bluetoothRouteName.take(64))
                     }
                     if (resync) put("resync", true)
+                    // It alerted on the phone while no Mac was connected: the Mac says "N missed" once.
+                    if (resync && missed) put("missed", true)
                     // TAP ROUTING POC: the app's own conversation id (Notification.shortcutId), generic
                     // for every app; the Mac decides whether it can map it to a native target.
                     if (!conversationId.isNullOrBlank() && conversationId.length <= 256) put("conversationId", conversationId)
@@ -1684,7 +1890,7 @@ class PairingCoordinator(
                 offered = { offeredByLastSession(FeatureApplicability.Feature.NOTIFICATION_MIRROR, it) },
             )
             val eligible: Map<String, Any> = overTcp + listOfNotNull(overLink?.let { (id, link) -> id to notificationLinkTokens.token(id, link) })
-            val target = notificationTarget(preferred, activePeerId, eligible.keys.toList())
+            val target = notificationTarget(preferred, activePeerId, eligible.keys.toList(), current = notificationTargets.target)
             val step = notificationTargets.update(target, eligible)
             step.clear.forEach { id -> overTcp[id]?.let { sendNotificationClear(id, it) } }
             step.reconcile?.let(BridgeyNotificationListenerService::requestReconciliation)
@@ -3158,15 +3364,16 @@ class PairingCoordinator(
             nonce,
             ciphertext,
         ) ?: return failSession(current, "Invalid encrypted call request")
-        val number = runCatching {
-            JSONObject(plaintext.toString(Charsets.UTF_8)).getString("number")
-        }.getOrNull()?.let(::normalizedPhoneNumber)
+        val request = runCatching { JSONObject(plaintext.toString(Charsets.UTF_8)) }.getOrNull()
+        val number = request?.optString("number")?.let(::normalizedPhoneNumber)
+        // Dual SIM (2026-11-24): an active SIM's account, else the phone chooses as before.
+        val account = request?.let(PhoneAppsProtocol::subId)?.let(phoneApps::phoneAccount)
         if (number == null) {
             current.send(Message(kind = "calls.rejected", sessionId = current.id, messageId = messageId))
             return
         }
         lastRemoteCallRequestAt = now
-        val result = remoteCallRequest.execute(number, settings.state.value.directCallsEnabled)
+        val result = remoteCallRequest.execute(number, settings.state.value.directCallsEnabled, account)
         current.send(Message(kind = result.wireKind, sessionId = current.id, messageId = messageId))
         diagnostics.record("calls", "request", outcome = result.name.lowercase())
     }
@@ -3391,6 +3598,7 @@ class PairingCoordinator(
                 }
             }
             "battery.update" -> receiveLinkBattery(sender, plaintext)
+            "phone.request", "sms.send" -> receiveLinkPhoneApps(sender, kind, plaintext)
             "telemetry.update" -> if (!applyTelemetryUpdate(sender, plaintext) { settings.isEnabled(it, sender) && linkCapabilities.has(sender, it.key) }) {
                 diagnostics.record("telemetry", "ble_message_ignored", outcome = "invalid", peer = sender)
             }

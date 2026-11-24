@@ -36,16 +36,29 @@ final class PhoneURLHandler: NSObject, NSApplicationDelegate {
     /// Share ▸ Telun: files handed over by the Share Extension (or any "open with Telun").
     private var onFiles: (([URL]) -> Void)?
     private var pendingFiles: [URL] = []
+    /// telun://phone, telun://messages: the Telun Phone and Telun Messages launchers.
+    private var onAppLink: ((TelunAppLink) -> Void)?
+    private var pendingAppLink: TelunAppLink?
 
-    func configure(onCall: @escaping (String) -> Void, onFiles: @escaping ([URL]) -> Void) {
+    func configure(onCall: @escaping (String) -> Void, onFiles: @escaping ([URL]) -> Void,
+                   onAppLink: @escaping (TelunAppLink) -> Void) {
         router.configure(onCall: onCall)
         self.onFiles = onFiles
         if !pendingFiles.isEmpty { onFiles(pendingFiles); pendingFiles = [] }
+        self.onAppLink = onAppLink
+        if let pendingAppLink { onAppLink(pendingAppLink); self.pendingAppLink = nil }
     }
 
     func application(_: NSApplication, open urls: [URL]) {
         let files = urls.filter(\.isFileURL)
-        urls.filter { !$0.isFileURL }.forEach { router.receive($0.absoluteString) }
+        for url in urls where !url.isFileURL {
+            if let link = TelunAppLink(url) {
+                // Before startup finishes, the latest one waits.
+                if let onAppLink { onAppLink(link) } else { pendingAppLink = link }
+            } else {
+                router.receive(url.absoluteString)
+            }
+        }
         guard !files.isEmpty else { return }
         // Only Telun's own Share Extension may hand over files (a plain `open -a Telun` may not).
         guard ShareSender.currentEventIsFromShareExtension() else {

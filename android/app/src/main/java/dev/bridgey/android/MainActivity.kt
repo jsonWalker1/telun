@@ -124,6 +124,9 @@ class MainActivity : ComponentActivity() {
     private val notificationPermissionLauncher = registerForActivityResult(ActivityResultContracts.RequestPermission()) {
         refreshPermissionState()
     }
+    private val phoneAppsPermissionLauncher = registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
+        bridgeySettings.setPhoneAppsEnabled(PhoneAppsData(this).hasPermissions())
+    }
     private val callPermissionLauncher = registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
         bridgeySettings.setDirectCallsEnabled(hasCallIntegrationPermissions())
         BridgeyNotificationListenerService.callPermissionsChanged()
@@ -197,6 +200,7 @@ class MainActivity : ComponentActivity() {
                         startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS))
                     },
                     onRequestDirectCalls = ::requestDirectCalls,
+                    onRequestPhoneApps = ::requestPhoneApps,
                     mediaPermissionGranted = mediaPermissionGranted,
                     onRequestPhotoSync = ::requestPhotoSync,
                     onRequestScreenShare = ::requestScreenShare,
@@ -330,6 +334,12 @@ class MainActivity : ComponentActivity() {
         } else {
             openAppNotificationSettings()
         }
+    }
+
+    /** Labs: Phone & Messages on the Mac turns on only with contacts, call log and SMS granted. */
+    private fun requestPhoneApps() {
+        if (PhoneAppsData(this).hasPermissions()) bridgeySettings.setPhoneAppsEnabled(true)
+        else phoneAppsPermissionLauncher.launch(PhoneAppsData.PERMISSIONS)
     }
 
     private fun requestDirectCalls() {
@@ -489,6 +499,7 @@ private fun BridgeyApp(
     onOpenAppNotificationSettings: () -> Unit,
     onOpenNotificationAccessSettings: () -> Unit,
     onRequestDirectCalls: () -> Unit,
+    onRequestPhoneApps: () -> Unit,
     mediaPermissionGranted: Boolean,
     onRequestPhotoSync: () -> Unit,
     onRequestScreenShare: () -> Unit,
@@ -636,6 +647,7 @@ private fun BridgeyApp(
                 onFolderLimitChanged = settings::setFolderLimitGb,
                 onCameraRingChanged = settings::setCameraRingEnabled,
                 onWebcamChanged = settings::setWebcamEnabled,
+                onPhoneAppsChanged = { enabled -> if (enabled) onRequestPhoneApps() else settings.setPhoneAppsEnabled(false) },
                 onOpenKvmAccessibilitySettings = onOpenKvmAccessibilitySettings,
                 kvmAccessibilityEnabled = kvmAccessibilityEnabled,
                 onForget = actions::forget,
@@ -953,6 +965,7 @@ private fun SettingsScreen(
     onFolderLimitChanged: (Int) -> Unit,
     onCameraRingChanged: (Boolean) -> Unit,
     onWebcamChanged: (Boolean) -> Unit,
+    onPhoneAppsChanged: (Boolean) -> Unit,
     onOpenKvmAccessibilitySettings: () -> Unit,
     kvmAccessibilityEnabled: Boolean,
     onForget: (String) -> Unit,
@@ -1217,6 +1230,12 @@ private fun SettingsScreen(
                     // Mac can also ask (its Webcam button), which shows a notification with Start.
                     SettingsAction("Use as webcam", "Your Mac shows this phone's camera. Phone on its side, on a stand. You can also start it from the Mac.",
                                    "Start", onClick = { WebcamService.start(context) })
+                }
+                item { SettingsHeader("Phone & Messages") }
+                item {
+                    SettingsSwitch("Phone & Messages on Mac · Labs",
+                                   "Your Mac shows this phone's contacts, recent calls and text messages, and sends texts through it. Needs access to contacts, call log and SMS. Chat (RCS) and MMS are not shown.",
+                                   state.phoneAppsEnabled, true, onChanged = onPhoneAppsChanged)
                 }
                 item { SettingsHeader("Screen") }
                 item {

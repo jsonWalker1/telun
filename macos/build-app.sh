@@ -66,6 +66,37 @@ xcrun swiftc $SWIFT_OPTIMIZE -sdk "$SDK_PATH" -target "$(uname -m)-apple-macos13
   ShareExtension/ShareViewController.swift \
   -o "$APPEX_PATH/Contents/MacOS/TelunShare"
 
+# Telun Phone / Telun Messages: launcher apps (macos/Launchers) inside Telun's Resources; Settings ▸
+# Labs copies them to ~/Applications. Each only opens telun://phone or telun://messages.
+LAUNCHERS_PATH="$APP_PATH/Contents/Resources/Launchers"
+rm -rf "$LAUNCHERS_PATH"
+mkdir -p "$LAUNCHERS_PATH"
+VERSION="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' Resources/Info.plist)"
+for launcher in "Phone:phone:telun://phone" "Messages:messages:telun://messages"; do
+  NAME="${launcher%%:*}"; REST="${launcher#*:}"; ID="${REST%%:*}"; LINK="${REST#*:}"
+  BUNDLE="$LAUNCHERS_PATH/Telun $NAME.app"
+  mkdir -p "$BUNDLE/Contents/MacOS" "$BUNDLE/Contents/Resources"
+  cp "Resources/Launchers/$NAME.icns" "$BUNDLE/Contents/Resources/$NAME.icns"
+  cat > "$BUNDLE/Contents/Info.plist" <<PLIST
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict>
+  <key>CFBundleIdentifier</key><string>dev.bridgey.mac.launcher.$ID</string>
+  <key>CFBundleName</key><string>Telun $NAME</string>
+  <key>CFBundleDisplayName</key><string>Telun $NAME</string>
+  <key>CFBundleExecutable</key><string>TelunLauncher</string>
+  <key>CFBundleIconFile</key><string>$NAME</string>
+  <key>CFBundlePackageType</key><string>APPL</string>
+  <key>CFBundleShortVersionString</key><string>$VERSION</string>
+  <key>CFBundleVersion</key><string>$VERSION</string>
+  <key>LSMinimumSystemVersion</key><string>13.0</string>
+  <key>TelunLink</key><string>$LINK</string>
+</dict></plist>
+PLIST
+  xcrun swiftc $SWIFT_OPTIMIZE -sdk "$SDK_PATH" -target "$(uname -m)-apple-macos13.0" \
+    -module-cache-path "$CACHE_ROOT/swift" Launchers/Launcher.swift -o "$BUNDLE/Contents/MacOS/TelunLauncher"
+done
+
 # Local development builds prefer a free "Apple Development" certificate when one exists in the
 # keychain (create it once in Xcode → Settings → Accounts → Manage Certificates). Its Team ID gives
 # every build the same code identity, so macOS stops asking for Keychain access after each update;
@@ -77,6 +108,10 @@ if [ -z "${MACOS_SIGNING_IDENTITY:-}" ] && [ -z "${BRIDGEY_ADHOC_SIGNING:-}" ]; 
 fi
 # The extension is signed first with its own (sandbox) entitlements; the app is then signed without
 # --deep, which would give the extension the app's entitlements instead.
+# The launchers are signed first too (no entitlements: they only open a URL).
+for bundle in "$LAUNCHERS_PATH"/*.app; do
+  codesign --force --options runtime --timestamp=none --sign "${MACOS_SIGNING_IDENTITY:-${DEVELOPMENT_IDENTITY:--}}" "$bundle"
+done
 if [ -n "${MACOS_SIGNING_IDENTITY:-}" ]; then
   codesign --force --options runtime --timestamp --entitlements ShareExtension/ShareExtension.entitlements --sign "$MACOS_SIGNING_IDENTITY" "$APPEX_PATH"
   codesign --force --options runtime --timestamp --entitlements Resources/Bridgey.entitlements --sign "$MACOS_SIGNING_IDENTITY" "$APP_PATH"

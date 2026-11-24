@@ -50,6 +50,8 @@ struct RemoteCallStatus: Equatable {
 
 struct CallRequestPayload: Codable {
     let number: String
+    /// Dual SIM (2026-11-24): the SIM to call from; left out, the phone chooses as before.
+    var subId: Int? = nil
 }
 
 struct CallStatePayload: Codable {
