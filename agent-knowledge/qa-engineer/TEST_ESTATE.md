@@ -1,4 +1,4 @@
-# Test estate (2026-11-01)
+# Test estate (2026-11-01, counts updated 2026-11-23)
 
 ## Suites
 | Location | Files (approx.) | Runner |
@@ -11,8 +11,9 @@
 | `experiments/ble-transport-poc/` | 5 | debug-only source sets |
 | `protocol/test-vectors/crypto-v1.properties` | shared | both suites must match |
 
-Counts by file name (`*Test.kt`, `*Tests.swift`); test counts per file not computed. Recorded totals
-after the F12–F15 hotfix: Mac 676, Android 688 tests green (maintainer notes, 2026-10-29).
+Counts by file name (`*Test.kt`, `*Tests.swift`); test counts per file not computed. 2026-11-23:
+`macos/Tests/BridgeyMacTests/` 50 files, Android `app/src/test` 51 files, `features/*/tests` 59 files;
+Mac 942 tests green, Android all green (b1621c5).
 
 Paired suites exist for cross-platform rules, e.g. `HandshakeGateTest.kt` ↔ `HandshakeGateTests.swift`.
 When a rule exists on both platforms, a scenario must name both tests.
