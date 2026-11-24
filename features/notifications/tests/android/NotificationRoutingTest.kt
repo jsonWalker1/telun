@@ -16,15 +16,17 @@ class NotificationRoutingTest {
         assertEquals(m4, notificationTarget(preferredDeviceId = m4, routedDeviceId = work, eligible = listOf(work, m4)))
     }
 
-    @Test fun preferredMacOfflineOrIneligibleMeansNoTargetEvenWithAnotherMacConnected() {
-        assertNull(notificationTarget(preferredDeviceId = m4, routedDeviceId = work, eligible = listOf(work)))
+    @Test fun preferredMacOfflineFallsBackToOneOtherConnectedMac() {
+        assertEquals(work, notificationTarget(preferredDeviceId = m4, routedDeviceId = work, eligible = listOf(work)))
+        assertEquals(work, notificationTarget(preferredDeviceId = m4, routedDeviceId = null, eligible = listOf(work)))
         assertNull(notificationTarget(preferredDeviceId = m4, routedDeviceId = m4, eligible = emptyList()))
     }
 
-    @Test fun withoutPreferredMacTheRoutedMacIsTheTargetOnlyWhenEligible() {
+    @Test fun withoutPreferredMacTheRoutedMacComesFirstThenAnyEligibleMac() {
         assertEquals(work, notificationTarget(preferredDeviceId = null, routedDeviceId = work, eligible = listOf(m4, work)))
-        assertNull(notificationTarget(preferredDeviceId = null, routedDeviceId = work, eligible = listOf(m4)))
-        assertNull(notificationTarget(preferredDeviceId = null, routedDeviceId = null, eligible = listOf(m4)))
+        assertEquals(m4, notificationTarget(preferredDeviceId = null, routedDeviceId = work, eligible = listOf(m4)))
+        assertEquals(m4, notificationTarget(preferredDeviceId = null, routedDeviceId = null, eligible = listOf(m4)))
+        assertNull(notificationTarget(preferredDeviceId = null, routedDeviceId = null, eligible = emptyList()))
     }
 
     @Test fun commandsAreAcceptedOnlyFromTheTarget() {
@@ -39,7 +41,7 @@ class NotificationRoutingTest {
         val target = notificationTarget(preferredDeviceId = m4, routedDeviceId = work, eligible = listOf(m4, work))
         assertTrue(acceptsNotificationCommand(sender = m4, target = target))
         assertFalse(acceptsNotificationCommand(sender = work, target = target))
-        val noTarget = notificationTarget(preferredDeviceId = m4, routedDeviceId = work, eligible = listOf(work))
+        val noTarget = notificationTarget(preferredDeviceId = m4, routedDeviceId = work, eligible = emptyList())
         assertFalse(acceptsNotificationCommand(sender = work, target = noTarget))
         assertFalse(acceptsNotificationCommand(sender = m4, target = noTarget))
     }
@@ -113,5 +115,37 @@ class NotificationRoutingTest {
         tracker.update(m4, eligible)
         tracker.update(work, eligible)
         assertEquals(NotificationTargetTracker.Step(m4, listOf(work)), tracker.update(m4, eligible))
+    }
+
+    // Missed while no Mac was connected
+
+    @Test fun alertingMessagesWithoutATargetAreMissedOnceAndOnlyUntilTheyReachAMacOrGoAway() {
+        val missed = MissedNotifications()
+        missed.posted("a", hadTarget = false, alerting = true)
+        missed.posted("b", hadTarget = false, alerting = false) // a silent update is not "missed"
+        missed.posted("c", hadTarget = false, alerting = true)
+        missed.posted("c", hadTarget = true, alerting = true) // it reached a Mac live later
+        missed.posted("d", hadTarget = false, alerting = true)
+        missed.removed("d") // gone on the phone
+        assertEquals(setOf("a"), missed.take())
+        assertEquals(emptySet<String>(), missed.take())
+    }
+
+    @Test fun aSilentUpdateKeepsAMissedMessageMissed() {
+        val missed = MissedNotifications()
+        missed.posted("a", hadTarget = false, alerting = true)
+        missed.posted("a", hadTarget = false, alerting = false)
+        assertEquals(setOf("a"), missed.take())
+    }
+
+    @Test fun theFallbackStaysOnItsMacWhileTheListOrderChanges() {
+        assertEquals(work, notificationTarget(preferredDeviceId = "gone", routedDeviceId = null, eligible = listOf(m4, work), current = work))
+        assertEquals(m4, notificationTarget(preferredDeviceId = m4, routedDeviceId = null, eligible = listOf(m4, work), current = work))
+    }
+
+    @Test fun missedIsBounded() {
+        val missed = MissedNotifications(limit = 2)
+        listOf("a", "b", "c").forEach { missed.posted(it, hadTarget = false, alerting = true) }
+        assertEquals(setOf("b", "c"), missed.take())
     }
 }

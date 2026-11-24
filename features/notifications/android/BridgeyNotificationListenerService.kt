@@ -27,6 +27,7 @@ class BridgeyNotificationListenerService : NotificationListenerService() {
     private val mainHandler = Handler(Looper.getMainLooper())
     private val pendingCallPosts = mutableMapOf<String, Runnable>()
     private val forwardedNotificationIds = mutableSetOf<String>()
+    private val missedNotifications = MissedNotifications()
     // BLE CONTROL PLANE: logical ids currently forwarded as calls - the only ones whose actions a Mac
     // may trigger over BLE (receiveLinkCallAction).
     private val forwardedCallIds = java.util.Collections.synchronizedSet(mutableSetOf<String>())
@@ -121,7 +122,13 @@ class BridgeyNotificationListenerService : NotificationListenerService() {
      * forgotten exactly like a removal (covers a previously forwarded notification that became
      * ineligible, e.g. a call once telephony is idle).
      */
-    private fun forward(sbn: StatusBarNotification, rankingMap: RankingMap?, resync: Boolean, target: String? = null): String? {
+    private fun forward(
+        sbn: StatusBarNotification,
+        rankingMap: RankingMap?,
+        resync: Boolean,
+        target: String? = null,
+        missedIds: Set<String> = emptySet(),
+    ): String? {
         val bridgey = application as BridgeyApplication
         val input = eligibilityInput(sbn, rankingMap)
         val applicationName = runCatching {
@@ -172,6 +179,9 @@ class BridgeyNotificationListenerService : NotificationListenerService() {
         )
         // After storeActions: it drops the previous tokens of this id, and with them its call mark.
         if (callType != null) forwardedCallIds += notificationId
+        if (!resync && callType == null) {
+            missedNotifications.posted(notificationId, hadTarget = bridgey.pairing.notificationTargetId() != null, alerting = hasSound)
+        }
         val send = Runnable {
             pendingCallPosts.remove(notificationId)
             if (!forwardedNotifications.contains(notificationId, sbn.key)) return@Runnable
@@ -189,6 +199,7 @@ class BridgeyNotificationListenerService : NotificationListenerService() {
                 availableAudioRoutes = audioRoutes,
                 bluetoothRouteName = bluetoothRouteName,
                 resync = resync,
+                missed = resync && notificationId in missedIds,
                 conversationId = notification.shortcutId, // TAP ROUTING POC
                 deviceId = target, // MD-9: a reconciliation stays with its target Mac
             )
@@ -256,6 +267,7 @@ class BridgeyNotificationListenerService : NotificationListenerService() {
      */
     private fun forgetSystemKey(systemKey: String) {
         val notificationId = forwardedNotifications.removeSystemKey(systemKey) ?: return
+        missedNotifications.removed(notificationId)
         sendRemovedIfForwarded(notificationId)
     }
 
@@ -295,13 +307,15 @@ class BridgeyNotificationListenerService : NotificationListenerService() {
             return
         }
         val ranking = currentRanking
+        // Taken only when this reconciliation reaches a Mac; otherwise they stay missed.
+        val missedIds = if (repost && target != null) missedNotifications.take() else emptySet()
         val previouslyForwarded = forwardedNotificationIds.toSet()
         forwardedNotifications.clear()
         forwardedNotificationIds.clear()
         val snapshot = linkedSetOf<String>()
         active.filterNot { it.packageName == packageName }.forEach { sbn ->
             val notificationId = if (repost && target != null) {
-                forward(sbn, ranking, resync = true, target = target)
+                forward(sbn, ranking, resync = true, target = target, missedIds = missedIds)
             } else {
                 eligibleNotificationId(eligibilityInput(sbn, ranking))?.also { id ->
                     forwardedNotifications.record(id, sbn.key, sbn.packageName)
@@ -444,6 +458,20 @@ class BridgeyNotificationListenerService : NotificationListenerService() {
         return encoded
     }
 
+    /**
+     * HW 2026-11-24 ("Open on Phone" did nothing): since Android 14 an activity a notification's
+     * PendingIntent starts is blocked unless the sender opts in. Telun may (it holds "display over
+     * other apps"), so Open, and an action that opens its app, now does open it.
+     */
+    private fun backgroundStartOptions(): Bundle? =
+        if (android.os.Build.VERSION.SDK_INT >= 34) {
+            android.app.ActivityOptions.makeBasic()
+                .setPendingIntentBackgroundActivityStartMode(android.app.ActivityOptions.MODE_BACKGROUND_ACTIVITY_START_ALLOWED)
+                .toBundle()
+        } else {
+            null
+        }
+
     @Synchronized
     private fun performAction(notificationId: String, actionToken: String, replyText: String?, route: String? = null): Boolean {
         val action = storedActions[actionToken]?.takeIf { it.notificationId == notificationId } ?: return false
@@ -461,10 +489,10 @@ class BridgeyNotificationListenerService : NotificationListenerService() {
                 }
                 val fillInIntent = Intent()
                 RemoteInput.addResultsToIntent(action.remoteInputs, fillInIntent, results)
-                action.pendingIntent?.send(this, 0, fillInIntent)
+                action.pendingIntent?.send(this, 0, fillInIntent, null, null, null, backgroundStartOptions())
                 true
             } else {
-                action.pendingIntent?.send()
+                action.pendingIntent?.send(this, 0, null, null, null, null, backgroundStartOptions())
                 true
             }
             if (succeeded) storedActions.remove(actionToken)

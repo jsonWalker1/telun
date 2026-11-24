@@ -284,7 +284,9 @@ struct NotchOverviewView: View {
                     emptyState
                 }
                 if !state.recentFiles.isEmpty { recentFiles }
-                if showsNotifications { notifications }
+                // PROD-10: with the notch on, the phone's shade is here; history shows only without it.
+                if showsStack { NotchStackSection(stack: state.notificationStack, actions: actions) }
+                else if showsNotifications { notifications }
             }
             .contentShape(Rectangle())
             .contextMenu { backgroundMenu }
@@ -504,6 +506,10 @@ struct NotchOverviewView: View {
 
     private var notificationItems: [NotificationHistoryItem] {
         Array(state.notificationHistory.sorted { $0.receivedAt > $1.receivedAt }.prefix(3))
+    }
+
+    private var showsStack: Bool {
+        settings.notchIslandEnabled && !state.notificationStack.items.isEmpty
     }
 
     private var showsNotifications: Bool {

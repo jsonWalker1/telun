@@ -63,11 +63,12 @@ internal fun selectPrimarySession(
 }
 
 /**
- * MD-10: the one Mac media goes to - the same semantics as notifications (MD-9): the preferred Mac
- * (never another one while it is set), else the routed Mac; only an eligible one.
+ * MD-10: the one Mac media goes to: the preferred Mac (never another one while it is set), else the
+ * routed Mac; only an eligible one. Notifications fall back to another Mac since 2026-11-23; media
+ * does not (a player on the wrong Mac is noise, a lost message is not).
  */
 internal fun mediaRemoteTarget(preferredDeviceId: String?, routedDeviceId: String?, eligible: List<String>): String? =
-    notificationTarget(preferredDeviceId, routedDeviceId, eligible)
+    (preferredDeviceId ?: routedDeviceId)?.takeIf { it in eligible }
 
 /** MD-10: media.remote.action is accepted only from the current target Mac. */
 internal fun acceptsMediaRemoteAction(sender: String?, target: String?): Boolean = acceptsNotificationCommand(sender, target)
