@@ -1020,6 +1020,7 @@ final class PairingCoordinator: ObservableObject {
             phoneAppsWindowsStorage?.closeAll()
             phoneApps.reset()
         }
+        phoneApps.forgetDrafts(of: deviceID) // S6: also a phone that was not the one shown
         bleLinkedDeviceIDs.remove(deviceID)
         bleCentral?.closeDevice(deviceID)
         linkCapabilities.forget(deviceID)
@@ -3719,6 +3720,9 @@ final class PairingCoordinator: ObservableObject {
         "battery.update", "telemetry.update", "telemetry.subscribe", "telemetry.unsubscribe",
         // MD-5: clipboard is sent to and accepted from an explicit peer.
         "clipboard.update", "clipboard.rich", "clipboard.ack", "clipboard.rejected",
+        // PROD-16 (security review S1): the phone the windows show answers on its own session,
+        // routed or not; receivePhoneApps accepts only that phone.
+        "phone.page", "phone.changed", "sms.sent", "phone.media",
         // MD-6: file transfers belong to the peer that sends or receives them.
         "files.offer", "files.accept", "files.chunk", "files.chunk.ack", "files.complete",
         "files.complete.ack", "files.rejected", "files.cancel", "files.cancel.ack",

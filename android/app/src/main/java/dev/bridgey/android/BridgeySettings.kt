@@ -176,6 +176,7 @@ class BridgeySettings internal constructor(private val preferences: SharedPrefer
         mutableState.value = mutableState.value.copy(phoneAppsEnabled = enabled)
     }
 
+    @Synchronized // S4: never races removeDevice into keeping a grant
     fun setPhoneAppsMac(deviceId: String, allowed: Boolean) {
         val macs = mutableState.value.phoneAppsMacs.let { if (allowed) it + deviceId else it - deviceId }
         preferences.edit().putStringSet(KEY_PHONE_APPS_MACS, macs).apply()
@@ -245,6 +246,20 @@ class BridgeySettings internal constructor(private val preferences: SharedPrefer
         preferences.edit().putBoolean(KEY_PREFERRED_MIGRATED, true).apply()
     }
 
+    /**
+     * One-time (per-Mac grant, 2026-11-24): an install that had Phone & Messages on before the grant
+     * existed keeps working for the Mac it uses (preferred, else its only Mac); with several Macs and
+     * none preferred, nothing is allowed and the user chooses. Runs after [migratePreferredDevice].
+     */
+    @Synchronized
+    fun migratePhoneAppsMacs(trustedDeviceIds: Set<String>) {
+        if (preferences.contains(KEY_PHONE_APPS_MACS)) return
+        val macs = phoneAppsMacsAfterUpdate(mutableState.value.phoneAppsEnabled, mutableState.value.preferredDeviceId, trustedDeviceIds)
+        preferences.edit().putStringSet(KEY_PHONE_APPS_MACS, macs).apply()
+        mutableState.value = mutableState.value.copy(phoneAppsMacs = macs)
+    }
+
+    @Synchronized
     fun removeDevice(deviceId: String) {
         val editor = preferences.edit()
         BridgeyFeature.entries.forEach { editor.remove("device.$deviceId.${it.key}") }
@@ -342,4 +357,12 @@ class BridgeySettings internal constructor(private val preferences: SharedPrefer
         private const val KEY_PREFERRED_DEVICE_ID = "routing.preferred_device_id"
         private const val KEY_PREFERRED_MIGRATED = "routing.preferred_migrated"
     }
+}
+
+/** [BridgeySettings.migratePhoneAppsMacs]: who keeps Phone & Messages after the update. */
+internal fun phoneAppsMacsAfterUpdate(enabled: Boolean, preferred: String?, trusted: Set<String>): Set<String> = when {
+    !enabled -> emptySet()
+    preferred != null && preferred in trusted -> setOf(preferred)
+    trusted.size == 1 -> trusted
+    else -> emptySet()
 }

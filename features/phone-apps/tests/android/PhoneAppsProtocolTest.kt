@@ -128,4 +128,12 @@ class PhoneAppsProtocolTest {
         sent.claim("mac-1", "c2"); sent.claim("mac-1", "c3")
         assertTrue("bounded: the oldest goes", !sent.contains("mac-1", "c1") || !sent.contains("mac-2", "c1"))
     }
+
+    @Test fun anInstallThatHadPhoneAppsOnKeepsItForTheMacItUses() {
+        assertEquals(setOf("mac-a"), phoneAppsMacsAfterUpdate(true, "mac-a", setOf("mac-a", "mac-b")))
+        assertEquals(setOf("mac-a"), phoneAppsMacsAfterUpdate(true, null, setOf("mac-a")))
+        assertTrue("several Macs, none preferred: the user chooses", phoneAppsMacsAfterUpdate(true, null, setOf("mac-a", "mac-b")).isEmpty())
+        assertTrue("a forgotten preferred Mac is not allowed", phoneAppsMacsAfterUpdate(true, "gone", setOf("mac-a", "mac-b")).isEmpty())
+        assertTrue(phoneAppsMacsAfterUpdate(false, "mac-a", setOf("mac-a")).isEmpty())
+    }
 }

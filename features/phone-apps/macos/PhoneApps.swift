@@ -239,6 +239,8 @@ final class PhoneAppsStore: ObservableObject {
         boundPhone = phone
     }
 
+    func forgetDrafts(of phone: String) { draftsByPhone[phone] = nil }
+
     /// The windows were opened again: what changed while they were closed is read now.
     func windowsShown() {
         guard staleWhileHidden else { return }

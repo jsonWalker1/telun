@@ -238,6 +238,9 @@ class PairingCoordinator(
         handlePhoneApps(PhoneAppsOrigin.OverSession(session, inbound.sender), inbound.kind, inbound.payload)
     }
 
+    /** S2: still on and still allowed, checked again for every answer that goes out. */
+    private fun phoneAppsServes(deviceId: String): Boolean = settings.state.value.phoneAppsEnabled && phoneAppsAllowed(deviceId)
+
     /** P1: the user allowed this Mac (Settings ▸ Phone & Messages). */
     private fun phoneAppsAllowed(deviceId: String): Boolean = deviceId in settings.state.value.phoneAppsMacs
 
@@ -254,8 +257,22 @@ class PairingCoordinator(
         handlePhoneApps(PhoneAppsOrigin.OverLink(sender), kind, payload)
     }
 
-    /** P2: texts already sent by clientId (inside the AEAD), so a replayed envelope sends nothing twice. */
-    private val phoneAppsSent = PhoneAppsSentIds()
+    /** P2: texts already sent by clientId (inside the AEAD), so a replayed envelope sends nothing twice.
+     *  Over the BLE link (no session object) for 10 minutes on the monotonic clock; on a session for
+     *  that session's whole life too (S3). */
+    private val phoneAppsSent = PhoneAppsSentIds(now = android.os.SystemClock::elapsedRealtime)
+
+    private fun phoneAppsAlreadySent(origin: PhoneAppsOrigin, clientId: String): Boolean =
+        phoneAppsSent.contains(origin.deviceId, clientId) ||
+            (origin is PhoneAppsOrigin.OverSession && origin.session.sentClientIds.contains(origin.deviceId, clientId))
+
+    /** True the first time this text is sent; false for a repeat. */
+    private fun phoneAppsClaimSend(origin: PhoneAppsOrigin, clientId: String): Boolean {
+        if (phoneAppsAlreadySent(origin, clientId)) return false
+        phoneAppsSent.claim(origin.deviceId, clientId)
+        if (origin is PhoneAppsOrigin.OverSession) origin.session.sentClientIds.claim(origin.deviceId, clientId)
+        return true
+    }
     /** P3/F9: one attachment read at a time per Mac. */
     private val phoneAppsMediaBusy = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
 
@@ -281,7 +298,7 @@ class PairingCoordinator(
                 refusal != null -> answer(false, refusal)
                 send == null -> answer(false, if (payload.optString("body").length > PhoneAppsProtocol.MAX_BODY_CHARS) "too_long" else "invalid")
                 send.subId != null && !phoneApps.isActiveSim(send.subId) -> answer(false, "sim")
-                !phoneAppsSent.claim(origin.deviceId, send.clientId) -> answer(false, "duplicate")
+                !phoneAppsClaimSend(origin, send.clientId) -> answer(false, "duplicate")
                 else -> {
                     android.util.Log.i("Bridgey", "PHONE_APPS sms send parts=${send.body.length / 153 + 1} link=$overLink")
                     phoneApps.sendSms(send.address, send.body, send.subId) { ok, error -> answer(ok, error) }
@@ -374,7 +391,7 @@ class PairingCoordinator(
             if (kind == "mms.send") {
                 val mms = MmsOutgoing.parse(payload) ?: run { answer(false, "invalid"); return }
                 if (mms.subId != null && !phoneApps.isActiveSim(mms.subId)) { answer(false, "sim"); return }
-                if (phoneAppsSent.contains(origin.deviceId, mms.clientId)) { answer(false, "duplicate"); return }
+                if (phoneAppsAlreadySent(origin, mms.clientId)) { answer(false, "duplicate"); return }
                 val max = phoneApps.maxMmsBytes()
                 // The SMIL, headers and text take about a kilobyte besides the attachment.
                 if (mms.size + mms.body.toByteArray().size + 1_024 > max) { answer(false, "too_large", max); return }
@@ -396,7 +413,7 @@ class PairingCoordinator(
             mmsIncoming = null
             mmsIncomingFrom = null
             // P2: a replayed header and pieces after this one send nothing.
-            if (!phoneAppsSent.claim(origin.deviceId, mms.clientId)) { answer(false, "duplicate"); return }
+            if (!phoneAppsClaimSend(origin, mms.clientId)) { answer(false, "duplicate"); return }
             mms
         }
         val pdu = MmsPdu.sendRequest(ready.address, ready.body, listOf(ready.part()))
@@ -425,8 +442,10 @@ class PairingCoordinator(
         when (origin) {
             null -> return
             is PhoneAppsOrigin.OverLink -> {
-                // A refusal still reaches the preferred Mac, so it can say why.
+                // A refusal still reaches the preferred Mac, so it can say why; data only while it is
+                // allowed and the feature on (S2: also for answers queued before a revoke).
                 if (origin.deviceId != settings.state.value.preferredDeviceId) return
+                if (!payload.has("error") && !phoneAppsServes(origin.deviceId)) return
                 if (bytes.size > BleWire.MAX_MESSAGE_PLAINTEXT) {
                     diagnostics.record("phone_apps", "ble_message_not_sent", outcome = "too_large", peer = origin.deviceId)
                     return
@@ -435,7 +454,9 @@ class PairingCoordinator(
             }
             is PhoneAppsOrigin.OverSession -> {
                 val current = origin.session
-                fun stillThere() = peers.connectedDeviceId(current) == origin.deviceId
+                // S2: a revoked grant or the feature turned off stops what is still queued, except a refusal.
+                fun stillThere() = peers.connectedDeviceId(current) == origin.deviceId &&
+                    (payload.has("error") || phoneAppsServes(origin.deviceId))
                 if (!stillThere()) return
                 val key = current.pairingKey ?: return
                 current.outbox.enqueue {
@@ -928,6 +949,7 @@ class PairingCoordinator(
             }
         }
         settings.migratePreferredDevice(registry.trustedDeviceIds())
+        settings.migratePhoneAppsMacs(registry.trustedDeviceIds())
         scope.launch {
             settings.state.map { it.deviceRoutingMode to it.preferredDeviceId }
                 .distinctUntilChanged()
@@ -3099,6 +3121,9 @@ class PairingCoordinator(
         "battery.update", "telemetry.update", "telemetry.subscribe", "telemetry.unsubscribe",
         // MD-5: clipboard is sent to and accepted from an explicit peer.
         "clipboard.update", "clipboard.rich", "clipboard.ack", "clipboard.rejected",
+        // PROD-16 (security review S1): Phone & Messages serves every allowed Mac, routed or not;
+        // the handler checks the grant (receivePhoneAppsMessage).
+        "phone.request", "sms.send", "mms.send", "mms.chunk",
         // MD-6: file transfers belong to the peer that sends or receives them.
         "files.offer", "files.accept", "files.chunk", "files.chunk.ack", "files.complete",
         "files.complete.ack", "files.rejected", "files.cancel", "files.cancel.ack",
@@ -4975,6 +5000,9 @@ class PairingCoordinator(
     }
 
     private class Session(private val socket: Socket, val outbox: SessionWriter) {
+        /** Security review S3: texts this session already sent, by clientId, for its whole life (a
+         *  replay hours later on the same key sends nothing); bounded, gone with the session. */
+        val sentClientIds = PhoneAppsSentIds(ttlMillis = Long.MAX_VALUE / 4, max = 2_048, now = android.os.SystemClock::elapsedRealtime)
         // Used by VideoChannelManager to dial the dedicated video/input socket to the same peer
         // this control session is already talking to - no separate discovery/addressing needed.
         val remoteHost: String? = socket.inetAddress?.hostAddress
