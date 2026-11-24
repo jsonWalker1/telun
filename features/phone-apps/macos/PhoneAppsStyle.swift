@@ -80,6 +80,7 @@ struct PhoneSearchField: View {
 
 /// What a list shows while there is nothing to show: why, and what to do.
 struct PhoneAppsStatusView: View {
+    var phone = "Your phone"
     let status: PhoneAppsStore.Status
     let empty: String
     var retry: () -> Void
@@ -92,7 +93,7 @@ struct PhoneAppsStatusView: View {
             default:
                 Text(message).font(.subheadline).foregroundStyle(PhoneAppsStyle.secondary).multilineTextAlignment(.center)
                 if status != .ready {
-                    Button(status == .off || status == .permission || status == .wifiOnly ? "Check Again" : "Try Again", action: retry).buttonStyle(.link)
+                    Button(status == .off || status == .permission || status == .wifiOnly || status == .notAllowed ? "Check Again" : "Try Again", action: retry).buttonStyle(.link)
                 }
             }
         }
@@ -102,13 +103,14 @@ struct PhoneAppsStatusView: View {
 
     private var message: String {
         switch status {
-        case .off: "Turn on Phone & Messages on your phone: Telun ▸ Settings ▸ Labs."
-        case .permission: "Telun on your phone can't read contacts, call log or SMS. On your phone, open Settings ▸ Apps ▸ Telun ▸ Permissions."
-        case .unavailable: "Connect your phone to see this."
-        case .failed: "Your phone could not read this."
-        case .noAnswer: "Your phone didn't answer. Update Telun on your phone, then turn on Phone & Messages there (Settings ▸ Labs)."
-        case .linkNoAnswer: "Your phone didn't answer over Bluetooth. It answers there only the Mac it uses for notifications: on your phone, open this Mac in Telun and tap “Use \(Host.current().localizedName ?? "this Mac") for these features”."
-        case .wifiOnly: "Your phone is connected over Bluetooth only. Contacts and Recents need Wi‑Fi: connect your phone and this Mac to the same network."
+        case .off: "Turn on Phone & Messages on \(phone): Telun ▸ Settings ▸ Labs."
+        case .notAllowed: "\(phone) doesn't share contacts, calls and texts with this Mac. On your phone, open Telun ▸ Settings ▸ Phone & Messages and turn on “\(Host.current().localizedName ?? "this Mac")”."
+        case .permission: "Telun on \(phone) can't read contacts, call log or SMS. On your phone, open Settings ▸ Apps ▸ Telun ▸ Permissions."
+        case .unavailable: "Connect \(phone) to see this."
+        case .failed: "\(phone) could not read this."
+        case .noAnswer: "\(phone) didn't answer. Try again in a moment."
+        case .linkNoAnswer: "\(phone) can reach this Mac only over Bluetooth now, and it answers there only the Mac it uses for notifications. Connect both to the same Wi‑Fi network."
+        case .wifiOnly: "\(phone) is connected over Bluetooth only. Contacts and Recents need Wi‑Fi: connect it and this Mac to the same network."
         default: empty
         }
     }

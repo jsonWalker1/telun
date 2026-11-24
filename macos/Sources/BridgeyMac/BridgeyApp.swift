@@ -57,6 +57,7 @@ struct BridgeyApp: App {
         notchIsland = island
         pairing.callOverlayDeferredToNotch = { [weak island] in island?.showsCalls ?? false }
         island.onCallSurfaceChanged = { [weak pairing] in pairing?.refreshCallSurface() }
+        island.callCalendarNotes = { [weak pairing] call in pairing?.callCalendarNotes(call) ?? (nil, nil) }
         let fileSend = FileSendServiceProvider(pairing: pairing, onOpenSettings: settingsWindow.show)
         services = BridgeyServices(
             call: callServiceProvider,
@@ -1322,7 +1323,7 @@ private struct SettingsView: View {
             })) {
                 VStack(alignment: .leading, spacing: 1) {
                     Text("Phone & Messages · Labs")
-                    Text("Your phone's Phone and Messages apps on this Mac: keypad, recent calls, contacts and text messages (SMS). Calls start on your phone; tap Call there. Chats (RCS) and MMS are not shown. Meetings come from Calendar on this Mac. Turn it on on the phone too (Labs). Nothing is stored on this Mac.")
+                    Text("Your phone's Phone and Messages apps on this Mac: keypad, recent calls, contacts and texts (SMS and MMS). Calls start on your phone; tap Call there. Chats (RCS) are not shown. Meetings come from Calendar on this Mac. On the phone, turn it on in Labs and allow this Mac. Nothing is stored on this Mac.")
                         .font(.caption).foregroundStyle(.secondary)
                 }
             }

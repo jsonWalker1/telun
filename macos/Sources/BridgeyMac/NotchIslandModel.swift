@@ -49,6 +49,8 @@ enum NotchState: Equatable {
     case idle, hover
     case arrive, clipboard, message, transfer, sent, ended
     case media
+    /// PROD-10: a message in the notch stack not seen in the overview yet (a dot beside the camera).
+    case unread
     case ringing, call, callExpanded
     case dropReady, drop
     case overview
@@ -64,6 +66,7 @@ enum NotchState: Equatable {
         case .clipboard: (2.500, 1, 0.370)
         case .message: (2.700, 1, 0.370)
         case .media: (1.561, 1, 0.370)
+        case .unread: (1.300, 1, 0.370)
         case .transfer: (2.500, 1, 0.370)
         // Wider than the study: "Call ended" / "Missed call" and a name must fit.
         case .ended: (2.600, 1, 0.370)
@@ -130,6 +133,7 @@ struct NotchInputs: Equatable {
     /// A file transfer is running: shown when no timed transient is.
     var transferring = false
     var mediaPlaying = false
+    var unread = false
     var hovering = false
 
     /// The brief's priority, plus the overview: ringing > expanded / active call > drop target >
@@ -150,6 +154,7 @@ struct NotchInputs: Equatable {
         if let transient { return transient.state }
         if transferring { return .transfer }
         if mediaPlaying { return .media }
+        if unread { return .unread }
         return hovering ? .hover : .idle
     }
 }

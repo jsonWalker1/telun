@@ -119,4 +119,18 @@ final class NotchEventsTests: XCTestCase {
         inputs.transient = .message
         XCTAssertEqual(inputs.resolve, .message, "a moment shows over the music, then the music comes back")
     }
+
+    @MainActor
+    func testUnreadDotIsTheQuietestState() {
+        XCTAssertNil(NotchCompactContent.unread.transient)
+        XCTAssertFalse(NotchCompactModel.latches(.unread))
+        var inputs = NotchInputs()
+        inputs.unread = true
+        XCTAssertEqual(inputs.resolve, .unread)
+        inputs.mediaPlaying = true
+        XCTAssertEqual(inputs.resolve, .media, "music wins over the dot")
+        inputs.mediaPlaying = false
+        inputs.overviewOpen = true
+        XCTAssertEqual(inputs.resolve, .overview)
+    }
 }

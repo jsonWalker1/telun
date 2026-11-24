@@ -114,9 +114,18 @@ internal object PhoneAppsProtocol {
             .put("type", type).put("index", index).put("count", count)
             .put("data", android.util.Base64.encodeToString(data, android.util.Base64.NO_WRAP))
 
-    fun errorPayload(request: Request?, error: String): JSONObject =
+    /** F3: with the thread (and, for a request that did not parse, what the Mac sent), so the Mac
+     *  ends that conversation's spinner too. */
+    fun errorPayload(request: Request?, error: String, raw: JSONObject? = null): JSONObject =
         JSONObject().put("version", 1).put("error", error).apply {
-            request?.let { put("what", it.what.wire).put("requestId", it.requestId) }
+            if (request != null) {
+                put("what", request.what.wire).put("requestId", request.requestId)
+                request.threadId?.let { put("threadId", it) }
+            } else if (raw != null) {
+                raw.optString("what").takeIf { it.length in 1..16 }?.let { put("what", it) }
+                raw.optString("requestId").takeIf { it.length in 1..64 }?.let { put("requestId", it) }
+                if (raw.has("threadId")) raw.optLong("threadId", -1).takeIf { it >= 0 }?.let { put("threadId", it) }
+            }
         }
 
     data class SmsRow(val id: Long, val threadId: Long, val address: String, val body: String, val date: Long, val sent: Boolean, val read: Boolean,
@@ -182,4 +191,33 @@ internal object PhoneAppsProtocol {
                 JSONObject().put("part", it.part).put("type", it.type.take(64)).put("name", it.name.take(64))
             }))
         }
+}
+
+/**
+ * Review 2026-11-24 (P2): the message id is outside the AEAD, the clientId inside it. A text is sent
+ * once per Mac and clientId; a repeat within [ttlMillis] is refused as a duplicate. Bounded.
+ */
+internal class PhoneAppsSentIds(private val ttlMillis: Long = 10 * 60_000L, private val max: Int = 512,
+                                private val now: () -> Long = System::currentTimeMillis) {
+    private val sent = LinkedHashMap<String, Long>()
+
+    @Synchronized fun contains(deviceId: String, clientId: String): Boolean {
+        prune()
+        return "$deviceId|$clientId" in sent
+    }
+
+    /** True the first time; false for a repeat. */
+    @Synchronized fun claim(deviceId: String, clientId: String): Boolean {
+        prune()
+        val key = "$deviceId|$clientId"
+        if (key in sent) return false
+        sent[key] = now()
+        while (sent.size > max) sent.remove(sent.keys.first())
+        return true
+    }
+
+    private fun prune() {
+        val cutoff = now() - ttlMillis
+        sent.entries.removeAll { it.value < cutoff }
+    }
 }

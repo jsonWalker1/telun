@@ -301,6 +301,11 @@ final class VoiceRecorder: NSObject, ObservableObject, AVAudioRecorderDelegate {
 
     func cancel() { _ = stop() }
 
+    deinit {
+        recorder?.stop()
+        if let file { try? FileManager.default.removeItem(at: file) }
+    }
+
     nonisolated func audioRecorderDidFinishRecording(_ recorder: AVAudioRecorder, successfully flag: Bool) {
         Task { @MainActor in if self.recording { self.timer?.invalidate(); self.recording = false } }
     }

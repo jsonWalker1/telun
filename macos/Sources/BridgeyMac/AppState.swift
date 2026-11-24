@@ -324,7 +324,8 @@ enum AppStateProjector {
         if legacy && (core.webcamEnabled || core.webcamActive.contains(item.deviceID)) {
             commands.append(core.webcamActive.contains(item.deviceID) ? .stopWebcam : .webcam)
         }
-        if legacy && core.phoneAppsEnabled { commands += [.phoneApp, .messagesApp] }
+        // F5 (ux 2026-11-24): every connected phone's card, opening that phone.
+        if item.isConnected && item.platform == .android && core.phoneAppsEnabled { commands += [.phoneApp, .messagesApp] }
         let offered: [FeatureApplicability.Feature] = [.clipboard, .files, .findDevice, .ping, .linkToPhone]
         return DeviceState(
             item: item,
@@ -495,8 +496,8 @@ struct PairingActions: AppActions {
         case .screenShare: if pairing.requireNetwork(deviceID) { pairing.showScreenShareWindow() }
         case .webcam: if pairing.requireNetwork(deviceID) { pairing.requestWebcam() }
         case .stopWebcam: pairing.stopWebcam()
-        case .phoneApp: pairing.showPhoneApp()
-        case .messagesApp: pairing.showMessagesApp()
+        case .phoneApp: pairing.showPhoneApp(on: deviceID)
+        case .messagesApp: pairing.showMessagesApp(on: deviceID)
         }
     }
 

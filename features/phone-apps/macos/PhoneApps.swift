@@ -178,7 +178,7 @@ func phoneNumberKey(_ number: String) -> String {
 
 @MainActor
 final class PhoneAppsStore: ObservableObject {
-    enum Status: Equatable { case idle, loading, ready, off, permission, unavailable, failed, noAnswer, wifiOnly, linkNoAnswer }
+    enum Status: Equatable { case idle, loading, ready, off, permission, unavailable, failed, noAnswer, wifiOnly, linkNoAnswer, notAllowed }
 
     /// A phone with an older Telun ignores these requests: say so instead of loading forever.
     static let answerTimeout: TimeInterval = 10
@@ -198,20 +198,32 @@ final class PhoneAppsStore: ObservableObject {
     /// The phone's name, for titles ("Galaxy S23").
     @Published var phoneName = "Phone"
 
-    /// Sends a message to the routed phone; false when none is connected.
-    var send: (_ kind: String, _ payload: [String: Any]) -> Bool = { _, _ in false }
-    /// The routed phone now; the store holds one phone's data and starts empty for another (QA D3).
-    var currentPhone: () -> String? = { nil }
+    /// Sends a message to exactly this phone (its session, else its BLE link); false when it is not
+    /// connected. Never another phone (review 2026-11-24, F1).
+    var send: (_ phone: String, _ kind: String, _ payload: [String: Any]) -> Bool = { _, _, _ in false }
     /// Whether the phone is reached over its session (Wi-Fi); over its BLE link alone the phone sends
     /// conversations and texts in small pages, and no contacts or call log.
-    var onWifi: () -> Bool = { true }
-    private(set) var boundPhone: String?
-    /// Unsent text per conversation (by number), kept when you go back (ux 2026-11-23).
-    var drafts: [String: String] = [:]
+    var onWifi: (_ phone: String) -> Bool = { _ in true }
+    /// The phone the windows show, chosen on purpose (ux 2026-11-24): a card, a notification, the
+    /// picker, or the first one. Routing never changes it; the store holds that one phone's data.
+    @Published private(set) var boundPhone: String?
+    /// Unsent text per phone and conversation (by number), kept when you go back or switch phones.
+    private var draftsByPhone: [String: [String: String]] = [:]
+    var drafts: [String: String] {
+        get { boundPhone.flatMap { draftsByPhone[$0] } ?? [:] }
+        set { if let boundPhone { draftsByPhone[boundPhone] = newValue } }
+    }
+    /// A text or photo is on its way: the picker keeps the phone until it is answered.
+    var isSending: Bool { outgoing.contains { entry in messages[entry.value.threadID]?.first { $0.id == entry.value.localID }?.pending == .sending } }
+    /// The conversation last opened here: a change on the phone refreshes it and the list only (F10).
+    private var openThread: Int64?
+    /// Whether a Phone or Messages window is on screen; closed, a change waits for the next open (F10).
+    var windowsVisible: () -> Bool = { true }
+    private var staleWhileHidden = false
     /// Telun cannot mark texts read on the phone, so a conversation opened here counts as seen here.
     @Published private(set) var seen: [Int64: Date] = [:]
 
-    func markSeen(_ thread: PhoneThread) { seen[thread.threadID] = thread.date }
+    func markSeen(_ thread: PhoneThread) { seen[thread.threadID] = thread.date; openThread = thread.threadID }
 
     /// Unread as this Mac shows it: the phone's count until the conversation was opened here.
     func unread(_ thread: PhoneThread) -> Int {
@@ -219,13 +231,19 @@ final class PhoneAppsStore: ObservableObject {
         return 0
     }
 
-    /// No phone right now (the session is down) keeps what is shown; only another phone resets it.
-    private func bindToCurrentPhone() {
-        guard let phone = currentPhone() else { return }
-        if phone != boundPhone {
-            reset()
-            boundPhone = phone
-        }
+    /// Shows [phone] from now on; another phone starts empty (QA D3). Drafts stay with their phone.
+    func bind(to phone: String, name: String) {
+        phoneName = name
+        guard phone != boundPhone else { return }
+        reset(keepingDrafts: true)
+        boundPhone = phone
+    }
+
+    /// The windows were opened again: what changed while they were closed is read now.
+    func windowsShown() {
+        guard staleWhileHidden else { return }
+        staleWhileHidden = false
+        refreshAfterChange()
     }
 
     /// Without an answer the radio's fate is unknown; "Sending…" must not stay forever (QA D2).
@@ -237,10 +255,11 @@ final class PhoneAppsStore: ObservableObject {
 
     func status(of what: String) -> Status { status[what] ?? .idle }
 
-    /// Forgets everything (another phone, or the feature turned off).
-    func reset() {
+    /// Forgets everything (another phone, the phone forgotten, or the feature turned off).
+    func reset(keepingDrafts: Bool = false) {
         contacts = []; calls = []; threads = []; messages = [:]; hasEarlier = []; status = [:]
-        pending = [:]; outgoing = [:]; drafts = [:]; seen = [:]
+        pending = [:]; outgoing = [:]; seen = [:]; openThread = nil; staleWhileHidden = false
+        if !keepingDrafts { draftsByPhone = [:]; boundPhone = nil }
         media = [:]; mediaStatus = [:]; mediaOrder = []; mediaRequests = [:]; hiddenCount = [:]; sims = []
     }
 
@@ -297,12 +316,12 @@ final class PhoneAppsStore: ObservableObject {
 
     func loadMedia(_ part: Int64) {
         guard part > 0, media[part] == nil, mediaStatus[part] != .loading else { return }
-        bindToCurrentPhone()
-        guard onWifi() else { mediaStatus[part] = .wifiOnly; return }
+        guard let phone = boundPhone else { mediaStatus[part] = .unavailable; return }
+        guard onWifi(phone) else { mediaStatus[part] = .wifiOnly; return }
         let requestID = UUID().uuidString.lowercased()
         mediaRequests[requestID] = (part, 0, [:])
         mediaStatus[part] = .loading
-        guard send("phone.request", ["version": 1, "what": "media", "requestId": requestID, "part": part]) else {
+        guard send(phone, "phone.request", ["version": 1, "what": "media", "requestId": requestID, "part": part]) else {
             mediaRequests[requestID] = nil
             mediaStatus[part] = .unavailable
             return
@@ -356,8 +375,7 @@ final class PhoneAppsStore: ObservableObject {
     /// Sends a photo, GIF, voice note or video (with [text]) as an MMS; it shows at once as "Sending…".
     func sendAttachment(_ data: Data, type: String, name: String, text: String, to address: String, threadID: Int64?, subID: Int? = nil) {
         let text = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !data.isEmpty, data.count <= 2_000_000, text.count <= 2_000 else { return }
-        bindToCurrentPhone()
+        guard !data.isEmpty, data.count <= 2_000_000, text.utf16.count <= Self.maxBodyUnits, let phone = boundPhone else { return }
         let clientID = UUID().uuidString.lowercased()
         let thread = threadID ?? 0
         let localID = nextLocalID
@@ -367,30 +385,30 @@ final class PhoneAppsStore: ObservableObject {
         messages[thread, default: []].insert(PhoneMessage(id: localID, threadID: thread, address: address, body: text, date: Date(),
                                                           sent: true, attachments: [attachment], subID: subID, pending: .sending), at: 0)
         outgoing[clientID] = (thread, localID)
-        guard onWifi() else { markOutgoing(clientID, failed: "Photos and voice messages need Wi‑Fi"); return }
+        guard onWifi(phone) else { markOutgoing(clientID, failed: "Photos and voice messages need Wi‑Fi"); return }
         var header: [String: Any] = ["version": 1, "address": address, "body": text, "clientId": clientID,
                                      "type": type, "name": name, "size": data.count]
         if let subID { header["subId"] = subID }
-        var ok = send("mms.send", header)
+        var ok = send(phone, "mms.send", header)
         var index = 0
         var offset = 0
         while ok && offset < data.count {
             let piece = data.subdata(in: offset..<min(data.count, offset + Self.mmsChunkBytes))
-            ok = send("mms.chunk", ["version": 1, "clientId": clientID, "index": index, "data": piece.base64EncodedString()])
+            ok = send(phone, "mms.chunk", ["version": 1, "clientId": clientID, "index": index, "data": piece.base64EncodedString()])
             index += 1
             offset += piece.count
         }
-        if !ok { markOutgoing(clientID, failed: "Phone not connected"); return }
+        if !ok { markOutgoing(clientID, failed: "\(phoneName) is not connected"); return }
         DispatchQueue.main.asyncAfter(deadline: .now() + 180) { [weak self] in
             guard let self, let (thread, localID) = self.outgoing[clientID],
                   self.messages[thread]?.first(where: { $0.id == localID })?.pending == .sending else { return }
-            self.markOutgoing(clientID, failed: "No answer from your phone")
+            self.markOutgoing(clientID, failed: Self.sendFailure("unknown", phone: self.phoneName))
         }
     }
 
     func refresh(_ what: String, threadID: Int64? = nil, before: Date? = nil) {
-        bindToCurrentPhone()
-        if (what == "contacts" || what == "calls") && !onWifi() {
+        guard let phone = boundPhone else { status[key(what, threadID)] = .unavailable; return }
+        if (what == "contacts" || what == "calls") && !onWifi(phone) {
             // What was read over Wi-Fi stays; without it there is nothing to ask for over Bluetooth.
             if status(of: what) != .ready { status[what] = .wifiOnly }
             return
@@ -402,7 +420,7 @@ final class PhoneAppsStore: ObservableObject {
         pending = pending.filter { $0.value.what != what || $0.value.threadID != threadID }
         pending[requestID] = (what, threadID, before != nil, [:])
         if status(of: key(what, threadID)) != .ready { status[key(what, threadID)] = .loading }
-        if !send("phone.request", payload) {
+        if !send(phone, "phone.request", payload) {
             pending[requestID] = nil
             status[key(what, threadID)] = .unavailable
             return
@@ -411,7 +429,7 @@ final class PhoneAppsStore: ObservableObject {
         DispatchQueue.main.asyncAfter(deadline: .now() + Self.answerTimeout) { [weak self] in
             guard let self, self.pending[requestID] != nil else { return }
             self.pending[requestID] = nil
-            if self.status[statusKey] == .loading { self.status[statusKey] = self.onWifi() ? .noAnswer : .linkNoAnswer }
+            if self.status[statusKey] == .loading { self.status[statusKey] = self.onWifi(phone) ? .noAnswer : .linkNoAnswer }
         }
     }
 
@@ -425,8 +443,8 @@ final class PhoneAppsStore: ObservableObject {
     /// Sends a text; it shows in the conversation at once as "Sending…".
     func sendText(_ body: String, to address: String, threadID: Int64?, subID: Int? = nil) {
         let text = body.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !text.isEmpty, text.count <= 2_000 else { return }
-        bindToCurrentPhone()
+        // F6: counted as the phone counts (UTF-16), one rule on both sides.
+        guard !text.isEmpty, text.utf16.count <= Self.maxBodyUnits, let phone = boundPhone else { return }
         let clientID = UUID().uuidString.lowercased()
         let thread = threadID ?? 0
         let localID = nextLocalID
@@ -436,16 +454,18 @@ final class PhoneAppsStore: ObservableObject {
         outgoing[clientID] = (thread, localID)
         var payload: [String: Any] = ["version": 1, "address": address, "body": text, "clientId": clientID]
         if let subID { payload["subId"] = subID }
-        if !send("sms.send", payload) {
-            markOutgoing(clientID, failed: "Phone not connected")
+        if !send(phone, "sms.send", payload) {
+            markOutgoing(clientID, failed: "\(phoneName) is not connected")
             return
         }
         DispatchQueue.main.asyncAfter(deadline: .now() + Self.sendTimeout) { [weak self] in
             guard let self, let (thread, localID) = self.outgoing[clientID],
                   self.messages[thread]?.first(where: { $0.id == localID })?.pending == .sending else { return }
-            self.markOutgoing(clientID, failed: "No answer from your phone")
+            self.markOutgoing(clientID, failed: Self.sendFailure("unknown", phone: self.phoneName))
         }
     }
+
+    static let maxBodyUnits = 2_000
 
     /// "Try Again" on a text that was not delivered: it goes again as a new text.
     func retry(_ message: PhoneMessage) {
@@ -483,19 +503,16 @@ final class PhoneAppsStore: ObservableObject {
             receive(page)
         case "phone.changed":
             guard let json = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] else { return }
-            switch json["what"] as? String {
-            case "messages":
-                refresh("threads")
-                for thread in messages.keys where thread > 0 { refresh("messages", threadID: thread) }
-            case "calls": refresh("calls")
-            default: return
-            }
+            guard let what = json["what"] as? String, what == "messages" || what == "calls" else { return }
+            // F10: closed windows read nothing now, only when they open again.
+            guard windowsVisible() else { staleWhileHidden = true; return }
+            if what == "calls" { refresh("calls") } else { refreshMessages() }
         case "sms.sent":
             guard let json = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],
                   let clientID = json["clientId"] as? String else { return }
             let ok = json["ok"] as? Bool ?? false
             if let max = json["max"] as? Int, (50_000...10_000_000).contains(max) { mmsLimit = max }
-            markOutgoing(clientID, failed: ok ? nil : Self.sendFailure(json["error"] as? String, limit: mmsLimit))
+            markOutgoing(clientID, failed: ok ? nil : Self.sendFailure(json["error"] as? String, limit: mmsLimit, phone: phoneName))
         case "phone.media":
             guard let json = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] else { return }
             receiveMedia(json)
@@ -504,15 +521,33 @@ final class PhoneAppsStore: ObservableObject {
         }
     }
 
-    static func sendFailure(_ error: String?, limit: Int = 300 * 1_024) -> String {
+    static func sendFailure(_ error: String?, limit: Int = 300 * 1_024, phone: String = "your phone") -> String {
         switch error {
         case "too_large": "Too large for an MMS (your carrier allows \(limit / 1_024) kB)"
+        case "too_long": "Too long for a text (\(maxBodyUnits) characters at most)"
         case "off": "Turn on Phone & Messages in Telun on the phone (Labs)"
+        case "not_allowed": "\(phone) doesn't share texts with this Mac"
         case "permission": "Telun on your phone can't send texts. On your phone: Settings ▸ Apps ▸ Telun ▸ Permissions"
         case "invalid": "Not a number that can get a text"
         case "sim": "That SIM isn't active on your phone"
+        case "duplicate": "Already sent"
+        // F7: no answer from the radio; it may still go out, so no blind Try Again.
+        case "unknown", "timeout": "Not confirmed. Check Messages on \(phone) before sending again."
         default: "Not sent"
         }
+    }
+
+    /// A text whose fate is unknown is never sent again from here (F7).
+    static func canRetry(_ failure: String) -> Bool { !failure.hasPrefix("Not confirmed") && failure != "Already sent" }
+
+    private func refreshAfterChange() {
+        refresh("calls")
+        refreshMessages()
+    }
+
+    private func refreshMessages() {
+        refresh("threads")
+        if let openThread, openThread > 0, messages[openThread] != nil { refresh("messages", threadID: openThread) }
     }
 
     private func receive(_ page: PhoneAppsPage) {
@@ -521,10 +556,19 @@ final class PhoneAppsStore: ObservableObject {
             return
         }
         if let error = page.error {
-            let state: Status = switch error { case "off": .off; case "permission": .permission; case "wifi": .wifiOnly; default: .failed }
-            if page.what.isEmpty { status = status.mapValues { $0 == .loading ? state : $0 } }
-            else { status[key(page.what, page.threadID)] = state }
-            pending[page.requestID] = nil
+            let state: Status = switch error {
+            case "off": .off; case "permission": .permission; case "wifi": .wifiOnly; case "not_allowed": .notAllowed
+            case "busy": .noAnswer
+            default: .failed
+            }
+            // F3: the request says which list or conversation this was, also when the phone did not.
+            if let request = pending.removeValue(forKey: page.requestID) {
+                status[key(request.what, request.threadID)] = state
+            } else if page.what.isEmpty || ["off", "not_allowed", "permission"].contains(error) {
+                status = status.mapValues { $0 == .loading ? state : $0 }
+            } else {
+                status[key(page.what, page.threadID)] = state
+            }
             return
         }
         guard var request = pending[page.requestID], request.what == page.what else { return }
@@ -596,6 +640,16 @@ final class PhoneAppsStore: ObservableObject {
     }
 
     // MARK: Lookups
+
+    /// QA D3: the contact a call is from: by number first, else by a name that only one contact has
+    /// (case and spaces aside); nil when unsure, never the wrong person.
+    func contact(forCaller caller: String, detail: String) -> PhoneContact? {
+        if let byNumber = contact(forNumber: caller) ?? contact(forNumber: detail) { return byNumber }
+        let wanted = caller.lowercased().split(whereSeparator: \.isWhitespace).joined(separator: " ")
+        guard !wanted.isEmpty else { return nil }
+        let named = contacts.filter { $0.name.lowercased().split(whereSeparator: \.isWhitespace).joined(separator: " ") == wanted }
+        return named.count == 1 ? named[0] : nil
+    }
 
     func contact(forNumber number: String) -> PhoneContact? {
         let key = phoneNumberKey(number)

@@ -92,6 +92,9 @@ struct NotchCallTiming: Equatable {
 final class NotchCallModel: ObservableObject {
     @Published var call: RemoteCallStatus?
     @Published var deviceName = ""
+    /// PROD-13: the Mac's Calendar next to the call (the caller's availability, your next meeting).
+    @Published var calendarTheirs: String?
+    @Published var calendarMine: String?
     @Published var state: NotchState = .idle
     /// When the call became active here (the timer starts at 0:00 like the study's).
     @Published var activeSince: Date?
@@ -240,6 +243,13 @@ struct NotchCallView: View {
             .frame(height: notch.height)
             if let detail = call?.detail, !detail.isEmpty, detail != who {
                 Text(detail).font(.caption).foregroundStyle(Ink.muted).lineLimit(1)
+            }
+            if let theirs = model.calendarTheirs {
+                Label(theirs, systemImage: "person.crop.circle").font(.caption).foregroundStyle(Ink.muted).lineLimit(1)
+                    .accessibilityLabel("\(who): \(theirs)")
+            }
+            if let mine = model.calendarMine {
+                Label(mine, systemImage: "calendar").font(.caption).foregroundStyle(Ink.muted).lineLimit(1)
             }
             HStack(spacing: 8) {
                 if buttons.isEmpty {

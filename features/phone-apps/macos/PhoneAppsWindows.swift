@@ -1,5 +1,13 @@
 import AppKit
+import Combine
 import SwiftUI
+
+/// A phone the Phone and Messages windows can show (ux 2026-11-24).
+struct PhoneAppsChoice: Equatable {
+    let deviceID: String
+    let name: String
+    let connected: Bool
+}
 
 /// The Phone and Messages windows: phone-shaped, one of each, reopened where they were.
 @MainActor
@@ -10,12 +18,24 @@ final class PhoneAppsWindows {
     let navigation = MessagesNavigation()
     private var phone: NSWindow?
     private var messages: NSWindow?
+    /// The toolbar's phone menu: only with two or more phones (one phone: nothing to choose).
+    var choices: () -> [PhoneAppsChoice] = { [] }
+    var choose: (String) -> Void = { _ in }
+    private var pickers: [ObjectIdentifier: PhoneAppsPicker] = [:]
+    private var cancellables: Set<AnyCancellable> = []
 
     init(store: PhoneAppsStore, calendar: CalendarAvailability, actions: @escaping () -> PhoneAppsActions) {
         self.store = store
         self.calendar = calendar
         self.actions = actions
+        // The subtitle names the phone shown, on every switch (the Phone view adds your next meeting).
+        store.$phoneName.removeDuplicates().sink { [weak self] name in
+            self?.messages?.subtitle = name
+            self?.phone?.subtitle = name
+        }.store(in: &cancellables)
     }
+
+    var anyVisible: Bool { [phone, messages].contains { $0?.isVisible == true && $0?.isMiniaturized == false } }
 
     func showPhone() {
         if phone == nil {
@@ -52,6 +72,13 @@ final class PhoneAppsWindows {
     private func present(_ window: NSWindow?) {
         guard let window else { return }
         if window.subtitle.isEmpty { window.subtitle = store.phoneName }
+        let picker = pickers[ObjectIdentifier(window)] ?? {
+            let made = PhoneAppsPicker(store: store, choices: { [weak self] in self?.choices() ?? [] },
+                                       choose: { [weak self] in self?.choose($0) })
+            pickers[ObjectIdentifier(window)] = made
+            return made
+        }()
+        picker.attach(to: window, shown: choices().count >= 2)
         NSApp.activate(ignoringOtherApps: true)
         window.makeKeyAndOrderFront(nil)
     }
@@ -73,6 +100,69 @@ final class PhoneAppsWindows {
                 Notification.Name("dev.bridgey.mac.phoneApps.windowClosed"), object: name, userInfo: nil, deliverImmediately: true)
         }
         return window
+    }
+}
+
+/// The "Phone" toolbar menu: this Mac's paired phones, a check on the one shown. Another phone
+/// cannot be chosen while a text is on its way (its answer would be lost).
+@MainActor
+final class PhoneAppsPicker: NSObject, NSToolbarDelegate, NSMenuDelegate {
+    private static let item = NSToolbarItem.Identifier("dev.bridgey.phoneApps.phone")
+    private let store: PhoneAppsStore
+    private let choices: () -> [PhoneAppsChoice]
+    private let choose: (String) -> Void
+    private let menu = NSMenu()
+
+    init(store: PhoneAppsStore, choices: @escaping () -> [PhoneAppsChoice], choose: @escaping (String) -> Void) {
+        self.store = store
+        self.choices = choices
+        self.choose = choose
+        super.init()
+        menu.delegate = self
+    }
+
+    func attach(to window: NSWindow, shown: Bool) {
+        guard shown else { window.toolbar = nil; return }
+        guard window.toolbar == nil else { return }
+        let toolbar = NSToolbar(identifier: "dev.bridgey.phoneApps.\(window.title)")
+        toolbar.delegate = self
+        toolbar.displayMode = .iconOnly
+        window.toolbar = toolbar
+    }
+
+    func toolbarDefaultItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] { [.flexibleSpace, Self.item] }
+    func toolbarAllowedItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] { [.flexibleSpace, Self.item] }
+
+    func toolbar(_ toolbar: NSToolbar, itemForItemIdentifier identifier: NSToolbarItem.Identifier, willBeInsertedIntoToolbar flag: Bool) -> NSToolbarItem? {
+        guard identifier == Self.item else { return nil }
+        let item = NSMenuToolbarItem(itemIdentifier: identifier)
+        item.label = "Phone"
+        item.image = NSImage(systemSymbolName: "iphone", accessibilityDescription: "Phone")
+        item.menu = menu
+        item.toolTip = "Choose the phone"
+        return item
+    }
+
+    func menuNeedsUpdate(_ menu: NSMenu) {
+        menu.removeAllItems()
+        let sending = store.isSending
+        for choice in choices() {
+            let title = choice.connected ? choice.name : "\(choice.name) — Not connected"
+            let entry = NSMenuItem(title: title, action: #selector(picked(_:)), keyEquivalent: "")
+            entry.target = self
+            entry.representedObject = choice.deviceID
+            let current = choice.deviceID == store.boundPhone
+            entry.state = current ? .on : .off
+            entry.isEnabled = current || !sending
+            if sending && !current { entry.toolTip = "Wait until the text is sent." }
+            menu.addItem(entry)
+        }
+        menu.autoenablesItems = false
+    }
+
+    @objc private func picked(_ sender: NSMenuItem) {
+        guard let id = sender.representedObject as? String, id != store.boundPhone else { return }
+        choose(id)
     }
 }
 

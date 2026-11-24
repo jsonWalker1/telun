@@ -61,6 +61,17 @@ class FeatureRouterTest {
     }
 
     @Test
+    fun anAnyPeerKindReachesItsHandlerFromAnUnroutedMacWithItsSession() {
+        // Phone & Messages (review 2026-11-24, P1/F4): the handler decides by the Mac's grant, not the route.
+        router.register("phone.request", anyPeer = true) { received += it }
+        val unrouted = FakeSession(routed = false, senderDeviceId = "mac-2")
+        assertEquals(FeatureRouter.Outcome.Handled, send(unrouted, "phone.request", """{"version":1}"""))
+        assertEquals("mac-2", received.single().sender)
+        assertTrue(received.single().session === unrouted)
+        assertTrue(send(FakeSession(routed = false, senderDeviceId = null), "phone.request", """{"version":1}""", id = "q") is FeatureRouter.Outcome.Dropped)
+    }
+
+    @Test
     fun aMissingMessageIdIsIgnoredEvenWhereBrokenMessagesEndTheSession() {
         router.register("screenshare.remoteStop", invalid = FeatureRouter.Invalid.END_SESSION) { received += it }
         val outcome = router.dispatch(FakeSession(), "screenshare.remoteStop", "s1", null, "ok", """{"version":1}""")

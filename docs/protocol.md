@@ -521,21 +521,34 @@ how many were missed (one notch moment). Older receivers ignore the field.
 
 Off by default on both devices (Android `labs.phoneApps.enabled`, which also needs
 READ_CONTACTS, READ_CALL_LOG, READ_SMS and SEND_SMS; macOS `settings.labs.phoneApps`).
-All five kinds travel only on the encrypted session with the routed peer (Android's
-FeatureRouter; macOS accepts them only from the routed session it asked).
+The kinds travel on the encrypted session of each Mac the user allowed on the phone
+(review 2026-11-24, P1/F4: `labs.phoneApps.macs`, one switch per paired Mac; one paired Mac
+is allowed with the Labs switch, several are chosen in a dialog with none ticked; a Mac
+paired later has no access; Forget removes it). Android's FeatureRouter lets these kinds in
+from any connected, identified peer (`anyPeer`) and the handler checks the grant; it does
+not follow the route. macOS sends to, and accepts from, only the phone its windows show
+(chosen on purpose: a device card, the toolbar's Phone menu with two or more phones, else
+the first reachable one), never the routed phone.
 
 - `phone.request` (macOS → Android): `{"version":1,"what":"contacts|calls|threads|messages","requestId":"…","threadId":7,"before":<ms>}`.
   `threadId` is required for `messages`; `before` pages older messages.
 - `phone.page` (Android → macOS): `{"version":1,"what":…,"requestId":…,"page":0,"pages":N,"more":false,"items":[…]}`,
-  each page under 24 KB of JSON so it fits one frame; or `{"version":1,"error":"off|permission|invalid|read_failed",…}`.
+  each page under 24 KB of JSON so it fits one frame; or `{"version":1,"error":"off|not_allowed|permission|invalid|read_failed|wifi|media_unavailable|busy",…}`
+  with the request's `what`, `requestId` and `threadId` (F3). `not_allowed`: this Mac is not
+  allowed on the phone; `busy`: another attachment is still being read for this Mac (one at a time).
   Contacts carry name, up to 6 numbers and 4 e-mails (the e-mails let the Mac match a
   calendar in its own Calendar; they are never sent onwards). Calls: the last 200.
   Threads: SMS conversations (MMS and RCS are not in the SMS provider). Messages: 60 per page.
 - `phone.changed` (Android → macOS): `{"version":1,"what":"messages|calls"}` after the SMS or
   call log changed (debounced 1 s); the Mac asks again.
 - `sms.send` (macOS → Android): `{"version":1,"address":"+420…","body":"…","clientId":"…"}`;
-  the address must be 3–20 digits with an optional +, the body at most 2,000 characters.
-- `sms.sent` (Android → macOS): `{"version":1,"clientId":…,"ok":true}` or with `"error"`.
+  the address must be 3–20 digits with an optional +, the body at most 2,000 UTF-16 units
+  (both sides count the same way; longer is `too_long`).
+- `sms.sent` (Android → macOS): `{"version":1,"clientId":…,"ok":true}` or with `"error"`:
+  also `not_allowed`, `duplicate` (P2: the phone sends a text once per Mac and `clientId`, which
+  is inside the AEAD, for 10 minutes, so a replayed envelope with a new message id sends
+  nothing) and `unknown` (F7: no answer from the radio in 60 s, 120 s for an MMS; it may still
+  go out, so the Mac offers no Try Again; an MMS file is kept 10 more minutes).
 
 Calls from these windows use `calls.request` as before. Nothing is stored on the Mac.
 
@@ -562,7 +575,8 @@ a call falls back to the phone's choice), and without it the phone chooses as be
 Over the BLE link (2026-11-24): `phone.request` and `sms.send` (macOS → Android) and
 `phone.page`, `phone.changed` and `sms.sent` (Android → macOS) are in the BLE tables and
 travel over the link only while the phone has no session to that Mac. The phone answers
-only its preferred Mac there (the notification rule); macOS accepts them only from the
+only its preferred Mac there (the notification rule), and only when that Mac is allowed; a
+refusal still reaches it. macOS accepts them only from the
 phone its windows show. A link answer is one page of at most 4,000 bytes of items (the
 newest; `more` says older ones exist), a text in it is cut to 1,000 characters, and
 `contacts` and `calls` are refused with `"error":"wifi"`. Every message stays within the

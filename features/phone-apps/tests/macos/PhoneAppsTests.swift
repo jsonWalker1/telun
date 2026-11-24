@@ -12,8 +12,9 @@ final class PhoneAppsTests: XCTestCase {
 
     func testPagesAreAssembledInOrderOnlyForTheirRequest() {
         let store = PhoneAppsStore()
+        store.bind(to: "A", name: "A")
         var sent: [[String: Any]] = []
-        store.send = { _, payload in sent.append(payload); return true }
+        store.send = { _, _, payload in sent.append(payload); return true }
         store.refresh("calls")
         let requestID = sent[0]["requestId"] as! String
         let call: (Int) -> [String: Any] = { ["id": $0, "number": "60211844\($0)", "name": "", "type": "missed", "date": 1_000, "duration": 0] }
@@ -29,8 +30,9 @@ final class PhoneAppsTests: XCTestCase {
 
     func testAnOffPhoneSaysSo() {
         let store = PhoneAppsStore()
+        store.bind(to: "A", name: "A")
         var sent: [[String: Any]] = []
-        store.send = { _, payload in sent.append(payload); return true }
+        store.send = { _, _, payload in sent.append(payload); return true }
         store.refresh("threads")
         store.receive(kind: "phone.page", data: page(["version": 1, "error": "off", "what": "threads", "requestId": sent[0]["requestId"]!]))
         XCTAssertEqual(store.status(of: "threads"), .off)
@@ -63,6 +65,7 @@ final class PhoneAppsTests: XCTestCase {
         XCTAssertNotEqual(phoneNumberKey("Vodafone"), phoneNumberKey("CSOB"))
         XCTAssertEqual(phoneNumberKey("Vodafone"), phoneNumberKey(" vodafone "))
         let store = PhoneAppsStore()
+        store.bind(to: "A", name: "A")
         XCTAssertNil(store.contact(forNumber: "Vodafone"))
     }
 
@@ -84,14 +87,16 @@ final class PhoneAppsTests: XCTestCase {
 
     func testSendingWithoutAPhoneFailsVisibly() {
         let store = PhoneAppsStore()
+        store.bind(to: "A", name: "A")
         store.sendText("ahoj", to: "602118440", threadID: 7)
-        XCTAssertEqual(store.messages[7]?.first?.pending, .failed("Phone not connected"))
+        XCTAssertEqual(store.messages[7]?.first?.pending, .failed("A is not connected"))
     }
 
     func testASentConfirmationClearsSending() {
         let store = PhoneAppsStore()
+        store.bind(to: "A", name: "A")
         var sent: [[String: Any]] = []
-        store.send = { _, payload in sent.append(payload); return true }
+        store.send = { _, _, payload in sent.append(payload); return true }
         store.sendText("ahoj", to: "602118440", threadID: 7)
         XCTAssertEqual(store.messages[7]?.first?.pending, .sending)
         store.receive(kind: "sms.sent", data: page(["version": 1, "clientId": sent[0]["clientId"]!, "ok": false, "error": "permission"]))
@@ -115,8 +120,9 @@ final class PhoneAppsQATests: XCTestCase {
     // QA C2: a reset mid-send drops the text; a late sms.sent for it does nothing.
     func testResetDuringSendingLeavesNothingSending() {
         let store = PhoneAppsStore()
+        store.bind(to: "A", name: "A")
         var sent: [[String: Any]] = []
-        store.send = { _, payload in sent.append(payload); return true }
+        store.send = { _, _, payload in sent.append(payload); return true }
         store.sendText("hi", to: "602118440", threadID: 3)
         store.reset()
         store.receive(kind: "sms.sent", data: try! JSONSerialization.data(withJSONObject: ["version": 1, "clientId": sent[0]["clientId"]!, "ok": true]))
@@ -124,55 +130,83 @@ final class PhoneAppsQATests: XCTestCase {
         XCTAssertGreaterThan(PhoneAppsStore.sendTimeout, 60) // the phone answers within 60 s; the Mac waits longer
     }
 
-    // QA D3: another routed phone means another phone's data, checked on every request.
+    // QA D3 / ux 2026-11-24: another phone, chosen on purpose, starts empty; drafts stay with their phone.
     func testAnotherPhoneStartsEmpty() {
         let store = PhoneAppsStore()
-        var phone = "A"
+        store.bind(to: "A", name: "A")
         var sent: [[String: Any]] = []
-        store.currentPhone = { phone }
-        store.send = { _, payload in sent.append(payload); return true }
+        store.send = { _, _, payload in sent.append(payload); return true }
         store.refresh("threads")
         store.receive(kind: "phone.page", data: try! JSONSerialization.data(withJSONObject: [
             "version": 1, "what": "threads", "requestId": sent[0]["requestId"]!, "page": 0, "pages": 1,
             "items": [["threadId": 5, "address": "602118440", "snippet": "x", "date": 1, "unread": 0]]]))
+        store.drafts["602118440"] = "half a text"
         XCTAssertEqual(store.threads.count, 1)
-        phone = "B"
-        store.refresh("calls")
+        store.bind(to: "B", name: "B")
         XCTAssertTrue(store.threads.isEmpty)
         XCTAssertEqual(store.boundPhone, "B")
+        XCTAssertNil(store.drafts["602118440"])
+        store.bind(to: "A", name: "A")
+        XCTAssertEqual(store.drafts["602118440"], "half a text")
     }
 
-    // HW 2026-11-24: sending with the session down wiped the conversation; it must say "not sent".
-    func testNoPhoneRightNowKeepsTheDataAndFailsTheText() {
+    // Review 2026-11-24 (F1): a text goes from the phone shown, never from another one; with that
+    // phone gone the conversation stays and the text says so.
+    func testATextGoesOnlyThroughThePhoneShown() {
         let store = PhoneAppsStore()
-        var phone: String? = "A"
-        var sent: [[String: Any]] = []
-        store.currentPhone = { phone }
-        store.send = { _, payload in
-            guard phone != nil else { return false }
-            sent.append(payload); return true
+        store.bind(to: "A", name: "Galaxy A")
+        var connected = true
+        var sentTo: [String] = []
+        store.send = { phone, _, payload in
+            guard connected else { return false }
+            sentTo.append(phone)
+            if payload["what"] as? String == "threads" {
+                DispatchQueue.main.async {
+                    store.receive(kind: "phone.page", data: try! JSONSerialization.data(withJSONObject: [
+                        "version": 1, "what": "threads", "requestId": payload["requestId"]!, "page": 0, "pages": 1,
+                        "items": [["threadId": 5, "address": "602118440", "snippet": "x", "date": 1, "unread": 0]]]))
+                }
+            }
+            return true
         }
         store.refresh("threads")
-        store.receive(kind: "phone.page", data: try! JSONSerialization.data(withJSONObject: [
-            "version": 1, "what": "threads", "requestId": sent[0]["requestId"]!, "page": 0, "pages": 1,
-            "items": [["threadId": 5, "address": "602118440", "snippet": "x", "date": 1, "unread": 0]]]))
-        phone = nil
+        RunLoop.main.run(until: Date().addingTimeInterval(0.05))
         store.sendText("hi", to: "602118440", threadID: 5)
+        XCTAssertEqual(sentTo, ["A", "A"])
+        connected = false
+        store.sendText("again", to: "602118440", threadID: 5)
         XCTAssertEqual(store.threads.count, 1)
         XCTAssertEqual(store.boundPhone, "A")
-        XCTAssertEqual(store.messages[5]?.first?.pending, .failed("Phone not connected"))
-        phone = "A"
-        store.refresh("calls")
-        XCTAssertEqual(store.threads.count, 1)
+        XCTAssertEqual(store.messages[5]?.first?.pending, .failed("Galaxy A is not connected"))
+    }
+
+    // F3: an error for one conversation ends that conversation's spinner, with or without its thread.
+    func testAnErrorForAConversationEndsItsSpinner() {
+        let store = PhoneAppsStore()
+        store.bind(to: "A", name: "A")
+        var sent: [[String: Any]] = []
+        store.send = { _, _, payload in sent.append(payload); return true }
+        store.refresh("messages", threadID: 7)
+        XCTAssertEqual(store.status(of: "messages:7"), .loading)
+        store.receive(kind: "phone.page", data: try! JSONSerialization.data(withJSONObject: [
+            "version": 1, "what": "messages", "requestId": sent[0]["requestId"]!, "error": "not_allowed"]))
+        XCTAssertEqual(store.status(of: "messages:7"), .notAllowed)
+    }
+
+    // F7: a text whose fate is unknown offers no blind Try Again.
+    func testAnUnconfirmedTextIsNotRetried() {
+        let unknown = PhoneAppsStore.sendFailure("unknown", phone: "S23")
+        XCTAssertFalse(PhoneAppsStore.canRetry(unknown))
+        XCTAssertTrue(PhoneAppsStore.canRetry(PhoneAppsStore.sendFailure("sim")))
     }
 
     // Labs 2026-11-24: over the BLE link alone contacts and Recents are not asked for.
     func testContactsOverBluetoothOnlySayWifiAndAskNothing() {
         let store = PhoneAppsStore()
+        store.bind(to: "A", name: "A")
         var sent: [String] = []
-        store.currentPhone = { "A" }
-        store.onWifi = { false }
-        store.send = { _, payload in sent.append(payload["what"] as? String ?? ""); return true }
+        store.onWifi = { _ in false }
+        store.send = { _, _, payload in sent.append(payload["what"] as? String ?? ""); return true }
         store.refresh("contacts")
         store.refresh("calls")
         store.refresh("threads")
@@ -190,9 +224,9 @@ final class PhoneAppsQATests: XCTestCase {
     // MMS 2026-11-24: attachments arrive as a list, their bytes in pieces, and go out in pieces.
     func testAttachmentsArePartsAndTheirBytesComeInPieces() throws {
         let store = PhoneAppsStore()
+        store.bind(to: "A", name: "A")
         var sent: [(String, [String: Any])] = []
-        store.currentPhone = { "A" }
-        store.send = { kind, payload in sent.append((kind, payload)); return true }
+        store.send = { _, kind, payload in sent.append((kind, payload)); return true }
         let message = PhoneAppsParse.message(["id": 1_099_511_627_776 + 50, "threadId": 80, "body": "", "date": 1, "sent": true,
                                               "attachments": [["part": 7, "type": "image/GIF", "name": "cat.gif"], ["part": -1, "type": "x"]]])!
         XCTAssertEqual(message.attachments, [PhoneAttachment(part: 7, type: "image/gif", name: "cat.gif")])
@@ -222,10 +256,10 @@ final class PhoneAppsQATests: XCTestCase {
 
     func testAnAttachmentOverBluetoothFailsAtOnceAndKeepsItsBytesForTryAgain() {
         let store = PhoneAppsStore()
+        store.bind(to: "A", name: "A")
         var sent: [String] = []
-        store.currentPhone = { "A" }
-        store.onWifi = { false }
-        store.send = { kind, _ in sent.append(kind); return true }
+        store.onWifi = { _ in false }
+        store.send = { _, kind, _ in sent.append(kind); return true }
         store.sendAttachment(Data([1, 2, 3]), type: "audio/mp4", name: "audio.m4a", text: "", to: "602118440", threadID: 5)
         XCTAssertEqual(sent, [])
         let message = store.messages[5]!.first!
@@ -253,9 +287,9 @@ final class PhoneAppsQATests: XCTestCase {
     // HW 2026-11-24: Samsung hides a "restricted" MMS from other apps; the conversation says so.
     func testHiddenMessagesAreCountedFromTheNewestPage() {
         let store = PhoneAppsStore()
+        store.bind(to: "A", name: "A")
         var sent: [[String: Any]] = []
-        store.currentPhone = { "A" }
-        store.send = { _, payload in sent.append(payload); return true }
+        store.send = { _, _, payload in sent.append(payload); return true }
         store.refresh("messages", threadID: 80)
         store.receive(kind: "phone.page", data: try! JSONSerialization.data(withJSONObject: [
             "version": 1, "what": "messages", "requestId": sent[0]["requestId"]!, "threadId": 80, "page": 0, "pages": 1, "hidden": 1,
@@ -266,6 +300,7 @@ final class PhoneAppsQATests: XCTestCase {
     // HW 2026-11-24: after dialling, the Phone window shows the call instead of the keypad.
     func testTheWindowFollowsTheCallFromDiallingToTheEnd() {
         let store = PhoneAppsStore()
+        store.bind(to: "A", name: "A")
         store.startedDialing("602118440")
         XCTAssertEqual(store.dialing?.number, "602118440")
         let call = RemoteCallStatus(notificationID: "n1", deviceID: "A", applicationName: "Phone", caller: "Máma", detail: "",
@@ -293,9 +328,9 @@ final class PhoneAppsQATests: XCTestCase {
     // Dual SIM 2026-11-24: the SIMs come as a list; a text and a call can name one.
     func testSimsAreParsedAndATextNamesItsSim() throws {
         let store = PhoneAppsStore()
+        store.bind(to: "A", name: "A")
         var sent: [[String: Any]] = []
-        store.currentPhone = { "A" }
-        store.send = { _, payload in sent.append(payload); return true }
+        store.send = { _, _, payload in sent.append(payload); return true }
         store.refresh("sims")
         store.receive(kind: "phone.page", data: try! JSONSerialization.data(withJSONObject: [
             "version": 1, "what": "sims", "requestId": sent[0]["requestId"]!, "page": 0, "pages": 1,
@@ -317,6 +352,7 @@ final class PhoneAppsQATests: XCTestCase {
 
     func testOpeningAConversationHereClearsItsUnreadHere() {
         let store = PhoneAppsStore()
+        store.bind(to: "A", name: "A")
         let thread = PhoneThread(threadID: 5, address: "1", name: "", snippet: "", date: Date(timeIntervalSince1970: 50), unread: 2)
         XCTAssertEqual(store.unread(thread), 2)
         store.markSeen(thread)
@@ -327,10 +363,11 @@ final class PhoneAppsQATests: XCTestCase {
 
     func testTryAgainSendsTheTextAgain() {
         let store = PhoneAppsStore()
+        store.bind(to: "A", name: "A")
         store.sendText("hi", to: "602118440", threadID: 3) // no phone: fails
         let failed = store.messages[3]!.first!
         var sent = 0
-        store.send = { _, _ in sent += 1; return true }
+        store.send = { _, _, _ in sent += 1; return true }
         store.retry(failed)
         XCTAssertEqual(sent, 1)
         XCTAssertEqual(store.messages[3]?.count, 1)
@@ -363,9 +400,9 @@ final class CalendarMathTests: XCTestCase {
         XCTAssertEqual(CalendarMath.availability([span(-10, 20), span(22, 50), span(120, 150)], at: now), .busy(until: now.addingTimeInterval(50 * 60)))
     }
 
-    func testFreeMeetingsAndAllDayEventsDoNotCount() {
+    func testFreeMeetingsAndFreeAllDayEventsDoNotCount() {
         let utc = { var c = Calendar(identifier: .gregorian); c.timeZone = TimeZone(identifier: "UTC")!; return c }()
-        let result = CalendarMath.availability([span(-10, 20, busy: false), span(-600, 600, allDay: true), span(30, 60)], at: now, calendar: utc)
+        let result = CalendarMath.availability([span(-10, 20, busy: false), span(-600, 600, busy: false, allDay: true), span(30, 60)], at: now, calendar: utc)
         XCTAssertEqual(result, .free(next: now.addingTimeInterval(30 * 60)))
         XCTAssertEqual(CalendarMath.availability([], at: now), .free(next: nil))
     }
@@ -374,6 +411,71 @@ final class CalendarMathTests: XCTestCase {
         XCTAssertEqual(CalendarMath.nextMeeting([span(60, 90, title: "Later"), span(-5, 25, title: "Now")], at: now)?.title, "Now")
         XCTAssertNil(CalendarMath.nextMeeting([span(-60, -30), span(0, 600, allDay: true)], at: now))
         XCTAssertTrue(CalendarMath.describe(span(10, 40), at: now).hasPrefix("In 10 min: Standup"))
+    }
+
+    // QA 2026-11-24 (D2): free, cancelled and declined events are not your next meeting.
+    func testNextMeetingSkipsFreeEvents() {
+        XCTAssertEqual(CalendarMath.nextMeeting([span(10, 40, busy: false, title: "Free"), span(60, 90, title: "Real")], at: now)?.title, "Real")
+    }
+
+    // D7: an all-day busy event (out of office) is busy; a free all-day one is not.
+    func testAllDayBusyCountsAllDayFreeDoesNot() {
+        XCTAssertEqual(CalendarMath.availability([span(-600, 600, allDay: true)], at: now), .busy(until: now.addingTimeInterval(600 * 60)))
+        XCTAssertEqual(CalendarMath.availability([span(-600, 600, busy: false, allDay: true)], at: now), .free(next: nil))
+    }
+
+    // D8: the end of the day is tomorrow's midnight, also on a 25-hour DST day.
+    func testFreeNextOnADSTDay() {
+        var prague = Calendar(identifier: .gregorian); prague.timeZone = TimeZone(identifier: "Europe/Prague")!
+        // 2026-10-25 is the 25-hour day in Prague; 22:30 local, a meeting at 23:30 local is still today.
+        let evening = prague.date(from: DateComponents(year: 2026, month: 10, day: 25, hour: 22, minute: 30))!
+        let meeting = CalendarSpan(start: evening.addingTimeInterval(3_600), end: evening.addingTimeInterval(5_400), title: "Late", busy: true, allDay: false)
+        XCTAssertEqual(CalendarMath.availability([meeting], at: evening, calendar: prague), .free(next: meeting.start))
+        let tomorrow = CalendarSpan(start: evening.addingTimeInterval(3 * 3_600), end: evening.addingTimeInterval(4 * 3_600), title: "T", busy: true, allDay: false)
+        XCTAssertEqual(CalendarMath.availability([tomorrow], at: evening, calendar: prague), .free(next: nil))
+    }
+
+    // D8: a time on another day names the day.
+    func testATimeTomorrowSaysTheDay() {
+        var utc = Calendar(identifier: .gregorian); utc.timeZone = TimeZone(identifier: "UTC")!
+        let late = utc.date(from: DateComponents(year: 2026, month: 11, day: 24, hour: 23))!
+        XCTAssertFalse(CalendarMath.clock(late.addingTimeInterval(7_200), now: late, calendar: utc) == late.addingTimeInterval(7_200).formatted(date: .omitted, time: .shortened))
+        XCTAssertEqual(CalendarMath.clock(late.addingTimeInterval(1_800), now: late, calendar: utc), late.addingTimeInterval(1_800).formatted(date: .omitted, time: .shortened))
+    }
+
+    func testDescribeBoundaries() {
+        XCTAssertEqual(CalendarMath.describe(span(59.99, 90), at: now), "In 59 min: Standup")
+        XCTAssertEqual(CalendarMath.describe(span(0.5, 30), at: now), "In 1 min: Standup")
+        XCTAssertTrue(CalendarMath.describe(span(0, 30), at: now).hasPrefix("Now: Standup"))
+        XCTAssertTrue(CalendarMath.describe(span(60, 90), at: now).hasPrefix("At "))
+    }
+
+    // D1/D6: a calendar named with someone's e-mail is theirs, unless it is the account's own.
+    func testAnotherPersonsCalendarIsNeverYours() {
+        XCTAssertTrue(CalendarMath.isSomeoneElses(title: "k@firma.cz", accountTitle: "me@gmail.com"))
+        XCTAssertFalse(CalendarMath.isSomeoneElses(title: "me@gmail.com", accountTitle: "Me@Gmail.com "))
+        XCTAssertFalse(CalendarMath.isSomeoneElses(title: "Work", accountTitle: "me@gmail.com"))
+    }
+}
+
+@MainActor
+final class CallerContactTests: XCTestCase {
+    // D3: by number first; by name only when one contact has it; never the wrong person.
+    func testTheCallerIsFoundByNumberOrAUniqueName() {
+        let store = PhoneAppsStore()
+        store.bind(to: "A", name: "A")
+        var sent: [[String: Any]] = []
+        store.send = { _, _, payload in sent.append(payload); return true }
+        store.refresh("contacts")
+        let contact: (Int, String, String) -> [String: Any] = { id, name, number in
+            ["id": id, "name": name, "starred": false, "numbers": [["number": number, "label": "mobile"]], "emails": ["\(id)@x.cz"]] }
+        store.receive(kind: "phone.page", data: try! JSONSerialization.data(withJSONObject: [
+            "version": 1, "what": "contacts", "requestId": sent[0]["requestId"]!, "page": 0, "pages": 1,
+            "items": [contact(1, "Jan Novák", "602118440"), contact(2, "Eva", "603000001"), contact(3, "Eva", "603000002")]]))
+        XCTAssertEqual(store.contact(forCaller: "jan  novák", detail: "")?.id, 1)
+        XCTAssertEqual(store.contact(forCaller: "Unknown", detail: "+420 602 118 440")?.id, 1)
+        XCTAssertNil(store.contact(forCaller: "Eva", detail: ""), "two contacts named Eva: unsure, nothing")
+        XCTAssertEqual(store.contact(forCaller: "Eva", detail: "603000002")?.id, 3)
     }
 }
 

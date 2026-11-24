@@ -138,6 +138,9 @@ final class NotchIslandController {
         created.setCallContent(actions: actions)
         created.onFileDrop = { [weak self] urls in self?.dropFiles(urls) ?? false }
         created.setMedia(lastMedia)
+        created.setCallCalendar(theirs: callCalendar.theirs, mine: callCalendar.mine)
+        created.setUnread(unread)
+        created.onOverviewOpened = { [weak self] in self?.markStackSeen() }
         if let lastState { created.update(events: [], state: lastState, timing: callTiming) }
         created.orderFrontRegardless()
         return created
@@ -148,6 +151,50 @@ final class NotchIslandController {
 
     private var demoRunning = false
     private var callTiming = NotchCallTiming()
+    /// PROD-13: the call card's Calendar lines (set by the app; nil: none).
+    var callCalendarNotes: ((RemoteCallStatus) -> (theirs: String?, mine: String?))?
+    /// Read once per call and phase (Calendar is not queried on every state change).
+    private var callCalendarKey: String?
+    private var callCalendar: (theirs: String?, mine: String?) = (nil, nil)
+
+    /// PROD-10 unread dot: each message (and each repost of it) counts until an overview opens.
+    private var seenStack: Set<String> = []
+    private var unread = false
+
+    private static func stackKeys(_ stack: NotificationStack) -> Set<String> {
+        Set(stack.items.map { "\($0.id)|\($0.postedAt.timeIntervalSince1970)" })
+    }
+
+    private func refreshUnread(_ stack: NotificationStack) {
+        let now = !Self.stackKeys(stack).isSubset(of: seenStack)
+        guard now != unread else { return }
+        unread = now
+        for panel in panels { panel.setUnread(now) }
+    }
+
+    private func markStackSeen() {
+        seenStack = lastState.map { Self.stackKeys($0.notificationStack) } ?? []
+        refreshUnread(lastState?.notificationStack ?? NotificationStack())
+    }
+
+    /// QA D4: "In 10 min" must not outlive the minute; read again every minute while a call lasts.
+    private var callCalendarTimer: Timer?
+
+    private func refreshCallCalendar(_ call: RemoteCallStatus?) {
+        // The minute is part of the key; the timer re-reads the last state while the call lasts.
+        let minute = Int(Date().timeIntervalSince1970 / 60)
+        let key = call.map { "\($0.deviceID)|\($0.notificationID)|\(NotchCall.phase($0))|\(minute)" }
+        if call == nil { callCalendarTimer?.invalidate(); callCalendarTimer = nil }
+        else if callCalendarTimer == nil {
+            callCalendarTimer = Timer.scheduledTimer(withTimeInterval: 30, repeats: true) { [weak self] _ in
+                Task { @MainActor in self?.refreshCallCalendar(self?.lastState?.remoteCall) }
+            }
+        }
+        guard key != callCalendarKey else { return }
+        callCalendarKey = key
+        callCalendar = call.flatMap { callCalendarNotes?($0) } ?? (nil, nil)
+        for panel in panels { panel.setCallCalendar(theirs: callCalendar.theirs, mine: callCalendar.mine) }
+    }
     /// R1: who shows the call (notch or overlay) changed: the core re-decides (Calls.refreshCallSurface).
     var onCallSurfaceChanged: (() -> Void)?
 
@@ -163,6 +210,8 @@ final class NotchIslandController {
         let events = NotchEvents.diff(from: lastState, to: state)
         lastState = state
         let announce = callTiming.observe(state.remoteCall, now: Date())
+        refreshCallCalendar(state.remoteCall)
+        refreshUnread(state.notificationStack)
         for panel in panels { panel.update(events: events, state: state, timing: callTiming, announceRinging: announce) }
     }
 
@@ -321,6 +370,15 @@ final class NotchPanel: NSPanel {
     private var transientWork: DispatchWorkItem?
     private var dropContent: NotchCompactContent?
     private var mediaContent: NotchCompactContent?
+
+    /// PROD-10: the overview was opened here (the stack counts as seen).
+    var onOverviewOpened: (() -> Void)?
+    func setUnread(_ unread: Bool) { island.setUnread(unread) }
+
+    func setCallCalendar(theirs: String?, mine: String?) {
+        if callModel.calendarTheirs != theirs { callModel.calendarTheirs = theirs }
+        if callModel.calendarMine != mine { callModel.calendarMine = mine }
+    }
 
     func setMedia(_ content: NotchCompactContent?) {
         guard content != mediaContent else { return }
@@ -548,13 +606,17 @@ final class NotchPanel: NSPanel {
         case .transfer: content = transferContent
         case .dropReady, .drop: content = dropContent
         case .media: content = mediaContent
+        case .unread: content = .unread
         default: content = nil
         }
         compactModel.width = state.spec.width * notch.width
         if compactModel.content != content { compactModel.content = content }
         callModel.state = state
         callHost?.isHidden = ![.ringing, .call, .callExpanded].contains(state)
-        if overviewModel.isOpen != (state == .overview) { showOverview(state == .overview) }
+        if overviewModel.isOpen != (state == .overview) {
+            showOverview(state == .overview)
+            if state == .overview { onOverviewOpened?() }
+        }
     }
 
     /// A file drag started or ended: the shape becomes a drop target and takes the drag (the panel
@@ -680,6 +742,7 @@ final class NotchIslandView: NSView {
     }
     func setTransferring(_ transferring: Bool) { update { $0.transferring = transferring } }
     func setMediaPlaying(_ playing: Bool) { update { $0.mediaPlaying = playing } }
+    func setUnread(_ unread: Bool) { if inputs.unread != unread { update { $0.unread = unread } } }
 
     func shapeContains(_ point: CGPoint) -> Bool {
         shape.path?.contains(point) ?? false

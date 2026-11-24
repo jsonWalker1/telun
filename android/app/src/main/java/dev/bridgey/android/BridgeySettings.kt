@@ -66,6 +66,8 @@ data class BridgeySettingsState(
     val webcamEnabled: Boolean = false,
     /** Labs (2026-11-23): this phone's Phone and Messages apps on the Mac; needs contacts, call log and SMS. */
     val phoneAppsEnabled: Boolean = false,
+    /** Review 2026-11-24 (P1): the Macs Phone & Messages serves; a Mac paired later has no access. */
+    val phoneAppsMacs: Set<String> = emptySet(),
     /** User 2026-11-23: a folder from a Mac stops at this size; 0 = no limit. */
     val folderLimitGb: Int = BridgeySettings.DEFAULT_FOLDER_LIMIT_GB,
     val autoPocketDetectionEnabled: Boolean,
@@ -174,6 +176,12 @@ class BridgeySettings internal constructor(private val preferences: SharedPrefer
         mutableState.value = mutableState.value.copy(phoneAppsEnabled = enabled)
     }
 
+    fun setPhoneAppsMac(deviceId: String, allowed: Boolean) {
+        val macs = mutableState.value.phoneAppsMacs.let { if (allowed) it + deviceId else it - deviceId }
+        preferences.edit().putStringSet(KEY_PHONE_APPS_MACS, macs).apply()
+        mutableState.value = mutableState.value.copy(phoneAppsMacs = macs)
+    }
+
     fun setFolderLimitGb(gb: Int) {
         val value = gb.takeIf { it in FOLDER_LIMIT_CHOICES_GB } ?: DEFAULT_FOLDER_LIMIT_GB
         preferences.edit().putInt(KEY_FOLDER_LIMIT_GB, value).apply()
@@ -240,8 +248,10 @@ class BridgeySettings internal constructor(private val preferences: SharedPrefer
     fun removeDevice(deviceId: String) {
         val editor = preferences.edit()
         BridgeyFeature.entries.forEach { editor.remove("device.$deviceId.${it.key}") }
+        editor.putStringSet(KEY_PHONE_APPS_MACS, mutableState.value.phoneAppsMacs - deviceId) // Forget ends the grant
         editor.apply()
-        mutableState.value = mutableState.value.copy(deviceFeatures = mutableState.value.deviceFeatures - deviceId)
+        mutableState.value = mutableState.value.copy(deviceFeatures = mutableState.value.deviceFeatures - deviceId,
+                                                     phoneAppsMacs = mutableState.value.phoneAppsMacs - deviceId)
     }
 
     /** BLE CONTROL PLANE (D1): each peer's last-session capabilities, encoded (BleControlPlane.kt). */
@@ -295,6 +305,7 @@ class BridgeySettings internal constructor(private val preferences: SharedPrefer
             cameraRingEnabled = preferences.getBoolean(KEY_CAMERA_RING_ENABLED, false),
             webcamEnabled = preferences.getBoolean(KEY_WEBCAM_ENABLED, false),
             phoneAppsEnabled = preferences.getBoolean(KEY_PHONE_APPS_ENABLED, false),
+            phoneAppsMacs = preferences.getStringSet(KEY_PHONE_APPS_MACS, emptySet()).orEmpty().toSet(),
             folderLimitGb = preferences.getInt(KEY_FOLDER_LIMIT_GB, DEFAULT_FOLDER_LIMIT_GB)
                 .takeIf { it in FOLDER_LIMIT_CHOICES_GB } ?: DEFAULT_FOLDER_LIMIT_GB,
             autoPocketDetectionEnabled = preferences.getBoolean(KEY_AUTO_POCKET_DETECTION_ENABLED, false),
@@ -320,6 +331,7 @@ class BridgeySettings internal constructor(private val preferences: SharedPrefer
         private const val KEY_CAMERA_RING_ENABLED = "camera_ring.enabled"
         private const val KEY_WEBCAM_ENABLED = "labs.webcam.enabled"
         private const val KEY_PHONE_APPS_ENABLED = "labs.phoneApps.enabled"
+        private const val KEY_PHONE_APPS_MACS = "labs.phoneApps.macs"
         private const val KEY_FOLDER_LIMIT_GB = "files.folder.limit.gb"
         const val DEFAULT_FOLDER_LIMIT_GB = 5
         /** The choices in Settings ▸ General; 0 = no limit. */

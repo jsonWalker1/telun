@@ -21,10 +21,11 @@ enum FolderSend {
 
     /// Off the main thread: walks [folder] (and zips packages into [scratch]).
     /// Zips and Pages / Numbers / Keynote exports a previous run left in the temporary folder
-    /// (review 2026-11-23, S1: copies of protected documents must not linger). Called at launch.
+    /// (review 2026-11-23, S1: copies of protected documents must not linger), and Messages' video and
+    /// voice-note copies (review 2026-11-24, P6). Called at launch.
     static func removeLeftoverCopies(in folder: URL = FileManager.default.temporaryDirectory) {
         let names = (try? FileManager.default.contentsOfDirectory(atPath: folder.path)) ?? []
-        for name in names where name.hasPrefix("Telun-folder-") || name.hasPrefix("Telun-export-") {
+        for name in names where name.hasPrefix("Telun-folder-") || name.hasPrefix("Telun-export-") || name.hasPrefix("telun-") {
             try? FileManager.default.removeItem(at: folder.appendingPathComponent(name))
         }
     }

@@ -344,6 +344,9 @@ final class PairingCoordinator: ObservableObject {
     @Published var finishedRemoteCall: FinishedRemoteCall?
     /// Reskin N3: true while the notch island shows calls (then the call overlay stays hidden).
     var callOverlayDeferredToNotch: (() -> Bool)?
+    /// PROD-10: the notch is on AND seen on the active Space. Only then does it replace Notification
+    /// Center; the notch off, no notch screen or a full-screen app: banners as before the notch.
+    private var notchShowsMoments: Bool { settings.notchIslandEnabled && callOverlayDeferredToNotch?() == true }
     @Published var callOverlayExpanded = false
     @Published private(set) var callStatus: String?
     @Published private(set) var pingStatus: String?
@@ -465,6 +468,8 @@ final class PairingCoordinator: ObservableObject {
                 self?.sendCall(number, subID: sim)
             }, message: { self?.showMessagesApp(address: $0) }, callAction: { self?.performRemoteCallAction($0) })
         }
+        windows.choices = { [weak self] in self?.phoneAppsChoices() ?? [] }
+        windows.choose = { [weak self] in self?.choosePhoneAppsPhone($0) }
         phoneAppsWindowsStorage = windows
         return windows
     }
@@ -1010,6 +1015,11 @@ final class PairingCoordinator: ObservableObject {
         // P5: nothing of this phone is held over BLE once it is forgotten (before its session ends).
         releaseMediaPlayer(of: deviceID)
         notificationStack.removeDevice(deviceID)
+        // F2: a forgotten phone's contacts, texts and media go with it; its windows close.
+        if phoneApps.boundPhone == deviceID {
+            phoneAppsWindowsStorage?.closeAll()
+            phoneApps.reset()
+        }
         bleLinkedDeviceIDs.remove(deviceID)
         bleCentral?.closeDevice(deviceID)
         linkCapabilities.forget(deviceID)
@@ -1960,7 +1970,7 @@ final class PairingCoordinator: ObservableObject {
             PhotosImport.importAsset(at: url, isVideo: isVideo) { _ in }
         }
         // The notch says "Received" and the panel keeps the file to drag out: no banner on top.
-        if settings.notchIslandEnabled { return }
+        if notchShowsMoments { return }
         let batch = ReceivedFilesBatch.adding(file, deviceID: deviceID, at: ProcessInfo.processInfo.systemUptime, to: receivedFilesBatch)
         receivedFilesBatch = batch
         let content = UNMutableNotificationContent()
@@ -2244,41 +2254,75 @@ final class PairingCoordinator: ObservableObject {
 
     var phoneAppsLabsEnabled: Bool { settings.phoneAppsEnabled }
 
-    func showPhoneApp() {
-        guard preparePhoneApps() else { return }
-        phoneAppsWindows.showPhone()
-    }
-
-    func showMessagesApp(address: String? = nil) {
-        guard preparePhoneApps() else { return }
-        phoneAppsWindows.showMessages(address: address)
-    }
-
-    /// Requests go to the routed phone; the store starts empty for another phone (it checks on every request).
-    private func preparePhoneApps() -> Bool {
-        guard settings.phoneAppsEnabled else { return false }
-        phoneApps.currentPhone = { [weak self] in
-            guard let self else { return nil }
-            if let phone = self.activeSession.flatMap({ self.peers.connectedDeviceID(of: $0) }) { return phone }
-            // No session (Labs 2026-11-24): the phone shown here while its BLE link is up, else the only
-            // linked phone. A phone answers over its link only the Mac it prefers.
-            if let bound = self.phoneApps.boundPhone, self.bleLinkReady(bound) { return bound }
-            let linked = self.registry.trustedDeviceIDs.filter { self.registry.device($0)?.platform == "android" && self.bleLinkReady($0) }
-            return linked.count == 1 ? linked.first : nil
+    /// PROD-13 in the notch call card: Calendar lines for this call. The contact comes from the phone
+    /// the windows show; with none read yet (Phone never opened) they are read now, for the next line.
+    func callCalendarNotes(_ call: RemoteCallStatus) -> (theirs: String?, mine: String?) {
+        guard calendarAvailability.access == .granted else { return (nil, nil) }
+        var emails: [String] = []
+        if settings.phoneAppsEnabled, preparePhoneApps(phoneApps.boundPhone == nil ? call.deviceID : nil),
+           phoneApps.boundPhone == call.deviceID {
+            if phoneApps.contacts.isEmpty, phoneApps.status(of: "contacts") != .loading { phoneApps.refresh("contacts") }
+            emails = phoneApps.contact(forCaller: call.caller, detail: call.detail)?.emails ?? []
         }
-        phoneApps.phoneName = phoneApps.currentPhone().map(displayName) ?? "Phone"
-        phoneApps.send = { [weak self] kind, payload in
-            guard let self, self.settings.phoneAppsEnabled, let bound = self.phoneApps.boundPhone,
-                  self.phoneApps.currentPhone() == bound,
+        return calendarAvailability.callNotes(contactEmails: emails)
+    }
+
+    func showPhoneApp(on phone: String? = nil) {
+        guard preparePhoneApps(phone) else { return }
+        phoneAppsWindows.showPhone()
+        phoneApps.windowsShown()
+    }
+
+    func showMessagesApp(address: String? = nil, on phone: String? = nil) {
+        guard preparePhoneApps(phone) else { return }
+        phoneAppsWindows.showMessages(address: address)
+        phoneApps.windowsShown()
+    }
+
+    /// The phones the windows can show (paired Android phones), for the picker; connected first.
+    func phoneAppsChoices() -> [PhoneAppsChoice] {
+        registry.trustedDeviceIDs.filter { registry.device($0)?.platform == "android" }
+            .map { PhoneAppsChoice(deviceID: $0, name: displayName($0), connected: phoneAppsReachable($0)) }
+            .sorted { ($0.connected ? 0 : 1, $0.name) < ($1.connected ? 0 : 1, $1.name) }
+    }
+
+    /// The picker (ux 2026-11-24): another phone, never while a text is on its way.
+    func choosePhoneAppsPhone(_ phone: String) {
+        guard !phoneApps.isSending, phoneAppsChoices().contains(where: { $0.deviceID == phone }) else { return }
+        phoneApps.bind(to: phone, name: displayName(phone))
+        NSAccessibility.post(element: NSApp as Any, notification: .announcementRequested,
+                             userInfo: [.announcement: "Showing \(displayName(phone))", .priority: NSAccessibilityPriorityLevel.high.rawValue])
+    }
+
+    private func phoneAppsReachable(_ phone: String) -> Bool {
+        peers.connectedSession(for: phone) != nil || bleLinkReady(phone)
+    }
+
+    /// Review 2026-11-24 (F1, F5, ux): the windows show one phone chosen on purpose, never the routed
+    /// one. In order: the phone asked for (a card, a notification), the one shown, the only reachable one.
+    private func preparePhoneApps(_ phone: String?) -> Bool {
+        guard settings.phoneAppsEnabled else { return false }
+        phoneApps.send = { [weak self] phone, kind, payload in
+            guard let self, self.settings.phoneAppsEnabled, phone == self.phoneApps.boundPhone,
                   let data = try? JSONSerialization.data(withJSONObject: payload),
                   // A photo's pieces need the session; over the BLE link a message is at most 8 KiB.
-                  data.count <= (self.phoneApps.onWifi() ? 48_000 : BleWire.maxMessagePlaintext) else { return false }
+                  data.count <= (self.phoneApps.onWifi(phone) ? 48_000 : BleWire.maxMessagePlaintext) else { return false }
             // Its session when connected, else its BLE link (PeerDelivery); never another phone.
-            return self.send(to: bound, kind: kind, payload: data, deliveryClass: .smallControl)
+            return self.send(to: phone, kind: kind, payload: data, deliveryClass: .smallControl)
         }
-        phoneApps.onWifi = { [weak self] in
-            guard let self, let bound = self.phoneApps.boundPhone else { return false }
-            return self.peers.connectedSession(for: bound) != nil && !self.sessionSuspect.contains(bound)
+        phoneApps.onWifi = { [weak self] phone in
+            guard let self else { return false }
+            return self.peers.connectedSession(for: phone) != nil && !self.sessionSuspect.contains(phone)
+        }
+        phoneApps.windowsVisible = { [weak self] in self?.phoneAppsWindowsStorage?.anyVisible ?? false }
+        let choices = phoneAppsChoices()
+        let known = Set(choices.map(\.deviceID))
+        let chosen = phone.flatMap { known.contains($0) ? $0 : nil }
+            ?? phoneApps.boundPhone.flatMap { known.contains($0) ? $0 : nil }
+            ?? choices.first(where: \.connected)?.deviceID
+            ?? choices.first?.deviceID
+        if let chosen, !(phoneApps.isSending && chosen != phoneApps.boundPhone) {
+            phoneApps.bind(to: chosen, name: displayName(chosen))
         }
         return true
     }
@@ -2305,9 +2349,10 @@ final class PairingCoordinator: ObservableObject {
         phoneApps.reset()
     }
 
-    /// `phone.page`, `phone.changed`, `sms.sent`: only from the routed phone the data belongs to.
+    /// `phone.page`, `phone.changed`, `sms.sent`: only from the phone the windows show.
     private func receivePhoneApps(_ message: PairingMessage, current: Session) {
-        guard settings.phoneAppsEnabled, case .connected = state, activeSession?.id == current.id, message.sessionId == current.id,
+        // The phone the windows show, on its own session, routed or not (F1/F4).
+        guard settings.phoneAppsEnabled, message.sessionId == current.id,
               let deviceID = peers.connectedDeviceID(of: current), deviceID == phoneApps.boundPhone,
               let key = current.pairingKey, let id = message.messageId, current.acceptMessageID(id),
               let nonce = message.nonce, let ciphertext = message.ciphertext,
@@ -5218,7 +5263,7 @@ final class PairingCoordinator: ObservableObject {
         // to Notification Center (the moment above, history if it is on). Calls ring in the notch.
         // Nothing already delivered is removed here: that would read as a Clear All and dismiss the
         // phone's notifications.
-        if settings.notchIslandEnabled { return }
+        if notchShowsMoments { return }
         if let attachment = notificationIconAttachment(for: payload) {
             content.attachments = [attachment]
         }

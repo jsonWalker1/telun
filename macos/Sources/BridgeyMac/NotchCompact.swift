@@ -66,6 +66,8 @@ enum NotchCompactContent: Hashable {
     case dropTarget(name: String?)
     /// N5: the phone plays music (its artwork, if any).
     case media(artwork: NSImage?, title: String)
+    /// PROD-10: unread messages in the notch stack.
+    case unread
 
     var transient: NotchTransient? {
         switch self {
@@ -74,7 +76,7 @@ enum NotchCompactContent: Hashable {
         case .message: .message
         case let .finished(outgoing, _, _): outgoing ? .sent : .received
         case .callEnded: .ended
-        case .transfer, .dropTarget, .media: nil
+        case .transfer, .dropTarget, .media, .unread: nil
         }
     }
 
@@ -89,6 +91,7 @@ enum NotchCompactContent: Hashable {
         case let .callEnded(title, who): "\(title), \(who)"
         case let .dropTarget(name): name.map { "Drop to send to \($0)" } ?? "No phone can take files now"
         case let .media(_, title): "Playing \(title)"
+        case .unread: "Unread phone notifications"
         }
     }
 
@@ -252,7 +255,7 @@ struct NotchCompactView: View {
             }
             .frame(width: 20, height: 20)
             .clipShape(RoundedRectangle(cornerRadius: 5, style: .continuous))
-        case nil:
+        case .unread, nil:
             EmptyView()
         }
     }
@@ -287,6 +290,9 @@ struct NotchCompactView: View {
             Text(name ?? "Needs Wi‑Fi").foregroundStyle(Ink.muted)
         case .media:
             NotchEqualiser()
+        case .unread:
+            Circle().fill(Ink.filament).frame(width: 6, height: 6)
+                .accessibilityLabel("Unread phone notifications")
         case nil:
             EmptyView()
         }

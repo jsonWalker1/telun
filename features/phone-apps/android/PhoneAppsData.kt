@@ -36,6 +36,11 @@ internal class PhoneAppsData(private val context: Context) {
         private const val MMS_SENT_ACTION = "dev.bridgey.android.MMS_SENT"
     }
 
+    /** P5: a PDU left by a process that died mid-send (recipient, text, attachment) goes at start. */
+    fun removeLeftoverMms() {
+        java.io.File(context.cacheDir, "mms").listFiles()?.forEach { it.delete() }
+    }
+
     fun hasPermissions(): Boolean = PERMISSIONS.all { context.checkSelfPermission(it) == PackageManager.PERMISSION_GRANTED }
 
     private val names = object : LinkedHashMap<String, String>(64, 0.75f, true) {
@@ -274,8 +279,12 @@ internal class PhoneAppsData(private val context: Context) {
             if (done) return
             done = true
             runCatching { context.unregisterReceiver(receiver) }
-            runCatching { context.revokeUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION) }
-            file.delete()
+            // F7: with no answer the MMS service may still be reading the file: it goes later.
+            val release = {
+                runCatching { context.revokeUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION) }
+                file.delete()
+            }
+            if (error == "unknown") handler.postDelayed({ release() }, 10 * 60_000L) else release()
             onResult(ok, error)
         }
         receiver = object : BroadcastReceiver() {
@@ -283,7 +292,8 @@ internal class PhoneAppsData(private val context: Context) {
                 finish(resultCode == android.app.Activity.RESULT_OK, if (resultCode == android.app.Activity.RESULT_OK) null else "mms_$resultCode")
             }
         }
-        handler.postDelayed({ finish(false, "timeout") }, 120_000)
+        // F7: no answer is "unknown" (it may still go out), never a failure the Mac offers to retry.
+        handler.postDelayed({ finish(false, "unknown") }, 120_000)
         val filter = IntentFilter(action)
         if (Build.VERSION.SDK_INT >= 33) context.registerReceiver(receiver, filter, Context.RECEIVER_NOT_EXPORTED)
         else context.registerReceiver(receiver, filter)
@@ -305,14 +315,17 @@ internal class PhoneAppsData(private val context: Context) {
     }.getOrNull().orEmpty()
 
     /** One row per conversation, newest first, with the contact's name (SMS and MMS). */
-    fun threads(): List<JSONObject> =
-        PhoneAppsProtocol.threads(smsRows(null, null, limit = 5_000) + mmsRows(null, null, limit = 2_000)).map { t ->
+    fun threads(): List<JSONObject> {
+        // F12: a renamed contact shows its new name with the next list (the cache lives one read).
+        synchronized(this) { names.clear() }
+        return PhoneAppsProtocol.threads(smsRows(null, null, limit = 5_000) + mmsRows(null, null, limit = 2_000)).map { t ->
             // Only a conversation whose newest message is an MMS reads that one MMS.
             val mms = if (PhoneAppsProtocol.isMms(t.newestId)) withContent(PhoneAppsProtocol.SmsRow(t.newestId, t.threadId, "", "", t.date, false, true), labels = true) else null
             val address = t.address.ifBlank { mms?.address.orEmpty() }
             JSONObject().put("threadId", t.threadId).put("address", address.take(64)).put("name", nameFor(address).take(128))
                 .put("snippet", (mms?.body ?: t.snippet).take(160)).put("date", t.date).put("unread", t.unread).put("count", t.count)
         }
+    }
 
     /** A conversation's messages (SMS and MMS), newest first, older than [before] when given; one more than asked says "more". */
     fun messages(threadId: Long, before: Long?): Pair<List<JSONObject>, Boolean> {
@@ -361,7 +374,7 @@ internal class PhoneAppsData(private val context: Context) {
                 if (pending == 0) finish(failed == null, failed)
             }
         }
-        handler.postDelayed({ finish(false, "timeout") }, 60_000)
+        handler.postDelayed({ finish(false, "unknown") }, 60_000)
         val filter = IntentFilter(action)
         if (Build.VERSION.SDK_INT >= 33) context.registerReceiver(receiver, filter, Context.RECEIVER_NOT_EXPORTED)
         else context.registerReceiver(receiver, filter)

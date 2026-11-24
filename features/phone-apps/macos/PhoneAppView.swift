@@ -110,6 +110,9 @@ struct PhoneAppView: View {
         }
         .onChange(of: calendar.revision) { _ in updateSubtitle() }
         .onChange(of: store.contacts) { _ in updateSubtitle() }
+        .onChange(of: store.phoneName) { _ in updateSubtitle() }
+        // QA D4: "Standup in 10 min" follows the clock.
+        .onReceive(Timer.publish(every: 60, on: .main, in: .common).autoconnect()) { _ in updateSubtitle() }
     }
 
     private func updateSubtitle() {
@@ -159,7 +162,7 @@ struct PhoneAppView: View {
     }
 
     private func availabilityLine(emails: [String]) -> String? {
-        calendar.availability(emails: emails).map(CalendarMath.describe)
+        calendar.availability(emails: emails).map { CalendarMath.describe($0) }
     }
 
     // MARK: Recents
@@ -167,7 +170,7 @@ struct PhoneAppView: View {
     private var recents: some View {
         Group {
             if store.calls.isEmpty {
-                PhoneAppsStatusView(status: store.status(of: "calls"), empty: "No Recent Calls") { store.refresh("calls") }
+                PhoneAppsStatusView(phone: store.phoneName, status: store.status(of: "calls"), empty: "No Recent Calls") { store.refresh("calls") }
             } else {
                 List(selection: $selectedCall) {
                     ForEach(groupedCalls, id: \.day) { group in
@@ -265,9 +268,9 @@ struct PhoneAppView: View {
         VStack(spacing: 0) {
             PhoneSearchField(prompt: "Search Contacts", text: $search, focus: $searchFocused).padding(10)
             if store.contacts.isEmpty {
-                PhoneAppsStatusView(status: store.status(of: "contacts"), empty: "No Contacts") { store.refresh("contacts") }
+                PhoneAppsStatusView(phone: store.phoneName, status: store.status(of: "contacts"), empty: "No Contacts") { store.refresh("contacts") }
             } else if filteredContacts.isEmpty {
-                PhoneAppsStatusView(status: .ready, empty: "No results for “\(search)”") {}
+                PhoneAppsStatusView(phone: store.phoneName, status: .ready, empty: "No results for “\(search)”") {}
             } else {
                 let list = filteredContacts
                 List(selection: $selectedContact) {

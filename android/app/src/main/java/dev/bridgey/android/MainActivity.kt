@@ -37,6 +37,7 @@ import android.text.format.Formatter
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Checkbox
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.RadioButton
@@ -648,6 +649,7 @@ private fun BridgeyApp(
                 onCameraRingChanged = settings::setCameraRingEnabled,
                 onWebcamChanged = settings::setWebcamEnabled,
                 onPhoneAppsChanged = { enabled -> if (enabled) onRequestPhoneApps() else settings.setPhoneAppsEnabled(false) },
+                onPhoneAppsMacChanged = settings::setPhoneAppsMac,
                 onOpenKvmAccessibilitySettings = onOpenKvmAccessibilitySettings,
                 kvmAccessibilityEnabled = kvmAccessibilityEnabled,
                 onForget = actions::forget,
@@ -966,6 +968,7 @@ private fun SettingsScreen(
     onCameraRingChanged: (Boolean) -> Unit,
     onWebcamChanged: (Boolean) -> Unit,
     onPhoneAppsChanged: (Boolean) -> Unit,
+    onPhoneAppsMacChanged: (String, Boolean) -> Unit,
     onOpenKvmAccessibilitySettings: () -> Unit,
     kvmAccessibilityEnabled: Boolean,
     onForget: (String) -> Unit,
@@ -1233,9 +1236,32 @@ private fun SettingsScreen(
                 }
                 item { SettingsHeader("Phone & Messages") }
                 item {
+                    // Review 2026-11-24 (P1, ux): the Macs this phone serves are chosen; one paired Mac is
+                    // allowed with the switch, several ask which (none ticked in advance).
+                    var choosing by remember { mutableStateOf(false) }
                     SettingsSwitch("Phone & Messages on Mac · Labs",
-                                   "Your Mac shows this phone's contacts, recent calls and text messages, and sends texts through it. Needs access to contacts, call log and SMS. Chat (RCS) and MMS are not shown.",
-                                   state.phoneAppsEnabled, true, onChanged = onPhoneAppsChanged)
+                                   "Lets the Macs you choose show this phone's contacts, recent calls and texts, and send texts through it. Needs access to contacts, call log and SMS. Chats (RCS) are not shown.",
+                                   state.phoneAppsEnabled, true) { enabled ->
+                        val macs = pairedDevices.map { it.id }.toSet()
+                        when {
+                            !enabled -> onPhoneAppsChanged(false)
+                            macs.size == 1 && state.phoneAppsMacs.isEmpty() -> { onPhoneAppsMacChanged(macs.first(), true); onPhoneAppsChanged(true) }
+                            macs.size > 1 && state.phoneAppsMacs.none { it in macs } -> choosing = true
+                            else -> onPhoneAppsChanged(true)
+                        }
+                    }
+                    if (choosing) PhoneAppsMacsDialog(pairedDevices, onDismiss = { choosing = false }) { chosen ->
+                        choosing = false
+                        chosen.forEach { onPhoneAppsMacChanged(it, true) }
+                        onPhoneAppsChanged(true)
+                    }
+                }
+                if (state.phoneAppsEnabled) pairedDevices.forEach { mac ->
+                    item(key = "phoneApps.${mac.id}") {
+                        val allowed = mac.id in state.phoneAppsMacs
+                        SettingsSwitch(mac.name, if (allowed) "Can see contacts, calls and texts, and send texts" else "No access",
+                                       allowed, true, indent = true) { onPhoneAppsMacChanged(mac.id, it) }
+                    }
                 }
                 item { SettingsHeader("Screen") }
                 item {
@@ -1294,6 +1320,35 @@ private fun SettingsLink(title: String, summary: String?, indent: Boolean = fals
         trailingContent = { Text("›", style = MaterialTheme.typography.titleLarge, color = Ink.muted) },
         colors = ListItemDefaults.colors(containerColor = Color.Transparent),
         modifier = Modifier.clickable(onClick = onClick).padding(start = if (indent) 16.dp else 0.dp),
+    )
+}
+
+/** Phone & Messages with several paired Macs: which of them may see your texts (none ticked in advance). */
+@Composable
+private fun PhoneAppsMacsDialog(macs: List<PairedDevice>, onDismiss: () -> Unit, onAllow: (Set<String>) -> Unit) {
+    var chosen by remember { mutableStateOf(emptySet<String>()) }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Which Macs can see your texts?") },
+        text = {
+            Column {
+                Text("They can read your contacts, recent calls and texts, and send texts from this phone.")
+                macs.forEach { mac ->
+                    val ticked = mac.id in chosen
+                    Row(
+                        Modifier.fillMaxWidth().toggleable(ticked, role = androidx.compose.ui.semantics.Role.Checkbox) {
+                            chosen = if (it) chosen + mac.id else chosen - mac.id
+                        }.padding(vertical = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Checkbox(checked = ticked, onCheckedChange = null)
+                        Text(mac.name)
+                    }
+                }
+            }
+        },
+        confirmButton = { TextButton(onClick = { onAllow(chosen) }, enabled = chosen.isNotEmpty()) { Text("Allow") } },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
     )
 }
 

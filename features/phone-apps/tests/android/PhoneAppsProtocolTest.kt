@@ -105,4 +105,27 @@ class PhoneAppsProtocolTest {
         val summary = PhoneAppsProtocol.threads(mms + sms).single()
         assertEquals(3L, summary.newestId)
     }
+
+    @Test fun anErrorForAConversationNamesIt() {
+        // F3: the Mac ends that conversation's spinner, also when the request itself did not parse.
+        val request = PhoneAppsProtocol.parseRequest(JSONObject().put("version", 1).put("what", "messages").put("requestId", "r1").put("threadId", 7))
+        assertEquals(7L, PhoneAppsProtocol.errorPayload(request, "off").getLong("threadId"))
+        val raw = JSONObject().put("what", "messages").put("requestId", "r2").put("threadId", 9)
+        val error = PhoneAppsProtocol.errorPayload(null, "not_allowed", raw)
+        assertEquals("r2", error.getString("requestId"))
+        assertEquals(9L, error.getLong("threadId"))
+    }
+
+    @Test fun aTextIsSentOncePerMacAndClientId() {
+        // P2: a replayed envelope (new message id, same clientId inside the AEAD) sends nothing.
+        var now = 0L
+        val sent = PhoneAppsSentIds(ttlMillis = 1_000, max = 2, now = { now })
+        assertTrue(sent.claim("mac-1", "c1"))
+        assertTrue(!sent.claim("mac-1", "c1"))
+        assertTrue(sent.claim("mac-2", "c1"))
+        now = 2_000
+        assertTrue("forgotten after the TTL", sent.claim("mac-1", "c1"))
+        sent.claim("mac-1", "c2"); sent.claim("mac-1", "c3")
+        assertTrue("bounded: the oldest goes", !sent.contains("mac-1", "c1") || !sent.contains("mac-2", "c1"))
+    }
 }

@@ -36,6 +36,8 @@ internal data class NotificationActionCandidate(
     val pendingIntent: PendingIntent? = null,
     val remoteInputs: List<RemoteInput> = emptyList(),
     val systemCallAction: SystemCallAction? = null,
+    /** The notification's own tap (contentIntent): the one action that may open an app from the background. */
+    val opensApp: Boolean = false,
 )
 
 internal data class CallStyleFallbackAction(val title: String, val extraKey: String)
@@ -200,7 +202,7 @@ internal fun notificationActionCandidates(
     // remotely). Appended last so real app-declared actions keep priority within the existing
     // 4-action cap (see storeActions/MAX_FORWARDED_ACTIONS) - a notification with 4+ of its own
     // actions won't also get "Open", a documented, deliberately minimal POC limitation.
-    notification.contentIntent?.let { candidates += NotificationActionCandidate("Open", it) }
+    notification.contentIntent?.let { candidates += NotificationActionCandidate("Open", it, opensApp = true) }
     return candidates
 }
 

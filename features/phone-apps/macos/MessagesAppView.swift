@@ -99,9 +99,9 @@ struct MessagesAppView: View {
             .padding(.horizontal, 10).padding(.vertical, 8)
             if composing { newConversation }
             if store.threads.isEmpty {
-                PhoneAppsStatusView(status: store.status(of: "threads"), empty: "No Messages") { store.refresh("threads") }
+                PhoneAppsStatusView(phone: store.phoneName, status: store.status(of: "threads"), empty: "No Messages") { store.refresh("threads") }
             } else if filtered.isEmpty {
-                PhoneAppsStatusView(status: .ready, empty: "No results for “\(search)”") {}
+                PhoneAppsStatusView(phone: store.phoneName, status: .ready, empty: "No results for “\(search)”") {}
             } else {
                 List(selection: selection) {
                     ForEach(filtered) { thread in row(thread).tag(thread.threadID) }
@@ -216,7 +216,7 @@ struct ConversationView: View {
     private var conversationSIM: Int? {
         messages.first { $0.subID != nil && store.sim($0.subID) != nil }?.subID ?? store.sims.first(where: \.defaultSMS)?.subID
     }
-    private var sendingSIM: Int? { store.dualSIM ? (chosenSIM ?? conversationSIM ?? store.sims.first?.subID) : nil }
+    private var sendingSIM: Int? { store.dualSIM ? (chosenSIM ?? conversationSIM ?? store.sims.first(where: \.defaultSMS)?.subID ?? store.sims.first?.subID) : nil }
 
     /// A new number gets its thread once the first text is in the phone's provider.
     private var threadID: Int64? { target.threadID ?? store.thread(forNumber: target.address)?.threadID }
@@ -266,7 +266,7 @@ struct ConversationView: View {
                                 .id(message.id)
                         }
                         if messages.isEmpty, let threadID {
-                            PhoneAppsStatusView(status: store.status(of: "messages:\(threadID)"), empty: "No Messages") {
+                            PhoneAppsStatusView(phone: store.phoneName, status: store.status(of: "messages:\(threadID)"), empty: "No Messages") {
                                 store.refresh("messages", threadID: threadID)
                             }
                         }
@@ -304,10 +304,12 @@ struct ConversationView: View {
             PhoneAvatar(name: title, size: 28)
             VStack(alignment: .leading, spacing: 1) {
                 Text(title).font(.headline).lineLimit(1)
+                // QA D9: the number stays under the name; the calendar line comes in addition.
+                if title != target.address {
+                    Text(target.address).font(.subheadline).foregroundStyle(PhoneAppsStyle.secondary).lineLimit(1)
+                }
                 if let availability = contact.flatMap({ calendar.availability(emails: $0.emails) }) {
                     AvailabilityLabel(text: CalendarMath.describe(availability))
-                } else if title != target.address {
-                    Text(target.address).font(.subheadline).foregroundStyle(PhoneAppsStyle.secondary).lineLimit(1)
                 }
             }
             Spacer()
@@ -356,8 +358,8 @@ struct ConversationView: View {
                 case let .failed(reason):
                     HStack(spacing: 4) {
                         Image(systemName: "exclamationmark.circle").foregroundStyle(PhoneAppsStyle.missed)
-                        Text("Not Delivered").foregroundStyle(PhoneAppsStyle.missed)
-                        Button("Try Again") { store.retry(message) }.buttonStyle(.link)
+                        Text(PhoneAppsStore.canRetry(reason) ? "Not Delivered" : reason).foregroundStyle(PhoneAppsStyle.missed)
+                        if PhoneAppsStore.canRetry(reason) { Button("Try Again") { store.retry(message) }.buttonStyle(.link) }
                     }
                     .font(.caption)
                     .help(reason)
@@ -396,6 +398,8 @@ struct ConversationView: View {
             if !recording, let data = recorder.stop() { attachVoice(data) }
         }
         .onChange(of: recorder.problem) { problem in if let problem { attachmentProblem = problem; recorder.problem = nil } }
+        // P6: another conversation or a closed window ends the recording; nothing stays on disk.
+        .onDisappear { if recorder.recording { recorder.cancel() } }
     }
 
     private var composerRow: some View {
