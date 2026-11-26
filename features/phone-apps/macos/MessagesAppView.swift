@@ -121,7 +121,7 @@ struct MessagesAppView: View {
                     }
                 }
             }
-            Text("Text messages (SMS) only. Chats (RCS) and MMS stay on your phone.")
+            Text("Texts (SMS and MMS). Chats (RCS) stay on your phone.")
                 .font(.caption).foregroundStyle(PhoneAppsStyle.secondary)
                 .multilineTextAlignment(.center).padding(10)
         }
@@ -203,7 +203,8 @@ struct ConversationView: View {
     let actions: PhoneAppsActions
 
     @State private var showInfo = false
-    @FocusState private var composerFocused: Bool
+    /// A request to put the cursor in the composer (an NSTextView, so not a FocusState).
+    @State private var composerFocused = false
     /// A photo, GIF, voice message or video waiting to go with the text (MMS).
     @State private var attachment: OutgoingAttachment?
     @State private var attachmentProblem: String?
@@ -410,11 +411,10 @@ struct ConversationView: View {
             Button { attachmentProblem = nil; recorder.start() } label: { Image(systemName: "mic") }
                 .buttonStyle(.borderless).font(.title3).padding(.bottom, 4)
                 .help("Record a voice message").accessibilityLabel("Record a voice message")
-            TextField(attachment == nil ? "Text Message · SMS" : "Add a message · MMS", text: draft, axis: .vertical)
-                .textFieldStyle(.plain)
-                .lineLimit(1...6)
-                .focused($composerFocused)
-                .onSubmit(send) // Return sends; Option-Return adds a line
+            // Return sends; Option-Return adds a line. Spelling and grammar as in Apple's Messages.
+            ComposerTextView(text: draft, placeholder: attachment == nil ? "Text Message · SMS" : "Add a message · MMS",
+                             focus: $composerFocused, onSubmit: send)
+                .fixedSize(horizontal: false, vertical: true)
                 .padding(.horizontal, 12).padding(.vertical, 6)
                 .background(RoundedRectangle(cornerRadius: 18, style: .continuous).stroke(Color(nsColor: .separatorColor)))
             if store.dualSIM {

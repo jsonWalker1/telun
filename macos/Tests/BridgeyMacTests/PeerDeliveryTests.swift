@@ -124,15 +124,16 @@ final class PeerDeliveryTests: XCTestCase {
         XCTAssertEqual(PeerDelivery.bleKindsMacToPhone,
                        ["media.remote.action", "notifications.action", "notifications.dismiss", "notifications.dismissMany", "clipboard.update", "clipboard.rich", "clipboard.ack",
                         "clipboard.rejected", "battery.update", "telemetry.update", "telemetry.subscribe", "telemetry.unsubscribe",
-                        "find.start", "find.stop", "find.started", "find.stopped", "phone.request", "sms.send"])
+                        "find.start", "find.stop", "find.started", "find.stopped", "phone.request", "sms.send", "calls.request"])
         XCTAssertEqual(PeerDelivery.bleKindsPhoneToMac,
                        ["media.remote.state", "media.remote.action.ack", "notifications.post", "notifications.remove",
                        "clipboard.update", "clipboard.rich", "clipboard.ack", "clipboard.rejected", "battery.update",
                        "telemetry.update", "telemetry.subscribe", "telemetry.unsubscribe",
-                       "find.start", "find.stop", "find.started", "find.stopped", "phone.page", "phone.changed", "sms.sent"])
+                       "find.start", "find.stop", "find.started", "find.stopped", "phone.page", "phone.changed", "sms.sent",
+                        "calls.started", "calls.confirmation_required", "calls.rejected"])
         // BLE CONTROL PLANE: never sync, large data or session control (dismissals: D3, Mac -> phone only).
         for kind in ["notifications.sync", "files.offer", "files.chunk",
-                     "video.offer", "input.offer", "calls.request", "features.update", "ping.request"] {
+                     "video.offer", "input.offer", "calls.action", "calls.state", "features.update", "ping.request"] {
             XCTAssertFalse(PeerDelivery.enabledSessionIndependentKinds.contains(kind), kind)
         }
     }

@@ -1,3 +1,4 @@
+import AppKit
 import Foundation
 
 // PHONE & MESSAGES ON THE MAC (Labs, 2026-11-23): this Mac's copy of the routed phone's contacts,
@@ -74,7 +75,8 @@ struct PhoneAttachment: Equatable, Hashable {
 
 struct PhoneMessage: Identifiable, Equatable {
     let id: Int64
-    let threadID: Int64
+    /// 0 for a text to a new number until the phone files it in a conversation (TLN-0012).
+    var threadID: Int64
     let address: String
     let body: String
     let date: Date
@@ -120,7 +122,48 @@ private func string(_ value: Any?, _ limit: Int) -> String { (value as? String).
 private func int64(_ value: Any?) -> Int64? { (value as? NSNumber)?.int64Value }
 private func date(_ value: Any?) -> Date { Date(timeIntervalSince1970: TimeInterval(int64(value) ?? 0) / 1_000) }
 
+/// One contact's whole card, read when it is opened (user 2026-11-25: as the phone shows it).
+struct PhoneContactCard: Equatable {
+    struct Labeled: Equatable, Hashable { let value: String; let label: String }
+    let id: Int64
+    let name: String
+    var nickname = ""
+    var company = ""
+    var jobTitle = ""
+    var numbers: [Labeled] = []
+    var emails: [Labeled] = []
+    var addresses: [Labeled] = []
+    var events: [Labeled] = []
+    var websites: [String] = []
+    var note = ""
+    var photo: Data?
+}
+
 enum PhoneAppsParse {
+    static func card(_ item: [String: Any]) -> PhoneContactCard? {
+        guard let id = int64(item["id"]) else { return nil }
+        func labeled(_ key: String, _ field: String, _ limit: Int, max: Int) -> [PhoneContactCard.Labeled] {
+            ((item[key] as? [[String: Any]]) ?? []).prefix(max).compactMap { entry in
+                let value = string(entry[field], limit)
+                return value.isEmpty ? nil : PhoneContactCard.Labeled(value: value, label: string(entry["label"], 24))
+            }
+        }
+        var card = PhoneContactCard(id: id, name: string(item["name"], 128))
+        card.nickname = string(item["nickname"], 64)
+        card.company = string(item["company"], 128)
+        card.jobTitle = string(item["jobTitle"], 128)
+        card.numbers = labeled("numbers", "number", 32, max: 8)
+        card.emails = labeled("emails", "email", 128, max: 6)
+        card.addresses = labeled("addresses", "address", 300, max: 4)
+        card.events = labeled("events", "date", 16, max: 4)
+        card.websites = ((item["websites"] as? [Any]) ?? []).prefix(4).compactMap { ($0 as? String).map { String($0.prefix(200)) } }
+        card.note = string(item["note"], 1_000)
+        // Only a small image is accepted (the phone sends its contact thumbnail).
+        card.photo = (item["photo"] as? String).flatMap { $0.count <= 16_400 ? Data(base64Encoded: $0) : nil }
+            .flatMap { NSImage(data: $0) != nil ? $0 : nil }
+        return card
+    }
+
     static func contact(_ item: [String: Any]) -> PhoneContact? {
         guard let id = int64(item["id"]) else { return nil }
         let numbers = ((item["numbers"] as? [[String: Any]]) ?? []).prefix(6).compactMap { n -> PhoneContact.Number? in
@@ -182,8 +225,12 @@ final class PhoneAppsStore: ObservableObject {
 
     /// A phone with an older Telun ignores these requests: say so instead of loading forever.
     static let answerTimeout: TimeInterval = 10
+    /// Over the BLE link contacts and the call log come in up to 25 small pages: they take longer.
+    static let linkAnswerTimeout: TimeInterval = 45
 
     @Published private(set) var contacts: [PhoneContact] = []
+    /// Whole cards of the contacts opened here (memory only, like everything of the phone's).
+    @Published private(set) var cards: [Int64: PhoneContactCard] = [:]
     @Published private(set) var calls: [PhoneCall] = []
     @Published private(set) var threads: [PhoneThread] = []
     @Published private(set) var messages: [Int64: [PhoneMessage]] = [:]
@@ -202,7 +249,8 @@ final class PhoneAppsStore: ObservableObject {
     /// connected. Never another phone (review 2026-11-24, F1).
     var send: (_ phone: String, _ kind: String, _ payload: [String: Any]) -> Bool = { _, _, _ in false }
     /// Whether the phone is reached over its session (Wi-Fi); over its BLE link alone the phone sends
-    /// conversations and texts in small pages, and no contacts or call log.
+    /// everything comes in small pages (user 2026-11-25: contacts and the call log too); attachments
+    /// and contact photos still need Wi-Fi.
     var onWifi: (_ phone: String) -> Bool = { _ in true }
     /// The phone the windows show, chosen on purpose (ux 2026-11-24): a card, a notification, the
     /// picker, or the first one. Routing never changes it; the store holds that one phone's data.
@@ -259,7 +307,7 @@ final class PhoneAppsStore: ObservableObject {
 
     /// Forgets everything (another phone, the phone forgotten, or the feature turned off).
     func reset(keepingDrafts: Bool = false) {
-        contacts = []; calls = []; threads = []; messages = [:]; hasEarlier = []; status = [:]
+        contacts = []; cards = [:]; calls = []; threads = []; messages = [:]; hasEarlier = []; status = [:]
         pending = [:]; outgoing = [:]; seen = [:]; openThread = nil; staleWhileHidden = false
         if !keepingDrafts { draftsByPhone = [:]; boundPhone = nil }
         media = [:]; mediaStatus = [:]; mediaOrder = []; mediaRequests = [:]; hiddenCount = [:]; sims = []
@@ -410,11 +458,6 @@ final class PhoneAppsStore: ObservableObject {
 
     func refresh(_ what: String, threadID: Int64? = nil, before: Date? = nil) {
         guard let phone = boundPhone else { status[key(what, threadID)] = .unavailable; return }
-        if (what == "contacts" || what == "calls") && !onWifi(phone) {
-            // What was read over Wi-Fi stays; without it there is nothing to ask for over Bluetooth.
-            if status(of: what) != .ready { status[what] = .wifiOnly }
-            return
-        }
         let requestID = UUID().uuidString.lowercased()
         var payload: [String: Any] = ["version": 1, "what": what, "requestId": requestID]
         if let threadID { payload["threadId"] = threadID }
@@ -428,10 +471,28 @@ final class PhoneAppsStore: ObservableObject {
             return
         }
         let statusKey = key(what, threadID)
-        DispatchQueue.main.asyncAfter(deadline: .now() + Self.answerTimeout) { [weak self] in
+        DispatchQueue.main.asyncAfter(deadline: .now() + (onWifi(phone) ? Self.answerTimeout : Self.linkAnswerTimeout)) { [weak self] in
             guard let self, self.pending[requestID] != nil else { return }
             self.pending[requestID] = nil
             if self.status[statusKey] == .loading { self.status[statusKey] = self.onWifi(phone) ? .noAnswer : .linkNoAnswer }
+        }
+    }
+
+    /// A contact's whole card, read again each time it is opened (it may have changed on the phone).
+    func loadCard(_ contactID: Int64) {
+        guard let phone = boundPhone else { return }
+        let requestID = UUID().uuidString.lowercased()
+        pending = pending.filter { $0.value.what != "contact" || $0.value.threadID != contactID }
+        pending[requestID] = ("contact", contactID, false, [:])
+        if cards[contactID] == nil { status[key("contact", contactID)] = .loading }
+        guard send(phone, "phone.request", ["version": 1, "what": "contact", "requestId": requestID, "contactId": contactID]) else {
+            pending[requestID] = nil
+            status[key("contact", contactID)] = .unavailable
+            return
+        }
+        DispatchQueue.main.asyncAfter(deadline: .now() + (onWifi(phone) ? Self.answerTimeout : Self.linkAnswerTimeout)) { [weak self] in
+            guard let self, self.pending.removeValue(forKey: requestID) != nil else { return }
+            if self.status[self.key("contact", contactID)] == .loading { self.status[self.key("contact", contactID)] = .noAnswer }
         }
     }
 
@@ -527,8 +588,8 @@ final class PhoneAppsStore: ObservableObject {
         switch error {
         case "too_large": "Too large for an MMS (your carrier allows \(limit / 1_024) kB)"
         case "too_long": "Too long for a text (\(maxBodyUnits) characters at most)"
-        case "off": "Turn on Phone & Messages in Telun on the phone (Labs)"
-        case "not_allowed": "\(phone) doesn't share texts with this Mac"
+        case "off": "Not sent. Phone & Messages is off on \(phone): Telun ▸ Settings ▸ Labs."
+        case "not_allowed": "Not sent. This Mac isn't allowed on \(phone): Telun ▸ Settings ▸ Labs."
         case "permission": "Telun on your phone can't send texts. On your phone: Settings ▸ Apps ▸ Telun ▸ Permissions"
         case "invalid": "Not a number that can get a text"
         case "sim": "That SIM isn't active on your phone"
@@ -588,6 +649,10 @@ final class PhoneAppsStore: ObservableObject {
         case "contacts": contacts = items.compactMap(PhoneAppsParse.contact)
         case "calls": calls = items.compactMap(PhoneAppsParse.call)
         case "sims": sims = items.prefix(4).compactMap(PhoneAppsParse.sim)
+        case "contact":
+            // threadID carries the contact's id for this request (see loadCard).
+            guard let contactID = threadID else { return }
+            if let card = items.first.flatMap(PhoneAppsParse.card), card.id == contactID { cards[contactID] = card } else { cards[contactID] = nil }
         case "threads":
             let incoming = items.compactMap(PhoneAppsParse.thread)
             // Over the BLE link only the newest conversations come: the older ones shown stay.
@@ -595,7 +660,10 @@ final class PhoneAppsStore: ObservableObject {
         case "messages":
             guard let threadID else { return }
             let incoming = items.compactMap(PhoneAppsParse.message)
-            messages[threadID] = Self.merge(existing: messages[threadID] ?? [], incoming: incoming, earlier: earlier)
+            // TLN-0012: a text to a new number waits in thread 0 until the phone files it; it joins
+            // its conversation here, so the phone's copy confirms it instead of showing it twice.
+            let joining = adoptWaitingTexts(into: threadID, addresses: Set(incoming.map { phoneNumberKey($0.address) }))
+            messages[threadID] = Self.merge(existing: (messages[threadID] ?? []) + joining, incoming: incoming, earlier: earlier)
             // A sent photo the phone's copy now stands for: its local bytes go.
             let shown = Set(messages.values.flatMap { $0.flatMap(\.attachments) }.map(\.part))
             for part in media.keys where part < 0 && !shown.contains(part) { media[part] = nil; mediaStatus[part] = nil }
@@ -603,6 +671,25 @@ final class PhoneAppsStore: ObservableObject {
         default: return
         }
         status[key(what, threadID)] = .ready
+    }
+
+    /// Moves the texts waiting in thread 0 for one of [addresses] into [threadID] (sent ones keep
+    /// tracking their outcome there).
+    private func adoptWaitingTexts(into threadID: Int64, addresses: Set<String>) -> [PhoneMessage] {
+        guard threadID != 0, var waiting = messages[0], !addresses.isEmpty else { return [] }
+        let joining = waiting.filter { addresses.contains(phoneNumberKey($0.address)) }.map { message -> PhoneMessage in
+            var moved = message
+            moved.threadID = threadID
+            return moved
+        }
+        guard !joining.isEmpty else { return [] }
+        waiting.removeAll { addresses.contains(phoneNumberKey($0.address)) }
+        messages[0] = waiting.isEmpty ? nil : waiting
+        let ids = Set(joining.map(\.id))
+        for (clientID, entry) in outgoing where entry.threadID == 0 && ids.contains(entry.localID) {
+            outgoing[clientID] = (threadID, entry.localID)
+        }
+        return joining
     }
 
     /// The newest conversations replace their copies; older ones not in this page stay, newest first.

@@ -200,8 +200,8 @@ final class PhoneAppsQATests: XCTestCase {
         XCTAssertTrue(PhoneAppsStore.canRetry(PhoneAppsStore.sendFailure("sim")))
     }
 
-    // Labs 2026-11-24: over the BLE link alone contacts and Recents are not asked for.
-    func testContactsOverBluetoothOnlySayWifiAndAskNothing() {
+    // User 2026-11-25: over the BLE link alone contacts, Recents and a card are asked for too.
+    func testContactsOverBluetoothOnlyAreAskedFor() {
         let store = PhoneAppsStore()
         store.bind(to: "A", name: "A")
         var sent: [String] = []
@@ -210,9 +210,10 @@ final class PhoneAppsQATests: XCTestCase {
         store.refresh("contacts")
         store.refresh("calls")
         store.refresh("threads")
-        XCTAssertEqual(store.status(of: "contacts"), .wifiOnly)
-        XCTAssertEqual(store.status(of: "calls"), .wifiOnly)
-        XCTAssertEqual(sent, ["threads"])
+        store.loadCard(7)
+        XCTAssertEqual(store.status(of: "contacts"), .loading)
+        XCTAssertEqual(store.status(of: "calls"), .loading)
+        XCTAssertEqual(sent, ["contacts", "calls", "threads", "contact"])
     }
 
     func testANewestConversationsPageKeepsTheOlderOnesShown() {
@@ -295,6 +296,24 @@ final class PhoneAppsQATests: XCTestCase {
             "version": 1, "what": "messages", "requestId": sent[0]["requestId"]!, "threadId": 80, "page": 0, "pages": 1, "hidden": 1,
             "items": [["id": 1, "threadId": 80, "body": "x", "date": 1, "sent": false]]]))
         XCTAssertEqual(store.hiddenCount[80], 1)
+    }
+
+    // TLN-0012: a text to a new number showed twice once the phone filed it in a conversation.
+    func testATextToANewNumberShowsOnceWhenThePhoneFilesIt() {
+        let store = PhoneAppsStore()
+        store.bind(to: "A", name: "A")
+        var sent: [[String: Any]] = []
+        store.send = { _, _, payload in sent.append(payload); return true }
+        store.sendText("Ahoj", to: "+420604000111", threadID: nil)
+        XCTAssertEqual(store.messages[0]?.count, 1)
+        store.refresh("messages", threadID: 91)
+        let request = sent.first { $0["what"] as? String == "messages" }!["requestId"]!
+        store.receive(kind: "phone.page", data: try! JSONSerialization.data(withJSONObject: [
+            "version": 1, "what": "messages", "requestId": request, "threadId": 91, "page": 0, "pages": 1,
+            "items": [["id": 501, "threadId": 91, "address": "+420604000111", "body": "Ahoj",
+                       "date": Int64(Date().timeIntervalSince1970 * 1_000), "sent": true]]]))
+        XCTAssertNil(store.messages[0], "nothing left waiting")
+        XCTAssertEqual(store.messages[91]?.map(\.body), ["Ahoj"], "the phone's copy stands for the sent text")
     }
 
     // HW 2026-11-24: after dialling, the Phone window shows the call instead of the keypad.
@@ -387,6 +406,22 @@ final class PhoneAppsQATests: XCTestCase {
         XCTAssertFalse(ConversationView.sameGroup(message(1, 0), message(2, 200)))
         var received = message(3, 10); received = PhoneMessage(id: 3, threadID: 1, address: "1", body: "x", date: received.date, sent: false)
         XCTAssertFalse(ConversationView.sameGroup(message(1, 0), received))
+    }
+}
+
+final class ContactCardTests: XCTestCase {
+    func testACardIsParsedAndBounded() {
+        let card = PhoneAppsParse.card(["id": 7, "name": "Jan", "company": "Firma", "jobTitle": "CEO", "nickname": "Honza",
+                                        "numbers": [["number": "602118440", "label": "mobile"]], "emails": [["email": "jan@x.cz", "label": "work"]],
+                                        "addresses": [["address": "Praha 1", "label": "home"]], "events": [["date": "--05-17", "label": "birthday"]],
+                                        "websites": ["x.cz"], "note": String(repeating: "n", count: 5_000), "photo": "not base64"])
+        XCTAssertEqual(card?.company, "Firma")
+        XCTAssertEqual(card?.emails.first, .init(value: "jan@x.cz", label: "work"))
+        XCTAssertEqual(card?.note.count, 1_000)
+        XCTAssertNil(card?.photo, "only a real small image")
+        XCTAssertEqual(PhoneAppsFormat.webURL("x.cz"), "https://x.cz")
+        XCTAssertNotEqual(PhoneAppsFormat.contactDate("--05-17"), "--05-17")
+        XCTAssertEqual(PhoneAppsFormat.contactDate("garbage"), "garbage")
     }
 }
 

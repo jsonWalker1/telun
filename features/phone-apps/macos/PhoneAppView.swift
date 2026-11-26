@@ -294,6 +294,12 @@ struct PhoneAppView: View {
                 } primaryAction: { ids in
                     openContact = store.contacts.first { ids.contains($0.id) }
                 }
+                // User 2026-11-25: a click opens the card, as on the phone (arrow keys only select).
+                .onChange(of: selectedContact) { id in
+                    guard let id, let event = NSApp.currentEvent, event.type == .leftMouseUp || event.type == .leftMouseDown else { return }
+                    openContact = store.contacts.first { $0.id == id }
+                    selectedContact = nil
+                }
             }
         }
     }
@@ -429,6 +435,40 @@ struct ContactDetailView: View {
     let actions: PhoneAppsActions
     var onBack: (() -> Void)?
 
+    /// The whole card once the phone sent it; until then what the list knows.
+    private var card: PhoneContactCard? { store.cards[contact.id] }
+    private var numbers: [PhoneContactCard.Labeled] {
+        card.map(\.numbers).flatMap { $0.isEmpty ? nil : $0 } ?? contact.numbers.map { .init(value: $0.number, label: $0.label) }
+    }
+    private var emails: [PhoneContactCard.Labeled] {
+        card.map(\.emails).flatMap { $0.isEmpty ? nil : $0 } ?? contact.emails.map { .init(value: $0, label: "") }
+    }
+    /// Nickname, job title and company, as the phone shows them under the name.
+    private var subtitle: String? {
+        guard let card else { return nil }
+        let work = [card.jobTitle, card.company].filter { !$0.isEmpty }.joined(separator: " · ")
+        let parts = [card.nickname.isEmpty ? "" : "“\(card.nickname)”", work].filter { !$0.isEmpty }
+        return parts.isEmpty ? nil : parts.joined(separator: "\n")
+    }
+    private var formHeight: CGFloat {
+        let rows = numbers.count + emails.count + (card.map { $0.addresses.count * 2 + $0.events.count + $0.websites.count } ?? 0)
+        let sections = 1 + (emails.isEmpty ? 0 : 1) + (card.map { ($0.addresses.isEmpty ? 0 : 1) + ($0.events.isEmpty && $0.websites.isEmpty ? 0 : 1) } ?? 0)
+        let note = card.map { $0.note.isEmpty ? 0 : CGFloat(min(12, $0.note.count / 40 + 2)) * 18 + 30 } ?? 0
+        return CGFloat(rows) * 36 + CGFloat(sections) * 24 + note + 40
+    }
+
+    private func open(_ link: String) {
+        // Only mail and web links leave Telun (a contact's text is the phone's, not ours to trust).
+        guard let url = URL(string: link), ["mailto", "http", "https"].contains(url.scheme?.lowercased() ?? "") else { return }
+        NSWorkspace.shared.open(url)
+    }
+
+    private func openInMaps(_ address: String) {
+        var components = URLComponents(string: "maps://")
+        components?.queryItems = [URLQueryItem(name: "q", value: address)]
+        if let url = components?.url { NSWorkspace.shared.open(url) }
+    }
+
     var body: some View {
         VStack(spacing: 0) {
             if let onBack {
@@ -444,8 +484,16 @@ struct ContactDetailView: View {
             }
             ScrollView {
                 VStack(spacing: 10) {
-                    PhoneAvatar(name: contact.name, size: 72).padding(.top, 18)
-                    Text(contact.name).font(.title).multilineTextAlignment(.center)
+                    Group {
+                        if let data = card?.photo, let image = NSImage(data: data) {
+                            Image(nsImage: image).resizable().aspectRatio(contentMode: .fill).frame(width: 72, height: 72).clipShape(Circle())
+                        } else {
+                            PhoneAvatar(name: contact.name, size: 72)
+                        }
+                    }
+                    .padding(.top, 18)
+                    Text(contact.name).font(.title).multilineTextAlignment(.center).textSelection(.enabled)
+                    if let subtitle { Text(subtitle).font(.subheadline).foregroundStyle(PhoneAppsStyle.secondary).multilineTextAlignment(.center) }
                     if let availability = calendar.availability(emails: contact.emails) {
                         AvailabilityLabel(text: CalendarMath.describe(availability))
                     }
@@ -453,40 +501,75 @@ struct ContactDetailView: View {
                         HStack(spacing: 8) {
                             CallMenu(store: store, number: first.number, actions: actions) { Label("Call", systemImage: "phone.fill") }
                             Button { actions.message(first.number) } label: { Label("Message", systemImage: "message.fill") }
-                            Button { copyToPasteboard(first.number) } label: { Label("Copy Number", systemImage: "doc.on.doc") }
+                            if let email = emails.first {
+                                Button { open("mailto:\(email.value)") } label: { Label("Mail", systemImage: "envelope.fill") }
+                            } else {
+                                Button { copyToPasteboard(first.number) } label: { Label("Copy Number", systemImage: "doc.on.doc") }
+                            }
                         }
                         .buttonStyle(.bordered).controlSize(.large)
                         .padding(.vertical, 6)
                     }
                     Form {
                         Section {
-                            ForEach(contact.numbers, id: \.self) { number in
+                            ForEach(numbers, id: \.self) { number in
                                 LabeledContent(number.label.isEmpty ? "phone" : number.label) {
                                     HStack(spacing: 12) {
-                                        Text(number.number).textSelection(.enabled)
-                                        Button { actions.message(number.number) } label: { Image(systemName: "message") }
-                                            .buttonStyle(.borderless).accessibilityLabel("Message \(number.number)")
-                                        CallMenu(store: store, number: number.number, actions: actions) { Image(systemName: "phone") }
-                                            .accessibilityLabel("Call \(number.number)")
+                                        Text(number.value).textSelection(.enabled)
+                                        Button { actions.message(number.value) } label: { Image(systemName: "message") }
+                                            .buttonStyle(.borderless).accessibilityLabel("Message \(number.value)")
+                                        CallMenu(store: store, number: number.value, actions: actions) { Image(systemName: "phone") }
+                                            .accessibilityLabel("Call \(number.value)")
                                     }
                                 }
                             }
                         }
-                        if !contact.emails.isEmpty {
+                        if !emails.isEmpty {
                             Section {
-                                ForEach(contact.emails, id: \.self) { email in
-                                    LabeledContent("email") { Text(email).textSelection(.enabled) }
+                                ForEach(emails, id: \.self) { email in
+                                    LabeledContent(email.label.isEmpty ? "email" : email.label) {
+                                        Button(email.value) { open("mailto:\(email.value)") }.buttonStyle(.link).help("New email")
+                                    }
                                 }
                             }
+                        }
+                        if let card, !card.addresses.isEmpty {
+                            Section {
+                                ForEach(card.addresses, id: \.self) { address in
+                                    LabeledContent(address.label.isEmpty ? "address" : address.label) {
+                                        Button(address.value) { openInMaps(address.value) }.buttonStyle(.link)
+                                            .multilineTextAlignment(.trailing).help("Show in Maps")
+                                    }
+                                }
+                            }
+                        }
+                        if let card, !card.events.isEmpty || !card.websites.isEmpty {
+                            Section {
+                                ForEach(card.events, id: \.self) { event in
+                                    LabeledContent(event.label.isEmpty ? "date" : event.label) { Text(PhoneAppsFormat.contactDate(event.value)).textSelection(.enabled) }
+                                }
+                                ForEach(card.websites, id: \.self) { site in
+                                    LabeledContent("homepage") { Button(site) { open(PhoneAppsFormat.webURL(site)) }.buttonStyle(.link) }
+                                }
+                            }
+                        }
+                        if let card, !card.note.isEmpty {
+                            Section("Notes") { Text(card.note).textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading) }
                         }
                     }
                     .formStyle(.grouped)
                     .scrollDisabled(true)
-                    .frame(minHeight: CGFloat(contact.numbers.count + contact.emails.count) * 36 + 80)
+                    .frame(minHeight: formHeight)
+                    if store.status(of: "contact:\(contact.id)") == .wifiOnly {
+                        Text("The whole card needs Wi‑Fi.").font(.caption).foregroundStyle(PhoneAppsStyle.secondary)
+                    }
+                    Text("Change a contact in Contacts on your phone.").font(.caption).foregroundStyle(PhoneAppsStyle.secondary)
+                        .padding(.bottom, 12)
                 }
                 .padding(.horizontal, 8)
             }
         }
+        .onAppear { store.loadCard(contact.id) }
         .background(Color(nsColor: .windowBackgroundColor))
     }
 }

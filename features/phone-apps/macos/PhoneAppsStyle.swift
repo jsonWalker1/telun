@@ -104,12 +104,12 @@ struct PhoneAppsStatusView: View {
     private var message: String {
         switch status {
         case .off: "Turn on Phone & Messages on \(phone): Telun ▸ Settings ▸ Labs."
-        case .notAllowed: "\(phone) doesn't share contacts, calls and texts with this Mac. On your phone, open Telun ▸ Settings ▸ Phone & Messages and turn on “\(Host.current().localizedName ?? "this Mac")”."
+        case .notAllowed: "This Mac isn't allowed on \(phone). To see contacts, calls and texts here, turn on this Mac on your phone: Telun ▸ Settings ▸ Labs ▸ Phone & Messages."
         case .permission: "Telun on \(phone) can't read contacts, call log or SMS. On your phone, open Settings ▸ Apps ▸ Telun ▸ Permissions."
         case .unavailable: "Connect \(phone) to see this."
         case .failed: "\(phone) could not read this."
         case .noAnswer: "\(phone) didn't answer. Try again in a moment."
-        case .linkNoAnswer: "\(phone) can reach this Mac only over Bluetooth now, and it answers there only the Mac it uses for notifications. Connect both to the same Wi‑Fi network."
+        case .linkNoAnswer: "\(phone) is connected over Bluetooth only and didn't answer. Try again in a moment, or connect both to the same Wi‑Fi network."
         case .wifiOnly: "\(phone) is connected over Bluetooth only. Contacts and Recents need Wi‑Fi: connect it and this Mac to the same network."
         default: empty
         }
@@ -149,6 +149,22 @@ enum PhoneAppsFormat {
     }
 
     /// "Galaxy S23 · Standup in 10 min" / "Galaxy S23 · In Standup until 10:30" / "Galaxy S23".
+    /// A contact's date as the phone stores it ("1990-05-17", or "--05-17" without a year).
+    static func contactDate(_ value: String) -> String {
+        let parser = DateFormatter()
+        parser.locale = Locale(identifier: "en_US_POSIX")
+        parser.dateFormat = value.hasPrefix("--") ? "--MM-dd" : "yyyy-MM-dd"
+        guard let date = parser.date(from: value) else { return value }
+        let out = DateFormatter()
+        out.setLocalizedDateFormatFromTemplate(value.hasPrefix("--") ? "MMMMd" : "yMMMMd")
+        return out.string(from: date)
+    }
+
+    /// A website as typed on the phone ("example.com"): opened as https when it has no scheme.
+    static func webURL(_ site: String) -> String {
+        site.lowercased().hasPrefix("http://") || site.lowercased().hasPrefix("https://") ? site : "https://\(site)"
+    }
+
     static func windowSubtitle(phone: String, meeting: CalendarSpan?, now: Date = Date()) -> String {
         guard let meeting else { return phone }
         if meeting.start <= now {
