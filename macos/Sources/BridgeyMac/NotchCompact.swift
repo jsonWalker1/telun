@@ -65,7 +65,8 @@ enum NotchCompactContent: Hashable {
     /// A file is being dragged: where a drop goes (nil: no phone can take files now).
     case dropTarget(name: String?)
     /// N5: the phone plays music (its artwork, if any).
-    case media(artwork: NSImage?, title: String)
+    /// [appIcon]: the Mac's icon of the app that plays (Spotify, …) when the Mac has it.
+    case media(artwork: NSImage?, title: String, appIcon: NSImage? = nil)
     /// PROD-10: unread messages in the notch stack.
     case unread
 
@@ -90,7 +91,7 @@ enum NotchCompactContent: Hashable {
         case let .finished(outgoing, name, peer): outgoing ? "\(name) sent to \(peer)" : "\(name) received from \(peer)"
         case let .callEnded(title, who): "\(title), \(who)"
         case let .dropTarget(name): name.map { "Drop to send to \($0)" } ?? "No phone can take files now"
-        case let .media(_, title): "Playing \(title)"
+        case let .media(_, title, _): "Playing \(title)"
         case .unread: "Unread phone notifications"
         }
     }
@@ -115,6 +116,8 @@ final class NotchCompactModel: ObservableObject {
     @Published var latch = 0
     /// "Received": the file the left wing lets you drag out; a click there opens the overview.
     @Published var receivedFile: URL?
+    /// PROD-10 unread dot, also beside the music (owner 2026-11-26: the dot is too good to lose).
+    @Published var unread = false
     var onOpen: () -> Void = {}
 
     /// Arrivals that announce themselves with the latch (not progress, Sent, Call ended or ringing).
@@ -244,17 +247,21 @@ struct NotchCompactView: View {
             Label(title, systemImage: "phone.down")
         case let .dropTarget(name):
             Label(name == nil ? "Can't send" : "Drop to send", systemImage: name == nil ? "xmark" : "arrow.down.to.line")
-        case let .media(artwork, _):
-            Group {
-                if let artwork {
-                    Image(nsImage: artwork).resizable().aspectRatio(contentMode: .fill)
-                } else {
-                    Image(systemName: "music.note").font(.system(size: 11, weight: .semibold))
-                        .frame(maxWidth: .infinity, maxHeight: .infinity).background(Ink.chip)
+        case let .media(artwork, title, appIcon):
+            // User 2026-11-25: what plays and from which app, at a glance, without opening the notch.
+            HStack(spacing: 6) {
+                Group {
+                    if let icon = appIcon ?? artwork {
+                        Image(nsImage: icon).resizable().aspectRatio(contentMode: appIcon == nil ? .fill : .fit)
+                    } else {
+                        Image(systemName: "music.note").font(.system(size: 10, weight: .semibold))
+                            .frame(maxWidth: .infinity, maxHeight: .infinity).background(Ink.chip)
+                    }
                 }
+                .frame(width: 18, height: 18)
+                .clipShape(RoundedRectangle(cornerRadius: appIcon == nil ? 5 : 0, style: .continuous))
+                Text(title).truncationMode(.tail)
             }
-            .frame(width: 20, height: 20)
-            .clipShape(RoundedRectangle(cornerRadius: 5, style: .continuous))
         case .unread, nil:
             EmptyView()
         }
@@ -289,7 +296,13 @@ struct NotchCompactView: View {
         case let .dropTarget(name):
             Text(name ?? "Needs Wi‑Fi").foregroundStyle(Ink.muted)
         case .media:
-            NotchEqualiser()
+            HStack(spacing: 6) {
+                if model.unread {
+                    Circle().fill(Ink.filament).frame(width: 6, height: 6)
+                        .accessibilityLabel("Unread phone notifications")
+                }
+                NotchEqualiser()
+            }
         case .unread:
             Circle().fill(Ink.filament).frame(width: 6, height: 6)
                 .accessibilityLabel("Unread phone notifications")

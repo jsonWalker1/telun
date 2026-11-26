@@ -272,6 +272,8 @@ struct NotchOverviewView: View {
             // A notch surface, not a settings panel: no headers, no footer, sections apart by space;
             // the rest (Settings…, history, clearing) is in the context menu and on hover.
             VStack(alignment: .leading, spacing: 18) {
+                // UX 2026-11-26: during a call the overview opens with the call first.
+                if let call = state.remoteCall, NotchCall.phase(call) == .active { callSection(call) }
                 if connected.count > 1 { selector }
                 if let selected {
                     if settings.suggestWorkingFile, !suggestions.isEmpty { suggestionChips(to: selected) }
@@ -568,6 +570,38 @@ struct NotchOverviewView: View {
         .accessibilityLabel("Notifications")
         .accessibilityAction(named: "Show All Notifications") { onClose(); onOpenSettings(.privacy) }
         .accessibilityAction(named: "Clear Notification History") { clearHistory() }
+    }
+
+    // MARK: The call in progress (UX 2026-11-26): caller, then the phone's call actions
+
+    private func callSection(_ call: RemoteCallStatus) -> some View {
+        let caller = NotchCall.caller(call, contactName: actions.callerName(call))
+        let parts = NotchCall.split(call.actions)
+        let buttons = (parts.answer.map { [$0] } ?? []) + parts.others + (parts.decline.map { [$0] } ?? [])
+        let phones = connected.filter { $0.item.platform == .android }
+        let phone = phones.count > 1 ? state.device(call.deviceID).map { " · \($0.item.name)" } ?? "" : ""
+        return VStack(alignment: .leading, spacing: 8) {
+            Text("On Call\(phone)").font(.caption).foregroundStyle(Ink.muted)
+            HStack(spacing: 8) {
+                Text(caller.title).font(.system(size: 13, weight: .semibold)).lineLimit(1)
+                    .truncationMode(caller.titleIsNumber ? .head : .tail)
+                if let number = caller.number {
+                    Text(number).font(.caption).foregroundStyle(Ink.muted).lineLimit(1).truncationMode(.head)
+                }
+            }
+            HStack(spacing: 8) {
+                if buttons.isEmpty {
+                    Text("Use the phone to control this call.").font(.caption).foregroundStyle(Ink.muted)
+                }
+                ForEach(buttons) { action in
+                    Button(action.title) { actions.callAction(action) }
+                        .buttonStyle(NotchCallButtonStyle(role: NotchCall.isEnd(action.title) ? .end : NotchCall.isAnswer(action.title) ? .answer : .other))
+                        .disabled(call.actionSent)
+                }
+            }
+        }
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel("On call with \(caller.number.map { "\(caller.title), \($0)" } ?? caller.title)")
     }
 
     /// Section actions are icons that show on hover (always with VoiceOver on), never words.

@@ -93,4 +93,20 @@ final class NotchCallTests: XCTestCase {
         inputs.call = .none
         XCTAssertEqual(inputs.resolve, .drop, "the drop target sits above transients")
     }
+
+    // UX 2026-11-26: the caller is a name when known, else the whole number, grouped.
+    func testTheCallerIsANameOrAWholeGroupedNumber() {
+        XCTAssertEqual(NotchCall.formattedNumber("+420777123456"), "+420 777 123 456")
+        XCTAssertEqual(NotchCall.formattedNumber("777123456"), "777 123 456")
+        XCTAssertEqual(NotchCall.formattedNumber("+44 20 7946 0958"), "+44 20 7946 0958", "the phone's own grouping stays")
+        XCTAssertEqual(NotchCall.formattedNumber("1234"), "1234", "short codes stay as they are")
+        XCTAssertFalse(NotchCall.isNumber("Jana Nováková"))
+        let byNumber = RemoteCallStatus(notificationID: "n", deviceID: "d", applicationName: "Phone", caller: "+420777123456",
+                                        detail: "", type: "incoming", actions: [], source: .notification)
+        XCTAssertEqual(NotchCall.caller(byNumber, contactName: nil), .init(title: "+420 777 123 456", number: nil, titleIsNumber: true))
+        XCTAssertEqual(NotchCall.caller(byNumber, contactName: "Jana"), .init(title: "Jana", number: "+420 777 123 456", titleIsNumber: false))
+        let named = RemoteCallStatus(notificationID: "n", deviceID: "d", applicationName: "Phone", caller: "Petr",
+                                     detail: "+420604000111", type: "ongoing", actions: [], source: .telecom)
+        XCTAssertEqual(NotchCall.caller(named, contactName: nil), .init(title: "Petr", number: "+420 604 000 111", titleIsNumber: false))
+    }
 }

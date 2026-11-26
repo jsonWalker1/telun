@@ -56,8 +56,13 @@ final class NotchIslandModelTests: XCTestCase {
     func testRingingWinsOverEverythingAndADragNeverReplacesIt() {
         var inputs = NotchInputs(call: .ringing, drag: .over, overviewOpen: true, transient: .clipboard, mediaPlaying: true, hovering: true)
         XCTAssertEqual(inputs.resolve, .ringing)
+        // UX 2026-11-26: an active call no longer locks the notch - a drag and the overview win over it.
         inputs.call = .active
-        XCTAssertEqual(inputs.resolve, .call)
+        XCTAssertEqual(inputs.resolve, .drop)
+        inputs.drag = .none
+        XCTAssertEqual(inputs.resolve, .overview)
+        inputs.overviewOpen = false
+        XCTAssertEqual(inputs.resolve, .call, "the call comes back; a transient still waits")
         inputs.callExpanded = true
         XCTAssertEqual(inputs.resolve, .callExpanded)
     }
@@ -87,7 +92,7 @@ final class NotchIslandModelTests: XCTestCase {
         XCTAssertGreaterThan(NotchState.dropReady.spec.height, 2, "the drop target hangs below the menu bar: the top edge opens Mission Control")
         // In points on a 14" notch (186 wide): the study's ≈ 662 overview and ≈ 496 ringing.
         XCTAssertEqual(NotchState.overview.spec.width * 186, 663, accuracy: 2)
-        XCTAssertEqual(NotchState.ringing.spec.width * 186, 543, accuracy: 2, "the study's 497 + room for the hit strips")
+        XCTAssertEqual(NotchState.ringing.spec.width * 186, 595, accuracy: 2, "room for the hit strips and a whole number (UX 2026-11-26)")
         XCTAssertEqual(NotchState.overview.spec.height * 32, 672, accuracy: 2, "upper bound with the file preview open")
     }
 

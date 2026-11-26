@@ -2,6 +2,13 @@ import AppKit
 import Combine
 import SwiftUI
 
+/// Window levels around the notch: the island above the menu bar, and a dialog Telun opens from
+/// it (TLN-0005) above the island, so the island's frame never covers the dialog's buttons.
+enum NotchLevels {
+    static let island = NSWindow.Level(rawValue: NSWindow.Level.mainMenu.rawValue + 2)
+    static let aboveNotch = NSWindow.Level(rawValue: NSWindow.Level.mainMenu.rawValue + 3)
+}
+
 /// Notch island, step N0 (docs/reskin.md §4.1): one borderless, non-activating panel at the top of
 /// the screen with a notch. It draws one black shape continuous with the hardware notch and animates
 /// it with springs; at rest nothing runs. Opt-in (General › Notch island (beta)), default off; other
@@ -99,12 +106,40 @@ final class NotchIslandController {
 
     private func mediaChanged(_ media: MediaRemoteState, shows: Bool) {
         let content: NotchCompactContent? = shows && media.hasSession && media.playing
-            ? .media(artwork: media.artwork, title: media.title ?? media.appLabel ?? "music") : nil
+            ? .media(artwork: media.artwork, title: media.title ?? media.appLabel ?? "music",
+                     appIcon: Self.macAppIcon(package: media.packageName, label: media.appLabel)) : nil
         lastMedia = content
         for panel in panels { panel.setMedia(content) }
     }
 
     private var lastMedia: NotchCompactContent?
+
+    /// The Mac's own icon of the phone's player app, when the Mac has that app (Spotify on both, or
+    /// an app of the same name in /Applications); nil otherwise (the artwork shows instead).
+    private static var appIcons: [String: NSImage?] = [:]
+
+    static func macAppIcon(package: String?, label: String?) -> NSImage? {
+        let cacheKey = "\(package ?? "")|\(label ?? "")"
+        if let cached = appIcons[cacheKey] { return cached }
+        let icon = lookUpMacAppIcon(package: package, label: label)
+        appIcons[cacheKey] = icon
+        return icon
+    }
+
+    private static func lookUpMacAppIcon(package: String?, label: String?) -> NSImage? {
+        let known = ["com.spotify.music": "com.spotify.client", "com.google.android.youtube": "com.google.Chrome.app.youtube",
+                     "com.apple.android.music": "com.apple.Music", "com.amazon.mp3": "com.amazon.music",
+                     "deezer.android.app": "com.deezer.deezer-desktop", "com.aspiro.tidal": "com.tidal.desktop"]
+        if let bundle = package.flatMap({ known[$0] }), let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundle) {
+            return NSWorkspace.shared.icon(forFile: url.path)
+        }
+        guard let label, !label.isEmpty, !label.contains("/") else { return nil }
+        for folder in ["/Applications", "/System/Applications"] {
+            let path = "\(folder)/\(label).app"
+            if FileManager.default.fileExists(atPath: path) { return NSWorkspace.shared.icon(forFile: path) }
+        }
+        return nil
+    }
 
     private func fileDrag(_ dragging: Bool) {
         let target = FileDropTargets.notchTarget(appState.state, selectedDeviceID: selection.selectedDeviceID)
@@ -373,7 +408,10 @@ final class NotchPanel: NSPanel {
 
     /// PROD-10: the overview was opened here (the stack counts as seen).
     var onOverviewOpened: (() -> Void)?
-    func setUnread(_ unread: Bool) { island.setUnread(unread) }
+    func setUnread(_ unread: Bool) {
+        island.setUnread(unread)
+        if compactModel.unread != unread { compactModel.unread = unread }
+    }
 
     func setCallCalendar(theirs: String?, mine: String?) {
         if callModel.calendarTheirs != theirs { callModel.calendarTheirs = theirs }
@@ -411,8 +449,10 @@ final class NotchPanel: NSPanel {
         hasShadow = false
         isFloatingPanel = true
         // Above the menu bar; without fullScreenAuxiliary it does not appear in full-screen Spaces.
-        level = NSWindow.Level(rawValue: NSWindow.Level.mainMenu.rawValue + 2)
-        collectionBehavior = [.canJoinAllSpaces, .stationary, .ignoresCycle]
+        level = NotchLevels.island
+        // TLN-0010 (UX 2026-11-26): full-screen apps too. They are laid out below the notch, so the
+        // island shows its moments on the black band instead of a Notification Center banner.
+        collectionBehavior = [.canJoinAllSpaces, .stationary, .ignoresCycle, .fullScreenAuxiliary]
         ignoresMouseEvents = true
         acceptsMouseMovedEvents = true
         contentView = island
@@ -538,6 +578,7 @@ final class NotchPanel: NSPanel {
         callModel.demo = demo
         callModel.call = state.remoteCall
         callModel.deviceName = state.remoteCall.flatMap { state.device($0.deviceID)?.item.name } ?? ""
+        callModel.severalPhones = state.connectedDevices.filter { $0.item.platform == .android }.count > 1
         callModel.ringingSince = timing.ringingSince
         if callModel.activeSince != timing.activeSince { callModel.activeSince = timing.activeSince }
         if announceRinging, let call = state.remoteCall {
@@ -771,8 +812,8 @@ final class NotchIslandView: NSView {
         guard !isOpen else { return }
         switch inputs.call {
         case .ringing: return
-        case .active: update { $0.callExpanded = true }
-        case .none: update { $0.overviewOpen = true }
+        // UX 2026-11-26: the overview, with the call as its first section (Hang Up and the rest).
+        case .active, .none: update { $0.overviewOpen = true }
         }
         onExpand?()
     }

@@ -449,6 +449,8 @@ protocol AppActions {
     func refreshNotificationAuthorization()
     func enableNotifications()
     func callAction(_ action: RemoteCallAction)
+    /// The caller's name from the phone's contacts on this Mac (Phone & Messages), when known.
+    func callerName(_ call: RemoteCallStatus) -> String?
     func stopLocalRinging()
     func showFileTransfers()
     func pair(_ peer: DiscoveredPeer)
@@ -517,6 +519,7 @@ struct PairingActions: AppActions {
     func refreshNotificationAuthorization() { pairing.refreshNotificationAuthorization() }
     func enableNotifications() { pairing.enableNotifications() }
     func callAction(_ action: RemoteCallAction) { pairing.performRemoteCallAction(action) }
+    func callerName(_ call: RemoteCallStatus) -> String? { pairing.callerName(call) }
     func stopLocalRinging() { pairing.stopLocalRinging() }
     func showFileTransfers() { pairing.showFileTransferWindow() }
 

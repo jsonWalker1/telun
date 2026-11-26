@@ -250,8 +250,10 @@ final class GlobalMediaCommandCenter {
         case mediaKeyCodePlayPause: dispatch("toggle")
         case mediaKeyCodeNext: dispatch("next")
         case mediaKeyCodePrevious: dispatch("previous")
-        case mediaKeyCodeFastForward: dispatchSeek(forwardBy: 15)
-        case mediaKeyCodeRewind: dispatchSeek(forwardBy: -15)
+        // User 2026-11-25: Apple keyboards send ⏩/⏪ (F9/F7) as fast-forward/rewind codes; a press
+        // means the next/previous track, as in Music and Spotify - not a 15 s jump.
+        case mediaKeyCodeFastForward: dispatch("next")
+        case mediaKeyCodeRewind: dispatch("previous")
         default: break
         }
     }

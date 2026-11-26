@@ -41,6 +41,50 @@ enum NotchCall {
         isDecline(title) || ["hang up", "end"].contains { title.localizedCaseInsensitiveContains($0) }
     }
 
+    /// UX 2026-11-26: who is calling - the contact's name when known (the phone's or this Mac's
+    /// contacts), else the whole number, grouped; [number] is the number beside a name.
+    struct Caller: Equatable {
+        let title: String
+        let number: String?
+        /// The title is a number: it may lose leading digits when short of room, never the end.
+        let titleIsNumber: Bool
+    }
+
+    static func caller(_ call: RemoteCallStatus, contactName: String?) -> Caller {
+        let raw = call.caller.trimmingCharacters(in: .whitespaces)
+        let number = [raw, call.detail.trimmingCharacters(in: .whitespaces)].first(where: isNumber).map(formattedNumber)
+        if let contactName, !contactName.isEmpty { return Caller(title: contactName, number: number, titleIsNumber: false) }
+        if !raw.isEmpty, !isNumber(raw) { return Caller(title: raw, number: number, titleIsNumber: false) }
+        if let number { return Caller(title: number, number: nil, titleIsNumber: true) }
+        return Caller(title: call.applicationName, number: nil, titleIsNumber: false)
+    }
+
+    static func isNumber(_ text: String) -> Bool {
+        let digits = text.filter(\.isNumber).count
+        return digits >= 3 && text.allSatisfy { $0.isNumber || " +-().".contains($0) }
+    }
+
+    /// "+420777123456" -> "+420 777 123 456"; a 9-digit national number in threes; anything else
+    /// in threes after the country code (best effort, never drops a digit). A grouped number stays.
+    static func formattedNumber(_ text: String) -> String {
+        let trimmed = text.trimmingCharacters(in: .whitespaces)
+        let digits = trimmed.filter(\.isNumber)
+        // Already grouped (the phone formatted it): kept as it is.
+        guard isNumber(trimmed), digits.count >= 6, !trimmed.contains(where: { " -().".contains($0) }) else { return trimmed }
+        func threes(_ s: Substring) -> String {
+            var out: [String] = []
+            var rest = s
+            while !rest.isEmpty { out.append(String(rest.prefix(3))); rest = rest.dropFirst(3) }
+            return out.joined(separator: " ")
+        }
+        if trimmed.hasPrefix("+") {
+            let codeLength = digits.count > 9 ? min(3, digits.count - 9) : 0
+            guard codeLength > 0 else { return "+" + threes(Substring(digits)) }
+            return "+" + digits.prefix(codeLength) + " " + threes(digits.dropFirst(codeLength))
+        }
+        return threes(Substring(digits))
+    }
+
     /// Clicks in the first 300 ms of ringing are ignored (a click already in progress lands on Accept).
     static let ringingClickDelay: TimeInterval = 0.3
 
@@ -92,6 +136,8 @@ struct NotchCallTiming: Equatable {
 final class NotchCallModel: ObservableObject {
     @Published var call: RemoteCallStatus?
     @Published var deviceName = ""
+    /// More than one phone connected: the call says which one rings.
+    @Published var severalPhones = false
     /// PROD-13: the Mac's Calendar next to the call (the caller's availability, your next meeting).
     @Published var calendarTheirs: String?
     @Published var calendarMine: String?
@@ -114,7 +160,19 @@ struct NotchCallView: View {
     let onExpandedHeight: (CGFloat) -> Void
 
     private var call: RemoteCallStatus? { model.call }
-    private var who: String { call.map { $0.caller.isEmpty ? $0.applicationName : $0.caller } ?? "" }
+    private var caller: NotchCall.Caller? { call.map { NotchCall.caller($0, contactName: actions.callerName($0)) } }
+    private var who: String { caller?.title ?? "" }
+    /// The full caller for VoiceOver: never shortened.
+    private var whoSpoken: String {
+        guard let caller else { return "" }
+        return caller.number.map { "\(caller.title), \($0)" } ?? caller.title
+    }
+    private var onPhone: String { model.severalPhones && !model.deviceName.isEmpty ? " on \(model.deviceName)" : "" }
+    /// Ringing's right wing: which phone (several), else the number beside a name, else "Incoming call".
+    private var ringingDetail: String {
+        if model.severalPhones, !model.deviceName.isEmpty { return model.deviceName }
+        return caller?.number ?? "Incoming call"
+    }
 
     var body: some View {
         Group {
@@ -150,27 +208,31 @@ struct NotchCallView: View {
         return HStack(spacing: 0) {
             if let decline = parts.decline {
                 callButton(decline, symbol: "phone.down.fill", color: Color(nsColor: .systemRed), locked: locked,
-                           label: "Decline call from \(who)", edge: .leading)
+                           label: "Decline call from \(whoSpoken)", edge: .leading)
             } else {
                 Color.clear.frame(width: Self.hitWidth)
             }
             Text(who).font(.system(size: 13, weight: .semibold)).lineLimit(1)
+                .truncationMode(caller?.titleIsNumber == true ? .head : .tail)
+                .minimumScaleFactor(0.85)
                 .frame(width: text, alignment: .leading)
                 .padding(.leading, 6)
             Color.clear.frame(width: notch.width + 28)
-            Text(model.deviceName).font(.system(size: 12)).foregroundStyle(Ink.muted).lineLimit(1)
+            Text(ringingDetail).font(.system(size: 12)).foregroundStyle(Ink.muted).lineLimit(1)
+                .truncationMode(.head)
+                .minimumScaleFactor(0.85)
                 .frame(width: text, alignment: .trailing)
                 .padding(.trailing, 6)
             if let answer = parts.answer {
                 callButton(answer, symbol: "phone.fill", color: Color(nsColor: .systemGreen), locked: locked,
-                           label: "Accept call from \(who) on \(model.deviceName)", edge: .trailing)
+                           label: "Accept call from \(whoSpoken)\(onPhone)", edge: .trailing)
             } else {
                 Color.clear.frame(width: Self.hitWidth)
             }
         }
         .frame(width: width, height: notch.height)
         .accessibilityElement(children: .contain)
-        .accessibilityLabel("Incoming call from \(who) on \(model.deviceName)")
+        .accessibilityLabel("Incoming call from \(whoSpoken)\(onPhone)")
     }
 
     private func callButton(_ action: RemoteCallAction, symbol: String, color: Color, locked: Bool,
@@ -207,14 +269,15 @@ struct NotchCallView: View {
                 .frame(width: wing(.call), alignment: .leading)
                 Color.clear.frame(width: notch.width + 28)
                 Text(who).font(.system(size: 12)).foregroundStyle(Ink.muted).lineLimit(1)
+                    .truncationMode(caller?.titleIsNumber == true ? .head : .tail)
                     .frame(width: wing(.call), alignment: .trailing)
             }
             .frame(width: NotchState.call.spec.width * notch.width, height: notch.height)
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .accessibilityLabel("Call with \(who)")
-        .accessibilityHint("Shows the call controls")
+        .accessibilityLabel("On call with \(whoSpoken)")
+        .accessibilityHint("Shows the call controls and more")
     }
 
     private var timer: some View {

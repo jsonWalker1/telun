@@ -65,7 +65,7 @@ enum NotchState: Equatable {
         case .arrive: (2.600, 1, 0.370)
         case .clipboard: (2.500, 1, 0.370)
         case .message: (2.700, 1, 0.370)
-        case .media: (1.561, 1, 0.370)
+        case .media: (2.700, 1, 0.370)
         case .unread: (1.300, 1, 0.370)
         case .transfer: (2.500, 1, 0.370)
         // Wider than the study: "Call ended" / "Missed call" and a name must fit.
@@ -73,7 +73,8 @@ enum NotchState: Equatable {
         case .sent: (2.300, 1, 0.370)
         // Wider than the study (2.675): the 52 pt Decline / Accept hit strips (ux-designer variant A)
         // must leave room for the caller and the device name.
-        case .ringing: (2.920, 1, 0.407)
+        // UX 2026-11-26: room for a whole number ("+420 777 123 456") beside the hit strips.
+        case .ringing: (3.200, 1, 0.407)
         case .call: (1.917, 1, 0.370)
         // A file drag reaching the top edge opens Mission Control, so the drop target grows down
         // (≈ 80–100 pt): the file is let go below the menu bar, never at the edge.
@@ -136,21 +137,19 @@ struct NotchInputs: Equatable {
     var unread = false
     var hovering = false
 
-    /// The brief's priority, plus the overview: ringing > expanded / active call > drop target >
-    /// overview > transients > media > idle. A drag never replaces ringing; a transient never hides
-    /// a call or an open overview (it waits).
+    /// ringing > drop target > overview > active call > transients > media > idle. A drag never
+    /// replaces ringing; a transient never hides a call or an open overview (it waits).
+    /// UX 2026-11-26: during an active call the notch stays usable - a file can be dropped and the
+    /// overview opens (with the call as its first section); the call comes back when they close.
     var resolve: NotchState {
-        switch call {
-        case .ringing: return .ringing
-        case .active: return callExpanded ? .callExpanded : .call
-        case .none: break
-        }
+        if call == .ringing { return .ringing }
         switch drag {
         case .over: return .drop
         case .ready: return .dropReady
         case .none: break
         }
         if overviewOpen { return .overview }
+        if call == .active { return callExpanded ? .callExpanded : .call }
         if let transient { return transient.state }
         if transferring { return .transfer }
         if mediaPlaying { return .media }

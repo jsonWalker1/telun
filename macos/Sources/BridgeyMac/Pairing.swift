@@ -344,9 +344,10 @@ final class PairingCoordinator: ObservableObject {
     @Published var finishedRemoteCall: FinishedRemoteCall?
     /// Reskin N3: true while the notch island shows calls (then the call overlay stays hidden).
     var callOverlayDeferredToNotch: (() -> Bool)?
-    /// PROD-10: the notch is on AND seen on the active Space. Only then does it replace Notification
-    /// Center; the notch off, no notch screen or a full-screen app: banners as before the notch.
-    private var notchShowsMoments: Bool { settings.notchIslandEnabled && callOverlayDeferredToNotch?() == true }
+    /// PROD-10, owner 2026-11-26 (TLN-0010): with the notch on, notifications live in the notch and
+    /// nowhere else - never a Notification Center banner, wherever the notch is or isn't seen. Only
+    /// the notch turned off in Settings sends them to Notification Center.
+    private var notchShowsMoments: Bool { settings.notchIslandEnabled }
     @Published var callOverlayExpanded = false
     @Published private(set) var callStatus: String?
     @Published private(set) var pingStatus: String?
@@ -411,6 +412,8 @@ final class PairingCoordinator: ObservableObject {
     private var reconnectAttempts: [String: Int] = [:]
     private var lastEndpoints: [String: (host: String, port: Int, name: String)] = [:]
     private var callRequestID: String?
+    /// S4 (security review 2026-11-25): the phone the call request went to; only it answers.
+    private var callRequestPhone: String?
     private var callTimeoutWorkItem: DispatchWorkItem?
     private var callStatusClearWorkItem: DispatchWorkItem?
     private var pingStatusClearWorkItem: DispatchWorkItem?
@@ -465,7 +468,7 @@ final class PairingCoordinator: ObservableObject {
         let windows = PhoneAppsWindows(store: phoneApps, calendar: calendarAvailability) { [weak self] in
             PhoneAppsActions(dial: { number, sim in
                 self?.phoneApps.startedDialing(number)
-                self?.sendCall(number, subID: sim)
+                self?.sendCall(number, subID: sim, to: self?.phoneApps.boundPhone)
             }, message: { self?.showMessagesApp(address: $0) }, callAction: { self?.performRemoteCallAction($0) })
         }
         windows.choices = { [weak self] in self?.phoneAppsChoices() ?? [] }
@@ -1072,9 +1075,15 @@ final class PairingCoordinator: ObservableObject {
         DispatchQueue.main.asyncAfter(deadline: .now() + 30, execute: expiry)
     }
 
-    func sendCall(_ value: String, subID: Int? = nil) {
+    /// [phone]: the Phone window's phone (user 2026-11-25), over its session or else its BLE link;
+    /// nil: the routed phone, as before (clipboard, the menu).
+    func sendCall(_ value: String, subID: Int? = nil, to phone: String? = nil) {
         callStatusClearWorkItem?.cancel()
         callStatusClearWorkItem = nil
+        if let phone {
+            sendAddressedCall(value, subID: subID, to: phone)
+            return
+        }
         guard isFeatureAvailable(.calls) else {
             setTransientCallStatus("Calls are turned off or require \(ProductName.display) alpha.5 on both devices")
             return
@@ -1091,6 +1100,7 @@ final class PairingCoordinator: ObservableObject {
         }
         let messageID = UUID().uuidString.lowercased()
         callRequestID = messageID
+        callRequestPhone = current.remoteDeviceID
         callStatus = "Sending call request…"
         current.send(PairingMessage(
             kind: "calls.request",
@@ -1099,6 +1109,10 @@ final class PairingCoordinator: ObservableObject {
             nonce: encrypted.nonce,
             ciphertext: encrypted.ciphertext
         ))
+        waitForCallAnswer(messageID)
+    }
+
+    private func waitForCallAnswer(_ messageID: String) {
         callTimeoutWorkItem?.cancel()
         let timeout = DispatchWorkItem { [weak self] in
             guard self?.callRequestID == messageID else { return }
@@ -1107,6 +1121,45 @@ final class PairingCoordinator: ObservableObject {
         }
         callTimeoutWorkItem = timeout
         DispatchQueue.main.asyncAfter(deadline: .now() + 10, execute: timeout)
+    }
+
+    /// The same `calls.request` to exactly this phone: its session when connected, else its BLE link
+    /// (the payload then carries `requestId`, the link has no envelope). The phone checks Calls for this Mac.
+    private func sendAddressedCall(_ value: String, subID: Int?, to phone: String) {
+        guard settings.isEnabled(.calls, for: phone) else {
+            setTransientCallStatus("Calls are turned off for \(displayName(phone))")
+            return
+        }
+        guard let number = normalizedPhoneNumber(value) else {
+            setTransientCallStatus("Not a phone number")
+            return
+        }
+        let messageID = UUID().uuidString.lowercased()
+        var payload: [String: Any] = ["number": number, "requestId": messageID]
+        if let subID { payload["subId"] = subID }
+        guard let data = try? JSONSerialization.data(withJSONObject: payload),
+              send(to: phone, kind: "calls.request", payload: data, messageID: messageID, deliveryClass: .smallControl) else {
+            setTransientCallStatus("\(displayName(phone)) is not connected")
+            return
+        }
+        callRequestID = messageID
+        callRequestPhone = phone
+        callStatus = "Sending call request…"
+        waitForCallAnswer(messageID)
+    }
+
+    /// A call request's answer, over the session (its envelope id) or the BLE link (`requestId`).
+    private func receiveCallAnswer(kind: String, requestID: String?, from phone: String) {
+        guard let requestID, requestID == callRequestID, phone == callRequestPhone else { return }
+        callRequestPhone = nil
+        callTimeoutWorkItem?.cancel()
+        callTimeoutWorkItem = nil
+        callRequestID = nil
+        switch kind {
+        case "calls.started": setTransientCallStatus("Call started on Android")
+        case "calls.confirmation_required": setTransientCallStatus("Confirm the call from the Android notification")
+        default: setTransientCallStatus("Android rejected the call request")
+        }
     }
 
     /// Sends an answer/decline/hangup command for a call reported over the Telecom v2 channel.
@@ -2258,14 +2311,22 @@ final class PairingCoordinator: ObservableObject {
     /// PROD-13 in the notch call card: Calendar lines for this call. The contact comes from the phone
     /// the windows show; with none read yet (Phone never opened) they are read now, for the next line.
     func callCalendarNotes(_ call: RemoteCallStatus) -> (theirs: String?, mine: String?) {
-        guard calendarAvailability.access == .granted else { return (nil, nil) }
         var emails: [String] = []
+        // The contacts also give the call its caller's name (UX 2026-11-26), Calendar or not.
         if settings.phoneAppsEnabled, preparePhoneApps(phoneApps.boundPhone == nil ? call.deviceID : nil),
            phoneApps.boundPhone == call.deviceID {
             if phoneApps.contacts.isEmpty, phoneApps.status(of: "contacts") != .loading { phoneApps.refresh("contacts") }
             emails = phoneApps.contact(forCaller: call.caller, detail: call.detail)?.emails ?? []
         }
+        guard calendarAvailability.access == .granted else { return (nil, nil) }
         return calendarAvailability.callNotes(contactEmails: emails)
+    }
+
+    /// UX 2026-11-26: the notch names the caller from the phone's contacts when this Mac has them.
+    func callerName(_ call: RemoteCallStatus) -> String? {
+        guard settings.phoneAppsEnabled, phoneApps.boundPhone == call.deviceID,
+              let name = phoneApps.contact(forCaller: call.caller, detail: call.detail)?.name, !name.isEmpty else { return nil }
+        return name
     }
 
     func showPhoneApp(on phone: String? = nil) {
@@ -3162,6 +3223,9 @@ final class PairingCoordinator: ObservableObject {
     private func receiveBleControlMessage(deviceID: String, kind: String, plaintext: Data) {
         peerReachedOverLink(deviceID) // the phone uses its link only without a session: that session is suspect
         switch kind {
+        case "calls.started", "calls.confirmation_required", "calls.rejected":
+            let json = (try? JSONSerialization.jsonObject(with: plaintext)) as? [String: Any]
+            receiveCallAnswer(kind: kind, requestID: json?["requestId"] as? String, from: deviceID)
         case "clipboard.update", "clipboard.rich":
             guard let (messageID, body) = parseBleClipboard(plaintext) else { return }
             let senderAccepted = device(deviceID).map { ClipboardReceiveAction.acceptsSender($0.profile, receiver: localProfile) } ?? false
@@ -3723,6 +3787,8 @@ final class PairingCoordinator: ObservableObject {
         // PROD-16 (security review S1): the phone the windows show answers on its own session,
         // routed or not; receivePhoneApps accepts only that phone.
         "phone.page", "phone.changed", "sms.sent", "phone.media",
+        // User 2026-11-25: the answer to the Phone window's call, from the phone it called on.
+        "calls.started", "calls.confirmation_required", "calls.rejected",
         // MD-6: file transfers belong to the peer that sends or receives them.
         "files.offer", "files.accept", "files.chunk", "files.chunk.ack", "files.complete",
         "files.complete.ack", "files.rejected", "files.cancel", "files.cancel.ack",
@@ -4110,15 +4176,7 @@ final class PairingCoordinator: ObservableObject {
                     recordResyncVerified("notifications", sender: sender, in: current)
                 }
             case "calls.started", "calls.confirmation_required", "calls.rejected":
-                guard message.messageId == callRequestID else { return }
-                callTimeoutWorkItem?.cancel()
-                callTimeoutWorkItem = nil
-                callRequestID = nil
-                switch message.kind {
-                case "calls.started": setTransientCallStatus("Call started on Android")
-                case "calls.confirmation_required": setTransientCallStatus("Confirm the call from the Android notification")
-                default: setTransientCallStatus("Android rejected the call request")
-                }
+                receiveCallAnswer(kind: message.kind, requestID: message.messageId, from: current.remoteDeviceID)
             case "calls.state":
                 guard featureEnabled(.calls, current: current) else { return }
                 guard case .connected = state,
@@ -4981,6 +5039,9 @@ final class PairingCoordinator: ObservableObject {
             alert.suppressionButton?.title = "Always do this for \(appName)"
         }
         NSApp.activate(ignoringOtherApps: true)
+        // TLN-0005: the notch's panel sits above the menu bar and, open on the same screen, took the
+        // alert's clicks (the keyboard still worked). The alert goes above it.
+        alert.window.level = NotchLevels.aboveNotch
         let response = alert.runModal()
         let remember = alert.suppressionButton?.state == .on
         let clearBehavior: NotificationClearBehavior = clear ? .clear : .keep
@@ -5380,8 +5441,13 @@ final class PairingCoordinator: ObservableObject {
                 if success && decision.clears { self?.dismissPhoneNotifications([item]) }
             }
         case let .ask(clear):
-            askNotificationClick(identifier: item.id, notificationID: item.notificationID, deviceID: item.deviceID, content: content,
-                                 context: context, phoneOpenToken: item.openToken, clear: clear)
+            // HW 2026-11-25: run inside the notch's click (a non-activating panel), the alert took the
+            // keyboard but never a mouse click. It opens once the click is over, with Telun active.
+            DispatchQueue.main.async { [weak self] in
+                NSApp.activate(ignoringOtherApps: true)
+                self?.askNotificationClick(identifier: item.id, notificationID: item.notificationID, deviceID: item.deviceID,
+                                           content: content, context: context, phoneOpenToken: item.openToken, clear: clear)
+            }
         }
     }
 
