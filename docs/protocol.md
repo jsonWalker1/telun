@@ -532,6 +532,10 @@ the first reachable one), never the routed phone.
 
 - `phone.request` (macOS → Android): `{"version":1,"what":"contacts|calls|threads|messages","requestId":"…","threadId":7,"before":<ms>}`.
   `threadId` is required for `messages`; `before` pages older messages.
+  `"what":"contact","contactId":<id>` (2026-11-25, Wi-Fi only) returns one item: that contact's
+  whole card (labelled numbers and e-mails, company, job title, nickname, up to 4 addresses,
+  dates, websites, a note of at most 1,000 characters and its photo thumbnail of at most 12 KB).
+  Read-only: Telun never changes a contact.
 - `phone.page` (Android → macOS): `{"version":1,"what":…,"requestId":…,"page":0,"pages":N,"more":false,"items":[…]}`,
   each page under 24 KB of JSON so it fits one frame; or `{"version":1,"error":"off|not_allowed|permission|invalid|read_failed|wifi|media_unavailable|busy",…}`
   with the request's `what`, `requestId` and `threadId` (F3). `not_allowed`: this Mac is not
@@ -572,15 +576,28 @@ message items and call items carry `subId` when the phone knows it. `sms.send`, 
 and `calls.request` take an optional `subId`: an inactive one is refused (`"error":"sim"`;
 a call falls back to the phone's choice), and without it the phone chooses as before.
 
-Over the BLE link (2026-11-24): `phone.request` and `sms.send` (macOS → Android) and
-`phone.page`, `phone.changed` and `sms.sent` (Android → macOS) are in the BLE tables and
-travel over the link only while the phone has no session to that Mac. The phone answers
-only its preferred Mac there (the notification rule), and only when that Mac is allowed; a
-refusal still reaches it. macOS accepts them only from the
-phone its windows show. A link answer is one page of at most 4,000 bytes of items (the
-newest; `more` says older ones exist), a text in it is cut to 1,000 characters, and
-`contacts` and `calls` are refused with `"error":"wifi"`. Every message stays within the
-link's 8 KiB plaintext limit.
+Over the BLE link (2026-11-24, widened 2026-11-25): `phone.request` and `sms.send` (macOS →
+Android) and `phone.page`, `phone.changed` and `sms.sent` (Android → macOS) are in the BLE
+tables and travel over the link only while the phone has no session to that Mac. The phone
+answers every allowed Mac there, as over the session (the per-Mac grant decides, not the
+notification target); a Mac that is not allowed gets the refusal. macOS accepts them only
+from the phone its windows show. A link page holds at most 4,000 bytes of items, a text in
+it is cut to 1,000 characters and a contact card goes without its photo. `contacts` and
+`calls` come in at most 25 link pages, everything else in one (the newest; `more` says
+older ones exist); only `media` is refused with `"error":"wifi"`. Every message stays
+within the link's 8 KiB plaintext limit.
+
+Calls from the Phone window (2026-11-25): `calls.request` goes to the phone the window
+shows, routed or not: over its session as before (the answer carries the request's
+envelope `messageId`), else over its BLE link with `requestId` in the payload; the answer
+`calls.started`, `calls.confirmation_required` or `calls.rejected` then carries
+`{"requestId":…}`. The phone applies the same checks either way (security review 2026-11-25, S1/S3): Calls
+enabled for that Mac and a valid number; a Mac other than the routed one (over the link:
+the notification Mac) only while it is allowed for Phone & Messages, and the phone then
+always asks before calling, even with direct calls on; at most one request per Mac in 3 s
+and one per second overall. The Mac takes an answer only from the phone it asked. Over the
+link the phone sends one paged list at a time per Mac (`"error":"busy"` otherwise), each
+page only once the link's queue is at most a quarter full.
 
 #### macOS Clear All (`notifications.dismissMany`)
 

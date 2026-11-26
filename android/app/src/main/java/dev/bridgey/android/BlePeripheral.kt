@@ -201,6 +201,10 @@ internal class BlePeripheral(
         return true
     }
 
+    /** Chunks still waiting on this Mac's link; null without a link. A bulk sender paces itself by
+     *  it, since a full queue closes the link (security review 2026-11-25, S2). */
+    fun queuedChunks(deviceId: String): Int? = links.get(deviceId)?.takeIf { it.cipher != null && !it.closed }?.queue?.size()
+
     /** Terminal: stops and ends the BLE thread (the flag was turned off, or the app stops). */
     fun shutdown() {
         stop()

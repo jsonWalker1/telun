@@ -80,11 +80,26 @@ class PhoneAppsProtocolTest {
         assertTrue(!notCut)
     }
 
-    @Test fun contactsAndCallsStayOnWifi() {
-        assertTrue(PhoneAppsProtocol.fitsLink(PhoneAppsProtocol.What.THREADS))
-        assertTrue(PhoneAppsProtocol.fitsLink(PhoneAppsProtocol.What.MESSAGES))
-        assertTrue(!PhoneAppsProtocol.fitsLink(PhoneAppsProtocol.What.CONTACTS))
-        assertTrue(!PhoneAppsProtocol.fitsLink(PhoneAppsProtocol.What.CALLS))
+    // User 2026-11-25: only attachments need Wi-Fi; contacts and the call log come in several link pages.
+    @Test fun onlyAttachmentsStayOnWifi() {
+        PhoneAppsProtocol.What.entries.forEach { assertEquals(it.wire, it != PhoneAppsProtocol.What.MEDIA, PhoneAppsProtocol.fitsLink(it)) }
+        assertEquals(25, PhoneAppsProtocol.linkMaxPages(PhoneAppsProtocol.What.CONTACTS))
+        assertEquals(1, PhoneAppsProtocol.linkMaxPages(PhoneAppsProtocol.What.THREADS))
+        val contacts = (1..400).map { JSONObject().put("id", it).put("name", "Contact $it").put("numbers", "+420 777 000 ${100 + it}") }
+        val (pages, cut) = PhoneAppsProtocol.linkPages(contacts, 25)
+        assertTrue(pages.size in 2..25 && pages.all { p -> p.sumOf { it.toString().length + 1 } <= PhoneAppsProtocol.LINK_PAGE_BUDGET_BYTES })
+        assertEquals(400, pages.sumOf { it.size })
+        assertTrue(!cut)
+        val (one, oneCut) = PhoneAppsProtocol.linkPages(contacts, 1)
+        assertEquals(1, one.size)
+        assertTrue(oneCut)
+    }
+
+    @Test fun aCardOverTheLinkGoesWithoutItsPhoto() {
+        val card = JSONObject().put("id", 7).put("name", "A").put("photo", "x".repeat(12_000))
+        val (pages, _) = PhoneAppsProtocol.linkPages(listOf(card), 1)
+        assertTrue(!pages.single().single().has("photo"))
+        assertTrue(card.has("photo"))
     }
 
     // HW 2026-11-24: a sent MMS was missing from a conversation.
@@ -135,5 +150,13 @@ class PhoneAppsProtocolTest {
         assertTrue("several Macs, none preferred: the user chooses", phoneAppsMacsAfterUpdate(true, null, setOf("mac-a", "mac-b")).isEmpty())
         assertTrue("a forgotten preferred Mac is not allowed", phoneAppsMacsAfterUpdate(true, "gone", setOf("mac-a", "mac-b")).isEmpty())
         assertTrue(phoneAppsMacsAfterUpdate(false, "mac-a", setOf("mac-a")).isEmpty())
+    }
+
+    @Test fun aContactCardRequestNeedsItsContact() {
+        val ok = PhoneAppsProtocol.parseRequest(JSONObject().put("version", 1).put("what", "contact").put("requestId", "r").put("contactId", 7))
+        assertEquals(7L, ok?.contactId)
+        assertNull(PhoneAppsProtocol.parseRequest(JSONObject().put("version", 1).put("what", "contact").put("requestId", "r")))
+        assertTrue(PhoneAppsProtocol.fitsLink(PhoneAppsProtocol.What.CONTACT))
+        assertEquals(7L, PhoneAppsProtocol.pagePayload(ok!!, 0, 1, emptyList()).getLong("contactId"))
     }
 }

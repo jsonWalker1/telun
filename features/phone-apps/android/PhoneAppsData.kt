@@ -97,6 +97,59 @@ internal class PhoneAppsData(private val context: Context) {
         }
     }
 
+    /**
+     * One contact's whole card (user 2026-11-25: as the phone shows it): numbers and e-mails with
+     * their labels, company and job title, addresses, birthday and other dates, websites, nickname,
+     * note and its small photo. Bounded so it fits one page; null when it is gone.
+     */
+    fun contactCard(id: Long): JSONObject? {
+        val card = JSONObject().put("id", id)
+        val numbers = JSONArray(); val emails = JSONArray(); val addresses = JSONArray()
+        val events = JSONArray(); val websites = JSONArray()
+        var found = false
+        val projection = arrayOf(ContactsContract.Data.DISPLAY_NAME_PRIMARY, ContactsContract.Data.STARRED, ContactsContract.Data.MIMETYPE,
+                                 ContactsContract.Data.DATA1, ContactsContract.Data.DATA2, ContactsContract.Data.DATA3, ContactsContract.Data.DATA4)
+        context.contentResolver.query(ContactsContract.Data.CONTENT_URI, projection, "${ContactsContract.Data.CONTACT_ID} = ?",
+                                      arrayOf(id.toString()), null)?.use { c ->
+            while (c.moveToNext()) {
+                found = true
+                card.put("name", c.getString(0).orEmpty().take(128)).put("starred", c.getInt(1) == 1)
+                val value = c.getString(3)?.trim().orEmpty()
+                if (value.isEmpty()) continue
+                val type = c.getInt(4)
+                val custom = c.getString(5).orEmpty()
+                fun label(text: CharSequence) = text.toString().take(24)
+                when (c.getString(2)) {
+                    ContactsContract.CommonDataKinds.Phone.CONTENT_ITEM_TYPE -> if (numbers.length() < 8) numbers.put(JSONObject().put("number", value.take(32))
+                        .put("label", label(ContactsContract.CommonDataKinds.Phone.getTypeLabel(context.resources, type, custom))))
+                    ContactsContract.CommonDataKinds.Email.CONTENT_ITEM_TYPE -> if (emails.length() < 6 && value.length <= 128) emails.put(JSONObject().put("email", value.lowercase())
+                        .put("label", label(ContactsContract.CommonDataKinds.Email.getTypeLabel(context.resources, type, custom))))
+                    ContactsContract.CommonDataKinds.StructuredPostal.CONTENT_ITEM_TYPE -> if (addresses.length() < 4) addresses.put(JSONObject().put("address", value.take(300))
+                        .put("label", label(ContactsContract.CommonDataKinds.StructuredPostal.getTypeLabel(context.resources, type, custom))))
+                    ContactsContract.CommonDataKinds.Event.CONTENT_ITEM_TYPE -> if (events.length() < 4) events.put(JSONObject().put("date", value.take(16))
+                        .put("label", label(if (type == ContactsContract.CommonDataKinds.Event.TYPE_BIRTHDAY) "birthday" else ContactsContract.CommonDataKinds.Event.getTypeLabel(context.resources, type, custom))))
+                    ContactsContract.CommonDataKinds.Website.CONTENT_ITEM_TYPE -> if (websites.length() < 4) websites.put(value.take(200))
+                    ContactsContract.CommonDataKinds.Organization.CONTENT_ITEM_TYPE -> {
+                        card.put("company", value.take(128))
+                        c.getString(6)?.trim()?.takeIf { it.isNotEmpty() }?.let { card.put("jobTitle", it.take(128)) }
+                    }
+                    ContactsContract.CommonDataKinds.Nickname.CONTENT_ITEM_TYPE -> card.put("nickname", value.take(64))
+                    ContactsContract.CommonDataKinds.Note.CONTENT_ITEM_TYPE -> card.put("note", value.take(1_000))
+                }
+            }
+        }
+        if (!found) return null
+        card.put("numbers", numbers).put("emails", emails).put("addresses", addresses).put("events", events).put("websites", websites)
+        // The small photo (the contacts provider's thumbnail, about 96 px), when it fits the page.
+        runCatching {
+            val uri = android.content.ContentUris.withAppendedId(ContactsContract.Contacts.CONTENT_URI, id)
+            ContactsContract.Contacts.openContactPhotoInputStream(context.contentResolver, uri, false)?.use { it.readBytes() }
+        }.getOrNull()?.takeIf { it.size <= 12_000 }?.let {
+            card.put("photo", android.util.Base64.encodeToString(it, android.util.Base64.NO_WRAP))
+        }
+        return card
+    }
+
     /** The last calls, newest first: number, name, type (incoming/outgoing/missed/rejected), date, seconds. */
     fun calls(limit: Int = PhoneAppsProtocol.MAX_CALLS): List<JSONObject> {
         val out = mutableListOf<JSONObject>()

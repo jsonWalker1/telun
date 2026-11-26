@@ -109,7 +109,7 @@ class PeerDeliveryTest {
     }
 
     @Test fun bleOnOrOffDoesNotChangeMessagesOffTheBleTables() {
-        listOf("notifications.sync", "calls.request", "ping.request", "files.offer").forEach { kind ->
+        listOf("notifications.sync", "calls.state", "ping.request", "files.offer").forEach { kind ->
             DeliveryClass.entries.forEach { deliveryClass ->
                 listOf(true, false).forEach { connected ->
                     assertEquals("$kind $deliveryClass connected=$connected",
@@ -135,19 +135,20 @@ class PeerDeliveryTest {
             "clipboard.update", "clipboard.rich", "clipboard.ack", "clipboard.rejected",
             "battery.update", "telemetry.update", "telemetry.subscribe", "telemetry.unsubscribe",
             "find.start", "find.stop", "find.started", "find.stopped",
-            "phone.request", "sms.send",
+            "phone.request", "sms.send", "calls.request",
         ), PeerDelivery.BLE_KINDS_MAC_TO_PHONE)
         assertEquals(
             setOf("media.remote.state", "media.remote.action.ack", "notifications.post", "notifications.remove",
                 "clipboard.update", "clipboard.rich", "clipboard.ack", "clipboard.rejected", "battery.update",
                 "telemetry.update", "telemetry.subscribe", "telemetry.unsubscribe",
                 "find.start", "find.stop", "find.started", "find.stopped",
-                "phone.page", "phone.changed", "sms.sent"),
+                "phone.page", "phone.changed", "sms.sent",
+                "calls.started", "calls.confirmation_required", "calls.rejected"),
             PeerDelivery.BLE_KINDS_PHONE_TO_MAC,
         )
         // BLE CONTROL PLANE: never sync; large data never (dismissals: D3, Mac -> phone only).
         for (kind in listOf("notifications.sync", "files.offer", "files.chunk",
-            "video.offer", "input.offer", "calls.request", "features.update", "ping.request")) {
+            "video.offer", "input.offer", "calls.action", "calls.state", "features.update", "ping.request")) {
             assertFalse(kind, kind in PeerDelivery.ENABLED_SESSION_INDEPENDENT_KINDS)
         }
     }

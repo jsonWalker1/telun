@@ -12,10 +12,12 @@ import org.json.JSONObject
 
 internal object PhoneAppsProtocol {
     /** What the Mac can ask for. */
-    enum class What(val wire: String) { CONTACTS("contacts"), CALLS("calls"), THREADS("threads"), MESSAGES("messages"), MEDIA("media"), SIMS("sims") }
+    enum class What(val wire: String) { CONTACTS("contacts"), CALLS("calls"), THREADS("threads"), MESSAGES("messages"), MEDIA("media"), SIMS("sims"), CONTACT("contact") }
 
-    /** [part]: the MMS part of a `media` request. */
-    data class Request(val what: What, val threadId: Long?, val before: Long?, val requestId: String, val part: Long? = null)
+    /** [part]: the MMS part of a `media` request. [contactId]: the one contact of a `contact` request
+     *  (user 2026-11-25: its whole card, as the phone shows it). */
+    data class Request(val what: What, val threadId: Long?, val before: Long?, val requestId: String, val part: Long? = null,
+                       val contactId: Long? = null)
 
     /** A photo, voice note or video for the Mac: at most this much, over Wi-Fi only. */
     const val MAX_MEDIA_BYTES = 5_000_000
@@ -38,8 +40,13 @@ internal object PhoneAppsProtocol {
     const val LINK_PAGE_BUDGET_BYTES = 4_000
     const val LINK_BODY_CHARS = 1_000
 
-    /** Contacts and the call log are too large for the link; they stay on Wi-Fi. */
-    fun fitsLink(what: What): Boolean = what == What.THREADS || what == What.MESSAGES || what == What.SIMS // media neither
+    /** User 2026-11-25: everything but attachments travels over the link, in small pages. */
+    fun fitsLink(what: What): Boolean = what != What.MEDIA
+
+    /** Contacts and the call log come in several link pages (about 100 KB at most); the rest in one. */
+    const val LINK_MAX_LIST_PAGES = 25
+
+    fun linkMaxPages(what: What): Int = if (what == What.CONTACTS || what == What.CALLS) LINK_MAX_LIST_PAGES else 1
 
     fun parseRequest(payload: JSONObject): Request? {
         val what = What.entries.firstOrNull { it.wire == payload.optString("what") } ?: return null
@@ -49,7 +56,9 @@ internal object PhoneAppsProtocol {
         val requestId = payload.optString("requestId").take(64).ifEmpty { return null }
         val part = if (payload.has("part")) payload.optLong("part", -1).takeIf { it > 0 } else null
         if (what == What.MEDIA && part == null) return null
-        return Request(what, threadId, before, requestId, part)
+        val contactId = if (payload.has("contactId")) payload.optLong("contactId", -1).takeIf { it > 0 } else null
+        if (what == What.CONTACT && contactId == null) return null
+        return Request(what, threadId, before, requestId, part, contactId)
     }
 
     fun parseSend(payload: JSONObject): SendRequest? {
@@ -90,14 +99,26 @@ internal object PhoneAppsProtocol {
 
     /** The newest items that fit one link page, and whether any were left out. */
     fun linkPage(items: List<JSONObject>, budget: Int = LINK_PAGE_BUDGET_BYTES): Pair<List<JSONObject>, Boolean> {
-        val page = pages(items.map(::shortenedForLink), budget).first()
-        return page to (page.size < items.size)
+        val (pages, cut) = linkPages(items, 1, budget)
+        return pages.first() to cut
     }
 
+    /** At most [maxPages] link pages of the first items; true when some were left out. */
+    fun linkPages(items: List<JSONObject>, maxPages: Int, budget: Int = LINK_PAGE_BUDGET_BYTES): Pair<List<List<JSONObject>>, Boolean> {
+        val all = pages(items.map(::shortenedForLink), budget)
+        val kept = all.take(maxOf(1, maxPages))
+        return kept to (kept.sumOf { it.size } < items.size)
+    }
+
+    /** A text is cut to [LINK_BODY_CHARS]; a contact card goes without its photo (it needs Wi-Fi). */
     private fun shortenedForLink(item: JSONObject): JSONObject {
         val body = item.optString("body")
-        if (body.length <= LINK_BODY_CHARS) return item
-        return JSONObject(item.toString()).put("body", body.take(LINK_BODY_CHARS) + "…")
+        val longBody = body.length > LINK_BODY_CHARS
+        if (!longBody && !item.has("photo")) return item
+        return JSONObject(item.toString()).apply {
+            if (longBody) put("body", body.take(LINK_BODY_CHARS) + "…")
+            remove("photo")
+        }
     }
 
     /** [hidden]: messages of the conversation only the phone's own Messages app shows (first page only). */
@@ -106,6 +127,7 @@ internal object PhoneAppsProtocol {
             .put("page", index).put("pages", count).put("more", more)
             .apply { if (hidden > 0) put("hidden", hidden) }
             .apply { request.threadId?.let { put("threadId", it) } }
+            .apply { request.contactId?.let { put("contactId", it) } }
             .put("items", JSONArray(items))
 
     /** One piece of a media part (base64), in order; the Mac puts [count] pieces together. */

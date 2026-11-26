@@ -163,10 +163,10 @@ class BleTransportTest {
             "clipboard.update", "clipboard.rich", "clipboard.ack", "clipboard.rejected",
             "battery.update", "telemetry.update", "telemetry.subscribe", "telemetry.unsubscribe",
             "find.start", "find.stop", "find.started", "find.stopped",
-            "phone.request", "sms.send",
+            "phone.request", "sms.send", "calls.request",
         ), BleWire.PHONE_ACCEPTED_MESSAGE_KINDS)
         assertNotNull(BleWire.parseAppMessage(JSONObject().put("t", "msg").put("kind", "media.remote.action").put("p", "{}"), BleWire.PHONE_ACCEPTED_MESSAGE_KINDS))
-        for (kind in listOf("input.offer", "video.offer", "files.offer", "files.chunk", "ping.request", "notifications.sync", "calls.request", "features.update")) {
+        for (kind in listOf("input.offer", "video.offer", "files.offer", "files.chunk", "ping.request", "notifications.sync", "calls.state", "features.update")) {
             val message = JSONObject().put("t", "msg").put("kind", kind).put("p", "{}")
             assertNull(kind, BleWire.parseAppMessage(message, BleWire.PHONE_ACCEPTED_MESSAGE_KINDS))
         }

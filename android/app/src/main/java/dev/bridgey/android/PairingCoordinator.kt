@@ -244,15 +244,9 @@ class PairingCoordinator(
     /** P1: the user allowed this Mac (Settings ▸ Phone & Messages). */
     private fun phoneAppsAllowed(deviceId: String): Boolean = deviceId in settings.state.value.phoneAppsMacs
 
-    /** Over BLE only the preferred Mac, as for notifications (NotificationBle.kt), and only when allowed. */
-    private fun phoneAppsLinkAllowed(deviceId: String): Boolean =
-        deviceId == settings.state.value.preferredDeviceId && phoneAppsAllowed(deviceId)
-
+    /** User 2026-11-25: over BLE every allowed Mac, as over Wi-Fi (the per-Mac grant decides, not the
+     *  notification target); one that isn't allowed is told so. */
     private fun receiveLinkPhoneApps(sender: String, kind: String, plaintext: ByteArray) {
-        if (sender != settings.state.value.preferredDeviceId) {
-            diagnostics.record("phone_apps", "ble_message_ignored", outcome = "not_preferred", peer = sender)
-            return
-        }
         val payload = runCatching { JSONObject(plaintext.toString(Charsets.UTF_8)) }.getOrNull() ?: return
         handlePhoneApps(PhoneAppsOrigin.OverLink(sender), kind, payload)
     }
@@ -275,6 +269,41 @@ class PairingCoordinator(
     }
     /** P3/F9: one attachment read at a time per Mac. */
     private val phoneAppsMediaBusy = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
+    /** S2: one paged list answer over the link at a time per Mac. */
+    private val phoneAppsLinkBusy = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
+
+    /** S2: waits (up to 20 s) until this Mac's link queue is at most a quarter full; false when the
+     *  link went away or stayed full, and the rest of the answer is not sent. */
+    private suspend fun awaitLinkRoom(deviceId: String): Boolean {
+        kotlinx.coroutines.delay(100) // the page before is queued on the BLE thread first
+        repeat(200) {
+            val queued = synchronized(bleLock) { blePeripheral }?.queuedChunks(deviceId) ?: return false
+            if (queued <= BleNotifyQueue().maxChunks / 4) return true
+            kotlinx.coroutines.delay(100)
+        }
+        return false
+    }
+
+    /** S1 (security review 2026-11-25): who may have this phone place a call. The routed Mac as before;
+     *  another Mac only from its Phone window, so only while allowed for Phone & Messages, and the
+     *  phone then always asks (never a direct call). S3: 3 s between requests per Mac, 1 s overall. */
+    private val callRequestTimes = HashMap<String, Long>()
+    private var lastAnyCallRequestAt = 0L
+
+    private enum class CallGate { REFUSE, ASK, AS_SET }
+
+    private fun callRequestGate(sender: String, routed: Boolean): CallGate {
+        if (!settings.isEnabled(BridgeyFeature.CALLS, sender)) return CallGate.REFUSE
+        if (!routed && !phoneAppsServes(sender)) return CallGate.REFUSE
+        val now = SystemClock.elapsedRealtime()
+        synchronized(callRequestTimes) {
+            val last = callRequestTimes[sender]
+            if ((last != null && now - last < 3_000) || (lastAnyCallRequestAt != 0L && now - lastAnyCallRequestAt < 1_000)) return CallGate.REFUSE
+            callRequestTimes[sender] = now
+            lastAnyCallRequestAt = now
+        }
+        return if (routed) CallGate.AS_SET else CallGate.ASK
+    }
 
     private fun handlePhoneApps(origin: PhoneAppsOrigin, kind: String, payload: JSONObject) {
         val overLink = origin is PhoneAppsOrigin.OverLink
@@ -348,6 +377,7 @@ class PairingCoordinator(
                     PhoneAppsProtocol.What.MESSAGES -> phoneApps.messages(request.threadId!!, request.before)
                     PhoneAppsProtocol.What.MEDIA -> emptyList<JSONObject>() to false
                     PhoneAppsProtocol.What.SIMS -> phoneApps.sims() to false
+                    PhoneAppsProtocol.What.CONTACT -> listOfNotNull(phoneApps.contactCard(request.contactId!!)) to false
                 }
             }.getOrElse {
                 android.util.Log.w("Bridgey", "PHONE_APPS read failed what=${request.what.wire} error=${it.javaClass.simpleName}")
@@ -356,9 +386,25 @@ class PairingCoordinator(
             }
             val hidden = if (request.what == PhoneAppsProtocol.What.MESSAGES && request.before == null) phoneApps.hiddenInThread(request.threadId!!) else 0
             if (overLink) {
-                val (page, cut) = PhoneAppsProtocol.linkPage(items)
-                sendPhoneApps(origin, "phone.page", PhoneAppsProtocol.pagePayload(request, 0, 1, page, more = more || cut, hidden = hidden))
-                android.util.Log.i("Bridgey", "PHONE_APPS answered over link what=${request.what.wire} items=${page.size} of=${items.size}")
+                val (linkPages, cut) = PhoneAppsProtocol.linkPages(items, PhoneAppsProtocol.linkMaxPages(request.what))
+                // S2: one list answer per Mac at a time, page by page as its link's queue drains.
+                if (linkPages.size > 1 && !phoneAppsLinkBusy.add(origin.deviceId)) {
+                    sendPhoneApps(origin, "phone.page", PhoneAppsProtocol.errorPayload(request, "busy"))
+                    return@launch
+                }
+                try {
+                    for ((index, page) in linkPages.withIndex()) {
+                        if (index > 0 && !awaitLinkRoom(origin.deviceId)) {
+                            android.util.Log.i("Bridgey", "PHONE_APPS link answer stopped what=${request.what.wire} page=$index")
+                            return@launch
+                        }
+                        sendPhoneApps(origin, "phone.page", PhoneAppsProtocol.pagePayload(request, index, linkPages.size, page,
+                            more = (more || cut) && index == linkPages.lastIndex, hidden = if (index == 0) hidden else 0))
+                    }
+                } finally {
+                    if (linkPages.size > 1) phoneAppsLinkBusy.remove(origin.deviceId)
+                }
+                android.util.Log.i("Bridgey", "PHONE_APPS answered over link what=${request.what.wire} items=${linkPages.sumOf { it.size }} of=${items.size} pages=${linkPages.size}")
                 return@launch
             }
             val pages = PhoneAppsProtocol.pages(items)
@@ -442,9 +488,8 @@ class PairingCoordinator(
         when (origin) {
             null -> return
             is PhoneAppsOrigin.OverLink -> {
-                // A refusal still reaches the preferred Mac, so it can say why; data only while it is
-                // allowed and the feature on (S2: also for answers queued before a revoke).
-                if (origin.deviceId != settings.state.value.preferredDeviceId) return
+                // A refusal still reaches the Mac, so it can say why; data only while it is allowed and
+                // the feature on (S2: also for answers queued before a revoke).
                 if (!payload.has("error") && !phoneAppsServes(origin.deviceId)) return
                 if (bytes.size > BleWire.MAX_MESSAGE_PLAINTEXT) {
                     diagnostics.record("phone_apps", "ble_message_not_sent", outcome = "too_large", peer = origin.deviceId)
@@ -718,7 +763,6 @@ class PairingCoordinator(
         },
     )
     private val remoteCallRequest = RemoteCallRequest(appContext)
-    private var lastRemoteCallRequestAt = 0L
 
     // Continuity Core reliability: without these, the CPU can suspend and the Wi-Fi radio can
     // enter power-save mode while the phone is screen-off/idle, both silently delaying the
@@ -3124,6 +3168,9 @@ class PairingCoordinator(
         // PROD-16 (security review S1): Phone & Messages serves every allowed Mac, routed or not;
         // the handler checks the grant (receivePhoneAppsMessage).
         "phone.request", "sms.send", "mms.send", "mms.chunk",
+        // User 2026-11-25: a Mac's Phone window calls from the phone it shows, routed or not; the
+        // handler checks Calls for that Mac (receiveCallRequest).
+        "calls.request",
         // MD-6: file transfers belong to the peer that sends or receives them.
         "files.offer", "files.accept", "files.chunk", "files.chunk.ack", "files.complete",
         "files.complete.ack", "files.rejected", "files.cancel", "files.cancel.ack",
@@ -3428,11 +3475,6 @@ class PairingCoordinator(
             sendFeatureState()
             return
         }
-        val now = SystemClock.elapsedRealtime()
-        if (lastRemoteCallRequestAt != 0L && now - lastRemoteCallRequestAt < 3_000) {
-            current.send(Message(kind = "calls.rejected", sessionId = current.id, messageId = messageId))
-            return
-        }
         val nonce = message.nonce ?: return failSession(current, "Invalid encrypted call request")
         val ciphertext = message.ciphertext ?: return failSession(current, "Invalid encrypted call request")
         val plaintext = Crypto.decrypt(
@@ -3444,14 +3486,33 @@ class PairingCoordinator(
         val number = request?.optString("number")?.let(::normalizedPhoneNumber)
         // Dual SIM (2026-11-24): an active SIM's account, else the phone chooses as before.
         val account = request?.let(PhoneAppsProtocol::subId)?.let(phoneApps::phoneAccount)
-        if (number == null) {
+        val gate = if (number == null) CallGate.REFUSE else callRequestGate(current.remoteDeviceId, routed = current === activeSession)
+        if (number == null || gate == CallGate.REFUSE) {
             current.send(Message(kind = "calls.rejected", sessionId = current.id, messageId = messageId))
             return
         }
-        lastRemoteCallRequestAt = now
-        val result = remoteCallRequest.execute(number, settings.state.value.directCallsEnabled, account)
+        val result = remoteCallRequest.execute(number, gate == CallGate.AS_SET && settings.state.value.directCallsEnabled, account)
         current.send(Message(kind = result.wireKind, sessionId = current.id, messageId = messageId))
         diagnostics.record("calls", "request", outcome = result.name.lowercase())
+    }
+
+    /** User 2026-11-25: the Mac's Phone window calls over the BLE link too. The same checks as over the
+     *  session; the answer carries the request's id (`requestId`), as the link has no envelope. */
+    private fun receiveLinkCallRequest(sender: String, plaintext: ByteArray) {
+        val request = runCatching { JSONObject(plaintext.toString(Charsets.UTF_8)) }.getOrNull()
+        val requestId = request?.optString("requestId")?.takeIf { it.isNotEmpty() && it.length <= 64 } ?: return
+        fun answer(kind: String) {
+            val bytes = JSONObject().put("requestId", requestId).toString().toByteArray(Charsets.UTF_8)
+            synchronized(bleLock) { blePeripheral }?.sendMessage(sender, kind, bytes)
+        }
+        val number = request.optString("number").let(::normalizedPhoneNumber) ?: return answer("calls.rejected")
+        // Over the link the phone has no session to this Mac: routed means its notification Mac.
+        val gate = callRequestGate(sender, routed = sender == settings.state.value.preferredDeviceId)
+        if (gate == CallGate.REFUSE) return answer("calls.rejected")
+        val account = PhoneAppsProtocol.subId(request)?.let(phoneApps::phoneAccount)
+        val result = remoteCallRequest.execute(number, gate == CallGate.AS_SET && settings.state.value.directCallsEnabled, account)
+        answer(result.wireKind)
+        diagnostics.record("calls", "request", outcome = result.name.lowercase(), peer = sender)
     }
 
     /** Handles a Mac-initiated answer/decline/hangup for a call tracked via Telecom. */
@@ -3675,6 +3736,7 @@ class PairingCoordinator(
             }
             "battery.update" -> receiveLinkBattery(sender, plaintext)
             "phone.request", "sms.send" -> receiveLinkPhoneApps(sender, kind, plaintext)
+            "calls.request" -> receiveLinkCallRequest(sender, plaintext)
             "telemetry.update" -> if (!applyTelemetryUpdate(sender, plaintext) { settings.isEnabled(it, sender) && linkCapabilities.has(sender, it.key) }) {
                 diagnostics.record("telemetry", "ble_message_ignored", outcome = "invalid", peer = sender)
             }
