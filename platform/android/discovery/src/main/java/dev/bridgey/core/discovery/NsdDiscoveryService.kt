@@ -147,8 +147,9 @@ class NsdDiscoveryService(
 
     @Synchronized
     override fun stop() {
-        synchronized(this) { resolveQueue.clear(); resolveAttempts.clear(); resolving = false }
-        handler.removeCallbacks(resolveTimeout)
+        resolves.clear()
+        resolveTimeout?.let(handler::removeCallbacks)
+        resolveTimeout = null
         if (!running) return
         running = false
         handler.removeCallbacks(retryRunnable)
@@ -261,62 +262,65 @@ class NsdDiscoveryService(
      * TLN-0013/0014 (Huawei Android 8, Redmi Android 10): before Android 14 NsdManager resolves one
      * service at a time and fails the next with FAILURE_ALREADY_ACTIVE (3) instead of queueing it, so
      * with two Macs on the network one of them was never resolved. Resolves run one at a time here;
-     * a busy failure is retried a few times.
+     * a busy failure is retried a few times. Each resolve carries a token ([ResolveQueue]): a late
+     * callback of a resolve that already timed out must not end the one started after it.
      */
-    private val resolveQueue = ArrayDeque<NsdServiceInfo>()
-    private val resolveAttempts = HashMap<String, Int>()
-    private var resolving = false
-    /** A resolve whose callback never comes (seen on old NsdManager) must not block the queue. */
-    private val resolveTimeout = Runnable {
-        synchronized(this) { resolving = false }
-        Log.w(TAG, "DISCOVERY resolve timed out")
-        pumpResolve()
-    }
+    private val resolves = ResolveQueue<NsdServiceInfo>({ it.serviceName }, RESOLVE_RETRIES)
+    /** Timeout of the resolve in flight; a resolve whose callback never comes must not block the queue. */
+    private var resolveTimeout: Runnable? = null
 
     @Synchronized
     private fun resolve(info: NsdServiceInfo) {
-        if (resolveQueue.none { it.serviceName == info.serviceName }) resolveQueue.addLast(info)
+        resolves.offer(info)
         pumpResolve()
     }
 
     @Synchronized
     private fun pumpResolve() {
-        if (resolving || !running) return
-        val next = resolveQueue.removeFirstOrNull() ?: return
-        resolving = true
-        handler.postDelayed(resolveTimeout, RESOLVE_TIMEOUT_MS)
-        resolveNow(next)
+        if (!running) return
+        val (token, next) = resolves.next() ?: return
+        val timeout = Runnable { resolveTimedOut(token) }
+        resolveTimeout = timeout
+        handler.postDelayed(timeout, RESOLVE_TIMEOUT_MS)
+        resolveNow(next, token)
     }
 
     @Synchronized
-    private fun resolveDone(info: NsdServiceInfo, errorCode: Int?) {
-        handler.removeCallbacks(resolveTimeout)
-        resolving = false
-        val name = info.serviceName
-        if (errorCode == NsdManager.FAILURE_ALREADY_ACTIVE) {
-            val attempt = (resolveAttempts[name] ?: 0) + 1
-            resolveAttempts[name] = attempt
-            if (attempt <= RESOLVE_RETRIES) {
-                handler.postDelayed({ resolve(info) }, RESOLVE_RETRY_MS * attempt)
-            }
-        } else {
-            resolveAttempts.remove(name)
+    private fun resolveTimedOut(token: Long) {
+        if (!resolves.timedOut(token)) return
+        resolveTimeout = null
+        Log.w(TAG, "DISCOVERY resolve timed out")
+        pumpResolve()
+    }
+
+    @Synchronized
+    private fun resolveDone(info: NsdServiceInfo, token: Long, errorCode: Int?) {
+        val end = resolves.finished(token, info, busy = errorCode == NsdManager.FAILURE_ALREADY_ACTIVE)
+        if (end == ResolveQueue.End.Stale) {
+            Log.w(TAG, "DISCOVERY stale resolve callback ignored")
+            return
+        }
+        resolveTimeout?.let(handler::removeCallbacks)
+        resolveTimeout = null
+        if (end is ResolveQueue.End.Retry) {
+            handler.postDelayed({ resolve(info) }, RESOLVE_RETRY_MS * end.attempt)
         }
         pumpResolve()
     }
 
     @Suppress("DEPRECATION")
-    private fun resolveNow(info: NsdServiceInfo) {
+    private fun resolveNow(info: NsdServiceInfo, token: Long) {
         val listener = object : NsdManager.ResolveListener {
             override fun onResolveFailed(serviceInfo: NsdServiceInfo, errorCode: Int) {
                 Log.w(TAG, "DISCOVERY resolve failed code=$errorCode service=${serviceInfo.serviceName}")
-                resolveDone(info, errorCode)
+                resolveDone(info, token, errorCode)
             }
             override fun onServiceResolved(serviceInfo: NsdServiceInfo) {
+                // A late success still carries a valid peer record; only the queue lifecycle is token-gated.
                 try {
                     accept(serviceInfo)
                 } finally {
-                    resolveDone(info, null)
+                    resolveDone(info, token, null)
                 }
             }
         }
@@ -324,7 +328,7 @@ class NsdDiscoveryService(
         // above (NsdManager does it itself only from Android 14). Discovery hints remain untrusted.
         runCatching { nsd.resolveService(info, listener) }.onFailure {
             Log.w(TAG, "DISCOVERY resolve not started: ${it.javaClass.simpleName}")
-            resolveDone(info, -1)
+            resolveDone(info, token, -1)
         }
     }
 
