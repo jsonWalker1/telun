@@ -1,4 +1,6 @@
-# AGENTS.md — Telun (Bridgey) for local AI agents (OpenCode)
+# AGENTS.md — Telun (Bridgey): rules for every AI agent
+
+Shared by Claude Code and OpenCode. OpenCode's local model team: OPENCODE.md.
 
 ## Golden rules (read these even if you read nothing else)
 1. Answer the user in Czech. Code, paths, identifiers and logs stay as they are.
@@ -36,32 +38,7 @@ UI → App → Features → Core → Platform adapters.
 - Battery: only telemetry stops in background; connectivity, notifications,
   clipboard and calls must keep working.
 
-## Team (local models on the LAN)
-If you are a subagent (explore / reader / review): skip this section, do only
-your own task, never call `subagent`.
-
-You = orchestrator (build/plan): Gemma 4 26B-A4B on the PC .101, 64k context.
-Your context fills fast and then gets compacted (you lose detail), so delegate.
-
-| Agent | Model | Give it | Gets back |
-|---|---|---|---|
-| `explore` | Qwen3 8B, Mac | one lookup question | path:line list |
-| `reader` | Qwen3 8B, Mac | one file path (+ optional line range) | functions + line ranges |
-| `review` | Gemma 26B, PC | 1–3 paths or "git diff -- <paths>" + focus | findings by severity |
-
-Call format — all three keys are required:
-{"agent": "reader", "description": "digest BleLinkLimits", "prompt": "digest android/app/src/main/java/dev/bridgey/android/BleLinkLimits.kt"}
-
-When to delegate:
-- File over ~200 lines you need to understand → `reader` first, then read only
-  the ranges it points to.
-- "Where is X / which files" and grep REPO_INDEX.md did not answer it → `explore`.
-- Any code change, or the user says "zkontroluj" → `review` at the end.
-- Tiny task (one known short file) → do it yourself.
-Helpers are small: one question per task, exact paths, and open the cited
-line yourself before you rely on it.
-
-## Task size (important for your small context)
+## Task size
 - One session = one small change: one class/function + its tests, or one doc.
 - If the task touches more than ~3 files or both platforms, do NOT start
   editing. First reply with a numbered split into small steps (each: files,
@@ -76,11 +53,11 @@ line yourself before you rely on it.
 ## Workflow
 1. Plan: todo list of 3–6 steps.
 2. Find: `grep -n -i <term> REPO_INDEX.md`, then grep in the code.
-3. Understand: `reader` for big files; read exact ranges.
+3. Understand: read exact ranges; delegate big files per your tool's team rules.
 4. Change: smallest edit that solves it, matching the file's style and comment
    density. Update KDoc/comments that the change makes untrue.
 5. Test: run the relevant tests, then the whole suite of that platform.
-6. Review: `review` on the diff; fix confirmed findings.
+6. Review: a reviewer on the diff (Claude Code: code-reviewer; OpenCode: review); fix confirmed findings.
 7. Report in Czech: changed files (file:line), test results, review findings,
    what is unverified or needs a hardware test.
 
@@ -122,15 +99,9 @@ Code patterns to respect:
 
 ## Build and test
 ```sh
-swift build && swift test                     # repo root; baseline 805 tests (2026-11-15)
+swift build && swift test                     # repo root; baseline 993 tests (2026-11-28)
 JAVA_HOME=/opt/homebrew/opt/openjdk@21/libexec/openjdk.jdk/Contents/Home \
-  android/gradlew -p android :app:testDebugUnitTest  # repo root; baseline 802 tests (2026-11-15)
+  android/gradlew -p android :app:testDebugUnitTest  # repo root; baseline 939 tests (2026-11-28)
 # one class: add --tests '*BleLinkLimits*'
 ```
 A test count lower than the baseline means something broke or was deleted — say so.
-
-## Edits through tools/lai.py (preferred, 2026-11-15)
-Code changes by local models go through `tools/lai.py task .lai/tasks/NNN.task` (patch mode): the model
-returns SEARCH/REPLACE blocks only; lai applies them to EDIT files, runs the TEST preset, repairs at most
-twice and rolls back on failure. Condensed tests: `tools/lai.py test mac|android|android:<Class>`.
-Context slices: `tools/lai.py ctx @symbol path:a-b`. Locating code: `tools/lai.py find "question"`.

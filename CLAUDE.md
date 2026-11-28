@@ -21,9 +21,11 @@ Available specialist agents (project-local, `.claude/agents/`):
 - **marketing-specialist** — go-to-market for Telun (positioning, launch
   plan, landing/store copy, pricing, demo-video scripts)
 
-All six are read-only (Read/Grep/Glob only — no Edit/Write/Bash; the
-marketing-specialist also has WebSearch/WebFetch for market research):
-they analyze and advise, they do not implement or modify files.
+All six are read-only: they analyze and advise, they do not implement or
+modify files. code-reviewer, qa-engineer and security-reviewer also have a
+read-only Bash (git log/show/diff/blame/grep, rg, find, sed -n …), enforced by
+`.claude/hooks/readonly-bash.py`; the marketing-specialist also has
+WebSearch/WebFetch. Shared rules: `agent-knowledge/shared/AGENT_NETWORK.md`.
 
 ### When to use them
 
@@ -57,15 +59,15 @@ decision and all implementation remain under your control.
 
 ### Briefing an agent (token discipline)
 
-Agents have their own definitions in `.claude/agents/` and only Read /
-Grep / Glob; the search workflow below binds Claude, not them. So the
-brief does the searching for them:
+Agents have their own definitions in `.claude/agents/`. Delegate the
+question, not the context; the reviewers can search with read-only Git/rg
+themselves, but a good brief still saves them the search:
 
 - Give the diff (or the exact changed lines) and every relevant
   `file:line-line` range already found with `rg`, plus a narrow question.
   Never "find it yourself", never a list of whole files, never search
   hints like "rg for markers".
-- Say which knowledge files apply (see the agent's "Reading scope"); say
+- Say which knowledge files apply (the agent's manifest LOADS, or "Reading scope" for product/ux); say
   when no cryptographic claim is in scope.
 - Ask for a short answer: ranked findings and a verdict, no restated
   context.
@@ -76,9 +78,9 @@ For "add Call Continuity"-scale feature work, a reasonable breakdown:
 
 1. **product-manager** → clarify user value and MVP scope
 2. **ux-designer** → design the user flow
-3. **`rg` / `git grep`** → locate existing call/network/transport code; then
-   **local AI** (`tools/lai.py`, PC101 → Mac) only to digest the flow of the
-   ranges found (see "Workflow: searching and reading code")
+3. **`rg` / `git grep`** → locate existing call/network/transport code
+   (local AI only if it clearly saves time; see "Workflow: searching and
+   reading code")
 4. **Claude** → synthesize findings into an implementation plan
 5. **qa-engineer** → identify failure and regression scenarios up front
 6. **Claude** → implement
@@ -96,6 +98,11 @@ user's request, for Telun's launch and promotion.)
 ---
 
 ## Local AI coworker (Ollama on this Mac, via `tools/lai.py`)
+
+Status 2026-11-28: **optional.** Claude Code is the primary orchestrator
+(`agent-knowledge/shared/AGENT_NETWORK.md`); local AI saves tokens but adds
+latency and handoffs, so use it only when it clearly shortens the whole
+task, or for experiments, offline and bulk work.
 
 Status 2026-11-15: local AI runs through `tools/lai.py` from Bash (see
 `.lai/README.md`) on two machines; the Linux host and the
@@ -151,11 +158,11 @@ Order for every search in this repo:
         ↓
 2. the exact file + the relevant line range    read only that range
         ↓
-3. local AI (tools/lai.py), only for broader context or flow
-   PC101 / Gemma 26B  →  Mac / Qwen 8B (fallback)
+3. optional: local AI (tools/lai.py), only for broader context or flow
+   when it clearly saves time   PC101 / Gemma 26B  →  Mac / Qwen 8B
         ↓
-4. specialist agent, only if local AI is unsuitable, unavailable, or the
-   files are excluded from it
+4. specialist agent, only when its expertise adds more than it costs
+   (AGENT_NETWORK.md), never as a mere fallback for local AI
 ```
 
 1. **Unix search first.** Message kinds, functions, classes, constants and
@@ -167,7 +174,7 @@ Order for every search in this repo:
 2. **No duplicate reading.** Once `rg` has given `Pairing.swift:4507`, open
    that range; do not ask local AI to find it again. Local AI answers "what
    happens in this relevant code?", never "where is this string?".
-3. **Local AI is the second step**, through the existing `tools/lai.py` and
+3. **Local AI is an optional step**, through the existing `tools/lai.py` and
    `tools/lai-policy.json` only (no new AI workflow): when a larger part of a
    file must be understood, a flow traced across several symbols, a larger
    relevant range digested, or several parts of the code compared, and grep
@@ -176,11 +183,10 @@ Order for every search in this repo:
    in step 1, not whole files. Health-check it with one cheap call before
    relying on it for a task; if it is unreachable, say so and continue with
    steps 1–2.
-4. **Specialist agent is the next step** when local AI is unavailable,
-   cannot see the needed files, the files are deliberately excluded from
-   it, or the problem needs specialised reasoning or review. Hand it the
-   exact files and line ranges, never the whole repository when a few
-   ranges suffice.
+4. **Specialist agent** when the problem needs specialised reasoning or
+   review and that is worth the extra context and latency (delegation is
+   conditional: `AGENT_NETWORK.md`). Hand it the question with exact files
+   and line ranges, never the whole repository.
 5. **Forbidden paths stay forbidden.** Files local AI must not see
    (`tools/lai-policy.json` "forbidden": crypto, handshake, pairing, trust,
    identity, QR, BLE security, `docs/protocol.md`, security docs, …) are
