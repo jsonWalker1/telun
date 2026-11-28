@@ -20,7 +20,7 @@ git ls-files --cached --others --exclude-standard -- '*.swift' '*.kt' '*.kts' '*
     | grep -Ev '^[[:space:]]{8,}' \
     | sed -E 's/^[[:space:]]*//; s/(public|private|internal|fileprivate|open|final|data|sealed|abstract|override|static|@MainActor) //g; s/[({:=<].*//; s/ +$//' \
     | awk '!seen[$0]++' | head -25 | paste -sd ',' - | sed 's/,/, /g')
-  echo "- $f ($n): $decls"
+  echo "- $f ($n):${decls:+ $decls}"
 done
 echo
 echo "## Docs"
@@ -28,7 +28,7 @@ git ls-files --cached --others --exclude-standard -- '*.md' \
   | sed "s|^|/|" | grep -Ev "$excl" | sed "s|^/||" | grep -v '^REPO_INDEX.md$' | sort | while read -r f; do
   n=$(wc -l < "$f" | tr -d ' ')
   title=$(grep -m1 -E '^#+ ' "$f" | sed -E 's/^#+ //' || true)
-  echo "- $f ($n): $title"
+  echo "- $f ($n):${title:+ $title}"
 done
 } > "$out"
 echo "wrote $out ($(wc -l < "$out" | tr -d ' ') lines)"
