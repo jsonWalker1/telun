@@ -547,20 +547,20 @@ Format: path (lines): top-level types / functions. Use grep on this file, do not
 - docs/ble-p3-admission-ticket.md (61): BLE P3 proposal: admission ticket (SV2-F8 residual, helps SV2-F7)
 - docs/buglog.md (28): Bug log
 - docs/hfp-handsfree-spike.md (132): HFP hands-free spike (Mac call audio), 2026-11-17
+- docs/project-handbook.md (245): Telun — příručka projektu
 - docs/protocol.md (1088): Bridgey Protocol v1
 - docs/QR_PAIRING_V1.md (1197): QR Pairing v1 — protocol specification (draft, revision 6)
-- docs/README.md (17): Docs
+- docs/README.md (19): Docs
 - docs/record-layer-v2-analysis.md (471): Record Layer v2 — analysis of the current record layer and preliminary design
 - docs/releasing.md (162): Releasing Telun
 - docs/reskin.md (452): Reskin (roadmap phase 3): the plan
-- docs/roadmap.md (156): Roadmap after 0.6.0-rc.3 (2026-11-17)
 - docs/SECURITY_STATUS.md (419): Bridgey security status
 - docs/security-testing.md (55): Security testing
 - docs/sms-call-policy.md (49): SMS and call integration policy
 - docs/status/hw-ble-control-plane-2026-11-17.md (161): HW — BLE control plane on real hardware (2026-11-17)
 - docs/status/hw1-multi-device-2026-10-04.md (62): HW1 — Multi-device Core on real hardware (2026-10-04)
 - docs/testing-0.6.md (80): Bridgey 0.6 complete acceptance test
-- docs/ui-state-model.md (163): UI state model (roadmap phase 2)
+- docs/ui-state-model.md (162): UI state model (roadmap phase 2)
 - features/calls/android/CallsController.md (45): CallsController
 - features/calls/README.md (59): Calls
 - features/clipboard/README.md (42): Clipboard
@@ -597,7 +597,7 @@ Format: path (lines): top-level types / functions. Use grep on this file, do not
 - platform/README.md (19): Platform adapters
 - protocol/README.md (17): Protocol
 - protocol/record-layer-v2.md (108): Record Layer v2 — profile specification (draft, not on the wire)
-- README.md (155): Bridgey
+- README.md (145): Bridgey
 - RELEASE_NOTES.md (75): Bridgey v0.6.0-rc.2 — macOS panel sizing
 - security-knowledge/attacks/downgrade.md (41): Downgrade (version / mode rollback)
 - security-knowledge/attacks/key-compromise-impersonation.md (36): Key-compromise impersonation (KCI)

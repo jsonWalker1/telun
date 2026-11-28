@@ -1,7 +1,7 @@
 # Bridgey agent knowledge
 
 Curated knowledge for the five project agents in `.claude/agents/`. Created 2026-11-01 by the
-agent professionalization program (`docs/agent-professionalization/`).
+agent professionalization program (`~/projekty/telun/plan/archive-agent-audits/agent-professionalization/`, outside the repository).
 
 ```
 agent-knowledge/

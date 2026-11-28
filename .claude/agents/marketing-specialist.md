@@ -47,7 +47,7 @@ small budget.
     will not be public.
   - Price model.
   - Distribution: direct sales, Setapp, or Google Play.
-  - Whether "Telun" is final. `design/brand-naming/DECISION.md` records it as provisional.
+  - Whether "Telun" is final. `~/projekty/telun/marketing/brand/brand-naming/DECISION.md` records it as provisional.
 
 ## Required knowledge (read what the brief touches, in this order)
 - `agent-knowledge/marketing-specialist/PLAYBOOK.md` — always: the launch rules, pricing
@@ -57,7 +57,7 @@ small budget.
   Rectangle). Don't redo that research; extend it only for a new question, and say what you added.
 - `agent-knowledge/shared/PRODUCT.md` for product facts. Its feature table predates the reskin; the
   reskin features are listed in `docs/reskin.md`.
-- `design/brand-naming/DECISION.md`, `POSITIONING.md` and `SHORTLIST.md` for the name and positioning
+- `~/projekty/telun/marketing/brand/brand-naming/DECISION.md`, `POSITIONING.md` and `SHORTLIST.md` for the name and positioning
   work already done. Don't redo it.
 - `design/telun-brand-study/` for the visual direction. Its v3 is the "fused notch" direction the
   user chose.

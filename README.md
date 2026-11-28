@@ -7,6 +7,9 @@ media, clipboard, files, photos, calls and more — without accounts, a cloud
 service, or telemetry. Every installation is an equal peer: one phone can work
 with several Macs, and each Mac with several phones.
 
+> **Start here:** [docs/project-handbook.md](docs/project-handbook.md) — what Telun is, how the project
+> works, Git, releases and testing.
+
 > **Status:** under active development. `main` holds the stable line;
 > new work lands on feature branches first and is tested on real hardware
 > (Samsung Galaxy S23 Ultra + MacBook Air) before it is merged. There are no
@@ -70,8 +73,8 @@ layout; each domain README says where its code lives today.
 
 ```bash
 swift test                 # from the repository root
-cd macos && ./build-app.sh # builds .build/debug/Bridgey.app
-open .build/debug/Bridgey.app
+cd macos && ./build-app.sh # builds .build/debug/Telun.app
+open .build/debug/Telun.app
 ```
 
 Quit a running Bridgey before rebuilding. `build-app.sh` signs with an
@@ -128,19 +131,6 @@ denying it disables only that feature.
 - Automation (optional) — control Music/Spotify on the Mac from the phone.
 
 Received files go to `Downloads/Bridgey` on both platforms.
-
-## Roadmap
-
-Near term:
-- Find the cause of occasional Bluetooth link stalls before widening BLE use.
-- A stronger BLE handshake and authentication rate limits before BLE leaves
-  development builds.
-- Resumable file transfers after an interruption.
-- Correlated diagnostics (which recovery action led to which result) as the base
-  for any future automatic self-healing.
-
-Later: more Android vendors validated, a documented protocol v1, signed and
-notarized releases, and possibly a Linux client using the same protocol.
 
 ## Contributing
 

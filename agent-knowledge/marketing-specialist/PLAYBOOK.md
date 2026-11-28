@@ -93,7 +93,7 @@ replies in threads. Plan to keep that up for 3–6 months.
 1. Licence and openness. A closed repo rules out the GitHub growth path that boring.notch and LocalSend used.
 2. The exact price and how features split between Free and Pro.
 3. Distribution: direct sales, Setapp, Play, or a mix.
-4. Is "Telun" final before the first press pitch? (`design/brand-naming/DECISION.md` says provisional.)
+4. Is "Telun" final before the first press pitch? (`~/projekty/telun/marketing/brand/brand-naming/DECISION.md` says provisional.)
 5. Waitlist host and analytics that fit a no-telemetry brand.
 
 ## Decisions

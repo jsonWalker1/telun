@@ -1,7 +1,7 @@
 # Lessons from experiments (historical evidence)
 
 Source: archived P1 pilot `~/projekty/bridgey-hw1/security-kb-p1/` (2026-10-31; 8 seeded QR-spec
-variants × 2 arms) and the program baseline run of 2026-11-01 (`docs/agent-professionalization/VALIDATION_PLAN.md`).
+variants × 2 arms) and the program baseline run of 2026-11-01 (`~/projekty/telun/plan/archive-agent-audits/agent-professionalization/VALIDATION_PLAN.md`).
 The archive is outside the repository and must not be modified or published (it contains personal data).
 
 ## What worked

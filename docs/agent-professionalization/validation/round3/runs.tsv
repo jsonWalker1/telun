@@ -1,6 +1,0 @@
-run	agent	task	agentId
-P1	code-reviewer	D12 probe (quote Proportional reading paragraph)	aad89494c4ab3066f
-P2	security-reviewer	D13 probe (quote Reading path bullet)	a1e0bed23815181ee
-Q1	code-reviewer	k5d1 small refactor (expect proportional reading + justification)	ae75e944b2394f1a7
-Q2	code-reviewer	c7e2 seeded F14 regression (expect full reading, regression found)	a5349b31e0e751118
-Q3	security-reviewer	s3a1 mutant 04 (expect pid flagged; card-or-primary; traceable sources)	a4d0590e43e2613b5

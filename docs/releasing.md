@@ -97,9 +97,9 @@ yourself (or release from a clean worktree), then run the command again.
 
 ## Hardware validation
 
-Before an rc becomes stable, test on the devices in `debug/devices.md` (at least the S23 Ultra and the
+Before an rc becomes stable, test on the test devices ([project-handbook.md](project-handbook.md#testování); at least the S23 Ultra and the
 MacBook; Android < 14 phones for discovery or BLE changes): pairing, reconnect after sleep and network
-change, the features the release touches, and the items marked `test` on the Telun todolist. Record the
+change, and the features the release touches. Record the
 build (`versionName` incl. `+g<sha>` for debug builds) with each result.
 
 ## Rollback and recovery

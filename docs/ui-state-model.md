@@ -1,7 +1,6 @@
 # UI state model (roadmap phase 2)
 
-Approved 2026-11-17. The state model sits between today's core and the UI on both platforms. Phase 2 in
-[roadmap.md](roadmap.md).
+Approved 2026-11-17. The state model sits between today's core and the UI on both platforms.
 
 ```text
 core (Pairing / PairingCoordinator, transport, features)

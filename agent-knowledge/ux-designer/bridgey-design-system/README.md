@@ -16,7 +16,7 @@ How it is built:
 - **Native first.** Tokens are mostly *roles* that map to system APIs (SwiftUI text styles and
   semantic colours; Material 3 `MaterialTheme` roles), not hard-coded values.
 - **No invented brand.** The only brand assets are the app icon and the existing Android purple scheme.
-  Whether Bridgey has a cross-platform brand colour is an open decision (`docs/agent-professionalization/OPEN_DECISIONS.md`).
+  Whether Bridgey has a cross-platform brand colour is an open decision (`~/projekty/telun/plan/archive-agent-audits/agent-professionalization/OPEN_DECISIONS.md`).
 - **Same concepts, platform presentation.** A Mac user and an Android user meet the same nouns,
   states and outcomes, each in their platform's idiom.
 

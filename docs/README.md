@@ -5,6 +5,8 @@ Cross-cutting documentation only. Domain knowledge lives next to the code
 
 | | |
 |---|---|
+| [project-handbook.md](project-handbook.md) | **start here**: the project, workflow, Git, releases, testing (Czech) |
+| [buglog.md](buglog.md) | bugs from real use (TLN-xxxx) |
 | [status/](status/) | test reports and current state (e.g. [HW1 multi-device](status/hw1-multi-device-2026-10-04.md)) |
 | [protocol.md](protocol.md) | current wire specification (see [protocol](../protocol/README.md)) |
 | [releasing.md](releasing.md) | release process |
