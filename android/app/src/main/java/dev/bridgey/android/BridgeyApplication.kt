@@ -46,6 +46,7 @@ class BridgeyApplication : Application() {
 
     override fun onCreate() {
         super.onCreate()
+        DebugLogRecorder.start(this) // debug builds only: the app's own log, kept across restarts
         isPrimaryUser = getSystemService(UserManager::class.java).isSystemUser
         if (!isPrimaryUser) return
         val preferences = getSharedPreferences("bridgey", MODE_PRIVATE)

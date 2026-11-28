@@ -147,6 +147,8 @@ class NsdDiscoveryService(
 
     @Synchronized
     override fun stop() {
+        synchronized(this) { resolveQueue.clear(); resolveAttempts.clear(); resolving = false }
+        handler.removeCallbacks(resolveTimeout)
         if (!running) return
         running = false
         handler.removeCallbacks(retryRunnable)
@@ -255,17 +257,75 @@ class NsdDiscoveryService(
         }
     }
 
-    @Suppress("DEPRECATION")
+    /**
+     * TLN-0013/0014 (Huawei Android 8, Redmi Android 10): before Android 14 NsdManager resolves one
+     * service at a time and fails the next with FAILURE_ALREADY_ACTIVE (3) instead of queueing it, so
+     * with two Macs on the network one of them was never resolved. Resolves run one at a time here;
+     * a busy failure is retried a few times.
+     */
+    private val resolveQueue = ArrayDeque<NsdServiceInfo>()
+    private val resolveAttempts = HashMap<String, Int>()
+    private var resolving = false
+    /** A resolve whose callback never comes (seen on old NsdManager) must not block the queue. */
+    private val resolveTimeout = Runnable {
+        synchronized(this) { resolving = false }
+        Log.w(TAG, "DISCOVERY resolve timed out")
+        pumpResolve()
+    }
+
+    @Synchronized
     private fun resolve(info: NsdServiceInfo) {
+        if (resolveQueue.none { it.serviceName == info.serviceName }) resolveQueue.addLast(info)
+        pumpResolve()
+    }
+
+    @Synchronized
+    private fun pumpResolve() {
+        if (resolving || !running) return
+        val next = resolveQueue.removeFirstOrNull() ?: return
+        resolving = true
+        handler.postDelayed(resolveTimeout, RESOLVE_TIMEOUT_MS)
+        resolveNow(next)
+    }
+
+    @Synchronized
+    private fun resolveDone(info: NsdServiceInfo, errorCode: Int?) {
+        handler.removeCallbacks(resolveTimeout)
+        resolving = false
+        val name = info.serviceName
+        if (errorCode == NsdManager.FAILURE_ALREADY_ACTIVE) {
+            val attempt = (resolveAttempts[name] ?: 0) + 1
+            resolveAttempts[name] = attempt
+            if (attempt <= RESOLVE_RETRIES) {
+                handler.postDelayed({ resolve(info) }, RESOLVE_RETRY_MS * attempt)
+            }
+        } else {
+            resolveAttempts.remove(name)
+        }
+        pumpResolve()
+    }
+
+    @Suppress("DEPRECATION")
+    private fun resolveNow(info: NsdServiceInfo) {
         val listener = object : NsdManager.ResolveListener {
             override fun onResolveFailed(serviceInfo: NsdServiceInfo, errorCode: Int) {
-                Log.w(TAG, "DISCOVERY resolve failed code=$errorCode")
+                Log.w(TAG, "DISCOVERY resolve failed code=$errorCode service=${serviceInfo.serviceName}")
+                resolveDone(info, errorCode)
             }
-            override fun onServiceResolved(serviceInfo: NsdServiceInfo) = accept(serviceInfo)
+            override fun onServiceResolved(serviceInfo: NsdServiceInfo) {
+                try {
+                    accept(serviceInfo)
+                } finally {
+                    resolveDone(info, null)
+                }
+            }
         }
-        // The legacy resolver is retained as the minSdk-compatible path. Calls are
-        // serialized by NsdManager on supported releases and discovery hints remain untrusted.
-        nsd.resolveService(info, listener)
+        // The legacy resolver is retained as the minSdk-compatible path; resolves are serialized
+        // above (NsdManager does it itself only from Android 14). Discovery hints remain untrusted.
+        runCatching { nsd.resolveService(info, listener) }.onFailure {
+            Log.w(TAG, "DISCOVERY resolve not started: ${it.javaClass.simpleName}")
+            resolveDone(info, -1)
+        }
     }
 
     private fun accept(info: NsdServiceInfo) {
@@ -293,6 +353,9 @@ class NsdDiscoveryService(
         const val PROTOCOL_VERSION = 1
         private const val TAG = "Bridgey"
         private const val RESTART_DEBOUNCE_MS = 3_000L
+        private const val RESOLVE_RETRIES = 5
+        private const val RESOLVE_RETRY_MS = 400L
+        private const val RESOLVE_TIMEOUT_MS = 10_000L
         private const val REREGISTER_DELAY_MS = 750L
     }
 }

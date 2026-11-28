@@ -213,6 +213,7 @@ class MainActivity : ComponentActivity() {
                     onOpenKvmAccessibilitySettings = ::openKvmAccessibilitySettings,
                     kvmAccessibilityEnabled = kvmAccessibilityEnabled,
                     onExportDiagnostics = ::exportDiagnostics,
+                    onShareDebugLog = if (DebugLogRecorder.isDebugBuild(this)) ::shareDebugLog else null,
                     sharedContent = sharedContent,
                     onSharedContentHandled = ::clearSharedContent,
                     showOnboarding = showOnboarding,
@@ -430,6 +431,31 @@ class MainActivity : ComponentActivity() {
         )
     }
 
+    /** Debug builds only (TLN-0013/0014): the app's own log, to send from a phone adb can't reach. */
+    private fun shareDebugLog() {
+        Thread({
+            val file = DebugLogRecorder.exportFile(this)
+            runOnUiThread {
+                if (isFinishing || isDestroyed) return@runOnUiThread
+                if (file == null) {
+                    android.widget.Toast.makeText(this, "No debug log yet", android.widget.Toast.LENGTH_LONG).show()
+                    return@runOnUiThread
+                }
+                val uri = FileProvider.getUriForFile(this, "$packageName.fileprovider", file)
+                startActivity(Intent.createChooser(
+                    Intent(Intent.ACTION_SEND).apply {
+                        type = "text/plain"
+                        putExtra(Intent.EXTRA_SUBJECT, "${ProductName.DISPLAY} debug log")
+                        putExtra(Intent.EXTRA_STREAM, uri)
+                        clipData = ClipData.newUri(contentResolver, "${ProductName.DISPLAY} debug log", uri)
+                        addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                    },
+                    "Share ${ProductName.DISPLAY} debug log",
+                ))
+            }
+        }, "telun-debug-log-share").start()
+    }
+
     private fun exportDiagnostics() {
         // PERSISTENT DIAGNOSTICS V1: the report includes the on-disk history, so it is built off
         // the main thread; only the share sheet runs on it.
@@ -512,6 +538,7 @@ private fun BridgeyApp(
     onOpenKvmAccessibilitySettings: () -> Unit,
     kvmAccessibilityEnabled: Boolean,
     onExportDiagnostics: () -> Unit,
+    onShareDebugLog: (() -> Unit)? = null,
     sharedContent: SharedContent?,
     onSharedContentHandled: () -> Unit,
     showOnboarding: Boolean,
@@ -656,6 +683,7 @@ private fun BridgeyApp(
                 onRepair = { actions.scanPairingCode(repair = it) },
                 onScanPairingCode = { actions.scanPairingCode() },
                 onExportDiagnostics = onExportDiagnostics,
+                onShareDebugLog = onShareDebugLog,
                 appNotificationsEnabled = appNotificationsEnabled,
                 notificationAccessEnabled = notificationAccessEnabled,
                 notificationsFeatureOn = settingsState.globalFeatures[BridgeyFeature.NOTIFICATIONS] != false,
@@ -975,6 +1003,7 @@ private fun SettingsScreen(
     onRepair: (String) -> Unit,
     onScanPairingCode: () -> Unit,
     onExportDiagnostics: () -> Unit,
+    onShareDebugLog: (() -> Unit)? = null,
     appNotificationsEnabled: Boolean,
     notificationAccessEnabled: Boolean,
     notificationsFeatureOn: Boolean,
@@ -1205,6 +1234,10 @@ private fun SettingsScreen(
                 }
                 item {
                     OutlinedButton(onClick = onExportDiagnostics, modifier = Modifier.padding(horizontal = 16.dp)) { Text("Share diagnostics file") }
+                }
+                // Debug builds only (TLN-0013/0014): the full app log, kept across restarts.
+                if (onShareDebugLog != null) item {
+                    OutlinedButton(onClick = onShareDebugLog, modifier = Modifier.padding(horizontal = 16.dp)) { Text("Share debug log (debug build)") }
                 }
                 item {
                     SettingsNote(null, "${ProductName.DISPLAY} connects your devices directly, over your local network or Bluetooth. Nothing goes through a server.")
