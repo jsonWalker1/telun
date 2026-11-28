@@ -1,3 +1,5 @@
+import java.util.Properties
+
 plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.plugin.compose")
@@ -12,6 +14,14 @@ val releaseKeyPassword = System.getenv("BRIDGEY_ANDROID_KEY_PASSWORD")
 // and its JVM unit tests in <repo>/features/<feature>/tests/android. This module stays the Android
 // build shell (manifest, resources, build configuration) and compiles those directories as well.
 val repositoryRoot: File = rootDir.parentFile
+
+/** TELUN VERSIONING (docs/releasing.md): versionName/versionCode come from <repo>/version.properties. */
+val telunVersion = Properties().apply { repositoryRoot.resolve("version.properties").inputStream().use(::load) }
+/** Debug builds name their commit as SemVer build metadata (0.7.0-rc.1+g24d66ae): which build a phone runs. */
+val gitShortSha: String = providers.exec {
+    commandLine("git", "-C", repositoryRoot.path, "rev-parse", "--short", "HEAD")
+    isIgnoreExitValue = true
+}.standardOutput.asText.get().trim().ifEmpty { "nogit" }
 /** Feature domains that have moved into features/<name>/ (keep in sync with the root Package.swift). */
 val features = listOf("calls", "clipboard", "files", "find", "handoff", "media", "notifications", "phone-apps", "photos", "ping", "screen-share", "telemetry")
 fun featureDirectories(subdirectory: String): List<File> =
@@ -33,8 +43,8 @@ android {
         applicationId = "dev.bridgey.android"
         minSdk = 26
         targetSdk = 36
-        versionCode = 26
-        versionName = "0.6.0-rc.3"
+        versionCode = telunVersion.getProperty("VERSION_CODE").toInt()
+        versionName = telunVersion.getProperty("VERSION_NAME")
     }
 
     signingConfigs {
@@ -48,6 +58,9 @@ android {
         }
     }
     buildTypes {
+        debug {
+            versionNameSuffix = "+g$gitShortSha"
+        }
         release {
             isMinifyEnabled = true
             isShrinkResources = true
