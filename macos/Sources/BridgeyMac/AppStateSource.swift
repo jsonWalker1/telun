@@ -60,7 +60,7 @@ extension PairingCoordinator {
         core.finishedCall = finishedRemoteCall
         core.remoteCall = remoteCall
         core.macRinging = macRinging
-        core.notices = CardNotices(clipboard: clipboardStatus, ping: pingStatus, call: callStatus)
+        core.notices = CardNotices(clipboard: clipboardStatus, ping: pingStatus, call: callStatus, files: fileSendFailure)
         core.trustedDevices = trustedDevices
         let pairedIDs = trustedDevices.map(\.id)
         core.repairable.formUnion(pairedIDs.filter(canRepair))

@@ -448,7 +448,7 @@ private struct BridgeyPanel: View {
                     .fixedSize(horizontal: false, vertical: true)
             }
             // One notice line, the newest kind first (reskin §4.2).
-            if let notice = cardNotice(legacy: legacy) {
+            if let notice = cardNotice(legacy: legacy, deviceID: device.deviceID) {
                 Label(notice.text, systemImage: notice.icon)
                     .font(.caption)
                     .foregroundStyle(.secondary)
@@ -469,7 +469,10 @@ private struct BridgeyPanel: View {
         }
     }
 
-    private func cardNotice(legacy: Bool) -> (text: String, icon: String)? {
+    private func cardNotice(legacy: Bool, deviceID: String) -> (text: String, icon: String)? {
+        if let failure = state.notices.files, failure.deviceID == deviceID {
+            return (failure.text, "exclamationmark.circle")
+        }
         if let status = state.notices.clipboard {
             return (status, status.hasPrefix("Delivered") ? "checkmark.circle" : "clock")
         }

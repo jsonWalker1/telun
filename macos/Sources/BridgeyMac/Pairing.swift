@@ -323,6 +323,10 @@ final class PairingCoordinator: ObservableObject {
     @Published private(set) var notificationsAuthorized = false
     @Published private(set) var notificationPermissionDetermined = false
     @Published private(set) var fileTransferStatus: String? = nil
+    /// PROD-30: the latest failed send; fileTransferStatus alone is read by no UI.
+    @Published private(set) var fileSendFailure: FileSendFailure?
+    private var fileSendFailureClearWorkItem: DispatchWorkItem?
+    private var lastFileSendFailureAlert: [String: TimeInterval] = [:]
     @Published private(set) var fileTransferActive = false
     @Published private(set) var fileTransfers: [String: FileTransferRow] = [:]
     /// This Mac is ringing (Find Device), while at least one peer that asked for it remains.
@@ -1936,7 +1940,7 @@ final class PairingCoordinator: ObservableObject {
         guard fileTargetAvailable(deviceID) else { return false }
         guard url.isFileURL,
               (try? url.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile) == true else {
-            fileTransferStatus = "Only files can be sent, not folders"
+            fileSendFailed("Only files can be sent, not folders", to: deviceID)
             return false
         }
         prepareFile(url, to: deviceID)
@@ -1946,11 +1950,11 @@ final class PairingCoordinator: ObservableObject {
     /// Whether a file can be offered to `deviceID` now; otherwise says why. Never picks another peer.
     func fileTargetAvailable(_ deviceID: String) -> Bool {
         guard peers.connectedSession(for: deviceID) != nil else {
-            fileTransferStatus = FileTransferText.notConnected(displayName(deviceID))
+            fileSendFailed(FileTransferText.notConnected(displayName(deviceID)), to: deviceID)
             return false
         }
         guard applicability(of: .files, with: deviceID, localIsSource: true) == .offered else {
-            fileTransferStatus = FileTransferText.turnedOff(on: displayName(deviceID))
+            fileSendFailed(FileTransferText.turnedOff(on: displayName(deviceID)), to: deviceID)
             return false
         }
         return true
@@ -2096,7 +2100,7 @@ final class PairingCoordinator: ObservableObject {
                 guard let self else { return }
                 switch plan {
                 case .empty:
-                    self.fileTransferStatus = "\(name) has no files to send"
+                    self.fileSendFailed("\(name) has no files to send", to: deviceID)
                 case let .tooLarge(files, _):
                     let alert = NSAlert()
                     alert.messageText = files > FolderSend.maxFiles ? "\(name) has more than \(FolderSend.maxFiles.formatted()) files"
@@ -2110,7 +2114,7 @@ final class PairingCoordinator: ObservableObject {
                         let zip = FolderSend.zipWhole(folder)
                         DispatchQueue.main.async {
                             guard let self else { return }
-                            if let zip { self.prepareFile(zip, to: deviceID) } else { self.fileTransferStatus = "Couldn't zip \(name)" }
+                            if let zip { self.prepareFile(zip, to: deviceID) } else { self.fileSendFailed("Couldn't zip \(name)", to: deviceID) }
                         }
                     }
                 case let .files(items):
@@ -2145,7 +2149,7 @@ final class PairingCoordinator: ObservableObject {
             let zip = FolderSend.zipWhole(url)
             DispatchQueue.main.async {
                 guard let self else { return }
-                if let zip { self.prepareFile(zip, to: deviceID) } else { self.fileTransferStatus = "Couldn't zip \(url.lastPathComponent)" }
+                if let zip { self.prepareFile(zip, to: deviceID) } else { self.fileSendFailed("Couldn't zip \(url.lastPathComponent)", to: deviceID) }
             }
         }
     }
@@ -2165,7 +2169,7 @@ final class PairingCoordinator: ObservableObject {
                     guard let self, self.filePreparations.removeValue(forKey: preparationID) != nil else { return }
                     // The target was fixed when the user chose it; it is never replaced by another peer.
                     guard let current = self.peers.connectedSession(for: deviceID), let pairingKey = current.pairingKey else {
-                        self.fileTransferStatus = FileTransferText.notConnected(peerName)
+                        self.fileSendFailed(FileTransferText.notConnected(peerName), to: deviceID)
                         self.refreshFileTransferActive()
                         return
                     }
@@ -2187,14 +2191,14 @@ final class PairingCoordinator: ObservableObject {
                         ))
                         self.fileTransferStatus = status
                     } catch {
-                        self.fileTransferStatus = "Could not prepare the selected file"
+                        self.fileSendFailed("Could not prepare \(url.lastPathComponent) for \(peerName)", to: deviceID)
                         self.refreshFileTransferActive()
                     }
                 }
             } catch {
                 DispatchQueue.main.async {
                     guard let self, self.filePreparations.removeValue(forKey: preparationID) != nil else { return }
-                    self.fileTransferStatus = "Could not read the selected file"
+                    self.fileSendFailed("Could not read \(url.lastPathComponent)", to: deviceID)
                     self.refreshFileTransferActive()
                 }
             }
@@ -2276,6 +2280,9 @@ final class PairingCoordinator: ObservableObject {
             .compactMap { FileTransferKey(rowID: $0.id) }
             .forEach { markFileTransferFinished($0, status: status) }
         refreshFileTransferActive()
+        if !outgoing.isEmpty {
+            fileSendFailed(status, to: deviceID)
+        }
         if !incoming.isEmpty || !outgoing.isEmpty {
             fileTransferStatus = "File transfer with \(displayName(deviceID)) interrupted"
             diagnostics.record(category: "transfer", event: "interrupted", outcome: "retry_available")
@@ -2288,8 +2295,35 @@ final class PairingCoordinator: ObservableObject {
         let keys = (incomingFiles.keys + outgoingFiles.keys)
             .filter { $0.deviceID == deviceID && incomingSyncAssets[$0] == nil }
         guard !keys.isEmpty else { return }
+        let sending = keys.contains { outgoingFiles.contains($0) }
         keys.forEach(cancelFileTransfer)
         fileTransferStatus = FileTransferText.turnedOff(on: displayName(deviceID))
+        if sending { fileSendFailed(FileTransferText.turnedOff(on: displayName(deviceID)), to: deviceID) }
+    }
+
+    /// PROD-30: a send to `deviceID` failed. The device's card says why and a notification says it
+    /// wherever the send started (the notch says nothing about a failure). A burst - a folder the
+    /// peer refuses file by file - replaces one notification and plays its sound once.
+    private func fileSendFailed(_ text: String, to deviceID: String) {
+        fileTransferStatus = text
+        fileSendFailure = FileSendFailure(deviceID: deviceID, text: text)
+        fileSendFailureClearWorkItem?.cancel()
+        let work = DispatchWorkItem { [weak self] in
+            self?.fileSendFailure = nil
+            self?.fileSendFailureClearWorkItem = nil
+        }
+        fileSendFailureClearWorkItem = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + 12, execute: work)
+        diagnostics.record(category: "transfer", event: "send_failed")
+        let now = ProcessInfo.processInfo.systemUptime
+        let quiet = lastFileSendFailureAlert[deviceID].map { now - $0 < 10 } ?? false
+        lastFileSendFailureAlert[deviceID] = now
+        let content = UNMutableNotificationContent()
+        content.title = FileTransferText.notSentTitle
+        content.body = text
+        if !quiet { content.sound = .default }
+        UNUserNotificationCenter.current().add(UNNotificationRequest(
+            identifier: "telun.file-send-failed.\(deviceID)", content: content, trigger: nil))
     }
 
     func showFileTransferWindow() {
@@ -4428,6 +4462,7 @@ final class PairingCoordinator: ObservableObject {
                             let status = transfer.isCancelled ? "Transfer cancelled" : "File transfer to \(peerName) failed"
                             self.fileTransferStatus = status
                             self.markFileTransferFinished(key, status: status)
+                            if !transfer.isCancelled { self.fileSendFailed("\(transfer.displayName) was not sent to \(peerName)", to: senderID) }
                         }
                     }
                 )
@@ -4440,7 +4475,7 @@ final class PairingCoordinator: ObservableObject {
                 markTransferCancelled(key)
                 let status = FileTransferText.turnedOff(on: displayName(senderID))
                 markFileTransferFinished(key, status: status)
-                fileTransferStatus = status
+                fileSendFailed(status, to: senderID)
             case "files.complete.ack":
                 guard let senderID = peers.connectedDeviceID(of: current),
                       let transferID = message.transferId else { return }
@@ -4459,10 +4494,11 @@ final class PairingCoordinator: ObservableObject {
                 if incomingFiles.contains(key) || outgoingFiles.contains(key) { markTransferCancelled(key) }
                 incomingFiles.remove(key)?.cancel()
                 incomingSyncAssets.removeValue(forKey: key)
-                outgoingFiles.remove(key)?.cancel()
+                let wasSending = outgoingFiles.remove(key).map { $0.cancel(); return true } ?? false
                 let status = FileTransferText.cancelled(by: displayName(senderID))
                 markFileTransferFinished(key, status: status)
                 fileTransferStatus = status
+                if wasSending { fileSendFailed(status, to: senderID) }
                 current.send(PairingMessage(kind: "files.cancel.ack", sessionId: current.id, transferId: transferID))
                 NSLog("PLUGIN file cancellation received transfer=%@", String(transferID.prefix(8)))
             case "files.cancel.ack":

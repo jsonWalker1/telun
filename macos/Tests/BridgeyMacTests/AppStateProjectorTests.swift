@@ -231,6 +231,14 @@ final class AppStateProjectorTests: XCTestCase {
         XCTAssertEqual(state.notices, CardNotices(clipboard: "Delivered", ping: nil, call: "Calling…"))
     }
 
+    /// PROD-30: a failed send reaches the card of the device it was for.
+    func testFileSendFailurePassesThroughWithItsDevice() {
+        var core = CoreSnapshot()
+        let failure = FileSendFailure(deviceID: "phone-b", text: "File transfer is turned off on Huawei")
+        core.notices = CardNotices(clipboard: nil, ping: nil, call: nil, files: failure)
+        XCTAssertEqual(AppStateProjector.project(core).notices.files, failure)
+    }
+
     // MARK: - Step 4: Settings
 
     func testPairedDevicesCarryRepairMacPinAndRemoteGrantsOfTheSession() {

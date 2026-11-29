@@ -83,6 +83,14 @@ struct CardNotices: Equatable {
     var ping: String?
     /// Belongs to the routed phone's card (legacy single-peer calls).
     var call: String?
+    /// PROD-30: belongs to the card of the device the file was for.
+    var files: FileSendFailure? = nil
+}
+
+/// PROD-30: a send that failed and why (the core words it), so no failure is silent.
+struct FileSendFailure: Equatable {
+    let deviceID: String
+    let text: String
 }
 
 /// A paired device as Settings lists it.
