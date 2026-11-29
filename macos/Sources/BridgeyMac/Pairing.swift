@@ -477,7 +477,17 @@ final class PairingCoordinator: ObservableObject {
                 self?.sendCall(number, subID: sim, to: self?.phoneApps.boundPhone)
             }, message: { self?.showMessagesApp(address: $0) }, callAction: { self?.performRemoteCallAction($0) })
         }
-        windows.choices = { [weak self] in self?.phoneAppsChoices() ?? [] }
+        windows.choices = { [weak self] in
+            guard let self else { return [] }
+            let choices = self.phoneAppsChoices()
+            // TLN-0021: a paired device left out of the picker is said, with what its platform looked like.
+            let shown = Set(choices.map(\.deviceID))
+            for id in self.registry.trustedDeviceIDs where !shown.contains(id) {
+                self.diagnostics.record(category: "phone_apps", event: "picker_left_out", outcome: "not_android", peer: id,
+                                        data: ["record": self.registry.device(id)?.platform, "advert": self.registry.presence[id]?.platform])
+            }
+            return choices
+        }
         windows.choose = { [weak self] in self?.choosePhoneAppsPhone($0) }
         phoneAppsWindowsStorage = windows
         return windows
@@ -2380,10 +2390,23 @@ final class PairingCoordinator: ObservableObject {
 
     /// The phones the windows can show (paired Android phones), for the picker; connected first.
     func phoneAppsChoices() -> [PhoneAppsChoice] {
-        registry.trustedDeviceIDs.filter { registry.device($0)?.platform == "android" }
+        registry.trustedDeviceIDs.filter(isPhoneAppsPhone)
             .map { PhoneAppsChoice(deviceID: $0, name: displayName($0), connected: phoneAppsReachable($0)) }
             .sorted { ($0.connected ? 0 : 1, $0.name) < ($1.connected ? 0 : 1, $1.name) }
     }
+
+    /// TLN-0021: an Android phone by its pin record, else by its discovery advert (a record written
+    /// without a platform stays without one), else because it answered these windows before. The
+    /// phone shown is always a choice, so the picker can always switch back to it.
+    private func isPhoneAppsPhone(_ deviceID: String) -> Bool {
+        DevicePlatform(hint: registry.device(deviceID)?.platform) == .android
+            || DevicePlatform(hint: registry.presence[deviceID]?.platform) == .android
+            || phoneAppsAnswered.contains(deviceID)
+            || deviceID == phoneApps.boundPhone
+    }
+
+    /// Phones that answered a Phone & Messages request in this run (TLN-0021).
+    private var phoneAppsAnswered: Set<String> = []
 
     /// The picker (ux 2026-11-24): another phone, never while a text is on its way.
     func choosePhoneAppsPhone(_ phone: String) {
@@ -2493,6 +2516,7 @@ final class PairingCoordinator: ObservableObject {
             return
         }
         diagnostics.record(category: "phone_apps", event: "answer_received", outcome: "wifi", peer: deviceID, data: ["kind": message.kind])
+        phoneAppsAnswered.insert(deviceID)
         phoneApps.receive(kind: message.kind, data: data)
     }
 
