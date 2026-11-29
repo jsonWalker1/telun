@@ -465,8 +465,11 @@ final class PhoneAppsStore: ObservableObject {
         }
     }
 
+    /// TLN-0020: told when a list is asked for with no phone bound (nothing can be sent).
+    var noPhoneBound: ((String) -> Void)?
+
     func refresh(_ what: String, threadID: Int64? = nil, before: Date? = nil) {
-        guard let phone = boundPhone else { status[key(what, threadID)] = .unavailable; return }
+        guard let phone = boundPhone else { noPhoneBound?(what); status[key(what, threadID)] = .unavailable; return }
         let requestID = UUID().uuidString.lowercased()
         var payload: [String: Any] = ["version": 1, "what": what, "requestId": requestID]
         if let threadID { payload["threadId"] = threadID }

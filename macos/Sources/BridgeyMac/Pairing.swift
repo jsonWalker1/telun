@@ -2404,12 +2404,31 @@ final class PairingCoordinator: ObservableObject {
     private func preparePhoneApps(_ phone: String?) -> Bool {
         guard settings.phoneAppsEnabled else { return false }
         phoneApps.send = { [weak self] phone, kind, payload in
-            guard let self, self.settings.phoneAppsEnabled, phone == self.phoneApps.boundPhone,
-                  let data = try? JSONSerialization.data(withJSONObject: payload),
-                  // A photo's pieces need the session; over the BLE link a message is at most 8 KiB.
-                  data.count <= (self.phoneApps.onWifi(phone) ? 48_000 : BleWire.maxMessagePlaintext) else { return false }
+            guard let self else { return false }
+            // TLN-0020: every request says whether and how it left, or why not (kind and list only).
+            let what = payload["what"] as? String
+            let bound = self.phoneApps.boundPhone.map { String($0.prefix(8)) }
+            let diagnostics = self.diagnostics
+            func notSent(_ reason: String) -> Bool {
+                diagnostics.record(category: "phone_apps", event: "request_not_sent", outcome: reason, peer: phone,
+                                   data: ["kind": kind, "what": what, "bound": bound])
+                return false
+            }
+            guard self.settings.phoneAppsEnabled else { return notSent("labs_off") }
+            guard phone == self.phoneApps.boundPhone else { return notSent("not_bound_phone") }
+            guard let data = try? JSONSerialization.data(withJSONObject: payload) else { return notSent("invalid") }
+            // A photo's pieces need the session; over the BLE link a message is at most 8 KiB.
+            let onWifi = self.phoneApps.onWifi(phone)
+            guard data.count <= (onWifi ? 48_000 : BleWire.maxMessagePlaintext) else { return notSent("too_large") }
             // Its session when connected, else its BLE link (PeerDelivery); never another phone.
-            return self.send(to: phone, kind: kind, payload: data, deliveryClass: .smallControl)
+            let sent = self.send(to: phone, kind: kind, payload: data, deliveryClass: .smallControl)
+            guard sent else { return notSent("unreachable") }
+            self.diagnostics.record(category: "phone_apps", event: "request_sent", outcome: onWifi ? "wifi" : "link", peer: phone,
+                                    data: ["kind": kind, "what": what])
+            return true
+        }
+        phoneApps.noPhoneBound = { [weak self] what in
+            self?.diagnostics.record(category: "phone_apps", event: "request_not_sent", outcome: "no_phone_bound", data: ["what": what])
         }
         phoneApps.onWifi = { [weak self] phone in
             guard let self else { return false }
@@ -2460,11 +2479,20 @@ final class PairingCoordinator: ObservableObject {
     /// `phone.page`, `phone.changed`, `sms.sent`: only from the phone the windows show.
     private func receivePhoneApps(_ message: PairingMessage, current: Session) {
         // The phone the windows show, on its own session, routed or not (F1/F4).
-        guard settings.phoneAppsEnabled, message.sessionId == current.id,
-              let deviceID = peers.connectedDeviceID(of: current), deviceID == phoneApps.boundPhone,
-              let key = current.pairingKey, let id = message.messageId, current.acceptMessageID(id),
+        let deviceID = peers.connectedDeviceID(of: current)
+        guard settings.phoneAppsEnabled, message.sessionId == current.id, let deviceID, deviceID == phoneApps.boundPhone else {
+            // TLN-0020: an answer dropped here is said (labs off, another phone shown, another session).
+            diagnostics.record(category: "phone_apps", event: "answer_ignored", outcome: settings.phoneAppsEnabled ? "not_bound_phone" : "labs_off",
+                               peer: deviceID, data: ["kind": message.kind])
+            return
+        }
+        guard let key = current.pairingKey, let id = message.messageId, current.acceptMessageID(id),
               let nonce = message.nonce, let ciphertext = message.ciphertext,
-              let data = try? decrypt(nonce: nonce, ciphertext: ciphertext, key: key), data.count <= 60_000 else { return }
+              let data = try? decrypt(nonce: nonce, ciphertext: ciphertext, key: key), data.count <= 60_000 else {
+            diagnostics.record(category: "phone_apps", event: "answer_ignored", outcome: "invalid", peer: deviceID, data: ["kind": message.kind])
+            return
+        }
+        diagnostics.record(category: "phone_apps", event: "answer_received", outcome: "wifi", peer: deviceID, data: ["kind": message.kind])
         phoneApps.receive(kind: message.kind, data: data)
     }
 
