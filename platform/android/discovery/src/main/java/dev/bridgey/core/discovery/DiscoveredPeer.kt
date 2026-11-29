@@ -50,5 +50,7 @@ interface DiscoveryService {
     val peers: kotlinx.coroutines.flow.StateFlow<List<DiscoveredPeer>>
     fun start()
     fun stop()
+    /** Resolves every known peer again: an address can change while its service stays (DHCP renew). */
+    fun refresh() {}
 }
 

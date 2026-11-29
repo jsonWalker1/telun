@@ -83,7 +83,8 @@ func linkOffered(sessionUp: Bool, linkReady: Bool, peerTookFeature: Bool, locall
 
 /// The notice shown when a feature that needs the TCP session is used while only the BLE link is up.
 func wifiRequiredNotice(peerName: String) -> String {
-    "This needs Wi-Fi. Connect \(peerName) to the same Wi-Fi network as this Mac."
+    // TLN-0018: the usual cause is a Wi-Fi link that is reconnecting, not a phone off the network.
+    "This needs Wi-Fi. \(peerName) is connected over Bluetooth only right now; \(ProductName.display) reconnects over Wi-Fi by itself. Try again in a moment, or check that \(peerName) is on the same Wi-Fi as this Mac."
 }
 
 /// Clipboard kinds over BLE; over TCP they correlate by the envelope messageId, which BLE lacks.

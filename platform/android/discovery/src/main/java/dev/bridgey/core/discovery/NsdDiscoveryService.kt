@@ -107,9 +107,11 @@ class NsdDiscoveryService(
         }
         override fun onServiceFound(info: NsdServiceInfo) {
             if (info.serviceName == registeredServiceName) return
+            browsed[info.serviceName] = info
             resolve(info)
         }
         override fun onServiceLost(info: NsdServiceInfo) {
+            browsed.remove(info.serviceName)
             found.remove(info.serviceName)
             emitPeers()
             Log.i(TAG, "DISCOVERY peer lost service=${info.serviceName}")
@@ -117,6 +119,24 @@ class NsdDiscoveryService(
     }
 
     private val registeredServiceName = "Bridgey-${identity.deviceId.take(8)}"
+
+    /** Every service browsing reported, to resolve again (refresh); a resolve alone never repeats. */
+    private val browsed = java.util.concurrent.ConcurrentHashMap<String, NsdServiceInfo>()
+    private var lastRefreshElapsedMs = 0L
+
+    /**
+     * TLN-0018: a Mac that got a new address (Wi-Fi rejoined, new DHCP lease) keeps its service, so
+     * browsing reports nothing and the phone dialled the old address for good (EHOSTUNREACH). A
+     * failed dial asks for this: every known service is resolved again, at most every 10 s.
+     */
+    @Synchronized
+    override fun refresh() {
+        val now = SystemClock.elapsedRealtime()
+        if (!running || now - lastRefreshElapsedMs < REFRESH_MIN_INTERVAL_MS) return
+        lastRefreshElapsedMs = now
+        Log.i(TAG, "DISCOVERY refresh: resolving ${browsed.size} service(s) again")
+        browsed.values.forEach(::resolve)
+    }
 
     @Synchronized
     override fun start() {
@@ -160,6 +180,7 @@ class NsdDiscoveryService(
         runCatching { multicastLock?.release() }
         multicastLock = null
         found.clear()
+        browsed.clear()
         emitPeers()
     }
 
@@ -361,6 +382,7 @@ class NsdDiscoveryService(
         private const val RESOLVE_RETRY_MS = 400L
         private const val RESOLVE_TIMEOUT_MS = 10_000L
         private const val REREGISTER_DELAY_MS = 750L
+        private const val REFRESH_MIN_INTERVAL_MS = 10_000L
     }
 }
 

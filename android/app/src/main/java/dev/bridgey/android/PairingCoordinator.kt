@@ -1214,7 +1214,11 @@ class PairingCoordinator(
                         "connect", "tcp_failed", classifyConnectFailure(it).token, peer = expectedDeviceId, attempt = shadowAttempt,
                         data = mapOf("error" to it.javaClass.simpleName),
                     )
-                    if (expectedDeviceId != null && expectedDeviceId in registry.trustedDeviceIds()) scheduleReconnect(expectedDeviceId)
+                    if (expectedDeviceId != null && expectedDeviceId in registry.trustedDeviceIds()) {
+                        // TLN-0018: the address may be old (the Mac rejoined Wi-Fi): resolve it again.
+                        onDialFailed?.invoke()
+                        scheduleReconnect(expectedDeviceId)
+                    }
                     refreshState()
                 }
         }
@@ -4995,6 +4999,9 @@ class PairingCoordinator(
      * and that device is dialled again via discovery (Reliability.kt's reconnectDelayMillis).
      * One device's retries never affect another device.
      */
+    /** TLN-0018: set by the app to refresh discovery after a failed dial to a trusted peer. */
+    var onDialFailed: (() -> Unit)? = null
+
     private fun scheduleReconnect(deviceId: String) {
         val attempt = reconnectAttempts[deviceId] ?: 0
         reconnectAttempts[deviceId] = (attempt + 1).coerceAtMost(30)

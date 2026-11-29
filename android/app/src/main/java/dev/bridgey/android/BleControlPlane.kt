@@ -103,7 +103,8 @@ internal fun bluetoothOnlyNote(peerName: String, capabilitiesKnown: Boolean): St
 
 /** The notice shown when a feature that needs the TCP session is used while only the BLE link is up. */
 internal fun wifiRequiredNotice(peerName: String) =
-    "This needs Wi-Fi. Connect this phone to the same Wi-Fi network as $peerName."
+    // TLN-0018: the usual cause is a Wi-Fi link that is reconnecting, not a phone off the network.
+    "This needs Wi-Fi. $peerName is connected over Bluetooth only right now; ${ProductName.DISPLAY} reconnects over Wi-Fi by itself. Try again in a moment, or check that this phone is on the same Wi-Fi as $peerName."
 
 /** Clipboard kinds carried over BLE; their TCP correlation is the envelope messageId, which BLE lacks. */
 internal val BLE_CLIPBOARD_KINDS = setOf("clipboard.update", "clipboard.rich", "clipboard.ack", "clipboard.rejected")

@@ -59,6 +59,7 @@ class BridgeyApplication : Application() {
         val local = LocalDevice(deviceId, deviceName, LocalDevice.deviceTypeFor(resources.configuration.smallestScreenWidthDp))
         pairing = PairingCoordinator(this, local.deviceId, local.name, settings = settings)
         discovery = NsdDiscoveryService(this, LocalDiscoveryIdentity(local.deviceId, local.name, local.deviceType))
+        pairing.onDialFailed = { discovery.refresh() }
         photoSync = PhotoSyncManager(this, pairing, settings, applicationScope)
         pocketGuard = PocketGuard(this)
         applicationScope.launch {
