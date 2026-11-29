@@ -33,5 +33,14 @@
                 <action android:name="dev.bridgey.identity.TEST_DELETE_KEY" />
             </intent-filter>
         </receiver>
+        <!-- RemoteNotification spec OQ1: does postTime grow on an update of the same notification? Shell only (DUMP). -->
+        <receiver
+            android:name=".PostTimeProbeReceiver"
+            android:exported="true"
+            android:permission="android.permission.DUMP">
+            <intent-filter>
+                <action android:name="dev.bridgey.diag.POSTTIME_PROBE" />
+            </intent-filter>
+        </receiver>
     </application>
 </manifest>
