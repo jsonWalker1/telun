@@ -5144,7 +5144,7 @@ final class PairingCoordinator: ObservableObject {
         // TLN-0005: the notch's panel sits above the menu bar and, open on the same screen, took the
         // alert's clicks (the keyboard still worked). The alert goes above it.
         alert.window.level = NotchLevels.aboveNotch
-        let response = alert.runModal()
+        let response = NotchModal.run { alert.runModal() }
         let remember = alert.suppressionButton?.state == .on
         let clearBehavior: NotificationClearBehavior = clear ? .clear : .keep
         switch response {

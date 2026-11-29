@@ -9,6 +9,21 @@ enum NotchLevels {
     static let aboveNotch = NSWindow.Level(rawValue: NSWindow.Level.mainMenu.rawValue + 3)
 }
 
+/// TLN-0022: a Telun dialog opened from a notification (the click choice, the Mac app picker). The
+/// island closes and steps aside while one is up - an open panel ignores the level it is given, and
+/// the open overview above it took its clicks - and comes back when the last one ends.
+@MainActor
+enum NotchModal {
+    static let began = Notification.Name("dev.bridgey.notch.modalBegan")
+    static let ended = Notification.Name("dev.bridgey.notch.modalEnded")
+
+    static func run<T>(_ body: () -> T) -> T {
+        NotificationCenter.default.post(name: began, object: nil)
+        defer { NotificationCenter.default.post(name: ended, object: nil) }
+        return body()
+    }
+}
+
 /// Notch island, step N0 (docs/reskin.md §4.1): one borderless, non-activating panel at the top of
 /// the screen with a notch. It draws one black shape continuous with the hardware notch and animates
 /// it with springs; at rest nothing runs. Opt-in (General › Notch island (beta)), default off; other
@@ -76,6 +91,26 @@ final class NotchIslandController {
         observers.append(NotificationCenter.default.addObserver(
             forName: NSApplication.didChangeScreenParametersNotification, object: nil, queue: .main
         ) { [weak self] _ in Task { @MainActor in self?.rebuild() } })
+        // TLN-0022: out of the way of a Telun dialog, back when the last one ends. Synchronous: the
+        // dialog's modal loop starts right after the post.
+        observers.append(NotificationCenter.default.addObserver(forName: NotchModal.began, object: nil, queue: nil) { [weak self] _ in
+            MainActor.assumeIsolated { self?.modalChanged(+1) }
+        })
+        observers.append(NotificationCenter.default.addObserver(forName: NotchModal.ended, object: nil, queue: nil) { [weak self] _ in
+            MainActor.assumeIsolated { self?.modalChanged(-1) }
+        })
+    }
+
+    private var modalDepth = 0
+
+    private func modalChanged(_ delta: Int) {
+        let before = modalDepth
+        modalDepth = max(0, modalDepth + delta)
+        if before == 0, modalDepth > 0 {
+            panels.forEach { $0.collapse(); $0.orderOut(nil) }
+        } else if before > 0, modalDepth == 0 {
+            panels.forEach { $0.orderFrontRegardless() }
+        }
     }
 
     /// One panel per screen while the setting is on: the real notch where there is one, and (with

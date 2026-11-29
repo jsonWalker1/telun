@@ -234,7 +234,7 @@ final class NotificationActionSettings: ObservableObject {
         panel.canChooseDirectories = false
         NSApp.activate(ignoringOtherApps: true)
         panel.level = NotchLevels.aboveNotch // TLN-0005, as the alert that opens it
-        guard panel.runModal() == .OK, let url = panel.url,
+        guard NotchModal.run({ panel.runModal() }) == .OK, let url = panel.url,
               let bundle = Bundle(url: url), let identifier = bundle.bundleIdentifier else { return nil }
         let name = (bundle.object(forInfoDictionaryKey: "CFBundleDisplayName") as? String)
             ?? (bundle.object(forInfoDictionaryKey: "CFBundleName") as? String)
