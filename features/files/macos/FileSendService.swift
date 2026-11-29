@@ -112,7 +112,8 @@ final class FileSendServiceProvider: NSObject {
             error.pointee = "\(ProductName.display) sends files only, not folders or unreadable items." as NSString
             return
         }
-        DispatchQueue.main.async { [weak self] in
+        // TLN-0027: the chooser is modal; from the run loop, so sessions keep running while it is open.
+        MainRunLoop.perform { [weak self] in
             self?.present(request.files, rejected: request.rejected, deadline: Date().addingTimeInterval(Self.peerWait))
         }
     }
@@ -128,7 +129,11 @@ final class FileSendServiceProvider: NSObject {
         let request = FileSendRequest.partition(urls, isRegularReadableFile: Self.isRegularReadableFile)
         NSLog("FILES share request files=%d skipped=%d", request.files.count, request.rejected.count)
         guard !request.files.isEmpty else { return }
-        present(request.files, rejected: request.rejected, deadline: Date().addingTimeInterval(Self.peerWait))
+        presenting = true // until present() takes over: a second share meanwhile is still dropped
+        // TLN-0027: the chooser is modal; from the run loop, so sessions keep running while it is open.
+        MainRunLoop.perform { [weak self] in
+            self?.present(request.files, rejected: request.rejected, deadline: Date().addingTimeInterval(Self.peerWait))
+        }
     }
 
     private var presenting = false
@@ -165,7 +170,7 @@ final class FileSendServiceProvider: NSObject {
         presenting = true
         defer { if plan != .noDestination || Date() >= deadline { presenting = false } }
         if plan == .noDestination && Date() < deadline {
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { [weak self] in
+            MainRunLoop.perform(after: 0.5) { [weak self] in
                 self?.present(files, rejected: rejected, deadline: deadline)
             }
             return

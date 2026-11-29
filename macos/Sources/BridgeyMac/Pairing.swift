@@ -1931,8 +1931,9 @@ final class PairingCoordinator: ObservableObject {
         guard fileTargetAvailable(deviceID) else { return }
         // MenuBarExtra closes its transient window after invoking the action.
         // Present the picker on the next run-loop turn as an app-modal panel so
-        // an LSUIElement app can reliably bring it in front of other windows.
-        DispatchQueue.main.async { [weak self] in
+        // an LSUIElement app can reliably bring it in front of other windows (TLN-0027: from the run
+        // loop, so sessions keep running while it is open).
+        MainRunLoop.perform { [weak self] in
             guard let self else { return }
             NSApp.activate(ignoringOtherApps: true)
             let panel = NSOpenPanel()
@@ -2000,7 +2001,7 @@ final class PairingCoordinator: ObservableObject {
         DispatchQueue.global(qos: .userInitiated).async {
             payload["persistentLog"] = persistentLog()
             guard let report = try? JSONSerialization.data(withJSONObject: payload, options: [.prettyPrinted, .sortedKeys]) else { return }
-            DispatchQueue.main.async { Self.saveDiagnostics(report) }
+            MainRunLoop.perform { Self.saveDiagnostics(report) } // TLN-0027: a save panel follows
         }
     }
 
@@ -2109,7 +2110,7 @@ final class PairingCoordinator: ObservableObject {
         fileTransferStatus = "Preparing \(name)…"
         DispatchQueue.global(qos: .userInitiated).async { [weak self] in
             let plan = FolderSend.plan(folder)
-            DispatchQueue.main.async {
+            MainRunLoop.perform { // TLN-0027: the "too large" alert may follow
                 guard let self else { return }
                 switch plan {
                 case .empty:
@@ -3272,7 +3273,7 @@ final class PairingCoordinator: ObservableObject {
     /// The explicit BLE test path (Diagnostics): pings every BLE link and reports the round trips.
     func testBleLinks() {
         guard let bleCentral else { return }
-        bleCentral.testLinks { [weak self] results in
+        bleCentral.testLinks { [weak self] results in MainRunLoop.perform { // TLN-0027: an alert follows
             guard let self else { return }
             let lines = results.map { result in
                 let name = self.registry.device(result.deviceID)?.name ?? String(result.deviceID.prefix(8))
@@ -3282,7 +3283,7 @@ final class PairingCoordinator: ObservableObject {
             alert.messageText = "BLE Link Test"
             alert.informativeText = lines.isEmpty ? "No authenticated BLE link." : lines.joined(separator: "\n")
             alert.runModal()
-        }
+        } }
     }
 
     /// P5: Media Continuity messages from a phone over its authenticated BLE link. Same checks and
@@ -5228,8 +5229,11 @@ final class PairingCoordinator: ObservableObject {
                                               content: content, clear: success && decision.clears)
             }
         case let .ask(clear):
-            askNotificationClick(identifier: identifier, notificationID: notificationID, deviceID: deviceID, content: content,
-                                 context: context, phoneOpenToken: phoneOpenToken, clear: clear)
+            // TLN-0027: the choice is modal; opened from the run loop, not inside this main-actor job.
+            MainRunLoop.perform { [weak self] in
+                self?.askNotificationClick(identifier: identifier, notificationID: notificationID, deviceID: deviceID, content: content,
+                                           context: context, phoneOpenToken: phoneOpenToken, clear: clear)
+            }
         }
     }
 
@@ -5668,8 +5672,9 @@ final class PairingCoordinator: ObservableObject {
             }
         case let .ask(clear):
             // HW 2026-11-25: run inside the notch's click (a non-activating panel), the alert took the
-            // keyboard but never a mouse click. It opens once the click is over, with Telun active.
-            DispatchQueue.main.async { [weak self] in
+            // keyboard but never a mouse click. It opens once the click is over, with Telun active
+            // (TLN-0027: from the run loop, so sessions keep running while it is open).
+            MainRunLoop.perform { [weak self] in
                 NSApp.activate(ignoringOtherApps: true)
                 self?.askNotificationClick(identifier: item.id, notificationID: item.notificationID, deviceID: item.deviceID,
                                            content: content, context: context, phoneOpenToken: item.openToken, clear: clear)

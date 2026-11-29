@@ -32,7 +32,7 @@ final class TextSendServiceProvider: NSObject {
             error.pointee = ClipboardSensitivity.refusal as NSString
             return
         }
-        DispatchQueue.main.async { [weak self] in self?.send(text) }
+        MainRunLoop.perform { [weak self] in self?.send(text) } // TLN-0027: a modal confirmation follows
     }
 
     private func send(_ text: String) {
