@@ -1019,6 +1019,18 @@ class PairingCoordinator(
         if (blePermissionWatch.update(blePermissionsMissing())) synchronized(bleLock) { blePeripheral }?.permissionGranted()
     }
 
+    /** PROD-30 (A): Android 8–9 without storage permission cannot save received files (the UI asks for it). */
+    fun filesNeedStorage(): Boolean = !LegacyDownloads.canReceive(appContext)
+
+    private var filesCouldReceive: Boolean? = null
+
+    /** PROD-30 (A): a storage grant or revoke changes what this phone reports for files. */
+    fun storagePermissionChanged() {
+        val now = LegacyDownloads.canReceive(appContext)
+        if (filesCouldReceive != null && filesCouldReceive != now) sendFeatureState()
+        filesCouldReceive = now
+    }
+
     /** D2: the BLE transport runs here but cannot start without "Nearby devices" (the UI asks for it). */
     fun bleNeedsNearbyDevices(): Boolean = synchronized(bleLock) { blePeripheral } != null && blePermissionsMissing()
 
@@ -3959,8 +3971,12 @@ class PairingCoordinator(
             runCatching { Base64.decode(hash, Base64.DEFAULT).size == 32 }.getOrDefault(false).not() ||
             incomingFiles.contains(FileTransferKey(sender, transferId))
         ) return failSession(current, "Invalid file offer")
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) {
-            return failSession(current, "Receiving files requires Android 10 or newer", LinkReason.LOCAL_ERROR)
+        // PROD-30 (A): Android 8–9 save with the storage permission; without it the offer is refused
+        // (files are already reported off), never the whole session closed.
+        if (!LegacyDownloads.canReceive(appContext)) {
+            current.send(Message(kind = "files.rejected", sessionId = current.id, transferId = transferId))
+            sendFeatureState()
+            return
         }
         // A file from a sent folder: its checked path, the top folder renamed once per batch if a
         // folder of that name is already there ("Holiday (2)"), never merged.
@@ -3982,7 +3998,10 @@ class PairingCoordinator(
         }
         val transfer = runCatching {
             IncomingFileTransfer(appContext, transferId, name, mimeType, size, hash, folder, folderBatch)
-        }.getOrElse { return failSession(current, "Could not create file in Downloads", LinkReason.LOCAL_ERROR) }
+        }.getOrElse {
+            android.util.Log.w("Bridgey", "PLUGIN file could not be created in Downloads: ${it.javaClass.simpleName}")
+            return failSession(current, "Could not create file in Downloads", LinkReason.LOCAL_ERROR)
+        }
         val key = FileTransferKey(sender, transferId)
         incomingFiles.insert(key, transfer)
         val status = FileTransferText.receiving(transfer.displayName, displayName(sender), transfer.progress.status(0, force = true).orEmpty())
@@ -4794,7 +4813,11 @@ class PairingCoordinator(
     private fun sendFeatureState(current: Session) {
         if ((peers.phase(current) != PeerSessionPhase.CONNECTED && !current.completion.isHolding()) || current.pairingKey == null) return
         val featureValues = JSONObject()
-        PeerFeatureState.payload(current.remoteDeviceId) { feature, id -> settings.isEnabled(feature, id) }
+        // PROD-30 (A): files are off while this phone cannot save them (Android 8–9 without storage).
+        val canReceiveFiles = LegacyDownloads.canReceive(appContext)
+        PeerFeatureState.payload(current.remoteDeviceId) { feature, id ->
+            settings.isEnabled(feature, id) && (feature != BridgeyFeature.FILES || canReceiveFiles)
+        }
             .forEach { (key, enabled) -> featureValues.put(key, enabled) }
         val payload = JSONObject()
             .put("version", 1)
@@ -5177,7 +5200,7 @@ private class TransferProgress(private val totalBytes: Long) {
     }
 }
 
-@android.annotation.TargetApi(Build.VERSION_CODES.Q)
+/** Android 10+ write through MediaStore.Downloads; 8–9 write a file in Download/Telun ([LegacyDownloads]). */
 private class IncomingFileTransfer(
     private val context: Context,
     val transferId: String,
@@ -5194,6 +5217,8 @@ private class IncomingFileTransfer(
     private val resolver = context.contentResolver
     private val uri: Uri
     private val output: OutputStream
+    /** Android 8–9 only: the file itself (no pending MediaStore row to hide it while it fills). */
+    private val legacyFile: File?
     private val digest = MessageDigest.getInstance("SHA-256")
     var receivedSize = 0L
         private set
@@ -5202,6 +5227,7 @@ private class IncomingFileTransfer(
     companion object {
         /** Whether Download/Telun/<name>/ already holds something (a folder send never merges). */
         fun folderExists(context: Context, name: String): Boolean = runCatching {
+            if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return@runCatching LegacyDownloads.folderExists(name)
             val base = "${Environment.DIRECTORY_DOWNLOADS}/${ProductName.DISPLAY}/$name/"
             context.contentResolver.query(
                 MediaStore.Downloads.EXTERNAL_CONTENT_URI, arrayOf(MediaStore.Downloads._ID),
@@ -5212,6 +5238,16 @@ private class IncomingFileTransfer(
     }
 
     init {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) {
+            val file = LegacyDownloads.create(folder, displayName)
+            legacyFile = file
+            uri = LegacyDownloads.uri(context, file)
+            output = runCatching { java.io.FileOutputStream(file) }.getOrElse {
+                file.delete()
+                error("Could not open download")
+            }
+        } else {
+        legacyFile = null
         val values = ContentValues().apply {
             put(MediaStore.Downloads.DISPLAY_NAME, displayName)
             put(MediaStore.Downloads.MIME_TYPE, mimeType.take(255))
@@ -5224,6 +5260,7 @@ private class IncomingFileTransfer(
         output = resolver.openOutputStream(uri, "w") ?: run {
             resolver.delete(uri, null, null)
             error("Could not open download")
+        }
         }
     }
 
@@ -5242,16 +5279,24 @@ private class IncomingFileTransfer(
         output.close()
         val actual = Base64.encodeToString(digest.digest(), Base64.NO_WRAP)
         if (receivedSize != expectedSize || completionHash != expectedHash || actual != expectedHash) {
-            resolver.delete(uri, null, null)
+            delete()
             return null
         }
-        resolver.update(uri, ContentValues().apply { put(MediaStore.Downloads.IS_PENDING, 0) }, null, null)
+        if (legacyFile != null) {
+            LegacyDownloads.publish(context, legacyFile, mimeType)
+        } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            resolver.update(uri, ContentValues().apply { put(MediaStore.Downloads.IS_PENDING, 0) }, null, null)
+        }
         return uri
     }
 
     @Synchronized fun cancel() {
         runCatching { output.close() }
-        resolver.delete(uri, null, null)
+        delete()
+    }
+
+    private fun delete() {
+        if (legacyFile != null) legacyFile.delete() else resolver.delete(uri, null, null)
     }
 
     private fun sanitize(name: String): String {

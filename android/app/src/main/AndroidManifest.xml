@@ -47,6 +47,8 @@
     <uses-permission android:name="android.permission.READ_MEDIA_IMAGES" />
     <uses-permission android:name="android.permission.READ_MEDIA_VIDEO" />
     <uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE" android:maxSdkVersion="32" />
+    <!-- PROD-30 (A): Android 8-9 save received files to Download/Telun (10+ use MediaStore). -->
+    <uses-permission android:name="android.permission.WRITE_EXTERNAL_STORAGE" android:maxSdkVersion="28" />
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
     <!-- Pocket Mode's touch guard: a fully transparent, non-rendering overlay window that only
          intercepts touches while Screen Share is active and the feature is explicitly opted in.

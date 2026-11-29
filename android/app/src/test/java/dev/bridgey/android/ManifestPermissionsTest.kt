@@ -43,6 +43,8 @@ class ManifestPermissionsTest {
                 "android.permission.READ_MEDIA_IMAGES",
                 "android.permission.READ_MEDIA_VIDEO",
                 "android.permission.READ_EXTERNAL_STORAGE",
+                // PROD-30 (A): received files on Android 8-9 only (maxSdkVersion 28).
+                "android.permission.WRITE_EXTERNAL_STORAGE",
                 "android.permission.RECEIVE_BOOT_COMPLETED",
                 "android.permission.SYSTEM_ALERT_WINDOW",
                 "android.permission.ACCESS_NOTIFICATION_POLICY",
