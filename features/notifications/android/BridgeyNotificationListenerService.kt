@@ -205,7 +205,9 @@ class BridgeyNotificationListenerService : NotificationListenerService() {
             )
             markForwarded(notificationId)
             val now = android.os.SystemClock.elapsedRealtime()
-            lastForwardedAtMillis[notificationId] = now
+            // TLN-0017: a reconnect re-post is not news to the Mac (only one missed while away is):
+            // it must not make every notification "too recent" for a Clear All for a minute.
+            if (!resync || notificationId in missedIds) lastForwardedAtMillis[notificationId] = now
             if (lastForwardedAtMillis.size > MAX_TRACKED_FORWARDED_NOTIFICATIONS) {
                 lastForwardedAtMillis.entries.removeIf { now - it.value >= MAC_CLEAR_ALL_FRESHNESS_MILLIS }
             }

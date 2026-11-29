@@ -5,9 +5,15 @@ import SwiftUI
 /// overview. Three groups, then "Show All (N)". A click does what a click in Notification Center does:
 /// the app's rule in Settings ▸ Notification click actions (user 2026-11-24); the chevron opens a group here (its last five messages and a
 /// Reply field when the app offers one). Dismiss also clears it on the phone; there is no global
-/// Clear All here.
+/// Clear All here. TLN-0017 (ux 2026-11-29): with two or more phones, one section per phone under
+/// its name, the notch's selected phone first; a phone that is not connected stays, folded.
 struct NotchStackSection: View {
     let stack: NotificationStack
+    /// The phone the notch has selected: its section comes first (nothing is hidden).
+    let selectedDeviceID: String?
+    let deviceName: (String) -> String
+    /// Connected over Wi-Fi or Bluetooth: a dismiss reaches it now.
+    let isConnected: (String) -> Bool
     let actions: AppActions
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -15,22 +21,46 @@ struct NotchStackSection: View {
     @State private var showAll = false
     @State private var hovered: String?
     @State private var reply = ""
+    /// Sections of phones that are not connected, opened by the user (folded otherwise).
+    @State private var openedDevices: Set<String> = []
 
     private static let collapsedGroups = 3
     private static let messagesPerGroup = 5
 
-    private var groups: [PhoneNotificationGroup] {
-        showAll ? stack.groups : Array(stack.groups.prefix(Self.collapsedGroups))
+    private var sections: [PhoneNotificationSection] { stack.sections(selected: selectedDeviceID) }
+
+    private func visible(_ groups: [PhoneNotificationGroup]) -> [PhoneNotificationGroup] {
+        showAll ? groups : Array(groups.prefix(Self.collapsedGroups))
+    }
+
+    /// Groups past the first three of each shown section ("Show N More").
+    private var hiddenCount: Int {
+        sections.filter(shown).reduce(0) { $0 + max(0, $1.groups.count - Self.collapsedGroups) }
+    }
+
+    private func shown(_ section: PhoneNotificationSection) -> Bool {
+        sections.count == 1 || isConnected(section.deviceID) || openedDevices.contains(section.deviceID)
     }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 2) {
-            ForEach(groups) { group in
-                row(group)
-                if expanded == group.id { detail(group) }
+            // One phone: exactly as before, no header.
+            ForEach(sections) { section in
+                VStack(alignment: .leading, spacing: 2) {
+                    if sections.count > 1 { header(section) }
+                    if shown(section) {
+                        ForEach(visible(section.groups)) { group in
+                            row(group)
+                            if expanded == group.id { detail(group) }
+                        }
+                    }
+                }
+                .padding(.bottom, sections.count > 1 ? 6 : 0)
+                .accessibilityElement(children: .contain)
+                .accessibilityLabel(deviceName(section.deviceID))
             }
-            if stack.groups.count > Self.collapsedGroups {
-                Button(showAll ? "Show Less" : "Show \(stack.groups.count - Self.collapsedGroups) More") { showAll.toggle() }
+            if hiddenCount > 0 || showAll {
+                Button(showAll ? "Show Less" : "Show \(hiddenCount) More") { showAll.toggle() }
                     .buttonStyle(.plain)
                     .font(.caption)
                     .foregroundStyle(Ink.muted)
@@ -97,8 +127,9 @@ struct NotchStackSection: View {
                     .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
-            .help("Dismiss here and on your phone")
-            .accessibilityLabel("Dismiss \(newest.title) on Mac and phone")
+            .help(isConnected(newest.deviceID) ? "Dismiss here and on \(deviceName(newest.deviceID))"
+                                                : "Dismiss here; clears on \(deviceName(newest.deviceID)) when it reconnects")
+            .accessibilityLabel("Dismiss \(newest.title) on Mac and \(deviceName(newest.deviceID))")
             .opacity(hovered == group.id || NSWorkspace.shared.isVoiceOverEnabled ? 1 : 0)
         }
         .onHover { hovered = $0 ? group.id : (hovered == group.id ? nil : hovered) }
@@ -106,7 +137,7 @@ struct NotchStackSection: View {
             if newest.openToken != nil { Button("Open on Phone") { actions.openPhoneNotification(newest) } }
             Button("Dismiss") { dismiss(group) }
         }
-        .accessibilityLabel("\(newest.applicationName), \(newest.title), \(group.items.count) \(group.items.count == 1 ? "notification" : "notifications")")
+        .accessibilityLabel(rowLabel(group))
         .accessibilityAction(named: "Dismiss") { dismiss(group) }
         .accessibilityAction(named: "Show Messages") { toggle(group) }
         .help("Open")
@@ -157,6 +188,60 @@ struct NotchStackSection: View {
 
     private func dismiss(_ group: PhoneNotificationGroup) {
         if expanded == group.id { expanded = nil }
+        announceQueued(group.newest.deviceID)
         actions.dismissPhoneNotifications(group.items)
+    }
+
+    private func dismissAll(_ section: PhoneNotificationSection) {
+        if section.groups.contains(where: { $0.id == expanded }) { expanded = nil }
+        announceQueued(section.deviceID)
+        actions.dismissPhoneNotifications(section.groups.flatMap(\.items))
+    }
+
+    /// A phone that is not connected clears them when it reconnects: said, never silent.
+    private func announceQueued(_ deviceID: String) {
+        guard !isConnected(deviceID) else { return }
+        NSAccessibility.post(element: NSApp as Any, notification: .announcementRequested,
+                             userInfo: [.announcement: "Will clear on \(deviceName(deviceID)) when it reconnects",
+                                        .priority: NSAccessibilityPriorityLevel.medium.rawValue])
+    }
+
+    private func rowLabel(_ group: PhoneNotificationGroup) -> String {
+        let newest = group.newest
+        let count = "\(group.items.count) \(group.items.count == 1 ? "notification" : "notifications")"
+        let base = "\(newest.applicationName), \(newest.title), \(count)"
+        guard sections.count > 1 else { return base }
+        return "\(deviceName(newest.deviceID)), \(base)" + (isConnected(newest.deviceID) ? "" : ", not connected")
+    }
+
+    /// The phone's name; a phone that is not connected says so, and its count while folded.
+    private func header(_ section: PhoneNotificationSection) -> some View {
+        let name = deviceName(section.deviceID)
+        let connected = isConnected(section.deviceID)
+        let open = shown(section)
+        let title = connected ? name : open ? "\(name) · Not connected" : "\(name) · Not connected · \(section.count)"
+        return Button {
+            guard !connected else { return }
+            if openedDevices.contains(section.deviceID) { openedDevices.remove(section.deviceID) } else { openedDevices.insert(section.deviceID) }
+        } label: {
+            HStack(spacing: 4) {
+                Text(title)
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(Ink.muted)
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+                if !connected {
+                    Image(systemName: open ? "chevron.up" : "chevron.down")
+                        .font(.system(size: 8, weight: .semibold)).foregroundStyle(Ink.muted)
+                }
+                Spacer(minLength: 0)
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .help(connected ? name : open ? "Hide" : "Show notifications from \(name)")
+        .contextMenu { Button("Dismiss All from \(name)") { dismissAll(section) } }
+        .accessibilityAddTraits(.isHeader)
+        .accessibilityAction(named: "Dismiss All") { dismissAll(section) }
     }
 }

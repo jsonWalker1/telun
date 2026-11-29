@@ -70,6 +70,68 @@ struct NotificationStack: Equatable {
         let conversation = item.conversationID.flatMap { $0.isEmpty ? nil : $0 }
         return "\(item.deviceID)|\(item.packageName)|\(conversation ?? "")"
     }
+
+    /// TLN-0017 (ux 2026-11-29): one section per phone, groups never merged across phones. The
+    /// selected phone first, then by each phone's newest message: the selector orders, never hides.
+    func sections(selected: String?) -> [PhoneNotificationSection] {
+        var order: [String] = []
+        var byDevice: [String: [PhoneNotificationGroup]] = [:]
+        for group in groups {
+            let deviceID = group.newest.deviceID
+            if byDevice[deviceID] == nil { order.append(deviceID) }
+            byDevice[deviceID, default: []].append(group)
+        }
+        if let selected, let index = order.firstIndex(of: selected) { order.insert(order.remove(at: index), at: 0) }
+        return order.map { PhoneNotificationSection(deviceID: $0, groups: byDevice[$0]!) }
+    }
+}
+
+/// TLN-0017: one phone's part of the notch stack.
+struct PhoneNotificationSection: Identifiable, Equatable {
+    let deviceID: String
+    let groups: [PhoneNotificationGroup]
+    var id: String { deviceID }
+    var count: Int { groups.reduce(0) { $0 + $1.items.count } }
+}
+
+/// TLN-0017: notifications dismissed in the notch while their phone could not hear it. Each is
+/// dismissed on the phone when the phone shows it again (it knows the id then: a reconnect re-posts
+/// everything), and never comes back here meanwhile. In memory only, bounded per phone.
+struct PendingNotificationDismissals: Equatable {
+    static let maximumPerDevice = 200
+
+    /// Per phone, oldest first.
+    private(set) var ids: [String: [String]] = [:]
+
+    mutating func add(_ notificationIDs: [String], deviceID: String) {
+        var list = ids[deviceID, default: []].filter { !notificationIDs.contains($0) } + notificationIDs
+        if list.count > Self.maximumPerDevice { list.removeFirst(list.count - Self.maximumPerDevice) }
+        ids[deviceID] = list
+    }
+
+    func contains(_ notificationID: String, deviceID: String) -> Bool {
+        ids[deviceID]?.contains(notificationID) == true
+    }
+
+    /// True when it was pending (the caller now dismisses it on the phone).
+    @discardableResult
+    mutating func remove(_ notificationID: String, deviceID: String) -> Bool {
+        guard let list = ids[deviceID], list.contains(notificationID) else { return false }
+        let rest = list.filter { $0 != notificationID }
+        ids[deviceID] = rest.isEmpty ? nil : rest
+        return true
+    }
+
+    /// The phone's complete set: what it no longer has needs no dismiss.
+    mutating func sync(deviceID: String, keeping notificationIDs: Set<String>) {
+        guard let list = ids[deviceID] else { return }
+        let rest = list.filter(notificationIDs.contains)
+        ids[deviceID] = rest.isEmpty ? nil : rest
+    }
+
+    mutating func removeDevice(_ deviceID: String) {
+        ids[deviceID] = nil
+    }
 }
 
 /// What the notch says for messages that alerted on the phone while no Mac was connected: one of

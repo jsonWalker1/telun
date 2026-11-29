@@ -287,7 +287,17 @@ struct NotchOverviewView: View {
                 }
                 if !state.recentFiles.isEmpty { recentFiles }
                 // PROD-10: with the notch on, the phone's shade is here; history shows only without it.
-                if showsStack { NotchStackSection(stack: state.notificationStack, actions: actions) }
+                if showsStack {
+                    // TLN-0017: every phone's notifications, each under its name (the selector orders them).
+                    let state = self.state
+                    NotchStackSection(
+                        stack: state.notificationStack,
+                        selectedDeviceID: selected?.id,
+                        deviceName: { id in state.device(id)?.item.name ?? state.pairedDevices.first { $0.id == id }?.name ?? "Phone" },
+                        isConnected: { id in state.device(id)?.item.isConnected == true },
+                        actions: actions
+                    )
+                }
                 else if showsNotifications { notifications }
             }
             .contentShape(Rectangle())

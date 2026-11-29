@@ -73,4 +73,56 @@ final class NotificationStackTests: XCTestCase {
         XCTAssertEqual(missedNotificationMoment([("WhatsApp", "Jana"), ("Gmail", "Petr"), ("Gmail", "Eva")]).map { "\($0.app)|\($0.sender)" },
                        "Phone|3 while away")
     }
+
+    // MARK: TLN-0017: per phone, queued dismissals
+
+    func testSectionsKeepEachPhoneApartNewestPhoneFirst() {
+        var stack = NotificationStack()
+        stack.upsert(item("a", device: "huawei", at: 1))
+        stack.upsert(item("b", device: "samsung", at: 2))
+        stack.upsert(item("c", device: "huawei", at: 3))
+        let sections = stack.sections(selected: nil)
+        XCTAssertEqual(sections.map(\.deviceID), ["huawei", "samsung"])
+        // Same app and sender on two phones: two groups, never one.
+        XCTAssertEqual(sections[0].groups.count, 1)
+        XCTAssertEqual(sections[0].count, 2)
+        XCTAssertEqual(sections[1].count, 1)
+    }
+
+    func testTheSelectedPhoneComesFirstAndNothingIsHidden() {
+        var stack = NotificationStack()
+        stack.upsert(item("a", device: "samsung", at: 1))
+        stack.upsert(item("b", device: "huawei", at: 2))
+        XCTAssertEqual(stack.sections(selected: "samsung").map(\.deviceID), ["samsung", "huawei"])
+        XCTAssertEqual(stack.sections(selected: "pixel").map(\.deviceID), ["huawei", "samsung"])
+    }
+
+    func testAQueuedDismissIsConsumedOnceAndOnlyForItsPhone() {
+        var pending = PendingNotificationDismissals()
+        pending.add(["a", "b"], deviceID: "huawei")
+        XCTAssertFalse(pending.remove("a", deviceID: "samsung"))
+        XCTAssertTrue(pending.remove("a", deviceID: "huawei"))
+        XCTAssertFalse(pending.remove("a", deviceID: "huawei"))
+        XCTAssertTrue(pending.contains("b", deviceID: "huawei"))
+    }
+
+    func testASyncDropsQueuedDismissalsThePhoneNoLongerHas() {
+        var pending = PendingNotificationDismissals()
+        pending.add(["a", "b"], deviceID: "huawei")
+        pending.add(["x"], deviceID: "samsung")
+        pending.sync(deviceID: "huawei", keeping: ["b"])
+        XCTAssertFalse(pending.contains("a", deviceID: "huawei"))
+        XCTAssertTrue(pending.contains("b", deviceID: "huawei"))
+        XCTAssertTrue(pending.contains("x", deviceID: "samsung"))
+        pending.sync(deviceID: "huawei", keeping: [])
+        XCTAssertNil(pending.ids["huawei"])
+    }
+
+    func testQueuedDismissalsAreBoundedPerPhone() {
+        var pending = PendingNotificationDismissals()
+        pending.add((0..<250).map(String.init), deviceID: "huawei")
+        XCTAssertEqual(pending.ids["huawei"]?.count, PendingNotificationDismissals.maximumPerDevice)
+        XCTAssertFalse(pending.contains("0", deviceID: "huawei"))
+        XCTAssertTrue(pending.contains("249", deviceID: "huawei"))
+    }
 }

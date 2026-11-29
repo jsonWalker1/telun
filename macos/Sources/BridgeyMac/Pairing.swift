@@ -308,6 +308,8 @@ final class PairingCoordinator: ObservableObject {
     @Published private(set) var notificationArrival: NotificationArrival?
     /// PROD-10: the phones' notification shades as they are now, for the notch overview (memory only).
     @Published private(set) var notificationStack = NotificationStack()
+    /// TLN-0017: dismissed in the notch while the phone could not hear it (sent when it re-posts them).
+    private var pendingNotificationDismissals = PendingNotificationDismissals()
     /// Messages marked `missed` in the current reconciliation burst, said once when it settles.
     private var missedBurst: [(app: String, sender: String)] = []
     private var missedBurstWork: DispatchWorkItem?
@@ -1022,6 +1024,7 @@ final class PairingCoordinator: ObservableObject {
         // P5: nothing of this phone is held over BLE once it is forgotten (before its session ends).
         releaseMediaPlayer(of: deviceID)
         notificationStack.removeDevice(deviceID)
+        pendingNotificationDismissals.removeDevice(deviceID)
         // F2: a forgotten phone's contacts, texts and media go with it; its windows close.
         if phoneApps.boundPhone == deviceID {
             phoneAppsWindowsStorage?.closeAll()
@@ -3236,6 +3239,7 @@ final class PairingCoordinator: ObservableObject {
                 return
             }
             peerReachedOverLink(deviceID)
+            if consumePendingDismissal(payload, deviceID: deviceID) { return }
             recordNotificationHistory(payload, deviceID: deviceID)
             recordNotificationStack(payload, deviceID: deviceID)
             updateRemoteCall(payload, deviceID: deviceID) // a call: its card (Calls.swift), as over TCP
@@ -4181,6 +4185,7 @@ final class PairingCoordinator: ObservableObject {
                       let payload = RemoteNotificationPayload.parse(plaintext) else {
                     throw PairingError.invalidMessage
                 }
+                if consumePendingDismissal(payload, deviceID: sender) { return }
                 recordNotificationHistory(payload, deviceID: sender)
                 recordNotificationStack(payload, deviceID: sender)
                 updateRemoteCall(payload, deviceID: sender)
@@ -5440,13 +5445,29 @@ final class PairingCoordinator: ObservableObject {
 
     /// PROD-10 notch stack: Dismiss here also clears it on the phone (one message or a whole group).
     func dismissPhoneNotifications(_ items: [PhoneNotification]) {
-        // A phone that cannot hear it keeps the notification here too, or it would come back (QA D4).
-        for (deviceID, group) in Dictionary(grouping: items, by: \.deviceID) where notificationCommandReachable(deviceID) {
+        for (deviceID, group) in Dictionary(grouping: items, by: \.deviceID) {
             group.forEach { notificationStack.remove(id: $0.id) }
             let ids = group.map(\.notificationID)
-            if ids.count == 1 { dismissAndroidNotification(ids[0], deviceID: deviceID) }
-            else { sendNotificationDismissMany(ids, deviceID: deviceID) }
+            // TLN-0017: a phone that cannot hear it now (asleep, out of range) gets the dismiss when it
+            // shows these again, so they never come back here (QA D4) and the click is never lost.
+            guard notificationCommandReachable(deviceID) else {
+                pendingNotificationDismissals.add(ids, deviceID: deviceID)
+                diagnostics.record(category: "notification", event: "dismiss_queued", peer: deviceID)
+                continue
+            }
+            // TLN-0017: one dismiss each - the user's own dismiss, never the inferred Clear All
+            // (notifications.dismissMany), which the phone refuses for a minute after a reconnect.
+            ids.forEach { dismissAndroidNotification($0, deviceID: deviceID) }
         }
+    }
+
+    /// TLN-0017: a notification dismissed here while its phone could not hear it is posted again
+    /// (reconnect resync): it is dismissed on the phone now and shown nowhere. True when consumed.
+    private func consumePendingDismissal(_ payload: RemoteNotificationPayload, deviceID: String) -> Bool {
+        guard payload.callType == nil,
+              pendingNotificationDismissals.remove(payload.notificationId, deviceID: deviceID) else { return false }
+        dismissAndroidNotification(payload.notificationId, deviceID: deviceID)
+        return true
     }
 
     /// A click on a message in the notch stack: what a click in Notification Center does (HW
@@ -5666,6 +5687,7 @@ final class PairingCoordinator: ObservableObject {
             removeRemoteNotification(call.notificationID, deviceID: deviceID)
         }
         notificationStack.sync(deviceID: deviceID, keeping: snapshot)
+        pendingNotificationDismissals.sync(deviceID: deviceID, keeping: snapshot)
         let appliedAt = Date()
         removeDeliveredRemoteNotifications(reason: "sync") { [weak self] delivered in
             staleRemoteNotificationIdentifiers(delivered: delivered, deviceID: deviceID, snapshot: snapshot).filter { identifier in
