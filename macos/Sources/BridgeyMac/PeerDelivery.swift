@@ -55,6 +55,8 @@ enum PeerDelivery {
         // Phone & Messages (Labs): requests and texts to a phone that allows this Mac, and the Phone
         // window's calls (user 2026-11-25; the phone checks them as over the session).
         "phone.request", "sms.send", "calls.request",
+        // PROD-36: this Mac's feature state over the link (as features.update), so a link alone knows it.
+        "features.link",
     ]
     static let bleKindsPhoneToMac: Set<String> = [
         "media.remote.state", "media.remote.action.ack",
@@ -69,6 +71,8 @@ enum PeerDelivery {
         "phone.page", "phone.changed", "sms.sent",
         // The answer to a call request over the link (carries its requestId).
         "calls.started", "calls.confirmation_required", "calls.rejected",
+        // PROD-36: the phone's feature state over the link (as features.update).
+        "features.link",
     ]
 
     /// What this Mac itself may send over a BLE link: only the phone-bound direction. `send(to:)` in

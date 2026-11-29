@@ -101,6 +101,24 @@ internal fun bluetoothOnlyNote(peerName: String, capabilitiesKnown: Boolean): St
         "Connected over Bluetooth. Connect this phone to the same Wi-Fi network as $peerName once to turn on notifications, calls, clipboard, battery and Ring over Bluetooth."
     }
 
+/**
+ * PROD-36: a `features.link` payload (as features.update: version 1, every feature a boolean; a feature
+ * a legacy peer may omit counts as off). Null = invalid, nothing recorded.
+ */
+internal fun parseLinkFeatureState(plaintext: ByteArray, enabledByLegacyPeer: (BridgeyFeature) -> Boolean): Map<String, Boolean>? {
+    val payload = runCatching { JSONObject(plaintext.toString(Charsets.UTF_8)) }.getOrNull() ?: return null
+    if (payload.optInt("version") != 1) return null
+    val values = payload.optJSONObject("features") ?: return null
+    return BridgeyFeature.entries.associate { feature ->
+        val value = values.opt(feature.key)
+        feature.key to when {
+            value is Boolean -> value
+            value == null && !enabledByLegacyPeer(feature) -> false
+            else -> return null
+        }
+    }
+}
+
 /** The notice shown when a feature that needs the TCP session is used while only the BLE link is up. */
 internal fun wifiRequiredNotice(peerName: String) =
     // TLN-0018: the usual cause is a Wi-Fi link that is reconnecting, not a phone off the network.

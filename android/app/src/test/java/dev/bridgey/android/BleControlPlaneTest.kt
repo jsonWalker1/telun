@@ -134,4 +134,33 @@ class BleControlPlaneTest {
         ids.forget(mac)
         assertTrue(ids.accept(mac, "b"))
     }
+
+    // PROD-36: features.link
+
+    private fun featuresJson(values: Map<String, Any?>, version: Int = 1): ByteArray =
+        org.json.JSONObject().put("version", version)
+            .put("features", org.json.JSONObject().apply { values.forEach { (k, v) -> if (v != null) put(k, v) } })
+            .toString().toByteArray()
+
+    private val allOn: Map<String, Any?> get() = BridgeyFeature.entries.associate { it.key to true }
+
+    @Test fun aFullLinkFeatureStateIsTakenAsIs() {
+        val capabilities = parseLinkFeatureState(featuresJson(allOn + (BridgeyFeature.FILES.key to false))) { featureEnabledByLegacyPeer(it) }
+        assertEquals(false, capabilities?.get(BridgeyFeature.FILES.key))
+        assertEquals(true, capabilities?.get(BridgeyFeature.NOTIFICATIONS.key))
+        assertEquals(BridgeyFeature.entries.size, capabilities?.size)
+    }
+
+    @Test fun aFeatureALegacyPeerMayOmitCountsAsOffAnyOtherMissingOneIsInvalid() {
+        val omittable = BridgeyFeature.entries.first { !featureEnabledByLegacyPeer(it) }
+        val noOptional = parseLinkFeatureState(featuresJson(allOn - omittable.key)) { featureEnabledByLegacyPeer(it) }
+        assertEquals(false, noOptional?.get(omittable.key))
+        assertNull(parseLinkFeatureState(featuresJson(allOn - BridgeyFeature.NOTIFICATIONS.key)) { featureEnabledByLegacyPeer(it) })
+    }
+
+    @Test fun aWrongVersionOrANonBooleanIsInvalid() {
+        assertNull(parseLinkFeatureState(featuresJson(allOn, version = 2)) { featureEnabledByLegacyPeer(it) })
+        assertNull(parseLinkFeatureState(featuresJson(allOn + (BridgeyFeature.FILES.key to 1))) { featureEnabledByLegacyPeer(it) })
+        assertNull(parseLinkFeatureState("not json".toByteArray()) { featureEnabledByLegacyPeer(it) })
+    }
 }

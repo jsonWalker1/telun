@@ -123,7 +123,8 @@ class PeerDeliveryTest {
         // Media and notifications have one direction each; clipboard, battery, telemetry and find go both ways.
         assertEquals(
             setOf("clipboard.update", "clipboard.rich", "clipboard.ack", "clipboard.rejected", "battery.update",
-                "telemetry.update", "telemetry.subscribe", "telemetry.unsubscribe", "find.start", "find.stop", "find.started", "find.stopped"),
+                "telemetry.update", "telemetry.subscribe", "telemetry.unsubscribe", "find.start", "find.stop", "find.started", "find.stopped",
+                "features.link"),
             PeerDelivery.BLE_KINDS_MAC_TO_PHONE intersect PeerDelivery.BLE_KINDS_PHONE_TO_MAC,
         )
     }
@@ -135,7 +136,7 @@ class PeerDeliveryTest {
             "clipboard.update", "clipboard.rich", "clipboard.ack", "clipboard.rejected",
             "battery.update", "telemetry.update", "telemetry.subscribe", "telemetry.unsubscribe",
             "find.start", "find.stop", "find.started", "find.stopped",
-            "phone.request", "sms.send", "calls.request",
+            "phone.request", "sms.send", "calls.request", "features.link",
         ), PeerDelivery.BLE_KINDS_MAC_TO_PHONE)
         assertEquals(
             setOf("media.remote.state", "media.remote.action.ack", "notifications.post", "notifications.remove",
@@ -143,7 +144,7 @@ class PeerDeliveryTest {
                 "telemetry.update", "telemetry.subscribe", "telemetry.unsubscribe",
                 "find.start", "find.stop", "find.started", "find.stopped",
                 "phone.page", "phone.changed", "sms.sent",
-                "calls.started", "calls.confirmation_required", "calls.rejected"),
+                "calls.started", "calls.confirmation_required", "calls.rejected", "features.link"),
             PeerDelivery.BLE_KINDS_PHONE_TO_MAC,
         )
         // BLE CONTROL PLANE: never sync; large data never (dismissals: D3, Mac -> phone only).

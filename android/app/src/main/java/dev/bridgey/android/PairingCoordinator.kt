@@ -2206,6 +2206,7 @@ class PairingCoordinator(
         (previous - now).forEach { sessionSuspect.remove(it) } // the link that showed the session dead is gone
         (previous - now).filter { peers.connectedSession(it) == null }.forEach(::deviceUnreachable)
         (now - previous).filter { peers.connectedSession(it) == null }.forEach {
+            sendLinkFeatureState(it) // PROD-36: what this phone takes, before anything else over the link
             publishBattery(it, force = true)
             synchronized(telemetrySubscription) {
                 telemetrySubscription.sessionEnded(it)
@@ -3751,6 +3752,7 @@ class PairingCoordinator(
                 }
             }
             "battery.update" -> receiveLinkBattery(sender, plaintext)
+            "features.link" -> receiveLinkFeatureState(sender, plaintext)
             "phone.request", "sms.send" -> receiveLinkPhoneApps(sender, kind, plaintext)
             "calls.request" -> receiveLinkCallRequest(sender, plaintext)
             "telemetry.update" -> if (!applyTelemetryUpdate(sender, plaintext) { settings.isEnabled(it, sender) && linkCapabilities.has(sender, it.key) }) {
@@ -4812,22 +4814,59 @@ class PairingCoordinator(
         // Session isolation: each peer's features.update goes through that session's own outbox, so
         // one peer that stops reading cannot delay any other peer (or the settings collector).
         peers.identifiedSessions().forEach { session -> session.outbox.enqueue { sendFeatureState(session) } }
+        // PROD-36: a Mac reachable only over its link hears it there.
+        lastLinkDevices.filter { peers.connectedSession(it) == null }.forEach(::sendLinkFeatureState)
     }
 
-    private fun sendFeatureState(current: Session) {
-        if ((peers.phase(current) != PeerSessionPhase.CONNECTED && !current.completion.isHolding()) || current.pairingKey == null) return
+    /** This phone's real feature state for [deviceId] (features.update / features.link payload). */
+    private fun localFeatureStatePayload(deviceId: String): ByteArray {
         val featureValues = JSONObject()
         // PROD-30 (A): files are off while this phone cannot save them (Android 8–9 without storage).
         val canReceiveFiles = LegacyDownloads.canReceive(appContext)
-        PeerFeatureState.payload(current.remoteDeviceId) { feature, id ->
+        PeerFeatureState.payload(deviceId) { feature, id ->
             settings.isEnabled(feature, id) && (feature != BridgeyFeature.FILES || canReceiveFiles)
         }
             .forEach { (key, enabled) -> featureValues.put(key, enabled) }
-        val payload = JSONObject()
+        return JSONObject()
             .put("version", 1)
             .put("features", featureValues)
             .toString()
             .toByteArray()
+    }
+
+    /**
+     * PROD-36: the feature state over the authenticated BLE link while there is no session. Before
+     * this, a link knew only what the last TCP session had said, so a link without one carried
+     * nothing ("connect to the same Wi-Fi once") and a setting changed meanwhile never arrived.
+     */
+    private fun sendLinkFeatureState(deviceId: String) {
+        if (peers.connectedSession(deviceId) != null || deviceId !in registry.trustedDeviceIds()) return
+        if (synchronized(bleLock) { blePeripheral }?.sendMessage(deviceId, "features.link", localFeatureStatePayload(deviceId)) == true) {
+            diagnostics.record("ble", "features_sent", peer = deviceId)
+        }
+    }
+
+    /** PROD-36: a Mac's feature state over its link; the session's features.update decides while there is one. */
+    private fun receiveLinkFeatureState(sender: String, plaintext: ByteArray) {
+        if (peers.connectedSession(sender) != null || sender !in registry.trustedDeviceIds()) return
+        val capabilities = parseLinkFeatureState(plaintext) { featureEnabledByLegacyPeer(it) } ?: run {
+            diagnostics.record("ble", "features_ignored", outcome = "invalid", peer = sender)
+            return
+        }
+        val previous = linkCapabilities.of(sender)
+        linkCapabilities.record(sender, capabilities)
+        diagnostics.record("ble", "features_received", peer = sender)
+        if (previous != capabilities) {
+            peerLifecycle.authorizationChanged(setOf(sender))
+            mutableDeviceDirectoryRevision.update { it + 1 }
+            refreshNotificationTarget()
+            refreshState()
+        }
+    }
+
+    private fun sendFeatureState(current: Session) {
+        if ((peers.phase(current) != PeerSessionPhase.CONNECTED && !current.completion.isHolding()) || current.pairingKey == null) return
+        val payload = localFeatureStatePayload(current.remoteDeviceId)
         val encrypted = Crypto.encrypt(current.pairingKey!!, payload)
         current.send(
             Message(

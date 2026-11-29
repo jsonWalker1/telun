@@ -81,6 +81,22 @@ func linkOffered(sessionUp: Bool, linkReady: Bool, peerTookFeature: Bool, locall
     !sessionUp && linkReady && peerTookFeature && locallyAllowed
 }
 
+/// PROD-36: a `features.link` payload (as features.update: version 1, every feature a boolean; a feature
+/// a legacy peer may omit counts as off). Nil = invalid, nothing recorded.
+func linkFeatureCapabilities(_ plaintext: Data) -> [String: Bool]? {
+    guard let object = try? JSONSerialization.jsonObject(with: plaintext) as? [String: Any],
+          object["version"] as? Int == 1, let features = object["features"] as? [String: Any] else { return nil }
+    var capabilities: [String: Bool] = [:]
+    for feature in BridgeyFeature.allCases {
+        switch features[feature.rawValue] {
+        case let value as NSNumber where CFGetTypeID(value) == CFBooleanGetTypeID(): capabilities[feature.rawValue] = value.boolValue
+        case nil where !featureEnabledByLegacyPeer(feature): capabilities[feature.rawValue] = false
+        default: return nil
+        }
+    }
+    return capabilities
+}
+
 /// The notice shown when a feature that needs the TCP session is used while only the BLE link is up.
 func wifiRequiredNotice(peerName: String) -> String {
     // TLN-0018: the usual cause is a Wi-Fi link that is reconnecting, not a phone off the network.

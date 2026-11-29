@@ -3232,6 +3232,10 @@ final class PairingCoordinator: ObservableObject {
             diagnostics.record(category: "transport", event: "ble_message_ignored", outcome: "kind_not_allowed", peer: deviceID)
             return
         }
+        if kind == "features.link" {
+            receiveLinkFeatureState(deviceID: deviceID, plaintext: plaintext)
+            return
+        }
         if kind.hasPrefix("notifications.") {
             receiveBleNotification(deviceID: deviceID, kind: kind, plaintext: plaintext)
             return
@@ -3411,6 +3415,7 @@ final class PairingCoordinator: ObservableObject {
             bleLinkedDeviceIDs.insert(deviceID)
             // BLE CONTROL PLANE: a phone reachable only over its link gets this Mac's battery.
             if peers.connectedSession(for: deviceID) == nil {
+                sendLinkFeatureState(to: deviceID) // PROD-36: what this Mac takes, before anything else
                 // D3: Clear All over the link, re-seeded after settling like a new session.
                 clearAllDetector.reset()
                 clearAllSettlingStartedAt = Date()
@@ -4786,9 +4791,38 @@ final class PairingCoordinator: ObservableObject {
     /// Sends every connected session its real local feature state (per-device settings). Never
     /// depends on which device is active.
     private func sendFeatureState() {
+        // PROD-36: a phone reachable only over its link hears it there.
+        for deviceID in bleLinkedDeviceIDs where peers.connectedSession(for: deviceID) == nil {
+            sendLinkFeatureState(to: deviceID)
+        }
         for current in peers.identifiedSessions where peers.phase(of: current) == .connected {
             sendFeatureState(to: current)
         }
+    }
+
+    /// PROD-36: the feature state over the authenticated BLE link while there is no session. Before
+    /// this, a link knew only what the last TCP session had said: without one it carried nothing
+    /// ("connect to the same Wi-Fi once") and a setting changed meanwhile never arrived.
+    private func sendLinkFeatureState(to deviceID: String) {
+        guard peers.connectedSession(for: deviceID) == nil, registry.trustedDeviceIDs.contains(deviceID) else { return }
+        let features = PeerFeatureState.payload(for: deviceID) { [settings] in settings.isEnabled($0, for: $1) }
+        guard let payload = try? JSONEncoder().encode(FeatureStatePayload(version: 1, features: features)) else { return }
+        if bleCentral?.sendMessage(to: deviceID, kind: "features.link", plaintext: payload) == true {
+            diagnostics.record(category: "ble", event: "features_sent", peer: deviceID)
+        }
+    }
+
+    /// PROD-36: a phone's feature state over its link; the session's features.update decides while there is one.
+    private func receiveLinkFeatureState(deviceID: String, plaintext: Data) {
+        guard peers.connectedSession(for: deviceID) == nil, registry.trustedDeviceIDs.contains(deviceID) else { return }
+        guard let capabilities = linkFeatureCapabilities(plaintext) else {
+            diagnostics.record(category: "ble", event: "features_ignored", outcome: "invalid", peer: deviceID)
+            return
+        }
+        let previous = linkCapabilities.of(deviceID)
+        linkCapabilities.record(deviceID, capabilities)
+        diagnostics.record(category: "ble", event: "features_received", peer: deviceID)
+        if previous != capabilities { refreshState() }
     }
 
     private func sendFeatureState(to current: Session) {

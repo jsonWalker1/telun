@@ -126,4 +126,38 @@ final class BleControlPlaneTests: XCTestCase {
         ids.forget(phone)
         XCTAssertTrue(ids.accept(phone, "b"))
     }
+
+    // MARK: PROD-36: features.link
+
+    private func featuresJSON(_ features: [String: Any], version: Int = 1) -> Data {
+        try! JSONSerialization.data(withJSONObject: ["version": version, "features": features])
+    }
+
+    func testAFullLinkFeatureStateIsTakenAsIs() {
+        var all: [String: Any] = [:]
+        BridgeyFeature.allCases.forEach { all[$0.rawValue] = true }
+        all[BridgeyFeature.files.rawValue] = false
+        let capabilities = linkFeatureCapabilities(featuresJSON(all))
+        XCTAssertEqual(capabilities?[BridgeyFeature.files.rawValue], false)
+        XCTAssertEqual(capabilities?[BridgeyFeature.notifications.rawValue], true)
+        XCTAssertEqual(capabilities?.count, BridgeyFeature.allCases.count)
+    }
+
+    func testAFeatureALegacyPeerMayOmitCountsAsOffAnyOtherMissingOneIsInvalid() {
+        var all: [String: Any] = [:]
+        BridgeyFeature.allCases.forEach { all[$0.rawValue] = true }
+        all[BridgeyFeature.calls.rawValue] = nil // a legacy peer may omit it
+        XCTAssertEqual(linkFeatureCapabilities(featuresJSON(all))?[BridgeyFeature.calls.rawValue], false)
+        all[BridgeyFeature.notifications.rawValue] = nil // never omitted by any peer
+        XCTAssertNil(linkFeatureCapabilities(featuresJSON(all)))
+    }
+
+    func testAWrongVersionOrANonBooleanIsInvalid() {
+        var all: [String: Any] = [:]
+        BridgeyFeature.allCases.forEach { all[$0.rawValue] = true }
+        XCTAssertNil(linkFeatureCapabilities(featuresJSON(all, version: 2)))
+        all[BridgeyFeature.files.rawValue] = 1
+        XCTAssertNil(linkFeatureCapabilities(featuresJSON(all)))
+        XCTAssertNil(linkFeatureCapabilities(Data("not json".utf8)))
+    }
 }

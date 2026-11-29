@@ -961,6 +961,14 @@ before BLE is offered more widely. Code: `BleControlPlane.kt` / `BleControlPlane
   them, Forget and a QR identity replacement remove them, a record of an untrusted device or one that
   does not decode is dropped at load, and a session that has already ended no longer records them) and
   this side still grants it. A session always decides when it exists.
+- **Feature state over the link** (`features.link`, both ways, PROD-36): the plaintext of
+  `features.update` (`{"version":1,"features":{…}}`), sent by each side when a link to a trusted peer
+  without a session comes up and whenever its local grants change while only the link is up. Accepted
+  only from a trusted peer without a session, validated as `features.update` (version 1, every feature
+  a boolean; one a legacy peer may omit counts as off; anything else is dropped, never recorded) and
+  written to `LinkCapabilities` like a session's. A session's `features.update` always wins. Before
+  this a link knew only the last session's state: none after a fresh pairing on another network, and
+  a grant changed while only the link was up never arrived. `features.update` itself stays TCP-only.
 - **Suspect session (both platforms):** a peer whose message arrives over its link while a session to
   it still exists marks that session suspect; link kinds then skip it (no ack into a half-dead TCP).
   Anything over the session, the session ending or the link going clears it.

@@ -54,6 +54,9 @@ internal object PeerDelivery {
         // Phone & Messages (Labs): an allowed Mac's requests and texts over its link (PhoneAppsProtocol.kt),
         // and its Phone window's calls (user 2026-11-25; the same checks as over the session).
         "phone.request", "sms.send", "calls.request",
+        // PROD-36: the Mac's feature state over its link, so a link alone (no session yet, or settings
+        // changed while only the link is up) knows what the Mac takes. Same payload as features.update.
+        "features.link",
     )
     val BLE_KINDS_PHONE_TO_MAC: Set<String> = setOf(
         "media.remote.state", "media.remote.action.ack",
@@ -68,6 +71,8 @@ internal object PeerDelivery {
         "phone.page", "phone.changed", "sms.sent",
         // The answer to a call request over the link (carries its requestId).
         "calls.started", "calls.confirmation_required", "calls.rejected",
+        // PROD-36: this phone's feature state for the Mac over the link (as features.update).
+        "features.link",
     )
 
     /**
