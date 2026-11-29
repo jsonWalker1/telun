@@ -145,6 +145,10 @@ final class PhoneAppsPicker: NSObject, NSToolbarDelegate, NSMenuDelegate {
 
     func menuNeedsUpdate(_ menu: NSMenu) {
         menu.removeAllItems()
+        // TLN-0021: the toolbar's menu is a pull-down, which shows its first item only as the button,
+        // never in the list - that hid the first phone (the connected one first in the order), so the
+        // windows could not switch back to it. This first item is that placeholder.
+        menu.addItem(NSMenuItem(title: "", action: nil, keyEquivalent: ""))
         let sending = store.isSending
         for choice in choices() {
             let title = choice.connected ? choice.name : "\(choice.name) — Not connected"
