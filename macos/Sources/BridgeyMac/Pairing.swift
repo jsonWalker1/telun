@@ -2388,7 +2388,9 @@ final class PairingCoordinator: ObservableObject {
     /// The picker (ux 2026-11-24): another phone, never while a text is on its way.
     func choosePhoneAppsPhone(_ phone: String) {
         guard !phoneApps.isSending, phoneAppsChoices().contains(where: { $0.deviceID == phone }) else { return }
+        let changed = phone != phoneApps.boundPhone
         phoneApps.bind(to: phone, name: displayName(phone))
+        if changed { phoneApps.reloadForNewPhone() }
         NSAccessibility.post(element: NSApp as Any, notification: .announcementRequested,
                              userInfo: [.announcement: "Showing \(displayName(phone))", .priority: NSAccessibilityPriorityLevel.high.rawValue])
     }
@@ -2416,12 +2418,19 @@ final class PairingCoordinator: ObservableObject {
         phoneApps.windowsVisible = { [weak self] in self?.phoneAppsWindowsStorage?.anyVisible ?? false }
         let choices = phoneAppsChoices()
         let known = Set(choices.map(\.deviceID))
+        let reachable = Set(choices.filter(\.connected).map(\.deviceID))
+        // TLN-0019: the phone shown last wins only while it can answer; else the windows opened on
+        // a phone that was asleep (another one connected) and showed nothing.
         let chosen = phone.flatMap { known.contains($0) ? $0 : nil }
-            ?? phoneApps.boundPhone.flatMap { known.contains($0) ? $0 : nil }
+            ?? phoneApps.boundPhone.flatMap { reachable.contains($0) ? $0 : nil }
             ?? choices.first(where: \.connected)?.deviceID
+            ?? phoneApps.boundPhone.flatMap { known.contains($0) ? $0 : nil }
             ?? choices.first?.deviceID
         if let chosen, !(phoneApps.isSending && chosen != phoneApps.boundPhone) {
+            let changed = chosen != phoneApps.boundPhone
             phoneApps.bind(to: chosen, name: displayName(chosen))
+            // Windows already open read nothing on their own (TLN-0019); new ones read when they appear.
+            if changed, phoneAppsWindowsStorage?.anyVisible == true { phoneApps.reloadForNewPhone() }
         }
         return true
     }

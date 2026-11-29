@@ -289,6 +289,15 @@ final class PhoneAppsStore: ObservableObject {
 
     func forgetDrafts(of phone: String) { draftsByPhone[phone] = nil }
 
+    /// TLN-0019: the picker chose another phone. Each view reads only when it appears, so the open
+    /// windows stayed empty after a switch (also back to the first phone); they are read again here.
+    func reloadForNewPhone() {
+        refresh("sims")
+        refresh("contacts")
+        refresh("calls")
+        refresh("threads")
+    }
+
     /// The windows were opened again: what changed while they were closed is read now.
     func windowsShown() {
         guard staleWhileHidden else { return }
