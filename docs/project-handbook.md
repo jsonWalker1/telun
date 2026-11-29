@@ -80,7 +80,7 @@ a [SECURITY_STATUS.md](SECURITY_STATUS.md).
 | `features/<název>/{android,macos}` | jednotlivé funkce (calls, clipboard, files, find, handoff, media, notifications, phone-apps, photos, ping, screen-share, telemetry); testy ve `features/<název>/tests/` |
 | `core/`, `platform/`, `diagnostics/` | návrh jádra po doménách, OS adaptéry (např. `platform/android/discovery`), diagnostika bez obsahu |
 | `protocol/`, `docs/protocol.md` | drátový protokol a testovací vektory |
-| `docs/` | průřezová technická dokumentace: protokol, bezpečnost, release, buglog |
+| `docs/` | průřezová technická dokumentace: protokol, bezpečnost, release |
 | `BRIDGEY_*_STATE.md`, `features/*/README.md` | stav a návrh jednotlivých funkcí |
 | `tools/` | `release.py` (verze), `gen-repo-index.sh` (index), `lai.py` (lokální AI) a jejich testy |
 | `.claude/agents/`, `agent-knowledge/` | AI agenti a jejich znalosti |
@@ -134,7 +134,8 @@ včetně security review.
 
 ### Mám chybu z telefonu. Co teď?
 
-Chyby z reálného použití se zapisují do [buglog.md](buglog.md) (ID `TLN-xxxx`) a mají ve sloupci *Board*
+Chyby z reálného použití se zapisují do osobního buglogu mimo repo (`~/projekty/telun/poznamky/buglog.md`,
+ID `TLN-xxxx`) a mají ve sloupci *Board*
 klíč úkolu. Ladění na zařízeních má vlastní pracovní složku mimo repo (`~/projekty/telun/debug/`,
 s `tools/collect.sh` pro logy ze všech telefonů a z Macu). Když oprava projde testem na zařízení, chyba se
 v buglogu přepne na *verified (hardware)*.
@@ -240,6 +241,6 @@ checklist: [testing-0.6.md](testing-0.6.md); bezpečnostní testy: [security-tes
 | Drátový protokol | [protocol.md](protocol.md) |
 | Bezpečnostní nálezy | [SECURITY_STATUS.md](SECURITY_STATUS.md) |
 | Stav jednotlivých funkcí | `BRIDGEY_*_STATE.md`, `features/*/README.md` |
-| Chyby z HW | [buglog.md](buglog.md) |
+| Chyby z HW | osobní buglog mimo repo (`~/projekty/telun/poznamky/buglog.md`) |
 | Pravidla pro AI agenty | [AGENTS.md](../AGENTS.md), [CLAUDE.md](../CLAUDE.md), [AGENT_NETWORK.md](../agent-knowledge/shared/AGENT_NETWORK.md) |
 | Seznam souborů | `REPO_INDEX.md` (generuje `tools/gen-repo-index.sh`) |
