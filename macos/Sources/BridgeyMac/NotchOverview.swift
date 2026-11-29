@@ -16,7 +16,7 @@ final class NotchOverviewModel: ObservableObject {
     @Published var batch: BatchScope?
     @Published var current: URL?
     @Published var selected: Set<URL> = []
-    /// The batch shows one file large instead of the grid (Space or a double-click; Space goes back).
+    /// The batch shows one file large instead of the grid (a double-click; Space opens Quick Look).
     @Published var large = false
     private var lastToggled: URL?
     /// The received files in tile order, and the one under the pointer (Space previews it).
@@ -27,6 +27,14 @@ final class NotchOverviewModel: ObservableObject {
     var hoveredGroup: String?
     /// Set by the view: takes files off the Recently Received list (the files stay on disk).
     var onRemove: ([URL]) -> Void = { _ in }
+    /// TLN-0025: Space shows the file in macOS Quick Look (large, zoomable, ←/→ through these files),
+    /// as in Finder; the in-notch preview was too small to see a photo. Set by the panel.
+    var onQuickLook: ([URL], Int) -> Void = { _, _ in }
+
+    private func quickLook(_ urls: [URL], at url: URL?) {
+        guard !urls.isEmpty else { return }
+        onQuickLook(urls, url.flatMap { urls.firstIndex(of: $0) } ?? 0)
+    }
 
     struct BatchScope: Equatable {
         static let moreID = "more"
@@ -120,16 +128,16 @@ final class NotchOverviewModel: ObservableObject {
         if batch != nil { return handleBatchKey(keyCode, command: command, shift: shift) }
         switch keyCode {
         case 49:
-            if previewURL != nil { previewURL = nil; return true }
+            if previewURL != nil { quickLook(files, at: previewURL); return true }
             if let group = hoveredGroup { openBatch(group == BatchScope.moreID ? nil : group); return true }
-            if let url = hoveredURL { previewURL = url; return true }
+            if let url = hoveredURL { quickLook(files, at: url); return true }
             // No batches known (grouping off, or files set directly): the first file.
             guard let first = groups.first else {
                 guard let file = files.first else { return false }
-                previewURL = file
+                quickLook(files, at: file)
                 return true
             }
-            if first.files.count > 1 { openBatch(first.id) } else { previewURL = first.newest.url }
+            if first.files.count > 1 { openBatch(first.id) } else { quickLook(files, at: first.newest.url) }
             return true
         case 0 where command:
             if let group = hoveredGroup { openBatch(group == BatchScope.moreID ? nil : group, selectAll: true); return true }
@@ -171,8 +179,9 @@ final class NotchOverviewModel: ObservableObject {
         let all = batchFiles
         switch keyCode {
         case 49:
+            // TLN-0025: Quick Look over the batch (a double-click still shows one file large here).
             if current == nil { current = all.first }
-            large.toggle()
+            quickLook(all, at: current)
         case 53:
             if large { large = false } else if selected.isEmpty { closeBatch() } else { selectAll(false) }
         case 123, 124:
@@ -1094,7 +1103,7 @@ private struct NotchBatchPreview: View {
                             if RecentFiles.canOpen([current]) { ReceivedFileActions.open([current]) } else { ReceivedFileActions.showInFinder([current]) }
                         }))
                         .accessibilityLabel(current.lastPathComponent)
-                        .accessibilityHint("Press Space to go back")
+                        .accessibilityHint("Press Space for Quick Look")
                 } else {
                     Text(loaded ? "No Preview Available" : "")
                         .font(.callout)

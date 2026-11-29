@@ -6,16 +6,28 @@ import XCTest
 final class NotchPreviewTests: XCTestCase {
     private let a = URL(fileURLWithPath: "/tmp/a.jpg"), b = URL(fileURLWithPath: "/tmp/b.pdf")
 
-    func testSpacePreviewsTheHoveredFileElseTheFirstAndClosesAgain() {
+    /// TLN-0025: Space opens macOS Quick Look over the received files, at the hovered one (else the first).
+    func testSpaceOpensQuickLookAtTheHoveredFileElseTheFirst() {
         let model = NotchOverviewModel()
+        var shown: [([URL], Int)] = []
+        model.onQuickLook = { shown.append(($0, $1)) }
         model.files = [a, b]
         XCTAssertTrue(model.handleKey(49))
-        XCTAssertEqual(model.previewURL, a)
-        XCTAssertTrue(model.handleKey(49))
-        XCTAssertNil(model.previewURL)
         model.hoveredURL = b
-        _ = model.handleKey(49)
-        XCTAssertEqual(model.previewURL, b)
+        XCTAssertTrue(model.handleKey(49))
+        XCTAssertEqual(shown.map(\.0), [[a, b], [a, b]])
+        XCTAssertEqual(shown.map(\.1), [0, 1])
+        XCTAssertNil(model.previewURL, "the small in-notch preview is not used for Space")
+    }
+
+    func testSpaceInAnInNotchPreviewOpensQuickLookAtThatFile() {
+        let model = NotchOverviewModel()
+        var index: Int?
+        model.onQuickLook = { index = $1 }
+        model.files = [a, b]
+        model.previewURL = b
+        XCTAssertTrue(model.handleKey(49))
+        XCTAssertEqual(index, 1)
     }
 
     func testArrowsBrowseWithinTheListAndEscClosesOnlyThePreview() {

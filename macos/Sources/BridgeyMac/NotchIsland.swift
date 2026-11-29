@@ -1,5 +1,6 @@
 import AppKit
 import Combine
+import Quartz
 import SwiftUI
 
 /// Window levels around the notch: the island above the menu bar, and a dialog Telun opens from
@@ -7,6 +8,34 @@ import SwiftUI
 enum NotchLevels {
     static let island = NSWindow.Level(rawValue: NSWindow.Level.mainMenu.rawValue + 2)
     static let aboveNotch = NSWindow.Level(rawValue: NSWindow.Level.mainMenu.rawValue + 3)
+}
+
+/// TLN-0025: macOS Quick Look for received files, opened from the notch with Space: the system's
+/// own large preview (zoom, ←/→ through the same files, Space or Esc closes), above the island.
+@MainActor
+final class NotchQuickLook: NSObject, QLPreviewPanelDataSource, QLPreviewPanelDelegate {
+    static let shared = NotchQuickLook()
+    private var urls: [URL] = []
+
+    func show(_ urls: [URL], at index: Int) {
+        guard !urls.isEmpty, let panel = QLPreviewPanel.shared() else { return }
+        self.urls = urls
+        panel.dataSource = self
+        panel.delegate = self
+        panel.reloadData()
+        panel.currentPreviewItemIndex = min(max(0, index), urls.count - 1)
+        NSApp.activate(ignoringOtherApps: true)
+        panel.makeKeyAndOrderFront(nil)
+        panel.level = NotchLevels.aboveNotch // the open overview must not cover its top
+    }
+
+    nonisolated func numberOfPreviewItems(in panel: QLPreviewPanel!) -> Int {
+        MainActor.assumeIsolated { urls.count }
+    }
+
+    nonisolated func previewPanel(_ panel: QLPreviewPanel!, previewItemAt index: Int) -> QLPreviewItem! {
+        MainActor.assumeIsolated { urls.indices.contains(index) ? urls[index] as NSURL : nil }
+    }
 }
 
 /// TLN-0022: a Telun dialog opened from a notification (the click choice, the Mac app picker). The
@@ -506,6 +535,7 @@ final class NotchPanel: NSPanel {
             return CGRect(x: shapeLeft, y: y, width: 12 + wing, height: notch.height)
         }
         compactModel.onOpen = { [weak self] in self?.island.expand() }
+        overviewModel.onQuickLook = { urls, index in NotchQuickLook.shared.show(urls, at: index) }
         island.onKey = { [weak self] code, modifiers in
             guard let self, overviewModel.isOpen else { return false }
             return overviewModel.handleKey(code, modifiers: modifiers)
