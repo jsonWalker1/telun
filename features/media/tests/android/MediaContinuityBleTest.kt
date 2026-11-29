@@ -241,11 +241,29 @@ class MediaContinuityBleTest {
 
     @Test fun afterARestartALinkThatTakesMediaIsACandidateWithoutASession() {
         // PROD-37: no TCP memory (the app restarted, no Wi-Fi), the Mac's link and its feature state are enough.
-        val takes: (String) -> Boolean = { it == macB }
+        val takes: (String) -> Boolean? = { it == macB }
         assertEquals(setOf(macB), MediaContinuityBle().candidates(emptyMap(), mapOf(macB to "l2"), allowed, linkTakesMedia = takes).tokens.keys)
         assertTrue("media off here", MediaContinuityBle().candidates(emptyMap(), mapOf(macB to "l2"), { false }, linkTakesMedia = takes).tokens.isEmpty())
         assertTrue("the Mac does not take media", MediaContinuityBle().candidates(emptyMap(), mapOf(macA to "l1"), allowed, linkTakesMedia = takes).tokens.isEmpty())
         assertTrue("its session is up without media: never over the link",
             MediaContinuityBle().candidates(emptyMap(), mapOf(macB to "l2"), allowed, sessionUp = setOf(macB), linkTakesMedia = takes).tokens.isEmpty())
+    }
+
+    @Test fun aMacOverItsLinkThatStopsTakingMediaIsReleased() {
+        // Security review 2026-11-29 F3: its features.link opt-out is honoured, not ignored.
+        val ble = MediaContinuityBle()
+        var media: Boolean? = true
+        assertEquals(setOf(macB), ble.candidates(emptyMap(), mapOf(macB to "l2"), allowed, linkTakesMedia = { media }).tokens.keys)
+        media = false
+        val after = ble.candidates(emptyMap(), mapOf(macB to "l2"), allowed, linkTakesMedia = { media })
+        assertTrue(after.tokens.isEmpty())
+        assertEquals(setOf(macB), after.releasedOverLink)
+    }
+
+    @Test fun anUnknownCapabilityKeepsATcpRememberedMacAsBefore() {
+        // P5 unchanged: without any recorded capability a former TCP candidate stays over its link.
+        val ble = MediaContinuityBle()
+        ble.candidates(mapOf(macA to sessionA), mapOf(macA to "l1"), allowed)
+        assertEquals(setOf(macA), ble.candidates(emptyMap(), mapOf(macA to "l1"), allowed, linkTakesMedia = { null }).tokens.keys)
     }
 }

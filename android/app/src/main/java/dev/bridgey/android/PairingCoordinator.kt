@@ -1056,10 +1056,13 @@ class PairingCoordinator(
             trustedKey = { deviceId -> registry.identityKey(deviceId)?.takeIf { deviceId in registry.trustedDeviceIds() } },
             diagnostics = diagnostics,
             acceptedMessageKinds = BleWire.PHONE_ACCEPTED_MESSAGE_KINDS, // P5: media only
-            onMessage = { deviceId, kind, plaintext, _ ->
+            onMessage = { deviceId, kind, plaintext, linkSession ->
                 // The transport gate first: only a kind of the Mac-to-phone BLE table is ever dispatched.
                 if (!PeerDelivery.acceptsOverLink(kind)) {
                     diagnostics.record("transport", "ble_message_ignored", outcome = "kind_not_allowed", peer = deviceId)
+                } else if (kind == "features.link") {
+                    // Bound to the link that delivered it (security review 2026-11-29 F1/F2).
+                    scope.launch(bleControlMessages) { receiveLinkFeatureState(deviceId, plaintext, linkSession) }
                 } else if (kind == "media.remote.action") {
                     // One at a time, in arrival order (as on the TCP reader): pause/play never swap.
                     scope.launch(bleMediaActions) { receiveBleMediaAction(deviceId, plaintext) }
@@ -2051,7 +2054,7 @@ class PairingCoordinator(
             val candidates = mediaContinuityBle.candidates(
                 overTcp, bleLinks, locallyAllowed = { settings.isEnabled(BridgeyFeature.MEDIA, it) },
                 sessionUp = peers.connectedInOrder().map { it.deviceId }.toSet(),
-                linkTakesMedia = { linkCapabilities.has(it, BridgeyFeature.MEDIA.key) },
+                linkTakesMedia = { linkCapabilities.of(it)?.get(BridgeyFeature.MEDIA.key) },
             )
             val eligible = candidates.tokens
             // Nothing else changes when only time passes: re-evaluate when the earliest grace ends.
@@ -3753,7 +3756,6 @@ class PairingCoordinator(
                 }
             }
             "battery.update" -> receiveLinkBattery(sender, plaintext)
-            "features.link" -> receiveLinkFeatureState(sender, plaintext)
             "phone.request", "sms.send" -> receiveLinkPhoneApps(sender, kind, plaintext)
             "calls.request" -> receiveLinkCallRequest(sender, plaintext)
             "telemetry.update" -> if (!applyTelemetryUpdate(sender, plaintext) { settings.isEnabled(it, sender) && linkCapabilities.has(sender, it.key) }) {
@@ -4848,14 +4850,25 @@ class PairingCoordinator(
     }
 
     /** PROD-36: a Mac's feature state over its link; the session's features.update decides while there is one. */
-    private fun receiveLinkFeatureState(sender: String, plaintext: ByteArray) {
+    private fun receiveLinkFeatureState(sender: String, plaintext: ByteArray, linkSession: String) {
+        peerReachedOverLink(sender)
         if (peers.connectedSession(sender) != null || sender !in registry.trustedDeviceIds()) return
         val capabilities = parseLinkFeatureState(plaintext) { featureEnabledByLegacyPeer(it) } ?: run {
             diagnostics.record("ble", "features_ignored", outcome = "invalid", peer = sender)
             return
         }
         val previous = linkCapabilities.of(sender)
-        linkCapabilities.record(sender, capabilities)
+        // Security review 2026-11-29 F1/F2 (as L1 on TCP): written only while this is still the current
+        // link and no session has started, under the same lock as forget (Forget / QR replacement).
+        var recorded = false
+        linkCapabilities.recordIf(sender, capabilities) {
+            (peers.connectedSession(sender) == null &&
+                synchronized(bleLock) { blePeripheral }?.status()?.links?.get(sender)?.session == linkSession).also { recorded = it }
+        }
+        if (!recorded) {
+            diagnostics.record("ble", "features_ignored", outcome = "stale_link", peer = sender)
+            return
+        }
         diagnostics.record("ble", "features_received", peer = sender)
         if (previous != capabilities) {
             peerLifecycle.authorizationChanged(setOf(sender))

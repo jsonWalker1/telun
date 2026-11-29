@@ -47,20 +47,24 @@ internal class MediaContinuityBle(private val graceMs: Long = UNREACHABLE_GRACE_
     @Synchronized fun candidates(
         tcp: Map<String, Any>, bleLinks: Map<String, String>, locallyAllowed: (String) -> Boolean,
         nowMs: Long = System.currentTimeMillis(), sessionUp: Set<String> = tcp.keys,
-        linkTakesMedia: (String) -> Boolean = { false },
+        /** The Mac's known media capability (persisted or features.link); null while unknown. */
+        linkTakesMedia: (String) -> Boolean? = { null },
     ): Candidates {
         rememberedTcpCandidates += tcp.keys
         // PROD-37: the memory of TCP candidates lives only as long as the app; after a restart with no
         // Wi-Fi a Mac was never a candidate again, so its commands were refused (not_target). A Mac over
         // its authenticated link, without a session, that takes media (its persisted or link-sent
         // feature state) and is allowed here counts as one too.
-        rememberedTcpCandidates += bleLinks.keys.filter { it !in sessionUp && locallyAllowed(it) && linkTakesMedia(it) }
+        rememberedTcpCandidates += bleLinks.keys.filter { it !in sessionUp && locallyAllowed(it) && linkTakesMedia(it) == true }
         for (id in rememberedTcpCandidates) {
             if (id in tcp || id in bleLinks) lostAt -= id
             else if (id !in lostAt && id in lastOverLink && id !in waitingTokens) lostAt[id] = nowMs
         }
         rememberedTcpCandidates.retainAll { id ->
-            id in tcp || (locallyAllowed(id) && (id in bleLinks || lostAt[id]?.let { nowMs - it < graceMs } == true))
+            id in tcp || (locallyAllowed(id) && (id in bleLinks || lostAt[id]?.let { nowMs - it < graceMs } == true) &&
+                // Security review 2026-11-29 F3: a Mac kept over its link alone that no longer takes media
+                // (its features.link said so) is released, not sent media state.
+                (id !in bleLinks || linkTakesMedia(id) != false))
         }
         lostAt.keys.retainAll(rememberedTcpCandidates)
         waitingTokens.keys.retainAll(lostAt.keys)

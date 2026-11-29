@@ -5,8 +5,10 @@ import Foundation
 // else its authenticated BLE link (docs/protocol.md "BLE control plane"). No handshake, crypto, pairing or
 // trust change; large data (files, screen, audio) stays TCP-only.
 
-/// The capabilities each phone negotiated in its last TCP session. A session's capabilities disappear
-/// with it; over the BLE link alone this is the evidence of what the phone takes. Removed by Forget.
+/// The capabilities each phone declared last: in its TCP session's features.update, or (PROD-36) its
+/// `features.link` over the current authenticated link while there is no session. A session's own
+/// capabilities disappear with it; over the BLE link alone this is the evidence of what the phone
+/// takes. Removed by Forget.
 /// Persisted in the settings defaults (D1, HW 2026-11-17), so a BLE-only link right after an app restart
 /// still knows them. Only these phone-declared booleans are kept: every use still needs an authenticated
 /// link and the local grant. At load, a record of a device that is no longer trusted, or one that does

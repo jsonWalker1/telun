@@ -15,7 +15,8 @@ internal interface LinkCapabilityStorage {
 }
 
 /**
- * The capabilities each peer negotiated in its last TCP session (`features.update`). A session's own
+ * The capabilities each peer declared last: its TCP session's `features.update`, or (PROD-36) its
+ * `features.link` over the current authenticated link while there is no session. A session's own
  * capabilities disappear with it; over the BLE link alone this is the evidence of what the peer takes.
  * Overwritten by every new session's features.update, removed by Forget. Persisted (D1, HW 2026-11-17),
  * so a BLE-only link right after an app restart still knows them. Only these peer-declared booleans are

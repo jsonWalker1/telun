@@ -3233,7 +3233,7 @@ final class PairingCoordinator: ObservableObject {
             return
         }
         if kind == "features.link" {
-            receiveLinkFeatureState(deviceID: deviceID, plaintext: plaintext)
+            receiveLinkFeatureState(deviceID: deviceID, plaintext: plaintext, linkSession: linkSession)
             return
         }
         if kind.hasPrefix("notifications.") {
@@ -4813,8 +4813,14 @@ final class PairingCoordinator: ObservableObject {
     }
 
     /// PROD-36: a phone's feature state over its link; the session's features.update decides while there is one.
-    private func receiveLinkFeatureState(deviceID: String, plaintext: Data) {
+    private func receiveLinkFeatureState(deviceID: String, plaintext: Data, linkSession: String) {
         guard peers.connectedSession(for: deviceID) == nil, registry.trustedDeviceIDs.contains(deviceID) else { return }
+        // Security review 2026-11-29 F1/F2 (as L1 on TCP): only from the link that is current now. One
+        // delivered before a Forget / QR replacement, or by a link a new session replaced, records nothing.
+        guard bleCentral?.statusSnapshot().links[deviceID]?.session == linkSession else {
+            diagnostics.record(category: "ble", event: "features_ignored", outcome: "stale_link", peer: deviceID)
+            return
+        }
         guard let capabilities = linkFeatureCapabilities(plaintext) else {
             diagnostics.record(category: "ble", event: "features_ignored", outcome: "invalid", peer: deviceID)
             return
@@ -4822,6 +4828,11 @@ final class PairingCoordinator: ObservableObject {
         let previous = linkCapabilities.of(deviceID)
         linkCapabilities.record(deviceID, capabilities)
         diagnostics.record(category: "ble", event: "features_received", peer: deviceID)
+        // As over TCP (MD-10): this phone's player goes when it turns media off.
+        if mediaRemoteClearedByFeatureUpdate(capabilities: capabilities, peer: deviceID, shownFrom: mediaRemote.deviceID) {
+            mediaPlayerReset(mediaRemote.deviceID)
+            mediaRemote.reset()
+        }
         if previous != capabilities { refreshState() }
     }
 
