@@ -31,7 +31,7 @@ final class NotchOverviewModel: ObservableObject {
     /// as in Finder; the in-notch preview was too small to see a photo. Set by the panel.
     var onQuickLook: ([URL], Int) -> Void = { _, _ in }
 
-    private func quickLook(_ urls: [URL], at url: URL?) {
+    func quickLook(_ urls: [URL], at url: URL?) {
         guard !urls.isEmpty else { return }
         onQuickLook(urls, url.flatMap { urls.firstIndex(of: $0) } ?? 0)
     }
@@ -823,10 +823,13 @@ private struct NotchFileTile: View {
             }
         }
         // A click shows the file in the notch, as Space does (user 2026-11-22); Finder is in the menu.
-        .overlay(FileDragSource(url: file.url) {
+        .overlay(FileDragSource(urls: { [file.url] }, onClick: {
             model.closeBatch()
             model.previewURL = model.previewURL == file.url ? nil : file.url
-        })
+        }, onDoubleClick: {
+            // ux 2026-11-29: a double-click opens, as in Finder; a file that cannot open gets Quick Look.
+            if RecentFiles.canOpen([file.url]) { ReceivedFileActions.open([file.url]) } else { model.quickLook(model.files, at: file.url) }
+        }))
         .onHover { inside in
             hovering = inside
             if inside { model.hoveredURL = file.url; model.hoveredGroup = nil } else if model.hoveredURL == file.url { model.hoveredURL = nil }
@@ -838,7 +841,7 @@ private struct NotchFileTile: View {
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.15, execute: work)
         }
         .contextMenu {
-            Button("Quick Look") { model.previewURL = file.url }
+            Button("Quick Look") { model.quickLook(model.files, at: file.url) }
             Button("Show in Finder") { NSWorkspace.shared.activateFileViewerSelecting([file.url]) }
             Button("Open") { NSWorkspace.shared.open(file.url) }
             Divider()
@@ -851,7 +854,9 @@ private struct NotchFileTile: View {
         .accessibilityAddTraits(.isButton)
         .accessibilityAction { model.previewURL = file.url }
         .accessibilityAction(named: "Show in Finder") { NSWorkspace.shared.activateFileViewerSelecting([file.url]) }
-        .accessibilityAction(named: "Quick Look") { model.previewURL = file.url }
+        // ux 2026-11-29 (TLN-0025): the file VoiceOver is on, not the one under the pointer.
+        .accessibilityAction(named: "Quick Look") { model.quickLook(model.files, at: file.url) }
+        .accessibilityAction(named: "Open") { if RecentFiles.canOpen([file.url]) { ReceivedFileActions.open([file.url]) } }
         .task(id: file.url) { thumbnail = await NotchThumbnails.image(for: file.url) }
     }
 }
@@ -1103,7 +1108,7 @@ private struct NotchBatchPreview: View {
                             if RecentFiles.canOpen([current]) { ReceivedFileActions.open([current]) } else { ReceivedFileActions.showInFinder([current]) }
                         }))
                         .accessibilityLabel(current.lastPathComponent)
-                        .accessibilityHint("Press Space for Quick Look")
+                        .accessibilityHint("Shows a large preview")
                 } else {
                     Text(loaded ? "No Preview Available" : "")
                         .font(.callout)
@@ -1150,8 +1155,9 @@ private struct NotchBatchCell: View {
                 else if flags.contains(.command) { model.toggle(url) }
                 else { model.current = url }
             }, onDoubleClick: {
+                // ux 2026-11-29: a double-click opens, as in Finder; a file that cannot open gets Quick Look.
                 model.current = url
-                model.large = true
+                if RecentFiles.canOpen([url]) { ReceivedFileActions.open([url]) } else { model.quickLook(model.batchFiles, at: url) }
             }))
             .overlay(alignment: .bottomTrailing) {
                 if isSelected || hovering || !model.selected.isEmpty {
@@ -1171,7 +1177,8 @@ private struct NotchBatchCell: View {
             .accessibilityElement(children: .ignore)
             .accessibilityLabel("\(url.lastPathComponent), \(index + 1) of \(count)\(isSelected ? ", selected" : "")")
             .accessibilityAddTraits(isSelected ? [.isButton, .isSelected] : .isButton)
-            .accessibilityAction { model.current = url; model.large = true }
+            .accessibilityAction { model.current = url; model.quickLook(model.batchFiles, at: url) }
+            .accessibilityAction(named: "Quick Look") { model.current = url; model.quickLook(model.batchFiles, at: url) }
             .accessibilityAction(named: isSelected ? "Deselect" : "Select") { model.toggle(url) }
             .accessibilityAction(named: "Show in Finder") { ReceivedFileActions.showInFinder([url]) }
             .task(id: url) { thumbnail = await NotchThumbnails.image(for: url) }

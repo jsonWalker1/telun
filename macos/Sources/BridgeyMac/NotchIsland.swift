@@ -16,17 +16,51 @@ enum NotchLevels {
 final class NotchQuickLook: NSObject, QLPreviewPanelDataSource, QLPreviewPanelDelegate {
     static let shared = NotchQuickLook()
     private var urls: [URL] = []
+    private var closeObserver: NSObjectProtocol?
+    private var sharingBefore: NSWindow.SharingType?
+    /// Called with the file Quick Look ended on (←/→ may have moved it), when it closes.
+    private var onClose: ((URL) -> Void)?
+    /// While true, the notch panel takes Quick Look's controller role (QLPreviewPanelController).
+    private(set) var active = false
 
-    func show(_ urls: [URL], at index: Int) {
+    func show(_ urls: [URL], at index: Int, onClose: @escaping (URL) -> Void) {
         guard !urls.isEmpty, let panel = QLPreviewPanel.shared() else { return }
         self.urls = urls
-        panel.dataSource = self
-        panel.delegate = self
+        self.onClose = onClose
+        active = true
+        attach(panel)
         panel.reloadData()
         panel.currentPreviewItemIndex = min(max(0, index), urls.count - 1)
+        // ux 2026-11-29 (privacy): kept out of screen recording and sharing, as the in-notch preview.
+        if sharingBefore == nil { sharingBefore = panel.sharingType }
+        panel.sharingType = .none
+        if closeObserver == nil {
+            closeObserver = NotificationCenter.default.addObserver(forName: NSWindow.willCloseNotification, object: panel, queue: .main) { [weak self] _ in
+                MainActor.assumeIsolated { self?.closed(panel) }
+            }
+        }
         NSApp.activate(ignoringOtherApps: true)
         panel.makeKeyAndOrderFront(nil)
         panel.level = NotchLevels.aboveNotch // the open overview must not cover its top
+    }
+
+    /// The controller protocol's begin (and the direct path): this is the panel's data source.
+    func attach(_ panel: QLPreviewPanel) {
+        panel.dataSource = self
+        panel.delegate = self
+    }
+
+    private func closed(_ panel: QLPreviewPanel) {
+        let index = panel.currentPreviewItemIndex
+        if let sharingBefore { panel.sharingType = sharingBefore }
+        sharingBefore = nil
+        if let closeObserver { NotificationCenter.default.removeObserver(closeObserver) }
+        closeObserver = nil
+        active = false
+        let ended = urls.indices.contains(index) ? urls[index] : nil
+        let done = onClose
+        onClose = nil
+        if let ended { done?(ended) }
     }
 
     nonisolated func numberOfPreviewItems(in panel: QLPreviewPanel!) -> Int {
@@ -535,7 +569,15 @@ final class NotchPanel: NSPanel {
             return CGRect(x: shapeLeft, y: y, width: 12 + wing, height: notch.height)
         }
         compactModel.onOpen = { [weak self] in self?.island.expand() }
-        overviewModel.onQuickLook = { urls, index in NotchQuickLook.shared.show(urls, at: index) }
+        overviewModel.onQuickLook = { [weak self] urls, index in
+            NotchQuickLook.shared.show(urls, at: index) { ended in
+                // ux 2026-11-29: back in the notch, on the file Quick Look ended on.
+                guard let self, self.overviewModel.isOpen else { return }
+                if self.overviewModel.batch != nil { self.overviewModel.current = ended } else { self.overviewModel.hoveredURL = ended }
+                self.makeKey()
+                self.makeFirstResponder(self.island)
+            }
+        }
         island.onKey = { [weak self] code, modifiers in
             guard let self, overviewModel.isOpen else { return false }
             return overviewModel.handleKey(code, modifiers: modifiers)
@@ -578,7 +620,8 @@ final class NotchPanel: NSPanel {
         }
         // Clicks in Bridgey's own windows (menu bar panel, Settings) close it too.
         if let ownWindows = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown], handler: { [weak self] event in
-            if let self, event.window !== self { island.collapse() }
+            // TLN-0025 (ux 2026-11-29): Quick Look opened from here is part of it, not "elsewhere".
+            if let self, event.window !== self, !(event.window is QLPreviewPanel) { island.collapse() }
             return event
         }) {
             monitors.append(ownWindows)
@@ -586,6 +629,12 @@ final class NotchPanel: NSPanel {
     }
 
     override var canBecomeKey: Bool { true }
+
+    // TLN-0025 (ux 2026-11-29): Quick Look's controller while it shows the notch's files, so it keeps
+    // its data source when the key window changes (QLPreviewPanelController).
+    override func acceptsPreviewPanelControl(_ panel: QLPreviewPanel!) -> Bool { NotchQuickLook.shared.active }
+    override func beginPreviewPanelControl(_ panel: QLPreviewPanel!) { NotchQuickLook.shared.attach(panel) }
+    override func endPreviewPanelControl(_ panel: QLPreviewPanel!) {}
 
     /// The overview's content sits in the overview rect, top-centred; hidden while closed so it never
     /// takes a click meant for the compact shape.
