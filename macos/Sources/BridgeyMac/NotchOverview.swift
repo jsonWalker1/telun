@@ -469,20 +469,25 @@ struct NotchOverviewView: View {
 
     private var recentFiles: some View {
         let groups = RecentFiles.groups(state.recentFiles)
-        let hidden = groups.dropFirst(RecentFiles.visibleGroups)
+        // TLN-0026 (owner 2026-11-29): with many received files every stack and file is a tile in a grid
+        // that scrolls (two rows high); one row looks as before. No "N more" tile hides any of them.
+        let perRow = RecentFiles.visibleGroups + 1
+        let rows = (groups.count + perRow - 1) / perRow
         return VStack(alignment: .leading, spacing: 6) {
-            HStack(alignment: .top, spacing: 8) {
-                ForEach(groups.prefix(RecentFiles.visibleGroups)) { group in
-                    if group.files.count == 1 {
-                        NotchFileTile(file: group.newest, model: model) { actions.removeRecentFiles([group.newest.url]) }
-                    } else {
-                        NotchStackTile(group: group, model: model) { model.remove(group.urls) }
+            ScrollView(.vertical, showsIndicators: rows > 2) {
+                LazyVGrid(columns: Array(repeating: GridItem(.fixed(88), spacing: 8, alignment: .top), count: perRow),
+                          alignment: .leading, spacing: 8) {
+                    ForEach(groups) { group in
+                        if group.files.count == 1 {
+                            NotchFileTile(file: group.newest, model: model) { actions.removeRecentFiles([group.newest.url]) }
+                        } else {
+                            NotchStackTile(group: group, model: model) { model.remove(group.urls) }
+                        }
                     }
                 }
-                if !hidden.isEmpty {
-                    NotchMoreTile(count: hidden.reduce(0) { $0 + $1.files.count }, model: model)
-                }
             }
+            .frame(height: CGFloat(min(max(rows, 1), 2)) * 96 + (rows > 1 ? 8 : 0))
+            .scrollDisabled(rows <= 2)
             if let batch = model.batch {
                 NotchBatchPreview(model: model, header: batchHeader(batch, groups: groups))
                     .transition(reduceMotion ? .identity : .opacity)
@@ -958,43 +963,6 @@ private struct NotchStackTile: View {
         .accessibilityAction(named: "Show All in Finder") { ReceivedFileActions.showInFinder(group.urls) }
         .accessibilityAction(named: "Remove from List", onRemove)
         .task(id: group.newest.url) { thumbnail = await NotchThumbnails.image(for: group.newest.url) }
-    }
-}
-
-/// The files past the visible groups: never gone silently. Click or Space previews all of them.
-private struct NotchMoreTile: View {
-    let count: Int
-    @ObservedObject var model: NotchOverviewModel
-    @State private var hovering = false
-
-    var body: some View {
-        Button { model.openBatch(nil) } label: {
-            VStack(spacing: 4) {
-                Image(systemName: "ellipsis")
-                    .font(.system(size: 18, weight: .semibold))
-                    .foregroundStyle(Ink.muted)
-                    .frame(width: 56, height: 56)
-                Text("\(count) more")
-                    .font(.caption2)
-                    .frame(maxWidth: .infinity)
-            }
-            .padding(6)
-            .frame(width: 88, height: 96, alignment: .top)
-            .background {
-                if hovering || (model.batch != nil && model.batch?.groupID == nil) {
-                    RoundedRectangle(cornerRadius: Ink.Radius.tile, style: .continuous).fill(Ink.chip)
-                }
-            }
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .onHover { inside in
-            hovering = inside
-            let id = NotchOverviewModel.BatchScope.moreID
-            if inside { model.hoveredGroup = id; model.hoveredURL = nil } else if model.hoveredGroup == id { model.hoveredGroup = nil }
-        }
-        .accessibilityLabel("\(count) more received files")
-        .accessibilityHint("Activate to preview all")
     }
 }
 

@@ -2447,6 +2447,9 @@ class PairingCoordinator(
         diagnostics.record("transfer", "send_started")
         updateFileTransfer(key, "Selected file", "Preparing…", true, outgoing = true)
         var succeeded = false
+        // TLN-0026: one transfer per Mac at a time, in the order they were started (Mutex is fair).
+        val turn = sendTurns.getOrPut(deviceId) { kotlinx.coroutines.sync.Mutex() }
+        var holdsTurn = false
         // Registered before it runs, so a disconnect in between still finds and cancels it.
         val job = scope.launch(start = CoroutineStart.LAZY) {
             val resolver = appContext.contentResolver
@@ -2475,6 +2478,10 @@ class PairingCoordinator(
                 updateFileTransfer(key, metadata.first, mutableFileTransferStatus.value!!, false, outgoing = true)
                 return@launch
             }
+            // TLN-0026: all at once split the link (one photo took minutes); the rest wait here, cancellable.
+            if (turn.isLocked) updateFileTransfer(key, metadata.first, FileTransferText.queuedFor(peerName), true, outgoing = true)
+            turn.lock(key)
+            holdsTurn = true
 
             updateFileTransfer(key, metadata.first, "Preparing ${metadata.first} for $peerName…", true, outgoing = true)
             val digest = MessageDigest.getInstance("SHA-256")
@@ -2596,9 +2603,16 @@ class PairingCoordinator(
             }
         }
         outgoingFileJobs.put(key, job)
-        job.invokeOnCompletion { outgoingFileJobs.remove(key, job); onResult?.invoke(succeeded) }
+        job.invokeOnCompletion {
+            if (holdsTurn) turn.unlock(key)
+            outgoingFileJobs.remove(key, job)
+            onResult?.invoke(succeeded)
+        }
         job.start()
     }
+
+    /** TLN-0026: the per-Mac send turn (one outgoing transfer at a time per Mac). */
+    private val sendTurns = java.util.concurrent.ConcurrentHashMap<String, kotlinx.coroutines.sync.Mutex>()
 
     /** Cancels one transfer (by its row id): only its own peer is told, nothing else is touched. */
     fun cancelFileTransfer(rowId: String) {

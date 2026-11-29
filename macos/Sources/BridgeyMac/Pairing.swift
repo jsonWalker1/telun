@@ -2152,7 +2152,8 @@ final class PairingCoordinator: ObservableObject {
         }
     }
 
-    private static let folderSendConcurrency = 8
+    /// TLN-0026: one at a time, as every other send (was 8).
+    private static let folderSendConcurrency = 1
 
     /// A package (a .pages document, an .app) is one item to the user: it goes as `<Name>.zip`.
     func sendPackage(_ url: URL, to deviceID: String) {
@@ -2167,7 +2168,59 @@ final class PairingCoordinator: ObservableObject {
         }
     }
 
+    /// TLN-0026: files waiting to be offered, per device, in order. All at once split the link (one
+    /// photo took minutes); now one outgoing transfer per device runs and the next starts when it ends.
+    private var sendQueue: [String: [QueuedSend]] = [:]
+    private var pumpingSendQueue = false
+
+    private struct QueuedSend {
+        let rowKey: FileTransferKey
+        let url: URL
+        let folder: String?
+        let folderBatch: String?
+    }
+
+    private func isSendingFile(to deviceID: String) -> Bool {
+        filePreparations.values.contains { $0.deviceID == deviceID } || outgoingFiles.keys.contains { $0.deviceID == deviceID }
+    }
+
+    /// A queued row's transfer id (never a real one: those are UUIDs).
+    private static let queuedRowPrefix = "queued-"
+
     private func prepareFile(_ url: URL, to deviceID: String, folder: String? = nil, folderBatch: String? = nil) {
+        guard !isSendingFile(to: deviceID) else {
+            let rowKey = FileTransferKey(deviceID: deviceID, transferID: Self.queuedRowPrefix + UUID().uuidString.lowercased())
+            sendQueue[deviceID, default: []].append(QueuedSend(rowKey: rowKey, url: url, folder: folder, folderBatch: folderBatch))
+            updateFileTransfer(rowKey, name: url.lastPathComponent, status: FileTransferText.queued(for: displayName(deviceID)), active: true, outgoing: true)
+            return
+        }
+        startPreparingFile(url, to: deviceID, folder: folder, folderBatch: folderBatch)
+    }
+
+    /// The next queued file of every device that is free now (called whenever a transfer ends).
+    private func pumpSendQueue() {
+        guard !pumpingSendQueue else { return }
+        pumpingSendQueue = true
+        defer { pumpingSendQueue = false }
+        for deviceID in Array(sendQueue.keys) where !isSendingFile(to: deviceID) {
+            guard var queue = sendQueue[deviceID], !queue.isEmpty else { sendQueue[deviceID] = nil; continue }
+            let next = queue.removeFirst()
+            sendQueue[deviceID] = queue.isEmpty ? nil : queue
+            fileTransfers[next.rowKey.rowID] = nil
+            startPreparingFile(next.url, to: deviceID, folder: next.folder, folderBatch: next.folderBatch)
+        }
+    }
+
+    /// Drops [deviceID]'s queue (or every queue): its rows end with [status].
+    private func dropSendQueue(_ deviceID: String?, status: String) {
+        let ids = deviceID.map { [$0] } ?? Array(sendQueue.keys)
+        for id in ids {
+            let queued = sendQueue.removeValue(forKey: id) ?? []
+            queued.forEach { markFileTransferFinished($0.rowKey, status: status) }
+        }
+    }
+
+    private func startPreparingFile(_ url: URL, to deviceID: String, folder: String? = nil, folderBatch: String? = nil) {
         let peerName = displayName(deviceID)
         let preparationID = UUID()
         let cancellation = FileCancellationToken()
@@ -2219,6 +2272,7 @@ final class PairingCoordinator: ObservableObject {
     }
 
     func cancelFileTransfer() {
+        dropSendQueue(nil, status: "Transfer cancelled") // first: nothing queued may start meanwhile
         filePreparations.values.forEach { $0.cancellation.cancel() }
         filePreparations.removeAll()
         Set(incomingFiles.keys).union(outgoingFiles.keys).forEach(cancelFileTransfer)
@@ -2228,6 +2282,13 @@ final class PairingCoordinator: ObservableObject {
 
     func cancelFileTransfer(id rowID: String) {
         guard let key = FileTransferKey(rowID: rowID) else { return }
+        if key.transferID.hasPrefix(Self.queuedRowPrefix) {
+            sendQueue[key.deviceID]?.removeAll { $0.rowKey == key }
+            if sendQueue[key.deviceID]?.isEmpty == true { sendQueue[key.deviceID] = nil }
+            markFileTransferFinished(key, status: "Transfer cancelled")
+            fileTransferStatus = "Transfer cancelled"
+            return
+        }
         cancelFileTransfer(key)
         fileTransferStatus = "Transfer cancelled"
     }
@@ -2287,6 +2348,7 @@ final class PairingCoordinator: ObservableObject {
             preparation.cancellation.cancel()
             filePreparations.removeValue(forKey: id)
         }
+        sendQueue[deviceID] = nil // TLN-0026: its queued rows end below with the rest
         // Outgoing rows stay retryable (to this same peer) while their source is known.
         let status = "Transfer with \(displayName(deviceID)) interrupted — reconnect to retry"
         fileTransfers.values.filter { $0.active && $0.deviceID == deviceID }
@@ -4889,6 +4951,7 @@ final class PairingCoordinator: ObservableObject {
     }
 
     private func refreshFileTransferActive() {
+        pumpSendQueue() // TLN-0026: every place a transfer ends comes through here
         fileTransferActive = fileTransfers.values.contains(where: { $0.active }) || !filePreparations.isEmpty
     }
 

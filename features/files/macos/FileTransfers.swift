@@ -117,6 +117,8 @@ enum FileChunkAcknowledgement {
 /// Transfer status text that always names the peer.
 enum FileTransferText {
     static func waiting(for peer: String) -> String { "Waiting for \(peer)…" }
+    /// TLN-0026: in the send queue behind another file to the same device.
+    static func queued(for peer: String) -> String { "Queued for \(peer)" }
     static func sending(_ file: String, to peer: String) -> String { "Sending \(file) → \(peer)…" }
     static func sending(_ file: String, to peer: String, progress: String) -> String { "Sending \(file) → \(peer): \(progress)" }
     static func verifying(_ file: String, on peer: String) -> String { "Verifying \(file) on \(peer)…" }

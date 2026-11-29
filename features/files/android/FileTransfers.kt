@@ -106,6 +106,8 @@ internal object FileTransferTarget {
 /** Transfer status text that always names the peer. */
 internal object FileTransferText {
     fun waiting(peer: String) = "Waiting for $peer…"
+    /** TLN-0026: in the send queue behind another file to the same device. */
+    fun queuedFor(peer: String) = "Queued for $peer"
     fun sending(file: String, peer: String) = "Sending $file → $peer…"
     fun sending(file: String, peer: String, progress: String) = "Sending $file → $peer: $progress"
     fun verifying(file: String, peer: String) = "Verifying $file on $peer…"
