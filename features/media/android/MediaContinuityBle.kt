@@ -47,8 +47,14 @@ internal class MediaContinuityBle(private val graceMs: Long = UNREACHABLE_GRACE_
     @Synchronized fun candidates(
         tcp: Map<String, Any>, bleLinks: Map<String, String>, locallyAllowed: (String) -> Boolean,
         nowMs: Long = System.currentTimeMillis(), sessionUp: Set<String> = tcp.keys,
+        linkTakesMedia: (String) -> Boolean = { false },
     ): Candidates {
         rememberedTcpCandidates += tcp.keys
+        // PROD-37: the memory of TCP candidates lives only as long as the app; after a restart with no
+        // Wi-Fi a Mac was never a candidate again, so its commands were refused (not_target). A Mac over
+        // its authenticated link, without a session, that takes media (its persisted or link-sent
+        // feature state) and is allowed here counts as one too.
+        rememberedTcpCandidates += bleLinks.keys.filter { it !in sessionUp && locallyAllowed(it) && linkTakesMedia(it) }
         for (id in rememberedTcpCandidates) {
             if (id in tcp || id in bleLinks) lostAt -= id
             else if (id !in lostAt && id in lastOverLink && id !in waitingTokens) lostAt[id] = nowMs

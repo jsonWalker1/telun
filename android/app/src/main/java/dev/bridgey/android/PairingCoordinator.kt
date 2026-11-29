@@ -2051,6 +2051,7 @@ class PairingCoordinator(
             val candidates = mediaContinuityBle.candidates(
                 overTcp, bleLinks, locallyAllowed = { settings.isEnabled(BridgeyFeature.MEDIA, it) },
                 sessionUp = peers.connectedInOrder().map { it.deviceId }.toSet(),
+                linkTakesMedia = { linkCapabilities.has(it, BridgeyFeature.MEDIA.key) },
             )
             val eligible = candidates.tokens
             // Nothing else changes when only time passes: re-evaluate when the earliest grace ends.
@@ -4860,6 +4861,7 @@ class PairingCoordinator(
             peerLifecycle.authorizationChanged(setOf(sender))
             mutableDeviceDirectoryRevision.update { it + 1 }
             refreshNotificationTarget()
+            refreshMediaTarget() // PROD-37: a Mac that takes media over its link becomes the target now
             refreshState()
         }
     }

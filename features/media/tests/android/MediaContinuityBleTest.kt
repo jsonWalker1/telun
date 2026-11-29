@@ -238,4 +238,14 @@ class MediaContinuityBleTest {
         assertEquals(1, executions)
         assertEquals((overTcp as MediaActionIdempotency.Result.Executed).outcome, (overBle as MediaActionIdempotency.Result.Replayed).outcome)
     }
+
+    @Test fun afterARestartALinkThatTakesMediaIsACandidateWithoutASession() {
+        // PROD-37: no TCP memory (the app restarted, no Wi-Fi), the Mac's link and its feature state are enough.
+        val takes: (String) -> Boolean = { it == macB }
+        assertEquals(setOf(macB), MediaContinuityBle().candidates(emptyMap(), mapOf(macB to "l2"), allowed, linkTakesMedia = takes).tokens.keys)
+        assertTrue("media off here", MediaContinuityBle().candidates(emptyMap(), mapOf(macB to "l2"), { false }, linkTakesMedia = takes).tokens.isEmpty())
+        assertTrue("the Mac does not take media", MediaContinuityBle().candidates(emptyMap(), mapOf(macA to "l1"), allowed, linkTakesMedia = takes).tokens.isEmpty())
+        assertTrue("its session is up without media: never over the link",
+            MediaContinuityBle().candidates(emptyMap(), mapOf(macB to "l2"), allowed, sessionUp = setOf(macB), linkTakesMedia = takes).tokens.isEmpty())
+    }
 }
