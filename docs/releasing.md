@@ -95,6 +95,16 @@ Commands:
 paths. It never runs `git add .`, never stashes, resets or deletes anything. Commit or stash the work
 yourself (or release from a clean worktree), then run the command again.
 
+## Test builds (`./build.sh`)
+
+Debug builds for hardware tests are made with `./build.sh android [--install]` or `./build.sh macos`
+(`tools/build.py`, tests `tools/test_build.py`), never renamed by hand. Each lands in
+`<builds>/<android|macos>/` as `Telun-<Android|macOS>-<branch>-debug-<YYYY-MM-DD>-<sha>[-dirty][-N]`
+with a `<name>.json` manifest (version, branch, commit, date, commits since the previous build of that
+platform and branch, `--note`, `--focus`, `--device`); `<builds>/README.md` is regenerated from the
+manifests. `<builds>` is `$TELUN_BUILDS_DIR`, else `builds/` beside the folder that holds the
+repository's main worktree. Nothing is overwritten or deleted. Release artifacts are not made here.
+
 ## Hardware validation
 
 Before an rc becomes stable, test on the test devices ([project-handbook.md](project-handbook.md#testování); at least the S23 Ultra and the
