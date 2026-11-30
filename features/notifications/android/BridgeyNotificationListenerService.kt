@@ -815,20 +815,32 @@ internal const val MAX_NOTIFICATION_DISMISS_MANY_IDS = 256
  * loop needs: without it, the round trip is harmless (Mac's own removal is already idempotent) but
  * is exactly the kind of accidental feedback this POC is required to prevent by design, not by luck.
  */
-internal class RemoteDismissTracker {
-    private val pending = mutableSetOf<String>()
+internal class RemoteDismissTracker(
+    private val clock: () -> Long = { System.nanoTime() / 1_000_000 }, // monotonic, like elapsedRealtime
+    private val lifetimeMillis: Long = REMOTE_DISMISS_MARKER_LIFETIME_MILLIS,
+) {
+    private val pending = mutableMapOf<String, Long>()
 
     @Synchronized
     fun markPending(notificationId: String) {
-        pending += notificationId
+        pending[notificationId] = clock()
     }
 
     /** Returns `true` (and consumes the marker) the first time this notificationId is checked after
      *  [markPending] - a second, unrelated removal of the same ID later is correctly treated as an
-     *  independent event rather than silently swallowed forever. */
+     *  independent event rather than silently swallowed forever. RemoteNotification spec §6: a marker
+     *  lives at most [lifetimeMillis] - a cancel that removed nothing must not swallow a genuine removal
+     *  much later (the Mac would keep a stale copy until the next sync). */
     @Synchronized
-    fun consumeIfPending(notificationId: String): Boolean = pending.remove(notificationId)
+    fun consumeIfPending(notificationId: String): Boolean {
+        val now = clock()
+        pending.entries.removeAll { now - it.value >= lifetimeMillis }
+        return pending.remove(notificationId) != null
+    }
 }
+
+/** How long a Mac dismiss waits for its own removal callback (which arrives within milliseconds). */
+internal const val REMOTE_DISMISS_MARKER_LIFETIME_MILLIS = 60_000L
 
 /** CALLS MVP A: see [BridgeyNotificationListenerService.forward] - a summary of a call already backed by another key. */
 internal fun shouldOnlyRecordCallSummary(flags: Int, liveKeys: Set<String>, systemKey: String): Boolean =

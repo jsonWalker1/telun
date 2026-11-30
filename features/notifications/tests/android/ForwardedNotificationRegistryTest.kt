@@ -210,4 +210,16 @@ class ForwardedNotificationRegistryTest {
 
         assertFalse(tracker.consumeIfPending("one"))
     }
+
+    @Test fun aRemoteDismissMarkerExpiresSoALaterGenuineRemovalIsReported() {
+        // RemoteNotification spec §6: a cancel that removed nothing leaves no marker behind for long.
+        var now = 0L
+        val tracker = RemoteDismissTracker(clock = { now })
+        tracker.markPending("one")
+        now = REMOTE_DISMISS_MARKER_LIFETIME_MILLIS - 1
+        tracker.markPending("two")
+        assertTrue(tracker.consumeIfPending("two"))
+        now = REMOTE_DISMISS_MARKER_LIFETIME_MILLIS
+        assertFalse(tracker.consumeIfPending("one"))
+    }
 }
