@@ -306,10 +306,14 @@ final class PairingCoordinator: ObservableObject {
     @Published private(set) var clipboardArrival: ClipboardArrival?
     /// Notch: the last phone notification that alerted here (UI signal only; app and sender).
     @Published private(set) var notificationArrival: NotificationArrival?
-    /// PROD-10: the phones' notification shades as they are now, for the notch overview (memory only).
+    /// PROD-10: the phones' notification shades as they are now, for the notch overview. A projection
+    /// of notificationDomain, rebuilt after every domain event; never written anywhere else.
     @Published private(set) var notificationStack = NotificationStack()
-    /// TLN-0017: dismissed in the notch while the phone could not hear it (sent when it re-posts them).
-    private var pendingNotificationDismissals = PendingNotificationDismissals()
+    /// REMOTE NOTIFICATION DOMAIN (plan spec remote-notification-model.md): the one source of truth on
+    /// this Mac for mirrored notifications and the user's dismissals. Notification Center, the notch
+    /// stack, the call card and history are its projections (applyNotificationEvent).
+    private var notificationDomain = NotificationDomain()
+    private let dismissIntentStore = DismissIntentStore(defaults: .standard)
     /// Messages marked `missed` in the current reconciliation burst, said once when it settles.
     private var missedBurst: [(app: String, sender: String)] = []
     private var missedBurstWork: DispatchWorkItem?
@@ -414,6 +418,7 @@ final class PairingCoordinator: ObservableObject {
     private weak var discovery: BonjourDiscovery?
     private var settingsCancellable: AnyCancellable?
     private var routingCancellable: AnyCancellable?
+    private var notificationIntentTimer: Timer?
     private var reconnectWork: [String: DispatchWorkItem] = [:]
     private var reconnectAttempts: [String: Int] = [:]
     private var lastEndpoints: [String: (host: String, port: Int, name: String)] = [:]
@@ -436,14 +441,9 @@ final class PairingCoordinator: ObservableObject {
     private var clipboardCompletions: [ClipboardSends.Key: (Bool) -> Void] = [:]
     private let notificationPresenter = NotificationPresenter()
     private var remoteNotificationCategories: [String: UNNotificationCategory] = [:]
-    // BRIDGEY NOTIFICATION++ SOUND POLISH: highest Android postTime already delivered per logical
-    // notification identity - see shouldPlayNotificationSound's doc comment for why this is keyed
-    // by timestamp rather than a simple "already posted" flag.
-    private var lastNotificationSoundTimestamp: [String: Int64] = [:]
     private let notificationSyncAssembler = NotificationSyncAssembler()
-    // When each Bridgey request identifier was last (re)posted - lets a sync skip a notification
-    // posted AFTER the snapshot was applied (getDeliveredNotifications is asynchronous, so such a
-    // newer post could otherwise show up in the delivered list and be removed by an older snapshot).
+    // When each Bridgey request identifier was last (re)posted to Notification Center - Clear All
+    // inference settles after posts (getDeliveredNotifications lags behind add()).
     private var notificationPostedAt: [String: Date] = [:]
     // MD-6: every transfer belongs to one peer and is keyed (deviceId, transferId).
     private var incomingFiles = FileTransferTable<IncomingFileTransfer>()
@@ -566,12 +566,14 @@ final class PairingCoordinator: ObservableObject {
         settings.migratePreferredDevice(trustedDeviceIDs: registry.trustedDeviceIDs)
         // BLE CONTROL PLANE (D1): each phone's last-session capabilities survive a restart.
         linkCapabilities = LinkCapabilities(defaults: .standard, trustedDeviceIDs: registry.trustedDeviceIDs)
+        // REMOTE NOTIFICATION DOMAIN: the user's dismissals survive a restart (spec §6); expired ones go.
+        notificationDomain = NotificationDomain(intents: dismissIntentStore.load(trustedDeviceIDs: registry.trustedDeviceIDs), now: Date())
         identityRecovery = local.identity.recoveryReason
         notificationPresenter.onDismiss = { [weak self] notificationID, deviceID in
             Task { @MainActor [weak self] in
                 // Already forwarded as notifications.dismiss - never include it in a Clear All.
                 self?.clearAllDetector.noteExplainedRemoval([remoteNotificationRequestIdentifier(deviceID: deviceID, notificationID: notificationID)], at: Date())
-                self?.dismissAndroidNotification(notificationID, deviceID: deviceID)
+                self?.dismissRemoteNotifications([NotificationIdentity(deviceID: deviceID, notificationID: notificationID)])
             }
         }
         notificationPresenter.onOpen = { [weak self] notificationID, deviceID, content in
@@ -725,9 +727,9 @@ final class PairingCoordinator: ObservableObject {
                     self.screenStreamDecoder.reset()
                     if !self.settings.isEnabled(.clipboard, for: nil) { self.clearClipboardSendStatus() }
                     if !self.settings.isEnabled(.notifications, for: nil) { self.clearRemoteCall() }
-                    // BRIDGEY NOTIFICATION++ RECONCILIATION: forwarding off (globally or for one
-                    // device) = nothing mirrored from that device may stay in Notification Center.
-                    // Re-enabling needs nothing here: Android reconciles on the features.update.
+                    // Transition 14 (mirroringRevoked): forwarding off (globally or for one device) =
+                    // nothing of that device stays here. Re-enabling needs nothing here: Android
+                    // reconciles on the features.update.
                     self.removeAllRemoteNotifications(reason: "feature_off") { [weak self] deviceID in
                         self?.settings.isEnabled(.notifications, for: deviceID) == false
                     }
@@ -753,6 +755,11 @@ final class PairingCoordinator: ObservableObject {
             .sink { [weak self] _ in
                 DispatchQueue.main.async { self?.recomputeActivePeer() }
             }
+        adoptDeliveredNotifications()
+        // Transition 16: an intent past its TTL ends even while nothing else happens.
+        notificationIntentTimer = Timer.scheduledTimer(withTimeInterval: 60 * 60, repeats: true) { [weak self] _ in
+            MainActor.assumeIsolated { self?.applyNotificationEvent(.tick) }
+        }
     }
 
     func refreshNotificationAuthorization() {
@@ -1033,8 +1040,6 @@ final class PairingCoordinator: ObservableObject {
     private func resetDeviceState(_ deviceID: String) {
         // P5: nothing of this phone is held over BLE once it is forgotten (before its session ends).
         releaseMediaPlayer(of: deviceID)
-        notificationStack.removeDevice(deviceID)
-        pendingNotificationDismissals.removeDevice(deviceID)
         // F2: a forgotten phone's contacts, texts and media go with it; its windows close.
         if phoneApps.boundPhone == deviceID {
             phoneAppsWindowsStorage?.closeAll()
@@ -1056,7 +1061,10 @@ final class PairingCoordinator: ObservableObject {
         forgottenThereDeviceIDs.remove(deviceID)
         peerIdentityLostDeviceIDs.remove(deviceID)
         stillPairedThere[deviceID] = nil
-        removeAllRemoteNotifications(reason: "device_reset") { $0 == deviceID }
+        // Transition 15: nothing of this phone's notifications stays (replicas, intents, NC, history).
+        applyNotificationEvent(.forget(deviceID: deviceID))
+        clearDeliveredRemoteNotifications(reason: "device_reset") { $0 == deviceID }
+        notificationHistory = notificationHistoryStore.removeDevice(deviceID, in: notificationHistory)
     }
 
     func updateDeviceName(_ value: String) {
@@ -1857,6 +1865,9 @@ final class PairingCoordinator: ObservableObject {
     /// MD-3: a device's session ended - drop only that device's Ping and Find state.
     private func deviceSessionEnded(_ deviceID: String) {
         lastSentBattery[deviceID] = nil
+        // Transition 8 (spec §5): events may have been lost before the end was noticed, also when a BLE
+        // link takes over (the phone's re-post over it confirms what is still there).
+        applyNotificationEvent(.routeLost(deviceID: deviceID))
         if webcam?.deviceID == deviceID { endWebcam() }
         endFileTransfers(of: deviceID) // MD-6
         quickActions.deviceEnded(deviceID) // MD-7
@@ -3367,18 +3378,14 @@ final class PairingCoordinator: ObservableObject {
                 return
             }
             peerReachedOverLink(deviceID)
-            if consumePendingDismissal(payload, deviceID: deviceID) { return }
-            recordNotificationHistory(payload, deviceID: deviceID)
-            recordNotificationStack(payload, deviceID: deviceID)
-            updateRemoteCall(payload, deviceID: deviceID) // a call: its card (Calls.swift), as over TCP
-            if shouldUseSystemNotification(callType: payload.callType) { postNotification(payload, deviceID: deviceID) }
+            receiveRemoteNotificationPost(payload, deviceID: deviceID) // a call drives its card, as over TCP
         case "notifications.remove":
             guard let reference = NotificationReferencePayload.parse(plaintext) else {
                 diagnostics.record(category: "notification", event: "ble_message_ignored", outcome: "invalid", peer: deviceID)
                 return
             }
             peerReachedOverLink(deviceID)
-            removeRemoteNotification(reference.notificationId, deviceID: deviceID)
+            receiveRemoteNotificationRemoval(reference.notificationId, deviceID: deviceID)
         default:
             return
         }
@@ -3491,7 +3498,11 @@ final class PairingCoordinator: ObservableObject {
             // a state over it (it may have released this Mac meanwhile) - else its grace still ends it.
             return
         }
-        if !bleLinkReady(deviceID) { bleLinkedDeviceIDs.remove(deviceID) }
+        if !bleLinkReady(deviceID) {
+            bleLinkedDeviceIDs.remove(deviceID)
+            // Transition 8: without a session the link was the only route for this phone's notifications.
+            if peers.connectedSession(for: deviceID) == nil { applyNotificationEvent(.routeLost(deviceID: deviceID)) }
+        }
         let tcpConnected = peers.connectedSession(for: deviceID) != nil
         let linkStillReady = bleLinkReady(deviceID) // a replacement link may already be ready
         if !linkStillReady { bleMediaEvidence[deviceID] = nil }
@@ -4314,17 +4325,11 @@ final class PairingCoordinator: ObservableObject {
                       let payload = RemoteNotificationPayload.parse(plaintext) else {
                     throw PairingError.invalidMessage
                 }
-                if consumePendingDismissal(payload, deviceID: sender) { return }
-                recordNotificationHistory(payload, deviceID: sender)
-                recordNotificationStack(payload, deviceID: sender)
-                updateRemoteCall(payload, deviceID: sender)
-                if shouldUseSystemNotification(callType: payload.callType) {
-                    postNotification(payload, deviceID: sender)
-                }
+                receiveRemoteNotificationPost(payload, deviceID: sender)
             case "notifications.remove":
                 guard let sender = notificationSender(current),
                       let reference = try receiveNotificationReference(message, in: current) else { return }
-                removeRemoteNotification(reference.notificationId, deviceID: sender)
+                receiveRemoteNotificationRemoval(reference.notificationId, deviceID: sender)
             case "notifications.sync":
                 guard let sender = notificationSender(current) else { return }
                 guard message.sessionId == current.id,
@@ -4340,7 +4345,9 @@ final class PairingCoordinator: ObservableObject {
                 // Identity and cleanup stay scoped to the authenticated sender: an empty sync (the
                 // phone moved its notifications to another Mac) removes only this phone's copies.
                 if let snapshot = notificationSyncAssembler.add(payload, deviceID: sender) {
-                    reconcileRemoteNotifications(deviceID: sender, snapshot: snapshot)
+                    applyNotificationEvent(.snapshot(deviceID: sender, notificationIDs: snapshot))
+                    // The projection follows: whatever NC still has of this phone and the domain does not show goes.
+                    clearDeliveredRemoteNotifications(reason: "sync") { $0 == sender }
                     recordResyncVerified("notifications", sender: sender, in: current)
                 }
             case "calls.started", "calls.confirmation_required", "calls.rejected":
@@ -4891,6 +4898,10 @@ final class PairingCoordinator: ObservableObject {
         let previous = linkCapabilities.of(deviceID)
         linkCapabilities.record(deviceID, capabilities)
         diagnostics.record(category: "ble", event: "features_received", peer: deviceID)
+        // Transition 14: as over TCP (MD-9), this phone's notifications go when it turns them off.
+        if previous?[BridgeyFeature.notifications.rawValue] != false, capabilities[BridgeyFeature.notifications.rawValue] == false {
+            removeAllRemoteNotifications(reason: "peer_feature_off") { $0 == deviceID }
+        }
         // As over TCP (MD-10): this phone's player goes when it turns media off.
         if mediaRemoteClearedByFeatureUpdate(capabilities: capabilities, peer: deviceID, shownFrom: mediaRemote.deviceID) {
             mediaPlayerReset(mediaRemote.deviceID)
@@ -5289,8 +5300,8 @@ final class PairingCoordinator: ObservableObject {
         }
     }
 
-    /// Clear = exactly what closing the notification does (removed on the Mac, dismissed on the
-    /// phone; Android stays authoritative, so while disconnected the next resync brings it back).
+    /// Clear = exactly what closing the notification does (a dismissal: hidden here, dismissed on the
+    /// phone now or, while it cannot hear it, when it re-posts it - a DismissIntent).
     /// Keep = the notification stays on both: macOS drops a clicked notification from Notification
     /// Center, so Bridgey re-adds the same request silently (without the icon attachment, which
     /// macOS already consumed).
@@ -5299,11 +5310,7 @@ final class PairingCoordinator: ObservableObject {
         let center = UNUserNotificationCenter.current()
         if clear {
             center.removeDeliveredNotifications(withIdentifiers: [identifier])
-            if notificationCommandReachable(deviceID) {
-                dismissAndroidNotification(notificationID, deviceID: deviceID)
-            } else {
-                NSLog("PLUGIN notification click clear: phone not connected, Android keeps it until the next sync")
-            }
+            dismissRemoteNotifications([NotificationIdentity(deviceID: deviceID, notificationID: notificationID)])
             return
         }
         DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { [weak self] in
@@ -5441,13 +5448,12 @@ final class PairingCoordinator: ObservableObject {
         case .explained:
             NSLog("PLUGIN notification clear_all explained_by_bridgey previous=%d", previous)
         case .dismissMany(let entries):
-            // MD-9: each phone gets exactly its own notifications; a disconnected phone's part is
-            // dropped (its notifications return with its reconciliation).
+            // MD-9: each phone gets exactly its own notifications (the domain splits them); a phone that
+            // cannot hear it now keeps its part as DismissIntents (transition 7).
             let byDevice = notificationDismissManyByDevice(entries)
             NSLog("PLUGIN notification clear_all detected previous=%d dismissing=%d devices=%d", previous, entries.count, byDevice.count)
-            for (deviceID, notificationIDs) in byDevice {
-                sendNotificationDismissMany(notificationIDs, deviceID: deviceID)
-            }
+            let identities = entries.sorted().map { NotificationIdentity(deviceID: $0.deviceID, notificationID: $0.notificationID) }
+            applyNotificationEvent(.clearAll(identities, reachable: notificationReachableDevices(identities)))
         }
     }
 
@@ -5503,7 +5509,8 @@ final class PairingCoordinator: ObservableObject {
         DispatchQueue.main.asyncAfter(deadline: .now() + 10, execute: work)
     }
 
-    private func postNotification(_ payload: RemoteNotificationPayload, deviceID: String) {
+    /// The Notification Center projection of one replica (`.show`). [alert]: the domain's I9 decision.
+    private func postNotification(_ payload: RemoteNotificationPayload, deviceID: String, alert: Bool) {
         if payload.callType == nil {
             notificationActions.observe(androidPackage: payload.packageName, displayName: payload.applicationName)
         }
@@ -5517,27 +5524,17 @@ final class PairingCoordinator: ObservableObject {
         // WhatsApp conversation) under one thread, instead of appearing as unrelated entries.
         let identifier = remoteNotificationRequestIdentifier(deviceID: deviceID, notificationID: payload.notificationId)
         content.threadIdentifier = identifier
-        let audible = shouldPlayNotificationSound(
-            hasSound: payload.hasSound,
-            timestamp: payload.timestamp,
-            lastPlayedTimestamp: lastNotificationSoundTimestamp[identifier]
-        )
         let resync = payload.resync == true
         let now = Date()
         notificationPostedAt = notificationPostedAt.filter { now.timeIntervalSince($0.value) < 120 }
         notificationPostedAt[identifier] = now
-        content.sound = audible && !resync ? .default : nil
+        content.sound = alert ? .default : nil
         // A new message that alerts (not a silent update, a resync, or a call) is also a notch moment.
-        if audible && !resync && payload.callType == nil {
+        if alert && payload.callType == nil {
             notificationArrival = NotificationArrival(count: (notificationArrival?.count ?? 0) + 1,
                                                       appName: payload.applicationName, sender: payload.title)
         }
         if resync { content.interruptionLevel = .passive }
-        if resync, payload.missed == true, payload.callType == nil {
-            noteMissedNotification(app: payload.applicationName, sender: payload.title)
-        }
-        if lastNotificationSoundTimestamp.count > 500 { lastNotificationSoundTimestamp.removeAll() }
-        lastNotificationSoundTimestamp[identifier] = max(lastNotificationSoundTimestamp[identifier] ?? 0, payload.timestamp)
         // User decision 2026-11-20: with the notch on, the notch tells you everything and nothing goes
         // to Notification Center (the moment above, history if it is on). Calls ring in the notch.
         // Nothing already delivered is removed here: that would read as a Clear All and dismiss the
@@ -5552,6 +5549,8 @@ final class PairingCoordinator: ObservableObject {
             "androidDeviceId": deviceID,
             "resync": resync,
         ]
+        // Read back only by the launch adoption (transition 11): a call is not a message of the notch.
+        if payload.callType != nil { content.userInfo["androidKind"] = "call" }
         if let conversationID = payload.conversationId, !conversationID.isEmpty, conversationID.count <= 256 {
             content.userInfo["androidConversationId"] = conversationID // for {conversationId} URL rules
         }
@@ -5579,24 +5578,136 @@ final class PairingCoordinator: ObservableObject {
         notificationHistory = []
     }
 
-    /// PROD-10: every message (not a call) goes into the notch stack, with the notch on or off.
-    private func recordNotificationStack(_ payload: RemoteNotificationPayload, deviceID: String) {
-        guard payload.callType == nil else { return }
-        let actions = (payload.actions ?? []).filter { $0.actionToken.range(of: "^[0-9a-f]{64}$", options: .regularExpression) != nil }
-        notificationStack.upsert(PhoneNotification(
-            id: remoteNotificationRequestIdentifier(deviceID: deviceID, notificationID: payload.notificationId),
-            deviceID: deviceID,
-            notificationID: payload.notificationId,
-            packageName: String(payload.packageName.prefix(256)),
-            applicationName: String(payload.applicationName.prefix(128)),
-            title: String(payload.title.prefix(1_024)),
-            text: String(payload.text.prefix(8_192)),
-            conversationID: payload.conversationId,
-            // The phone's post time: a reconnect re-posts everything and must not reorder the stack.
-            postedAt: Date(timeIntervalSince1970: TimeInterval(payload.timestamp) / 1_000),
-            openToken: actions.first { $0.title == "Open" && !$0.allowsReply }?.actionToken,
-            replyToken: actions.first(where: \.allowsReply)?.actionToken
-        ))
+    // MARK: - REMOTE NOTIFICATION DOMAIN ADAPTER (plan spec remote-notification-model.md)
+
+    /// The one way mirrored-notification state changes on this Mac: the domain decides, then its effects
+    /// are carried out on the projections (Notification Center, notch stack, call card) and the phone.
+    /// [payload]: the post being applied, so Notification Center gets its icon and actions.
+    private func applyNotificationEvent(_ event: NotificationDomainEvent, payload: RemoteNotificationPayload? = nil) {
+        let effects = notificationDomain.apply(event, now: Date())
+        for effect in effects {
+            switch effect {
+            case .show(let identity, let alert):
+                showRemoteNotification(identity, alert: alert, payload: payload)
+            case .hide(let identity):
+                hideRemoteNotification(identity)
+            case .missed(let identity):
+                if let content = notificationDomain.replicas[identity]?.content {
+                    noteMissedNotification(app: content.applicationName, sender: content.title)
+                }
+            case .sendDismiss(let deviceID, let notificationIDs, let bulk):
+                if bulk {
+                    sendNotificationDismissMany(notificationIDs, deviceID: deviceID)
+                } else {
+                    notificationIDs.forEach { dismissAndroidNotification($0, deviceID: deviceID) }
+                }
+            case .discard(let identity):
+                UNUserNotificationCenter.current().removeDeliveredNotifications(withIdentifiers: [
+                    remoteNotificationRequestIdentifier(deviceID: identity.deviceID, notificationID: identity.notificationID),
+                ])
+            case .intentsChanged(let deviceIDs):
+                for deviceID in deviceIDs { dismissIntentStore.save(notificationDomain.intents(of: deviceID), for: deviceID) }
+            case .intentsDropped(let deviceID, let reason, let count):
+                // Count only (I10): never ids or content.
+                diagnostics.record(category: "notification", event: "dismiss_intent_dropped", outcome: reason.rawValue,
+                                   peer: deviceID, data: ["count": count])
+            }
+        }
+        let stack = NotificationStack(projecting: notificationDomain)
+        if stack != notificationStack { notificationStack = stack }
+    }
+
+    /// `notifications.post` over the session or the link (one validation, RemoteNotificationPayload.parse).
+    private func receiveRemoteNotificationPost(_ payload: RemoteNotificationPayload, deviceID: String) {
+        let identity = NotificationIdentity(deviceID: deviceID, notificationID: payload.notificationId)
+        let actions = (payload.actions ?? [])
+            .filter { $0.actionToken.range(of: "^[0-9a-f]{64}$", options: .regularExpression) != nil }
+            .map { RemoteNotificationAction(token: $0.actionToken, title: $0.title, allowsReply: $0.allowsReply) }
+        applyNotificationEvent(.post(NotificationPost(
+            identity: identity,
+            kind: payload.callType == nil ? .message : .call,
+            content: RemoteNotificationContent(
+                packageName: String(payload.packageName.prefix(256)),
+                applicationName: String(payload.applicationName.prefix(128)),
+                title: String(payload.title.prefix(1_024)),
+                text: String(payload.text.prefix(8_192)),
+                conversationID: payload.conversationId
+            ),
+            revision: payload.timestamp,
+            actions: actions,
+            hasSound: payload.hasSound ?? true,
+            resync: payload.resync == true,
+            missed: payload.missed == true,
+            reachable: notificationCommandReachable(deviceID)
+        )), payload: payload)
+        // Covered by a DismissIntent: dismissed on the phone, shown nowhere (transition 1b).
+        guard notificationDomain.isVisible(identity) else { return }
+        recordNotificationHistory(payload, deviceID: deviceID)
+        updateRemoteCall(payload, deviceID: deviceID) // the call card: a call's own projection (Calls.swift)
+    }
+
+    /// The user closed these here (Notification Center, a click with Clear, the notch): transitions 4 and 5.
+    func dismissRemoteNotifications(_ identities: [NotificationIdentity]) {
+        let reachable = notificationReachableDevices(identities)
+        for deviceID in Set(identities.map(\.deviceID)).subtracting(reachable).sorted() {
+            diagnostics.record(category: "notification", event: "dismiss_queued", peer: deviceID)
+        }
+        applyNotificationEvent(.dismiss(identities, reachable: reachable))
+    }
+
+    private func notificationReachableDevices(_ identities: [NotificationIdentity]) -> Set<String> {
+        Set(identities.map(\.deviceID)).filter(notificationCommandReachable)
+    }
+
+    /// `.show`: Notification Center gets the post itself; anything else (an intent ended) is rebuilt
+    /// from the replica, silently and without the icon. The notch stack is rebuilt by the caller.
+    private func showRemoteNotification(_ identity: NotificationIdentity, alert: Bool, payload: RemoteNotificationPayload?) {
+        guard let replica = notificationDomain.replicas[identity] else { return }
+        if let payload, payload.notificationId == identity.notificationID {
+            if shouldUseSystemNotification(callType: payload.callType) { postNotification(payload, deviceID: identity.deviceID, alert: alert) }
+            return
+        }
+        guard replica.kind == .message else { return }
+        let content = replica.content
+        postNotification(RemoteNotificationPayload(
+            packageName: content.packageName, applicationName: content.applicationName, notificationId: identity.notificationID,
+            title: content.title, text: content.text, timestamp: replica.revision ?? 0,
+            actions: replica.actions.map { RemoteNotificationActionPayload(actionToken: $0.token, title: $0.title, allowsReply: $0.allowsReply) },
+            applicationIcon: nil, callType: nil, hasSound: false, availableAudioRoutes: nil, bluetoothRouteName: nil,
+            resync: true, missed: nil, conversationId: content.conversationID
+        ), deviceID: identity.deviceID, alert: false)
+    }
+
+    /// Transition 11: Notification Center leftovers of the phones this Mac may mirror become
+    /// Unverified replicas (once, at launch); the others leave Notification Center.
+    private func adoptDeliveredNotifications() {
+        UNUserNotificationCenter.current().getDeliveredNotifications { [weak self] delivered in
+            let items: [AdoptedNotification] = delivered.compactMap { notification in
+                let content = notification.request.content
+                let info = content.userInfo
+                guard let deviceID = info["androidDeviceId"] as? String,
+                      let notificationID = info["androidNotificationId"] as? String,
+                      notification.request.identifier == remoteNotificationRequestIdentifier(deviceID: deviceID, notificationID: notificationID)
+                else { return nil }
+                return AdoptedNotification(
+                    identity: NotificationIdentity(deviceID: deviceID, notificationID: notificationID),
+                    kind: info["androidKind"] as? String == "call" ? .call : .message,
+                    content: RemoteNotificationContent(
+                        packageName: info["androidPackage"] as? String ?? "",
+                        applicationName: content.title, title: content.subtitle, text: content.body,
+                        conversationID: info["androidConversationId"] as? String
+                    )
+                )
+            }
+            DispatchQueue.main.async {
+                guard let self else { return }
+                let allowed = self.registry.trustedDeviceIDs.filter {
+                    self.settings.isEnabled(.notifications, for: $0) && self.linkCapabilities.has($0, BridgeyFeature.notifications.rawValue)
+                }
+                self.applyNotificationEvent(.adopt(items, allowed: allowed))
+                NSLog("PLUGIN notification adopted at launch delivered=%d", items.count)
+            }
+        }
     }
 
     /// A reconciliation re-posts everything at once; the missed ones are said once, when it settles.
@@ -5617,30 +5728,10 @@ final class PairingCoordinator: ObservableObject {
     }
 
     /// PROD-10 notch stack: Dismiss here also clears it on the phone (one message or a whole group).
+    /// TLN-0017: one dismiss each - the user's own dismiss, never the inferred Clear All
+    /// (notifications.dismissMany); a phone that cannot hear it now gets it when it re-posts them.
     func dismissPhoneNotifications(_ items: [PhoneNotification]) {
-        for (deviceID, group) in Dictionary(grouping: items, by: \.deviceID) {
-            group.forEach { notificationStack.remove(id: $0.id) }
-            let ids = group.map(\.notificationID)
-            // TLN-0017: a phone that cannot hear it now (asleep, out of range) gets the dismiss when it
-            // shows these again, so they never come back here (QA D4) and the click is never lost.
-            guard notificationCommandReachable(deviceID) else {
-                pendingNotificationDismissals.add(ids, deviceID: deviceID)
-                diagnostics.record(category: "notification", event: "dismiss_queued", peer: deviceID)
-                continue
-            }
-            // TLN-0017: one dismiss each - the user's own dismiss, never the inferred Clear All
-            // (notifications.dismissMany), which the phone refuses for a minute after a reconnect.
-            ids.forEach { dismissAndroidNotification($0, deviceID: deviceID) }
-        }
-    }
-
-    /// TLN-0017: a notification dismissed here while its phone could not hear it is posted again
-    /// (reconnect resync): it is dismissed on the phone now and shown nowhere. True when consumed.
-    private func consumePendingDismissal(_ payload: RemoteNotificationPayload, deviceID: String) -> Bool {
-        guard payload.callType == nil,
-              pendingNotificationDismissals.remove(payload.notificationId, deviceID: deviceID) else { return false }
-        dismissAndroidNotification(payload.notificationId, deviceID: deviceID)
-        return true
+        dismissRemoteNotifications(items.map { NotificationIdentity(deviceID: $0.deviceID, notificationID: $0.notificationID) })
     }
 
     /// A click on a message in the notch stack: what a click in Notification Center does (HW
@@ -5701,7 +5792,8 @@ final class PairingCoordinator: ObservableObject {
             applicationName: String(payload.applicationName.prefix(128)),
             title: String(payload.title.prefix(1_024)),
             text: String(payload.text.prefix(8_192)),
-            receivedAt: Date()
+            receivedAt: Date(),
+            deviceId: deviceID
         )
         notificationHistory = notificationHistoryStore.record(item, in: notificationHistory)
     }
@@ -5838,35 +5930,35 @@ final class PairingCoordinator: ObservableObject {
         return payload
     }
 
-    private func removeRemoteNotification(_ notificationID: String, deviceID: String) {
-        if let call = remoteCall, call.notificationID == notificationID, call.deviceID == deviceID {
+    /// `.hide`: the replica left the domain or was dismissed - out of Notification Center, and its call
+    /// card ends. The notch stack is rebuilt by applyNotificationEvent.
+    private func hideRemoteNotification(_ identity: NotificationIdentity) {
+        if let call = remoteCall, call.notificationID == identity.notificationID, call.deviceID == identity.deviceID {
             scheduleRemoteCallFinish(call)
         }
-        let identifier = remoteNotificationRequestIdentifier(deviceID: deviceID, notificationID: notificationID)
-        notificationStack.remove(id: identifier)
+        let identifier = remoteNotificationRequestIdentifier(deviceID: identity.deviceID, notificationID: identity.notificationID)
         let center = UNUserNotificationCenter.current()
         center.removeDeliveredNotifications(withIdentifiers: [identifier])
         center.removePendingNotificationRequests(withIdentifiers: [identifier])
         clearAllDetector.noteExplainedRemoval([identifier], at: Date()) // Bridgey-initiated, not a user Clear All
+    }
+
+    /// `notifications.remove` over the session or the link: transition 3.
+    private func receiveRemoteNotificationRemoval(_ notificationID: String, deviceID: String) {
+        applyNotificationEvent(.remove(NotificationIdentity(deviceID: deviceID, notificationID: notificationID)))
         diagnostics.record(category: "notification", event: "removed_remotely")
     }
 
-    /// BRIDGEY NOTIFICATION++ RECONCILIATION: Android's complete eligible set for [deviceID] has
-    /// arrived - remove every delivered notification of that device Android no longer has, and the
-    /// notification-driven call card if its notification is gone. Never creates anything (Android
-    /// re-posts live notifications before the sync) and never touches other devices.
-    private func reconcileRemoteNotifications(deviceID: String, snapshot: Set<String>) {
-        if let call = remoteCall, call.deviceID == deviceID, call.source == .notification,
-           !snapshot.contains(call.notificationID) {
-            removeRemoteNotification(call.notificationID, deviceID: deviceID)
-        }
-        notificationStack.sync(deviceID: deviceID, keeping: snapshot)
-        pendingNotificationDismissals.sync(deviceID: deviceID, keeping: snapshot)
-        let appliedAt = Date()
-        removeDeliveredRemoteNotifications(reason: "sync") { [weak self] delivered in
-            staleRemoteNotificationIdentifiers(delivered: delivered, deviceID: deviceID, snapshot: snapshot).filter { identifier in
-                guard let postedAt = self?.notificationPostedAt[identifier] else { return true }
-                return postedAt < appliedAt
+    /// The Notification Center projection catches up with the domain (I8): whatever it still has of the
+    /// selected phones that the domain does not show goes. Decided on the main actor, after the domain.
+    private func clearDeliveredRemoteNotifications(reason: String, forDevice isAffected: @escaping @MainActor (String) -> Bool) {
+        removeDeliveredRemoteNotifications(reason: reason) { [weak self] delivered in
+            delivered.compactMap { item in
+                guard let self, let deviceID = item.androidDeviceID, let notificationID = item.androidNotificationID,
+                      isAffected(deviceID),
+                      !self.notificationDomain.isVisible(NotificationIdentity(deviceID: deviceID, notificationID: notificationID))
+                else { return nil }
+                return item.requestIdentifier
             }
         }
     }
@@ -5898,17 +5990,16 @@ final class PairingCoordinator: ObservableObject {
         }
     }
 
-    /// Notification forwarding is off for the selected devices: clear everything mirrored from them.
+    /// Transition 14 (mirroringRevoked): notification forwarding is off for the selected devices (here,
+    /// on the phone, or globally) - their replicas, dismissals and projections all go.
     private func removeAllRemoteNotifications(reason: String, forDevice isAffected: @escaping @MainActor (String) -> Bool) {
+        for deviceID in notificationDomain.deviceIDs.filter(isAffected).sorted() {
+            applyNotificationEvent(.mirroringRevoked(deviceID: deviceID))
+        }
         if let call = remoteCall, call.source == .notification, isAffected(call.deviceID) {
-            removeRemoteNotification(call.notificationID, deviceID: call.deviceID)
+            hideRemoteNotification(NotificationIdentity(deviceID: call.deviceID, notificationID: call.notificationID))
         }
-        removeDeliveredRemoteNotifications(reason: reason) { delivered in
-            delivered.compactMap { item in
-                guard let deviceID = item.androidDeviceID, item.androidNotificationID != nil, isAffected(deviceID) else { return nil }
-                return item.requestIdentifier
-            }
-        }
+        clearDeliveredRemoteNotifications(reason: reason, forDevice: isAffected)
     }
 
     // clearRemoteCall / callOverlayIdentity are defined in Calls.swift.

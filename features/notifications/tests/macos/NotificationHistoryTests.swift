@@ -65,4 +65,26 @@ final class NotificationHistoryTests: XCTestCase {
         store.clear()
         XCTAssertTrue(store.load(now: now).isEmpty)
     }
+
+    /// Spec transition 15: Forget removes the phone's history; items saved before deviceId existed decode and stay.
+    func testForgetRemovesOnlyThatPhonesItemsAndOldItemsStillDecode() throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let file = directory.appendingPathComponent("history.json")
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        let now = Date()
+        let legacy = #"[{"id":"old","packageName":"p","applicationName":"A","title":"t","text":"x","receivedAt":\#(now.timeIntervalSinceReferenceDate)}]"#
+        try Data(legacy.utf8).write(to: file)
+        let store = NotificationHistoryStore(fileURL: file)
+        var items = store.load(now: now)
+        XCTAssertEqual(items.map(\.id), ["old"])
+        XCTAssertNil(items.first?.deviceId)
+        for (id, device) in [("a", "samsung"), ("b", "pixel")] {
+            items = store.record(NotificationHistoryItem(id: id, packageName: "p", applicationName: "A", title: "t", text: "x",
+                                                         receivedAt: now, deviceId: device), in: items, now: now)
+        }
+        items = store.removeDevice("samsung", in: items)
+        XCTAssertEqual(Set(items.map(\.id)), ["old", "b"])
+        XCTAssertEqual(Set(store.load(now: now).map(\.id)), ["old", "b"])
+    }
 }

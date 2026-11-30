@@ -22,7 +22,7 @@ Media (Android) uses this feature's listener component as its MediaSession permi
 | | |
 |---|---|
 | `android/` | `BridgeyNotificationListenerService` (listener, `ForwardedNotificationRegistry`, eligibility, sync parts, action tokens); `NotificationRouting` (MD-9 target Mac) |
-| `macos/` | [NotificationIdentity](macos/NotificationIdentity.md) (ids, sync assembly, reconciliation), [NotificationClearAllDetector](macos/NotificationClearAllDetector.md), [NotificationActionRouting](macos/NotificationActionRouting.md), `NotificationHistory` |
+| `macos/` | `NotificationDomain` (the RemoteNotification domain: replicas, `DismissIntent`s, transitions; spec `plan/specs/remote-notification-model.md`, owner's notes), `DismissIntentStore` (intents across restarts), `NotificationStack` (the notch projection), [NotificationIdentity](macos/NotificationIdentity.md) (ids, sync assembly), [NotificationClearAllDetector](macos/NotificationClearAllDetector.md), [NotificationActionRouting](macos/NotificationActionRouting.md), `NotificationHistory` |
 | still elsewhere | `NotificationPresenter` and the `notifications.*` handlers in `Pairing.swift`; `sendNotification*` in `PairingCoordinator.kt` |
 
 Payloads: `notifications.*` in [docs/protocol.md](../../docs/protocol.md).
@@ -36,8 +36,12 @@ History and measurements: [BRIDGEY_NOTIFICATIONS_STATE.md](../../BRIDGEY_NOTIFIC
   docs/protocol.md, "One target Mac per phone".
 - Identifiers include the Android `deviceID`; one device's snapshot never touches another device's
   notifications. Notification content is never logged off the device.
-- Known gap: `forget` does not yet remove a forgotten device's delivered notifications or history
-  (history items carry no `deviceId` yet).
+- On the Mac, `NotificationDomain` is the one source of truth; Notification Center, the notch stack,
+  the call card and history are projections of it (`applyNotificationEvent` in `Pairing.swift`).
+  A dismissal the phone cannot hear yet is a persisted `DismissIntent` (identity, revision, delivery,
+  time - never content), kept 7 days, at most 200 per phone.
+- Forget removes the phone's replicas, intents, delivered notifications and history (history items
+  saved before 2026-11-30 carry no `deviceId` and age out instead).
 
 ## Tests
 `tests/android/ForwardedNotificationRegistryTest.kt`, `NotificationReconciliationTest.kt`, `NotificationRoutingTest.kt`;

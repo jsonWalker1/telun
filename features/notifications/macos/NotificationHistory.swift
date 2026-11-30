@@ -7,6 +7,9 @@ struct NotificationHistoryItem: Codable, Identifiable, Equatable {
     let title: String
     let text: String
     let receivedAt: Date
+    /// The phone it came from, so Forget removes it (spec transition 15). Nil in items saved before
+    /// 2026-11-30, which therefore stay until they age out.
+    var deviceId: String? = nil
 }
 
 final class NotificationHistoryStore {
@@ -31,6 +34,14 @@ final class NotificationHistoryStore {
     func record(_ item: NotificationHistoryItem, in current: [NotificationHistoryItem], now: Date = Date()) -> [NotificationHistoryItem] {
         let items = pruned([item] + current.filter { $0.id != item.id }, now: now)
         save(items)
+        return items
+    }
+
+    /// Forget: this phone's items go; the rest is kept as it was.
+    @discardableResult
+    func removeDevice(_ deviceID: String, in current: [NotificationHistoryItem]) -> [NotificationHistoryItem] {
+        let items = current.filter { $0.deviceId != deviceID }
+        if items.count != current.count { save(items) }
         return items
     }
 

@@ -12,10 +12,6 @@ final class NotificationSyncTests: XCTestCase {
         NotificationSyncPayload(version: version, syncId: syncId, part: part, parts: parts, notificationIds: ids)
     }
 
-    private func delivered(_ ids: [Int], device: String) -> [DeliveredRemoteNotification] {
-        ids.map { DeliveredRemoteNotification(requestIdentifier: "req-\(device)-\($0)", androidDeviceID: device, androidNotificationID: hexID($0)) }
-    }
-
     // Validation
 
     func testValidPayloadsIncludingEmptyAndFullParts() {
@@ -66,16 +62,32 @@ final class NotificationSyncTests: XCTestCase {
         XCTAssertEqual(assembler.add(payload([hexID(3)], part: 2, parts: 2), deviceID: phone), [hexID(1), hexID(3)])
     }
 
-    // Mac reconciliation selection
+    // Mac reconciliation (the domain's complete snapshot, I1 / I4)
+
+    private func domain(_ ids: [Int], device: String, into domain: inout NotificationDomain) {
+        for n in ids {
+            _ = domain.apply(.post(NotificationPost(
+                identity: NotificationIdentity(deviceID: device, notificationID: hexID(n)), kind: .message,
+                content: RemoteNotificationContent(packageName: "p", applicationName: "A", title: "t", text: "x", conversationID: nil),
+                revision: 1, actions: [], hasSound: false, resync: false, missed: false, reachable: true)), now: Date())
+        }
+    }
+
+    private func hidden(_ effects: [NotificationDomainEffect]) -> [NotificationIdentity] {
+        effects.compactMap { if case .hide(let identity) = $0 { return identity } else { return nil } }
+    }
 
     func testSyncOfARemovesBAndC() {
-        let stale = staleRemoteNotificationIdentifiers(delivered: delivered([1, 2, 3], device: phone), deviceID: phone, snapshot: [hexID(1)])
-        XCTAssertEqual(stale, ["req-\(phone)-2", "req-\(phone)-3"])
+        var d = NotificationDomain()
+        domain([1, 2, 3], device: phone, into: &d)
+        XCTAssertEqual(hidden(d.apply(.snapshot(deviceID: phone, notificationIDs: [hexID(1)]), now: Date())).map(\.notificationID),
+                       [hexID(2), hexID(3)])
     }
 
     func testEmptySyncRemovesEveryNotificationOfThatDevice() {
-        let stale = staleRemoteNotificationIdentifiers(delivered: delivered([1, 2, 3], device: phone), deviceID: phone, snapshot: [])
-        XCTAssertEqual(stale.count, 3)
+        var d = NotificationDomain()
+        domain([1, 2, 3], device: phone, into: &d)
+        XCTAssertEqual(hidden(d.apply(.snapshot(deviceID: phone, notificationIDs: []), now: Date())).count, 3)
     }
 
     func testIncompleteSyncRemovesNothing() {
@@ -84,36 +96,35 @@ final class NotificationSyncTests: XCTestCase {
         XCTAssertNil(snapshot) // nothing to apply, so no removal is ever computed
     }
 
-    func testOtherDevicesAndNonBridgeyNotificationsAreNeverSelected() {
-        let items = delivered([1, 2], device: phone) + delivered([1, 2], device: otherPhone) + [
-            DeliveredRemoteNotification(requestIdentifier: "some-local-notification", androidDeviceID: nil, androidNotificationID: nil),
-        ]
-        let stale = staleRemoteNotificationIdentifiers(delivered: items, deviceID: phone, snapshot: [])
-        XCTAssertEqual(stale, ["req-\(phone)-1", "req-\(phone)-2"])
+    func testOtherDevicesAreNeverSelected() {
+        var d = NotificationDomain()
+        domain([1, 2], device: phone, into: &d)
+        domain([1, 2], device: otherPhone, into: &d)
+        XCTAssertEqual(Set(hidden(d.apply(.snapshot(deviceID: phone, notificationIDs: []), now: Date())).map(\.deviceID)), [phone])
+        XCTAssertEqual(d.visibleReplicas.count, 2)
     }
 
     /// MD-9: the empty sync a phone sends to a Mac that is no longer its target removes exactly that
-    /// phone's copies - never another phone's, never non-Bridgey notifications.
+    /// phone's copies - never another phone's.
     func testEmptyCleanupSyncOfOnePhoneLeavesOtherDevicesUntouched() {
         let assembler = NotificationSyncAssembler()
         // Another phone's sync in progress is not disturbed by this phone's cleanup.
         XCTAssertNil(assembler.add(payload([hexID(7)], syncId: "other", part: 1, parts: 2), deviceID: otherPhone))
         let snapshot = assembler.add(payload([], syncId: "cleanup"), deviceID: phone)
         XCTAssertEqual(snapshot, [])
-        let items = delivered([1, 2], device: phone) + delivered([1, 2], device: otherPhone) + [
-            DeliveredRemoteNotification(requestIdentifier: "some-local-notification", androidDeviceID: nil, androidNotificationID: nil),
-            DeliveredRemoteNotification(requestIdentifier: "id-less", androidDeviceID: phone, androidNotificationID: nil),
-        ]
-        XCTAssertEqual(staleRemoteNotificationIdentifiers(delivered: items, deviceID: phone, snapshot: snapshot!),
-                       ["req-\(phone)-1", "req-\(phone)-2"])
+        var d = NotificationDomain()
+        domain([1, 2], device: phone, into: &d)
+        domain([1, 2], device: otherPhone, into: &d)
+        XCTAssertEqual(hidden(d.apply(.snapshot(deviceID: phone, notificationIDs: snapshot!), now: Date())).count, 2)
+        XCTAssertTrue(d.visibleReplicas.allSatisfy { $0.identity.deviceID == otherPhone })
         XCTAssertEqual(assembler.add(payload([hexID(8)], syncId: "other", part: 2, parts: 2), deviceID: otherPhone), [hexID(7), hexID(8)])
     }
 
     func testApplyingTheSameSyncTwiceIsHarmless() {
-        var items = delivered([1, 2, 3], device: phone)
-        let first = staleRemoteNotificationIdentifiers(delivered: items, deviceID: phone, snapshot: [hexID(1)])
-        items.removeAll { first.contains($0.requestIdentifier) }
-        XCTAssertEqual(staleRemoteNotificationIdentifiers(delivered: items, deviceID: phone, snapshot: [hexID(1)]), [])
+        var d = NotificationDomain()
+        domain([1, 2, 3], device: phone, into: &d)
+        XCTAssertEqual(hidden(d.apply(.snapshot(deviceID: phone, notificationIDs: [hexID(1)]), now: Date())).count, 2)
+        XCTAssertEqual(d.apply(.snapshot(deviceID: phone, notificationIDs: [hexID(1)]), now: Date()), [])
     }
 
     // Silent resync payload decoding

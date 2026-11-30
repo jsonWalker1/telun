@@ -14,9 +14,9 @@ idempotent. Keeping these rules pure and in one file makes them testable without
 
 ## Ownership / non-responsibilities
 Owns: request/category identifiers (`deviceID` + Android notification id), the sync payload format
-and validation, `NotificationSyncAssembler` (collects the parts of one `syncId` per device), and
-`staleRemoteNotificationIdentifiers` (which delivered notifications to remove). Also small helpers
-for sound throttling and icon files.
+and validation, and `NotificationSyncAssembler` (collects the parts of one `syncId` per device).
+Also small helpers for icon files. What a complete snapshot removes is decided by
+`NotificationDomain` (`NotificationDomain.swift`, the RemoteNotification domain).
 Does **not** post or remove notifications, talk to the session, or decide eligibility (Android's
 listener decides what is forwarded).
 
@@ -25,12 +25,13 @@ listener decides what is forwarded).
   device's notifications (already multi-device correct).
 - Android notification ids are SHA-256 hex digests; anything else is invalid.
 - Only the newest `syncId` per device is kept; an incomplete or superseded sync **deletes nothing**.
-- Reconciliation is pure: applying the same snapshot twice removes nothing the second time.
+- Reconciliation is pure: applying the same snapshot twice removes nothing the second time
+  (`NotificationDomain`, see its tests).
 
 ## Data flow
 Android listener → `notifications.post` (fast path) and `notifications.sync` parts (repair path on
 every connect/reconnect, listener rebind, feature re-enable, after Android Clear All) → assembler →
-complete snapshot → stale identifiers → removed from Notification Center.
+complete snapshot → `NotificationDomain` (`.snapshot`) → its projections (Notification Center, notch).
 
 ## Tests
 `NotificationIdentityTests.swift`, `NotificationSyncTests.swift`.
