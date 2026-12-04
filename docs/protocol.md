@@ -478,13 +478,15 @@ with exactly the same filters and identity as `notifications.post`).
 Android mirrors its notifications to exactly one Mac at a time, by choosing the
 session it sends on; the payloads are unchanged.
 
-- The target is the phone's preferred Mac while it is connected and notification
-  mirroring is offered to it. If it is offline or not eligible, the routed Mac is
-  the target, else the first eligible Mac (since 2026-11-23; before, a preferred
-  Mac that was offline meant no target at all). It is still exactly one Mac.
-  When the preferred Mac returns it is the target again: the fallback Mac gets
-  the empty `notifications.sync` below and the preferred one is reconciled. Media
-  Continuity keeps the strict rule (no fallback).
+- The target is the phone's **attention Mac** (Multi-Mac attention, Phase 1,
+  2026-11-30; `Attention.kt`), shared with incoming calls and Media Continuity. It
+  is chosen on the phone from existing state only, with no message of its own: a
+  Mac with a session before one reachable only over its BLE link; a user action
+  from a Mac (clipboard sent to the phone, Find, Ping) moves it there; losing only
+  TCP while the BLE link stays changes nothing; losing both keeps it for 20 s, then
+  the best other Mac takes over. A reconnect never takes it back. Only a Mac whose
+  notifications grant is on (and that offers notifications) can hold it. There is
+  no preferred Mac any more. It is always exactly one Mac.
 - When a Mac becomes the target (including when it reconnects), Android re-posts
   every eligible notification as `resync` followed by a `notifications.sync`, all
   on that one session.
@@ -878,8 +880,7 @@ Rules (enforced by `PeerDelivery.route` and its tests):
   `media.remote.action`, `media.remote.action.ack` and `media.remote.state`** (see "Media Continuity
   over BLE" below); the **BLE control plane** adds notification post/remove, call actions,
   clipboard, battery and find (see "Notifications over BLE" and "BLE control plane"). Every other
-  message goes over the session or is not sent. TCP wire format, routing and `preferredDeviceId`
-  are unchanged.
+  message goes over the session or is not sent. The TCP wire format is unchanged.
 - **One table, per direction:** `PeerDelivery.bleKindsMacToPhone` / `bleKindsPhoneToMac`
   (`BLE_KINDS_MAC_TO_PHONE` / `BLE_KINDS_PHONE_TO_MAC` on Android) is the only list of BLE kinds.
   Each side sends over BLE only its own outgoing direction (`bleSendKinds` / `BLE_SEND_KINDS`), and
@@ -976,7 +977,7 @@ before BLE is offered more widely. Code: `BleControlPlane.kt` / `BleControlPlane
   neither the session nor the link to that device remains.
 - **Calls (signalling only, no audio):** the live call path stays the notification one. Phone → Mac: the
   call post (`notifications.post` with `callType`, keeping its actions and routes) and its
-  `notifications.remove`, to the notification target (the preferred Mac over the link alone). Mac →
+  `notifications.remove`, to the notification target (the attention Mac, over its link alone too). Mac →
   phone: `notifications.action` over BLE **only for the current call card** (answer / decline / hang up;
   never a reply); the phone accepts it over BLE only from the target Mac (BCS-2), with the
   notifications grant, and only for a notification it currently forwards as a call. Audio stays on the
@@ -1016,10 +1017,9 @@ widely**.
   transport delivers it; a repeat gets the first ack again. The ack returns the way the command came
   (session or link). The Mac never retries a command; a new attempt is a new `requestId`.
 - **Target (MD-10), phone:** a Mac that was a media candidate over TCP stays a candidate while its BLE
-  link is authenticated; a link alone never makes a Mac a candidate. A committed target held over BLE
-  stays the target (a TCP outage never moves media to another Mac); the preferred Mac, when set,
-  still decides first and is never replaced. Each change of path (TCP ↔ BLE, new link) sends one
-  fresh state.
+  link is authenticated; a link alone never makes a Mac a candidate. The target is the attention Mac
+  (as for notifications) while it is a candidate; a TCP outage with the link up moves nothing. Each
+  change of path (TCP ↔ BLE, new link) sends one fresh state.
 - **Player, Mac:** when the phone's TCP session ends, its player is kept ("held", at most one
   phone) only if its media flowed over that TCP session, its BLE link is authenticated and media is
   still allowed here. Media over BLE is accepted only from the held phone while its player is still

@@ -5,7 +5,7 @@ import org.json.JSONObject
 
 // BLE CONTROL PLANE: notifications over BLE (Android side, decisions only). `notifications.post` and
 // `notifications.remove` go through PeerDelivery: the target Mac's TCP session when it has one, else its
-// authenticated BLE link. Only the explicitly preferred Mac is a target over its link alone. Sync,
+// authenticated BLE link. Only the attention Mac (Attention.kt) is a target over its link alone. Sync,
 // dismiss, actions and call posts stay on the TCP session; the TCP reconciliation after a reconnect stays
 // authoritative. docs/protocol.md "Notifications over BLE".
 
@@ -56,17 +56,17 @@ private fun prefix(value: String, length: Int): String {
 }
 
 /**
- * The Mac that may receive notifications over its BLE link alone: the explicitly [preferredDeviceId],
- * only while it has no session here ([sessions]), has an authenticated link ([bleLinks]: deviceId ->
- * link session) and is offered notifications ([offered]: the local grant and its capability). Any other
- * Mac - also another trusted one - never gets notifications over BLE.
+ * The Mac that may receive notifications over its BLE link alone: the attention Mac
+ * ([attentionDeviceId], Attention.kt), only while it has no session here ([sessions]), has an
+ * authenticated link ([bleLinks]: deviceId -> link session) and is offered notifications ([offered]:
+ * the local grant and its capability). Any other Mac never gets notifications over BLE.
  */
 internal fun notificationLinkCandidate(
-    preferredDeviceId: String?,
+    attentionDeviceId: String?,
     bleLinks: Map<String, String>,
     sessions: Set<String>,
     offered: (String) -> Boolean,
-): Pair<String, String>? = preferredDeviceId
+): Pair<String, String>? = attentionDeviceId
     ?.takeIf { it !in sessions && it in bleLinks && offered(it) }
     ?.let { it to bleLinks.getValue(it) }
 

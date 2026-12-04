@@ -10,7 +10,7 @@ import org.json.JSONObject
 /**
  * The MD-10 candidates: every Mac with a connected session (as before), plus a Mac that was a TCP
  * candidate and is now reachable only over its authenticated BLE link. The target rule itself
- * (preferred Mac, else routed, never a replacement) is unchanged.
+ * (the attention Mac only, Attention.kt) is not decided here.
  */
 internal class MediaContinuityBle(private val graceMs: Long = UNREACHABLE_GRACE_MS) {
     /**

@@ -6,6 +6,9 @@ package dev.bridgey.android
 // devices of its own (the directory is the source), never knows a feature, and never stands in for
 // routing: selectedDeviceId only says which device a user action should target.
 
+/** Multi-Mac attention as a Mac's row says it; shown only while two or more Macs are paired. */
+internal enum class PhoneAlerts { NOT_SHOWN, HERE, OFF }
+
 internal data class DeviceListItem(
     val deviceId: String,
     val name: String,
@@ -20,6 +23,8 @@ internal data class DeviceListItem(
     val forgottenThere: Boolean = false,
     /** It says it lost its own security key: listed (not connected); it shows its user what to do. */
     val identityLostThere: Boolean = false,
+    /** Phone alerts are on this Mac now (the attention Mac), or turned off for it. */
+    val alerts: PhoneAlerts = PhoneAlerts.NOT_SHOWN,
 ) {
     val needsAttention: Boolean get() = blocked || forgottenThere || identityLostThere
 
@@ -29,9 +34,15 @@ internal data class DeviceListItem(
             blocked -> "Not connected · couldn't confirm it's your Mac"
             forgottenThere -> "Needs to be paired again"
             identityLostThere -> "Waiting for $name"
-            bluetoothOnly -> "Connected over Bluetooth"
-            isConnected -> "Connected"
-            else -> "Offline"
+            alerts == PhoneAlerts.HERE && isConnected -> if (bluetoothOnly) "Alerts here · Bluetooth" else "Alerts here"
+            else -> listOfNotNull(
+                when {
+                    bluetoothOnly -> "Connected over Bluetooth"
+                    isConnected -> "Connected"
+                    else -> "Offline"
+                },
+                "Alerts off".takeIf { alerts == PhoneAlerts.OFF },
+            ).joinToString(" · ")
         }
 
     /** "Android · Phone", "macOS · Computer"; empty when nothing is known. */
@@ -59,10 +70,8 @@ internal data class DeviceListItem(
 internal data class SelectedDeviceContext(
     /** The peer the user is looking at; null when nothing is selected. */
     val selected: DeviceListItem?,
-    /** The connected peer legacy single-peer features currently use (preferredDeviceId routing). */
+    /** The connected peer legacy single-peer features currently use (the user's choice, else the earliest). */
     val routed: DeviceListItem?,
-    /** The user's preferred device (settings), connected or not; null when none is set. */
-    val preferredDeviceId: String? = null,
 ) {
     /**
      * Legacy feature state (telemetry, media, calls, files, clipboard, links, screen share) belongs
@@ -75,24 +84,14 @@ internal data class SelectedDeviceContext(
     val legacyFeaturesUseOtherPeer: DeviceListItem?
         get() = routed?.takeIf { it.deviceId != selected?.deviceId }
 
-    /**
-     * The selected peer is routed only as a stand-in: the preferred device is another, unconnected
-     * one. Notifications and Mac media follow the preferred device without fallback (MD-9/10), so
-     * nothing reaches the selected peer until the user makes it the preferred device.
-     */
-    val selectedStandsInForPreferred: Boolean
-        get() = legacyFeaturesApply && preferredDeviceId != null && preferredDeviceId != routed?.deviceId
-
     companion object {
         fun make(
             items: List<DeviceListItem>,
             selectedDeviceId: String?,
             routedDeviceId: String?,
-            preferredDeviceId: String? = null,
         ) = SelectedDeviceContext(
             selected = items.firstOrNull { it.deviceId == selectedDeviceId && it.isConnected },
             routed = items.firstOrNull { it.deviceId == routedDeviceId && it.isConnected },
-            preferredDeviceId = preferredDeviceId,
         )
     }
 }

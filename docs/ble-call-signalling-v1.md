@@ -10,7 +10,7 @@ No new cryptography. P3 (admission ticket / SIGMA-I) is **not** part of v1.
 
 ## 1. Goal
 
-When the phone and its preferred Mac have no TCP session but an authenticated BLE link, the Mac still
+When the phone and its attention Mac (Multi-Mac attention, 2026-11-30; formerly the preferred Mac) have no TCP session but an authenticated BLE link, the Mac still
 shows an incoming call and its state and can Answer, Decline and Hang up. TCP stays primary; BLE is used
 only when the addressed device has no usable session (`PeerDelivery`: one route, never both).
 
@@ -79,7 +79,7 @@ A kind in this class (v1: `calls.action`) is executed by the phone only if **all
 
 1. It arrived over the addressed device's authenticated TCP session or authenticated BLE link (existing
    transport checks unchanged).
-2. The sender is trusted (pinned identity) **and** is the call target: the preferred Mac (see 8).
+2. The sender is trusted (pinned identity) **and** is the call target: the attention Mac (see 8).
 3. The local Calls grant for that device is on (`settings.isEnabled(calls, device)`), and call
    integration is enabled for Telecom roles.
 4. `callInstance` equals the phone's **current** call instance (a command for an earlier or other call is
@@ -103,7 +103,7 @@ No automatic retry anywhere; ack only from the phone that executed (or refused) 
 ## 8. Target / admission (product decision 2026-11-15)
 
 ```
-trusted + preferred Mac + Calls grant + authenticated BLE link = eligible
+trusted + attention Mac + Calls grant + authenticated BLE link = eligible
 ```
 
 - Only the explicitly stored **preferred** Mac may receive call signalling over BLE, also when no TCP
@@ -136,7 +136,7 @@ attacker can deny BLE call signalling (fail-safe: the phone still rings) and a p
 
 - Android: call instance tracking and `calls.state` v2 producer in `CallsController` / listener;
   `calls.action` v2 executor (Telecom roles for telephony, stored PendingIntent for `app`); per-sender
-  `requestId` cache; `PeerDelivery.kt` tables + `sensitiveCommand`; call target tracker (preferred Mac +
+  `requestId` cache; `PeerDelivery.kt` tables + `sensitiveCommand`; call target tracker (attention Mac +
   stored grant).
 - Mac: `Calls.swift` v2 consumer (generation, instance), card hold on TCP loss with an authenticated link,
   actions with `requestId`; `Pairing.swift` receive over the BLE gate; `PeerDelivery.swift` tables.

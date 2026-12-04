@@ -10,25 +10,6 @@ class NotificationRoutingTest {
     private val m4 = "mac-m4"
     private val work = "mac-work"
 
-    // Target selection
-
-    @Test fun preferredEligibleMacIsTheTarget() {
-        assertEquals(m4, notificationTarget(preferredDeviceId = m4, routedDeviceId = work, eligible = listOf(work, m4)))
-    }
-
-    @Test fun preferredMacOfflineFallsBackToOneOtherConnectedMac() {
-        assertEquals(work, notificationTarget(preferredDeviceId = m4, routedDeviceId = work, eligible = listOf(work)))
-        assertEquals(work, notificationTarget(preferredDeviceId = m4, routedDeviceId = null, eligible = listOf(work)))
-        assertNull(notificationTarget(preferredDeviceId = m4, routedDeviceId = m4, eligible = emptyList()))
-    }
-
-    @Test fun withoutPreferredMacTheRoutedMacComesFirstThenAnyEligibleMac() {
-        assertEquals(work, notificationTarget(preferredDeviceId = null, routedDeviceId = work, eligible = listOf(m4, work)))
-        assertEquals(m4, notificationTarget(preferredDeviceId = null, routedDeviceId = work, eligible = listOf(m4)))
-        assertEquals(m4, notificationTarget(preferredDeviceId = null, routedDeviceId = null, eligible = listOf(m4)))
-        assertNull(notificationTarget(preferredDeviceId = null, routedDeviceId = null, eligible = emptyList()))
-    }
-
     @Test fun commandsAreAcceptedOnlyFromTheTarget() {
         assertTrue(acceptsNotificationCommand(sender = m4, target = m4))
         assertFalse(acceptsNotificationCommand(sender = work, target = m4))
@@ -38,12 +19,10 @@ class NotificationRoutingTest {
 
     // BCS-2: calls.action uses the same target check (PairingCoordinator.receiveCallAction).
     @Test fun callActionsAreAcceptedOnlyFromTheTargetMac() {
-        val target = notificationTarget(preferredDeviceId = m4, routedDeviceId = work, eligible = listOf(m4, work))
-        assertTrue(acceptsNotificationCommand(sender = m4, target = target))
-        assertFalse(acceptsNotificationCommand(sender = work, target = target))
-        val noTarget = notificationTarget(preferredDeviceId = m4, routedDeviceId = work, eligible = emptyList())
-        assertFalse(acceptsNotificationCommand(sender = work, target = noTarget))
-        assertFalse(acceptsNotificationCommand(sender = m4, target = noTarget))
+        assertTrue(acceptsNotificationCommand(sender = m4, target = m4))
+        assertFalse(acceptsNotificationCommand(sender = work, target = m4))
+        assertFalse(acceptsNotificationCommand(sender = work, target = null))
+        assertFalse(acceptsNotificationCommand(sender = m4, target = null))
     }
 
     // Reconciliation and cleanup decisions
@@ -136,11 +115,6 @@ class NotificationRoutingTest {
         missed.posted("a", hadTarget = false, alerting = true)
         missed.posted("a", hadTarget = false, alerting = false)
         assertEquals(setOf("a"), missed.take())
-    }
-
-    @Test fun theFallbackStaysOnItsMacWhileTheListOrderChanges() {
-        assertEquals(work, notificationTarget(preferredDeviceId = "gone", routedDeviceId = null, eligible = listOf(m4, work), current = work))
-        assertEquals(m4, notificationTarget(preferredDeviceId = m4, routedDeviceId = null, eligible = listOf(m4, work), current = work))
     }
 
     @Test fun missedIsBounded() {

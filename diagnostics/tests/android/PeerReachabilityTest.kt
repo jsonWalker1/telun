@@ -23,7 +23,7 @@ class PeerReachabilityTest {
         capabilities: Boolean = false,
     ) = PeerReachabilityBuilder.Inputs(
         deviceId = id, tcpState = tcp, tcpLastReceivedMs = lastReceivedAgo?.let { now - it }, tcpHeartbeatSupported = heartbeat,
-        link = link, ble = ble, presence = presence, capabilitiesReceived = capabilities, preferred = false, active = false,
+        link = link, ble = ble, presence = presence, capabilitiesReceived = capabilities, attention = false, active = false,
     )
 
     private fun bleWith(id: String = mac, lastReceivedAgo: Long = 2_000) =

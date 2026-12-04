@@ -145,8 +145,12 @@ class PairingCoordinator(
     // MD-9: which Mac was last reconciled as the notification target and which other Macs were
     // cleared. See refreshNotificationTarget().
     private val notificationTargets = NotificationTargetTracker()
-    // BLE CONTROL PLANE: one stable target token per BLE link of the preferred Mac (NotificationBle.kt).
+    // BLE CONTROL PLANE: one stable target token per BLE link of the attention Mac (NotificationBle.kt).
     private val notificationLinkTokens = NotificationLinkTokens()
+    // MULTI-MAC ATTENTION (Attention.kt): the one Mac notifications, calls and Now Playing go to.
+    // Notification and media targets are derived from it in refreshAttention().
+    private val attention = AttentionTracker()
+    @Volatile private var attentionGraceRefresh: Job? = null
     // MD-10: the same one-target bookkeeping for Media Continuity (reconcile = fresh state to the
     // new target, clear = "no session" to every other eligible Mac). See refreshMediaTarget().
     private val mediaTargets = NotificationTargetTracker()
@@ -224,7 +228,7 @@ class PairingCoordinator(
      * nothing is read.
      */
     /** Where a Phone & Messages request came from, and where its answers go: that session, or the
-     *  preferred Mac's BLE link while there is no session (Labs 2026-11-24). */
+     *  attention Mac's BLE link while there is no session (Labs 2026-11-24). */
     private sealed interface PhoneAppsOrigin {
         val deviceId: String
         data class OverSession(val session: Session, override val deviceId: String) : PhoneAppsOrigin
@@ -284,17 +288,15 @@ class PairingCoordinator(
         return false
     }
 
-    /** S1 (security review 2026-11-25): who may have this phone place a call. The routed Mac as before;
-     *  another Mac only from its Phone window, so only while allowed for Phone & Messages, and the
-     *  phone then always asks (never a direct call). S3: 3 s between requests per Mac, 1 s overall. */
+    /** S1 (security review 2026-11-25): who may have this phone place a call (CallRequestGate.kt).
+     *  S3: 3 s between requests per Mac, 1 s overall. */
     private val callRequestTimes = HashMap<String, Long>()
     private var lastAnyCallRequestAt = 0L
 
-    private enum class CallGate { REFUSE, ASK, AS_SET }
-
-    private fun callRequestGate(sender: String, routed: Boolean): CallGate {
+    private fun callRequestGate(sender: String): CallGate {
         if (!settings.isEnabled(BridgeyFeature.CALLS, sender)) return CallGate.REFUSE
-        if (!routed && !phoneAppsServes(sender)) return CallGate.REFUSE
+        val gate = callRequestGate(sender, activePeerId, settings.state.value.directCallDeviceId, phoneAppsServes(sender))
+        if (gate == CallGate.REFUSE) return gate
         val now = SystemClock.elapsedRealtime()
         synchronized(callRequestTimes) {
             val last = callRequestTimes[sender]
@@ -302,7 +304,7 @@ class PairingCoordinator(
             callRequestTimes[sender] = now
             lastAnyCallRequestAt = now
         }
-        return if (routed) CallGate.AS_SET else CallGate.ASK
+        return gate
     }
 
     private fun handlePhoneApps(origin: PhoneAppsOrigin, kind: String, payload: JSONObject) {
@@ -470,19 +472,19 @@ class PairingCoordinator(
         }
     }
 
-    /** Where a change hint goes: every allowed Mac's session, and the preferred Mac's BLE link when it
-     *  has no session. */
+    /** Where a change hint goes: every allowed Mac's session, and the attention Mac's BLE link when it
+     *  has no session (the grant is checked here; attention only picks the link). */
     private fun phoneAppsWatchOrigins(): List<PhoneAppsOrigin> {
         val allowed = settings.state.value.phoneAppsMacs
         val sessions = allowed.mapNotNull { id -> peers.connectedSession(id)?.let { PhoneAppsOrigin.OverSession(it, id) } }
-        val preferred = settings.state.value.preferredDeviceId
-        val linked = preferred != null && preferred in allowed && sessions.none { it.deviceId == preferred } &&
-            synchronized(bleLock) { blePeripheral }?.status()?.links?.containsKey(preferred) == true
-        return if (linked) sessions + PhoneAppsOrigin.OverLink(preferred!!) else sessions
+        val attentionMac = attention.target
+        val linked = attentionMac != null && attentionMac in allowed && sessions.none { it.deviceId == attentionMac } &&
+            synchronized(bleLock) { blePeripheral }?.status()?.links?.containsKey(attentionMac) == true
+        return if (linked) sessions + PhoneAppsOrigin.OverLink(attentionMac!!) else sessions
     }
 
     /** Session: in order on its outbox (pages must arrive in sequence), only while that Mac is still
-     *  connected on it and allowed. Link: one message to the preferred Mac, within the link's size. */
+     *  connected on it and allowed. Link: one message to the attention Mac, within the link's size. */
     private fun sendPhoneApps(origin: PhoneAppsOrigin?, kind: String, payload: JSONObject) {
         val bytes = payload.toString().toByteArray(Charsets.UTF_8)
         when (origin) {
@@ -946,8 +948,7 @@ class PairingCoordinator(
                     telemetrySubscription.sessionEnded(deviceId)
                     applyTelemetrySubscription(telemetrySubscription.sessionStarted(deviceId))
                 }
-                refreshNotificationTarget() // MD-9
-                refreshMediaTarget() // MD-10
+                refreshAttention() // MD-9/10: a new session never claims, it only makes the Mac reachable
                 sendQueuedFiles(deviceId)
             }
             override fun sessionEnded(deviceId: String) {
@@ -957,13 +958,11 @@ class PairingCoordinator(
                 folderBatchBytes.keys.removeAll { it.startsWith("$deviceId:") }
                 folderBatchStopped.removeAll { it.startsWith("$deviceId:") }
                 deviceSessionEnded(deviceId)
-                refreshNotificationTarget() // MD-9
-                refreshMediaTarget() // MD-10
+                refreshAttention() // MD-9/10
             }
             override fun authorizationChanged(deviceId: String) {
                 deviceAuthorizationChanged(deviceId)
-                refreshNotificationTarget() // MD-9: a Mac's notification capability or grant changed
-                refreshMediaTarget() // MD-10: a Mac's media capability or grant changed
+                refreshAttention() // a Mac's notification/media capability or grant changed
                 sendQueuedFiles(deviceId)
             }
         })
@@ -978,8 +977,7 @@ class PairingCoordinator(
                 if (!settings.isEnabled(BridgeyFeature.PING, null)) clearPingStatus()
                 quickActions.policyChanged()
                 sendFeatureState()
-                refreshNotificationTarget()
-                refreshMediaTarget()
+                refreshAttention()
                 publishLocalStorage(force = true)
                 publishLocalMemory(force = true)
                 publishLocalTemperature()
@@ -992,10 +990,9 @@ class PairingCoordinator(
                 if (connected) acquireConnectionLocksIfNeeded() else releaseConnectionLocksIfNeeded()
             }
         }
-        settings.migratePreferredDevice(registry.trustedDeviceIds())
         settings.migratePhoneAppsMacs(registry.trustedDeviceIds())
         scope.launch {
-            settings.state.map { it.deviceRoutingMode to it.preferredDeviceId }
+            settings.state.map { it.deviceRoutingMode to it.legacyFeaturesDeviceId }
                 .distinctUntilChanged()
                 .collect { recomputeActivePeer() }
         }
@@ -1072,8 +1069,7 @@ class PairingCoordinator(
             },
             onLinksChanged = {
                 scope.launch {
-                    refreshNotificationTarget() // BLE CONTROL PLANE: the preferred Mac over its link
-                    refreshMediaTarget() // P5: MD-10 candidates over BLE
+                    refreshAttention() // BLE CONTROL PLANE / P5: a link keeps its Mac reachable
                     linksChanged()
                 }
             },
@@ -1152,17 +1148,16 @@ class PairingCoordinator(
     }
 
     /**
-     * User action on a discovered device: pairs a new device, or selects a trusted one as the
-     * preferred device for today's single-peer features (dialling it only if it has no session).
+     * Reconnects a paired Mac (dialling it only if it has no session). QR §8.2 item 2: never a dial to
+     * an unpaired device; a new pairing is a scan. A reconnect changes no routing: it neither selects
+     * the Mac for legacy features nor gives it attention (Attention.kt).
      */
-    /** Reconnects a paired Mac. QR §8.2 item 2: never a dial to an unpaired device; a new pairing is a scan. */
     fun pair(host: String, port: Int, peerName: String, deviceId: String? = null) {
         failureMessage = null
         if (deviceId == null || deviceId !in registry.trustedDeviceIds()) {
             startQrScan()
             return
         }
-        settings.setPreferredDevice(deviceId)
         if (peers.isBusy(deviceId) || outgoingDials.containsKey(deviceId)) {
             refreshState()
             return
@@ -1340,8 +1335,8 @@ class PairingCoordinator(
         synchronized(bleLock) { blePeripheral?.closeDevice(deviceId) }
         linkOutages.forget(deviceId)
         retryShadow.forget(deviceId)
+        attention.forget(deviceId)
         settings.removeDevice(deviceId)
-        if (settings.state.value.preferredDeviceId == deviceId) settings.setPreferredDevice(null)
         reconnectJobs.remove(deviceId)?.cancel()
         reconnectAttempts.remove(deviceId)
         // Files shared to it while it was away are never sent to whatever pairs with that id later.
@@ -1738,6 +1733,7 @@ class PairingCoordinator(
         }
         current.send(Message(kind = "ping.ack", sessionId = current.id, messageId = messageId))
         android.util.Log.i("Bridgey", "PLUGIN ping received")
+        peers.connectedDeviceId(current)?.let { userActedOn(it, current) } // a Ping is a user action on that Mac
     }
 
     /** Advanced Screen Continuity - Remote Start (Case A/B). `current` only ever reaches here after
@@ -1908,7 +1904,7 @@ class PairingCoordinator(
                 })
                 .toString()
                 .toByteArray()
-            // BLE CONTROL PLANE: the session when connected, else the preferred Mac's BLE link (no icon,
+            // BLE CONTROL PLANE: the session when connected, else the attention Mac's BLE link (no icon,
             // padded; a call keeps its actions and routes - NotificationBle.kt).
             if (send(target, "notifications.post", payload, deliveryClass = DeliveryClass.SMALL_CONTROL)) {
                 android.util.Log.i("Bridgey", "PLUGIN notification sent package=$packageName")
@@ -1985,9 +1981,8 @@ class PairingCoordinator(
     }
 
     /**
-     * MD-9: the one Mac notifications go to now - the preferred Mac (never another one while it is
-     * set), else the routed Mac - and only while it can take notifications from this phone. The
-     * target committed by the last [refreshNotificationTarget].
+     * MD-9: the one Mac notifications go to now - the attention Mac (Attention.kt), committed by the
+     * last [refreshNotificationTarget]. It may be unreachable for a moment (its loss grace).
      */
     internal fun notificationTargetId(): String? = notificationTargets.target
 
@@ -2006,26 +2001,95 @@ class PairingCoordinator(
     }
 
     /**
-     * MD-9: re-evaluates the notification target. A Mac that just became the target (or whose
-     * session is new) is reconciled once - silent re-posts plus the authoritative sync; every other
-     * eligible Mac gets an empty sync once per session, so no stale copy outlives a target change.
-     * Serialized, so concurrent callers apply their evaluations in order.
+     * MULTI-MAC ATTENTION: every Mac that may hold attention (Attention.kt) - trusted, phone alerts
+     * allowed for it (the local notifications grant and its capability: the session's, else its
+     * last session's, persisted, D1) - with its routes now. A Mac whose session says it does not take
+     * notifications is no candidate; a session whose features.update has not arrived yet does not
+     * decide (attentionCandidate); one with neither route stays a candidate (its loss grace).
+     */
+    private fun attentionCandidates(): List<AttentionCandidate> {
+        val sessions = peers.connectedInOrder().associate { it.deviceId to it.order }
+        val overTcp = notificationEligibleSessions().keys
+        val links = synchronized(bleLock) { blePeripheral }?.status()?.links?.keys.orEmpty()
+        return registry.trustedDeviceIds().mapNotNull { id ->
+            val sessionOffers = if (id in sessions && peers.capabilities(id) != null) id in overTcp else null
+            attentionCandidate(
+                id, sessions[id], sessionOffers,
+                lastSessionOffers = sessionOffers == null && offeredByLastSession(FeatureApplicability.Feature.NOTIFICATION_MIRROR, id),
+                ble = id in links,
+            )
+        }
+    }
+
+    /**
+     * MULTI-MAC ATTENTION: re-evaluates the attention Mac, then the notification and media targets
+     * that follow it. Called whenever a route, a grant or a capability changes; never claims.
+     */
+    private fun refreshAttention() {
+        val step = attention.evaluate(attentionCandidates(), SystemClock.elapsedRealtime())
+        attentionGraceRefresh?.cancel()
+        attentionGraceRefresh = step.recheckAtMs?.let { at ->
+            scope.launch {
+                delay(maxOf(0L, at - SystemClock.elapsedRealtime()) + 200)
+                refreshAttention()
+            }
+        }
+        if (step.changed) attentionChanged("evaluated")
+        refreshNotificationTarget()
+        refreshMediaTarget()
+    }
+
+    /**
+     * Phase 1 implicit claim: an authenticated user action from [deviceId] (clipboard sent to this
+     * phone, Find, Ping) - the user is at that Mac. Called only after the action was accepted, and
+     * only while it came on the sender's current [session] (null: over its BLE link, still up). Never
+     * from a reconnect or a session start.
+     */
+    private fun userActedOn(deviceId: String, session: Session?) {
+        if (session != null && peers.connectedSession(deviceId) !== session) return
+        if (session == null && !transportState(deviceId).linkReady) return
+        if (!attention.claim(deviceId, attentionCandidates(), SystemClock.elapsedRealtime())) return
+        attentionChanged("claimed")
+        refreshAttention()
+    }
+
+    private fun attentionChanged(reason: String) {
+        val target = attention.target
+        android.util.Log.i("${ProductName.DISPLAY}", "ATTENTION target=${target?.take(8) ?: "none"} reason=$reason")
+        diagnostics.record("attention", "changed", outcome = reason, peer = target)
+        mutableDeviceDirectoryRevision.update { it + 1 }
+    }
+
+    /** UI: the Mac phone alerts go to now, or null. */
+    internal fun attentionDeviceId(): String? = attention.target
+
+    /** UI: whether phone alerts may go to [deviceId] at all (its notifications grant here). */
+    internal fun phoneAlertsAllowed(deviceId: String): Boolean = settings.isEnabled(BridgeyFeature.NOTIFICATIONS, deviceId)
+
+    /** Whether the attention Mac can be reached now (it may be inside its loss grace). */
+    internal fun notificationTargetReachable(): Boolean =
+        notificationTargetId()?.let { peers.connectedSession(it) != null || transportState(it).linkReady } == true
+
+    /**
+     * MD-9: re-evaluates the notification target: the attention Mac (refreshAttention). A Mac that
+     * just became the target (or whose session is new) is reconciled once - silent re-posts plus the
+     * authoritative sync; every other eligible Mac gets an empty sync once per session, so no stale
+     * copy outlives a target change. Serialized, so concurrent callers apply their evaluations in order.
      */
     private fun refreshNotificationTarget() {
         synchronized(notificationTargets) {
             val overTcp = notificationEligibleSessions()
-            val preferred = settings.state.value.preferredDeviceId
-            // BLE CONTROL PLANE: the preferred Mac stays eligible over its authenticated BLE link alone.
+            val target = attention.target
+            // BLE CONTROL PLANE: the attention Mac stays eligible over its authenticated BLE link alone.
             val bleLinks = synchronized(bleLock) { blePeripheral }?.status()?.links?.mapValues { it.value.session }.orEmpty()
             val sessions = peers.connectedInOrder().map { it.deviceId }.toSet()
             // Over the link alone, "offered" is evaluated with the Mac's last-session capabilities
             // (persisted, D1) and today's grant here.
             val overLink = notificationLinkCandidate(
-                preferred, bleLinks, sessions,
+                target, bleLinks, sessions,
                 offered = { offeredByLastSession(FeatureApplicability.Feature.NOTIFICATION_MIRROR, it) },
             )
             val eligible: Map<String, Any> = overTcp + listOfNotNull(overLink?.let { (id, link) -> id to notificationLinkTokens.token(id, link) })
-            val target = notificationTarget(preferred, activePeerId, eligible.keys.toList(), current = notificationTargets.target)
             val step = notificationTargets.update(target, eligible)
             step.clear.forEach { id -> overTcp[id]?.let { sendNotificationClear(id, it) } }
             step.reconcile?.let(BridgeyNotificationListenerService::requestReconciliation)
@@ -2040,7 +2104,7 @@ class PairingCoordinator(
     }
 
     /**
-     * MD-10: re-evaluates the Media Continuity target (same rules as notifications). A Mac that just
+     * MD-10: re-evaluates the Media Continuity target: the attention Mac, as for notifications. A Mac that just
      * became the target, or whose session is new, gets a fresh complete state (artwork included);
      * every other eligible Mac gets "no session" once per session, so none keeps a stale player.
      */
@@ -2066,10 +2130,9 @@ class PairingCoordinator(
                 }
             }
             candidates.releasedOverLink.forEach(mediaRemote::sendCleared) // over the link: no session
-            // P5: a committed target whose session is gone but whose BLE link holds it stays the target -
-            // a TCP outage never moves media to another Mac (the preferred Mac, when set, decides first).
-            val routed = mediaTargets.target?.takeIf { it in eligible && it !in overTcp } ?: activePeerId
-            val target = mediaRemoteTarget(settings.state.value.preferredDeviceId, routed, eligible.keys.toList())
+            // MULTI-MAC ATTENTION: Now Playing is on the attention Mac only, while that Mac takes media
+            // (its media grant and capability); never on another Mac. P5's link and grace keep it eligible.
+            val target = attention.target?.takeIf { it in eligible }
             val step = mediaTargets.update(target, eligible)
             step.clear.forEach(mediaRemote::sendCleared)
             if (step.reconcile != null) {
@@ -2305,6 +2368,7 @@ class PairingCoordinator(
             }
         }
         android.util.Log.i("Bridgey", "PLUGIN find-device ${if (start) "started" else "stopped"}")
+        if (start) userActedOn(sender, session) // Find is a user action on that Mac (its own checks above)
     }
 
     private fun startPhoneRinging() {
@@ -2405,7 +2469,7 @@ class PairingCoordinator(
         }
     }
 
-    /** MD-8: the routed peer - Photo Sync's target only when no preferred Mac is configured. */
+    /** MD-8: the routed peer - Photo Sync's target only when no Mac is selected for legacy features. */
     internal fun routedDeviceId(): String? = activePeerId
 
     /** MD-8: the connected peers that can take Photo Sync from this phone now (applicability per device). */
@@ -2682,7 +2746,7 @@ class PairingCoordinator(
         val ble = synchronized(bleLock) { blePeripheral }?.status()
         val presence = registry.presence()
         val now = SystemClock.elapsedRealtime()
-        val preferred = settings.state.value.preferredDeviceId
+        val attentionMac = attention.target
         val active = activePeerId
         return (registry.trustedDeviceIds() + peers.connectedInOrder().map { it.deviceId }).distinct().sorted().map { id ->
             val session = peers.connectedSession(id)
@@ -2696,7 +2760,7 @@ class PairingCoordinator(
                     ble = ble,
                     presence = presence[id],
                     capabilitiesReceived = peers.capabilities(id) != null,
-                    preferred = preferred == id,
+                    attention = attentionMac == id,
                     active = active == id,
                 ),
                 now,
@@ -3077,7 +3141,7 @@ class PairingCoordinator(
         val previous: Session?
         synchronized(coreLock) {
             val state = settings.state.value
-            val next = DeviceRouting.activePeer(state.deviceRoutingMode, state.preferredDeviceId, peers.connectedInOrder())
+            val next = DeviceRouting.activePeer(state.deviceRoutingMode, state.legacyFeaturesDeviceId, peers.connectedInOrder())
             if (next == activePeerId) {
                 refreshState()
                 return
@@ -3106,17 +3170,12 @@ class PairingCoordinator(
         webcam.stop()
         videoChannel.reset()
         mutableRemoteFeatures.value = defaultFeatureState()
+        // Notifications, calls and Now Playing follow the attention Mac, not this peer (Attention.kt).
         val current = activeSession
-        if (current == null || peers.phase(current) != PeerSessionPhase.CONNECTED) {
-            refreshNotificationTarget()
-            refreshMediaTarget()
-            return
-        }
+        if (current == null || peers.phase(current) != PeerSessionPhase.CONNECTED) return
         activePeerId?.let(peers::capabilities)?.let { capabilities ->
             applyRemoteFeatures(BridgeyFeature.entries.associateWith { capabilities[it.key] ?: false })
         }
-        refreshNotificationTarget() // MD-9: without a preferred Mac, the routed Mac is the target
-        refreshMediaTarget() // MD-10: likewise
     }
 
     /**
@@ -3521,7 +3580,7 @@ class PairingCoordinator(
         val number = request?.optString("number")?.let(::normalizedPhoneNumber)
         // Dual SIM (2026-11-24): an active SIM's account, else the phone chooses as before.
         val account = request?.let(PhoneAppsProtocol::subId)?.let(phoneApps::phoneAccount)
-        val gate = if (number == null) CallGate.REFUSE else callRequestGate(current.remoteDeviceId, routed = current === activeSession)
+        val gate = if (number == null) CallGate.REFUSE else callRequestGate(current.remoteDeviceId)
         if (number == null || gate == CallGate.REFUSE) {
             current.send(Message(kind = "calls.rejected", sessionId = current.id, messageId = messageId))
             return
@@ -3541,8 +3600,8 @@ class PairingCoordinator(
             synchronized(bleLock) { blePeripheral }?.sendMessage(sender, kind, bytes)
         }
         val number = request.optString("number").let(::normalizedPhoneNumber) ?: return answer("calls.rejected")
-        // Over the link the phone has no session to this Mac: routed means its notification Mac.
-        val gate = callRequestGate(sender, routed = sender == settings.state.value.preferredDeviceId)
+        // The same gate as over the session (CallRequestGate.kt): never decided by the attention Mac.
+        val gate = callRequestGate(sender)
         if (gate == CallGate.REFUSE) return answer("calls.rejected")
         val account = PhoneAppsProtocol.subId(request)?.let(phoneApps::phoneAccount)
         val result = remoteCallRequest.execute(number, gate == CallGate.AS_SET && settings.state.value.directCallsEnabled, account)
@@ -3865,6 +3924,7 @@ class PairingCoordinator(
         mutableClipboardArrivals.update { it + 1 }
         diagnostics.record("clipboard", if (rich) "rich_received" else "text_received", outcome = "ble")
         send(sender, "clipboard.ack", ByteArray(0), messageId, DeliveryClass.SMALL_CONTROL)
+        userActedOn(sender, session = null) // a clipboard sent from that Mac is a user action there
     }
 
     private fun receiveLinkBattery(sender: String, plaintext: ByteArray) {
@@ -3945,6 +4005,7 @@ class PairingCoordinator(
         diagnostics.record("clipboard", if (rich) "rich_received" else "text_received")
         android.util.Log.i("Bridgey", "PLUGIN clipboard received")
         current.send(Message(kind = "clipboard.ack", sessionId = current.id, messageId = messageId))
+        userActedOn(senderId, current) // a clipboard sent from that Mac is a user action there
     }
 
     private fun receiveFindAcknowledgement(current: Session, message: Message, started: Boolean) {
@@ -4356,7 +4417,9 @@ class PairingCoordinator(
             recordLink(linkOutages.connected(id))
             retryShadow.attemptAuthenticated(id, current.shadowAttempt, sessionPseudonym(current.id))
             // The feature state was already sent while waiting for the device's.
-            if (settings.state.value.preferredDeviceId == null) settings.setPreferredDevice(id)
+            // Direct calls (AS_SET) keep their pre-attention rule until their own permission exists:
+            // the first Mac to connect, never moved by attention or a reconnect (CallRequestGate.kt).
+            if (settings.state.value.directCallDeviceId == null) settings.setDirectCallDevice(id)
             recomputeActivePeer()
             peerLifecycle.sessionStarted(id, current) { peers.connectedSession(id) === current }
             if (current.qrPaired) {
@@ -4887,8 +4950,7 @@ class PairingCoordinator(
         if (previous != capabilities) {
             peerLifecycle.authorizationChanged(setOf(sender))
             mutableDeviceDirectoryRevision.update { it + 1 }
-            refreshNotificationTarget()
-            refreshMediaTarget() // PROD-37: a Mac that takes media over its link becomes the target now
+            refreshAttention() // PROD-37: a Mac that takes media over its link becomes a candidate now
             refreshState()
         }
     }
@@ -4971,7 +5033,7 @@ class PairingCoordinator(
     private fun applyRemoteFeatures(received: Map<BridgeyFeature, Boolean>) {
         mutableRemoteFeatures.value = received
         quickActions.policyChanged()
-        refreshNotificationTarget()
+        refreshAttention()
     }
 
     private fun receiveBattery(current: Session, message: Message) {

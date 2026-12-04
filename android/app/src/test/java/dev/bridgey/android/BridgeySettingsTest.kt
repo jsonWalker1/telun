@@ -1,6 +1,8 @@
 package dev.bridgey.android
 
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -47,5 +49,36 @@ class BridgeySettingsTest {
         assertTrue(effectiveFeatureEnabled(globalEnabled = storageOffOnly.getValue(BridgeyFeature.MEMORY), deviceEnabled = null))
         assertTrue(effectiveFeatureEnabled(globalEnabled = storageOffOnly.getValue(BridgeyFeature.CPU), deviceEnabled = null))
         assertTrue(effectiveFeatureEnabled(globalEnabled = storageOffOnly.getValue(BridgeyFeature.TEMPERATURE), deviceEnabled = null))
+    }
+
+    // Multi-Mac attention (2026-11-30): the former preferred Mac routes nothing any more.
+
+    @Test
+    fun theFormerPreferredMacSurvivesOnlyAsTheDirectCallMac() {
+        val preferences = InMemoryPreferences()
+        preferences.edit().putString("routing.preferred_device_id", "mac-home").putBoolean("routing.preferred_migrated", true).apply()
+        val state = BridgeySettings(preferences, "Phone").state.value
+        assertEquals("mac-home", state.directCallDeviceId)
+        assertNull("legacy features start with no choice", state.legacyFeaturesDeviceId)
+        assertFalse(preferences.contains("routing.preferred_device_id"))
+        assertFalse(preferences.contains("routing.preferred_migrated"))
+        assertEquals("mac-home", BridgeySettings(preferences, "Phone").state.value.directCallDeviceId)
+    }
+
+    @Test
+    fun theMigrationNeverOverwritesADirectCallMac() {
+        val preferences = InMemoryPreferences()
+        preferences.edit().putString("calls.direct_call_device_id", "mac-work").putString("routing.preferred_device_id", "mac-home").apply()
+        assertEquals("mac-work", BridgeySettings(preferences, "Phone").state.value.directCallDeviceId)
+    }
+
+    @Test
+    fun forgetClearsTheDirectCallAndLegacyFeaturesMac() {
+        val settings = BridgeySettings(InMemoryPreferences(), "Phone")
+        settings.setDirectCallDevice("mac-home")
+        settings.setLegacyFeaturesDevice("mac-home")
+        settings.removeDevice("mac-home")
+        assertNull(settings.state.value.directCallDeviceId)
+        assertNull(settings.state.value.legacyFeaturesDeviceId)
     }
 }

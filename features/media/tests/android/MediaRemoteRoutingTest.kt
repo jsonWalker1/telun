@@ -2,33 +2,15 @@ package dev.bridgey.android
 
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
-import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
-/** MD-10: Media Continuity goes to exactly one Mac (same rules as MD-9 notifications). */
+/** MD-10: Media Continuity goes to exactly one Mac, the attention Mac (AttentionTest covers the choice). */
 class MediaRemoteRoutingTest {
     private val m4 = "mac-m4"
     private val work = "mac-work"
     private val m4Session = Any()
     private val workSession = Any()
-
-    @Test fun preferredEligibleMacIsTheTarget() {
-        assertEquals(m4, mediaRemoteTarget(preferredDeviceId = m4, routedDeviceId = work, eligible = listOf(m4, work)))
-    }
-
-    @Test fun preferredMacOfflineMeansNoTargetAndNoFallback() {
-        assertNull(mediaRemoteTarget(preferredDeviceId = m4, routedDeviceId = work, eligible = listOf(work)))
-    }
-
-    @Test fun withoutPreferenceTheRoutedEligibleMacIsTheTarget() {
-        assertEquals(work, mediaRemoteTarget(preferredDeviceId = null, routedDeviceId = work, eligible = listOf(work)))
-    }
-
-    @Test fun noEligibleMacMeansNoTarget() {
-        assertNull(mediaRemoteTarget(preferredDeviceId = null, routedDeviceId = work, eligible = emptyList()))
-        assertNull(mediaRemoteTarget(preferredDeviceId = m4, routedDeviceId = m4, eligible = emptyList()))
-    }
 
     @Test fun actionsAreAcceptedOnlyFromTheTarget() {
         assertTrue(acceptsMediaRemoteAction(sender = m4, target = m4))

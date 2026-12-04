@@ -23,6 +23,7 @@ import kotlinx.coroutines.launch
 //                      said who they are. Sessions are fully independent of each other.
 //   DeviceRouting      the routing/compatibility seam: which connected device today's
 //                      single-peer features use (activePeer). Not a property of any session.
+//   AttentionTracker   the Mac phone alerts go to (Attention.kt); independent of activePeer.
 //   MD-1               addressed delivery (connectedSession/deliver), receive identity
 //                      (connectedDeviceId), DeviceDirectory, PeerLifecycle, DeviceAuthorization.
 //
@@ -495,24 +496,15 @@ enum class DeviceRoutingMode(val key: String) {
 object DeviceRouting {
     /**
      * The device today's single-peer features use. A pure function of the connected sessions and
-     * the user's preference: it never changes trust, capabilities or connection state.
-     * Preferred device if connected, otherwise the earliest-connected device.
+     * the user's explicit choice: it never changes trust, capabilities or connection state.
+     * The Mac the user chose for these features if connected, otherwise the earliest-connected device.
+     * Phone alerts never come from here: they follow the attention Mac (Attention.kt).
      */
     @Suppress("UNUSED_PARAMETER")
-    fun activePeer(mode: DeviceRoutingMode, preferredDeviceId: String?, connected: List<ConnectedPeer>): String? {
+    fun activePeer(mode: DeviceRoutingMode, legacyFeaturesDeviceId: String?, connected: List<ConnectedPeer>): String? {
         // Both modes select the same legacy peer until features route by deviceId themselves.
-        if (preferredDeviceId != null && connected.any { it.deviceId == preferredDeviceId }) return preferredDeviceId
+        if (legacyFeaturesDeviceId != null && connected.any { it.deviceId == legacyFeaturesDeviceId }) return legacyFeaturesDeviceId
         return connected.minByOrNull { it.order }?.deviceId
-    }
-
-    /**
-     * One-time migration from the single-device era: the only trusted device becomes the
-     * preferred one, so an existing user keeps routing features to the same device.
-     */
-    fun migratedPreferredDeviceId(stored: String?, migrated: Boolean, trustedDeviceIds: Set<String>): String? {
-        if (stored != null) return stored
-        if (migrated || trustedDeviceIds.size != 1) return null
-        return trustedDeviceIds.first()
     }
 }
 

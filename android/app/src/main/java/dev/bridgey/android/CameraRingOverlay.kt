@@ -277,7 +277,7 @@ internal class CameraRingOverlay(private val service: AccessibilityService) {
             // launcher is in front (user 2026-11-22: holding an app icon grew the pill).
             val accepted = mimes.any { it !in LAUNCHER_MIMES } && foregroundPackage != launcherPackage
             val target = if (accepted && !ui.open) {
-                SendToMac.dropTarget(AppStateStore(app.pairing, app.discovery, app.settings).current(), app.settings.state.value.preferredDeviceId)
+                SendToMac.dropTarget(AppStateStore(app.pairing, app.discovery, app.settings).current(), app.settings.state.value.legacyFeaturesDeviceId)
             } else null
             if (target == null) false else {
                 dropDeviceId = target.item.deviceId

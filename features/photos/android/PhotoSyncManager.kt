@@ -100,7 +100,7 @@ internal class PhotoSyncManager(
             }
         }
         // MD-8: one target for the whole batch - the preferred Mac (no fallback), else the routed one.
-        val target = photoSyncTarget(settings.state.value.preferredDeviceId, pairing.routedDeviceId(), pairing.photoSyncTargets())
+        val target = photoSyncTarget(settings.state.value.legacyFeaturesDeviceId, pairing.routedDeviceId(), pairing.photoSyncTargets())
             ?: return
         val ledgerKeys = preferences.getStringSet(KEY_SYNCED, emptySet()).orEmpty()
         val pending = unsyncedAssets(queryCandidates(), ledgerKeys)
