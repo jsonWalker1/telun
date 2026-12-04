@@ -412,12 +412,57 @@ final class PairingCoordinator: ObservableObject {
     private var featureLifecycle: FeatureLifecycleHandler?
     private let localProfile: DeviceProfile
     private var authorizationSnapshot: (global: [BridgeyFeature: Bool], perDevice: [String: [BridgeyFeature: Bool]])
-    /// The status line (see `FailureSlot`): a failed Forget is sticky and survives an unrelated authentication.
-    private var failureSlot = FailureSlot()
-    private var failureMessage: String? {
-        get { failureSlot.message }
-        set { failureSlot.assign(newValue) }
-    }
+    /// The transient status line: connection errors and the like. An UNRESOLVED trust operation (a failed Forget,
+    /// a refused Reset Identity) is not kept here but in `trustWarnings`, which nothing else clears.
+    private var failureMessage: String?
+    /// Warnings about unresolved trust operations (TrustLifecycle). Shown next to the connection status, never
+    /// instead of it, whatever the connection state is.
+    @Published private(set) var trustWarnings: [TrustWarning] = []
+    /// Forget, Reset Identity and trust recovery, with this coordinator's side effects injected.
+    private lazy var trustLifecycle: TrustLifecycle = {
+        var effects = TrustLifecycle.Effects()
+        effects.qrDeviceForgotten = { [weak self] deviceID in
+            guard let self else { return }
+            // QR R6: Forget of a repair target ends that offer (a locked session gets its reject first).
+            if let reply = qrResponder.deviceForgotten(deviceID), let locked = qrLockedSession {
+                performQr(reply, on: locked, handshakeID: locked.id)
+            } else {
+                qrPublish()
+            }
+        }
+        effects.resetDeviceState = { [weak self] in self?.resetDeviceState($0) }
+        effects.endSession = { [weak self] deviceID in
+            guard let self, let current = peers.session(for: deviceID) else { return }
+            endSession(current, scheduleReconnect: false)
+        }
+        effects.invalidateQrOffers = { [weak self] in self?.qrInvalidate(.identityChanged) }
+        effects.rotateIdentity = { [weak self] in self?.identity.resetForRecovery() ?? false }
+        effects.identityRotationFailed = { [weak self] in
+            guard let self else { return }
+            identityRecovery = identity.recoveryReason
+            failureMessage = "Could not reset this Mac's identity. Try again after unlocking."
+        }
+        effects.identityRecovered = { [weak self] in
+            self?.identityRecovery = nil
+            self?.failureMessage = nil
+        }
+        effects.devicesToPairAgain = { [weak self] in self?.devicesToPairAgain = $0 }
+        effects.trustedSetChanged = { [weak self] in
+            guard let self else { return }
+            trustedDeviceIDs = registry.trustedDeviceIDs
+        }
+        effects.runDeferredConsumers = { [weak self] in self?.runDeferredTrustConsumers() }
+        // L3: BLE-only peers are reconsidered now, not at the next discovery or sleep event.
+        effects.bleReconsider = { [weak self] in self?.bleCentral?.peersChanged() }
+        effects.trustReadable = { [weak self] in
+            guard let self else { return }
+            if failureMessage == Self.trustUnreadableMessage { failureMessage = nil }
+        }
+        effects.refresh = { [weak self] in self?.refreshState() }
+        let lifecycle = TrustLifecycle(registry: registry, productName: ProductName.display, effects: effects)
+        lifecycle.onWarningsChanged = { [weak self] in self?.trustWarnings = $0 }
+        return lifecycle
+    }()
     private var discoveryCancellable: AnyCancellable?
     /// Discovery, for re-resolving a peer's service after a failed connect (endpoint refresh).
     private weak var discovery: BonjourDiscovery?
@@ -626,6 +671,8 @@ final class PairingCoordinator: ObservableObject {
         startBlePocTrigger()
         #endif
         startListener()
+        // F-B4: a Forget that a restart could not finish is shown again, derived from the revocation ledger.
+        trustLifecycle.deriveWarningsFromLedger()
         // MD-7: handoff cards and links are per peer (applicability per deviceId, addressed sends).
         quickActions.receivable = { [weak self] in self?.applicability(of: .webHandoff, with: $0, localIsSource: false) == .offered }
         quickActions.sendable = { [weak self] in self?.applicability(of: .linkToPhone, with: $0, localIsSource: true) == .offered }
@@ -1013,57 +1060,26 @@ final class PairingCoordinator: ObservableObject {
     /// Forget this Mac there, then pair again).
     func resetIdentity() {
         guard identity.recoveryReason != nil else { return }
-        // M1: an unreadable pairing list is unknown, not empty. Refuse before anything changes (no QR offer
-        // invalidated, no identity rotated, no pairing touched); allowed again once the registry is readable.
-        let paired: Set<String>
-        switch ResetIdentityGate.decide(known: registry.knownTrustedDeviceIDs) {
-        case let .refuse(message):
-            failureSlot.assignSticky(message)
-            refreshState()
-            return
-        case let .proceed(known):
-            paired = known
-        }
-        qrInvalidate(.identityChanged)
-        guard identity.resetForRecovery() else {
-            identityRecovery = identity.recoveryReason
-            failureMessage = "Could not reset this Mac's identity. Try again after unlocking."
-            refreshState()
-            return
-        }
-        devicesToPairAgain = registry.devices.map(\.name).sorted()
-        paired.forEach { forget(deviceID: $0) }
-        identityRecovery = nil
-        failureMessage = nil
-        NSLog("IDENTITY reset by the user; %d pairings removed", paired.count)
-        refreshState()
+        // M1/F2: an unreadable pairing list refuses the reset before anything changes; a device that cannot be
+        // removed stops it before the key is rotated; warnings raised by the Forgets stay.
+        let result = trustLifecycle.resetIdentity()
+        NSLog("IDENTITY reset result=%@", result.logDescription) // never device names
     }
 
-    func dismissDevicesToPairAgain() { devicesToPairAgain = [] }
+    func dismissDevicesToPairAgain() {
+        devicesToPairAgain = []
+        trustLifecycle.clearPairAgain()
+    }
 
     func forget(deviceID: String) {
-        // QR R6: Forget of a repair target ends that offer (a locked session gets its reject first).
-        if let reply = qrResponder.deviceForgotten(deviceID), let locked = qrLockedSession {
-            performQr(reply, on: locked, handshakeID: locked.id)
-        } else {
-            qrPublish()
-        }
-        // N4: the revocation is recorded first and the outcome is reported; an incomplete removal keeps the
-        // device untrusted (the registry hides it) and is finished at the next launch.
-        let outcome = registry.forget(deviceID)
-        trustedDeviceIDs = registry.trustedDeviceIDs
-        // F3: only a Forget that took effect resets the device's state and ends its session. When the revocation
-        // could not even be recorded the device is still trusted and keeps its session; the message says so.
-        if outcome.tookEffect {
-            resetDeviceState(deviceID)
-            if let current = peers.session(for: deviceID) { endSession(current, scheduleReconnect: false) }
-        }
-        if let message = outcome.message(productName: ProductName.display) {
-            failureSlot.assignSticky(message)
-            refreshState()
-        }
+        // N4: the revocation is recorded first and the outcome is reported (a TrustWarning when it is not
+        // completed); an incomplete removal keeps the device untrusted and is finished by the next recovery or launch.
+        let outcome = trustLifecycle.forget(deviceID)
         NSLog("PAIRING forget peerId=%@ outcome=%@", String(deviceID.prefix(8)), String(describing: outcome))
     }
+
+    /// The user's explicit Dismiss of one trust warning.
+    func dismissTrustWarning(_ id: String) { trustLifecycle.dismissWarning(id: id) }
 
     /// Everything this Mac keeps per device besides its pin, back to safe defaults: Forget, and a QR
     /// replacement in the same step as the new pin (§6.4, D6).
@@ -4728,7 +4744,7 @@ final class PairingCoordinator: ObservableObject {
             peerIdentityLostDeviceIDs.remove(id)
             // R5 / Q-4: every status mark of this device, also a left-over "still paired there" card.
             stillPairedThere[id] = nil
-            devicesToPairAgain.removeAll { $0 == current.peerName }
+            trustLifecycle.pairedAgain(deviceID: id) // A-5: by device, not by name; the list is the lifecycle's
             current.timeoutWork?.cancel()
             // F12: the ephemeral private key is not needed once the session key exists.
             current.privateKey = nil
@@ -4747,7 +4763,7 @@ final class PairingCoordinator: ObservableObject {
             peers.markConnected(current)
             // QR §7.2 step 5 (Q-3): the Mac's features.update is its first message in the v1 session.
             if current.qrPaired { sendFeatureState(to: current) }
-            failureSlot.clearTransient() // an unrelated success must not clear a failed Forget (L1)
+            failureMessage = nil // transient only: trust warnings are separate and untouched
             registry.recordConnection(deviceID: id, name: current.peerName, at: Date())
             diagnostics.record(category: "session", event: "authenticated", peer: id, attempt: current.shadowAttempt,
                                session: sessionPseudonym(current.id),
@@ -5085,16 +5101,7 @@ final class PairingCoordinator: ObservableObject {
     private func connectTrustedPeersIfNeeded() {
         // N4: while the trust state or the revocation record is unreadable no device is trusted and nothing is
         // written. Each discovery pass retries the read; the error stays visible until it succeeds.
-        switch registry.recoverTrustIfLocked(onRecovered: {
-            trustedDeviceIDs = registry.trustedDeviceIDs
-            runDeferredTrustConsumers()
-            // L3: BLE-only peers are reconsidered now, not at the next discovery or sleep event. Runs once, only
-            // after the registry was read successfully.
-            bleCentral?.peersChanged()
-            // Only the message this path set is cleared: never an unrelated one (for example a failed Forget).
-            if failureMessage == Self.trustUnreadableMessage { failureMessage = nil }
-            refreshState()
-        }) {
+        switch trustLifecycle.recoverTrustIfLocked() {
         case .notLocked, .recovered:
             break
         case .stillLocked:

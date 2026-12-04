@@ -181,7 +181,7 @@ final class UnreadableTrustConsumersTests: XCTestCase {
         let outcome = devices.forget(a)
         XCTAssertEqual(outcome, .notStarted)
         XCTAssertFalse(outcome.tookEffect, "the device's state and session must not be reset")
-        let message = try XCTUnwrap(outcome.message(productName: "Telun"))
+        let message = try XCTUnwrap(outcome.message(deviceName: "Phone", productName: "Telun"))
         XCTAssertTrue(message.contains("Nothing was changed"), message)
         XCTAssertTrue(message.contains("connection status isn't known"), "it must say the connection status can be unknown: \(message)")
         XCTAssertTrue(message.contains("Try again once it is readable"), message)
@@ -206,7 +206,7 @@ final class UnreadableTrustConsumersTests: XCTestCase {
         let outcome = devices.forget(a)
         XCTAssertEqual(outcome, .incomplete)
         XCTAssertTrue(outcome.tookEffect)
-        XCTAssertTrue(try XCTUnwrap(outcome.message(productName: "Telun")).contains("blocked"))
+        XCTAssertTrue(try XCTUnwrap(outcome.message(deviceName: "Phone", productName: "Telun")).contains("blocked"))
         XCTAssertNil(devices.identityKey(for: a))
         XCTAssertEqual(devices.identityKey(for: b), keyB)
         let presence = [a: PeerPresence(deviceID: a, name: "Phone", platform: "android", deviceType: "phone", protocolVersion: 1,
@@ -220,6 +220,6 @@ final class UnreadableTrustConsumersTests: XCTestCase {
         let r = MacTrustRegistry(service: service, migrating: [], revocations: ScriptedRevocations(first: .empty), keychain: try seeded())
         let outcome = DeviceRegistry(trust: r).forget(a)
         XCTAssertEqual(outcome, .completed)
-        XCTAssertNil(outcome.message(productName: "Telun"))
+        XCTAssertNil(outcome.message(deviceName: "Phone", productName: "Telun"))
     }
 }

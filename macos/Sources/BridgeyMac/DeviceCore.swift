@@ -118,6 +118,15 @@ final class DeviceRegistry {
     /// trusted device" (F1).
     var knownTrustedDeviceIDs: Set<String>? { trust.lock == nil ? trust.deviceIDs : nil }
 
+    /// The revocation record with its three states (`unreadable` is never `empty`).
+    func revocationState() -> RevocationState { trust.revocationState() }
+
+    /// The Forgets that began and are not verified complete (what a restart could not finish).
+    func pendingRevocations() -> Set<String> { trust.pendingRevocations() }
+
+    /// True while the device's Forget has begun and is not verified complete (or that cannot be told).
+    func isRevocationPending(_ deviceID: String) -> Bool { trust.isRevocationPending(deviceID) }
+
     /// Reads the trust state again; true when it is established (e.g. the Keychain became readable).
     @discardableResult
     func retryTrustLoad() -> Bool { trust.retryLoad() }

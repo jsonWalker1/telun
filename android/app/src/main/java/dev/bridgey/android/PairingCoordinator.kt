@@ -577,6 +577,7 @@ class PairingCoordinator(
     private val mutableStillPairedThere = MutableStateFlow<Map<String, String>>(emptyMap())
     /** Unknown here, but the device still has an old pairing with this phone (deviceId → name). */
     val stillPairedThere: StateFlow<Map<String, String>> = mutableStillPairedThere.asStateFlow()
+    private val pairAgain = PairAgainList()
     private val mutableDevicesToPairAgain = MutableStateFlow<List<String>>(emptyList())
     /** Names of the Macs this phone was paired with before Reset identity (in memory only, no trust). */
     val devicesToPairAgain: StateFlow<List<String>> = mutableDevicesToPairAgain.asStateFlow()
@@ -1085,8 +1086,11 @@ class PairingCoordinator(
 
     fun start() {
         // N4: a Forget interrupted before it was verified complete is finished before anything connects.
-        deviceForget.resumePending().forEach { (id, result) ->
-            if (result !is DeviceForget.Result.Completed) android.util.Log.w("Bridgey", "PAIRING forget still pending peerId=${id.take(8)}")
+        val unfinished = deviceForget.resumePending().filter { it.value !is DeviceForget.Result.Completed }
+        unfinished.forEach { (id, _) -> android.util.Log.w("Bridgey", "PAIRING forget still pending peerId=${id.take(8)}") }
+        // F-B4: what a restart could not finish is said, not silent. The devices are blocked either way.
+        if (unfinished.isNotEmpty()) {
+            failureMessage = "Removing ${unfinished.size} device(s) isn't finished. They are blocked and removal will be retried at the next start."
         }
         if (acceptJob != null) return
         diagnostics.record("transport", "listener_started")
@@ -1292,20 +1296,60 @@ class PairingCoordinator(
         scope.launch {
             try {
                 if (identity != null) return@launch
-                val key = runCatching { AndroidKeystoreIdentityKey.reset() }.getOrElse {
-                    android.util.Log.w("Bridgey", "IDENTITY reset failed: ${it.javaClass.simpleName}")
-                    failureMessage = "Could not reset this phone's identity."
+                // Everything is read BEFORE anything destructive: the ids to remove and the names for the "pair
+                // again" list. The key is replaced only after every pairing was removed and verified (M1).
+                // L2: the devices come from the persisted preferences read now AND the cached flow; a failed read means
+                // nothing is started (fail closed). Unsupported ids are included and block the rotation in the plan.
+                val paired = IdentityResetPlan.snapshot(registry.trustedDeviceIds(), registry.readTrustedIdsFromStore())
+                if (paired == null) {
+                    android.util.Log.w("Bridgey", "IDENTITY reset not started: the paired devices could not be read")
+                    failureMessage = "This phone's identity was not reset: the paired devices could not be read. Try again."
                     refreshState()
                     return@launch
                 }
-                identityPrefs.edit().putBoolean(KEY_IDENTITY_CREATED, true).commit()
-                // Pairings are removed before the new key can be presented to anyone.
-                val paired = registry.trustedDeviceIds()
-                mutableDevicesToPairAgain.value = trustedDevices.value.map { it.name }.sorted()
-                paired.forEach(::forget)
-                identity = key
-                mutableIdentityLost.value = false
-                android.util.Log.i("Bridgey", "IDENTITY reset by the user; ${paired.size} pairings removed")
+                val cachedNames = trustedDevices.value.associate { it.id to it.name }
+                val names = paired.associateWith { registry.device(it)?.name ?: cachedNames[it] ?: "Unknown device" }
+                var newKey: AndroidKeystoreIdentityKey? = null
+                val outcome = IdentityResetPlan.run(
+                    paired = paired,
+                    forget = ::forgetDevice,
+                    // A-1: unfinished removals are retried, and a ledger entry that is still there blocks the rotation.
+                    finishPending = {
+                        deviceForget.resumePending().filterValues { it !is DeviceForget.Result.Completed }.keys + revocations.pending()
+                    },
+                    // F-1: both read the persisted preferences now, not the cached flow; a failed read is "still stored".
+                    stillTrusted = { registry.readTrustedIdsFromStore() },
+                    hasStoredState = { id -> runCatching { registry.hasStoredState(id) || settings.hasDeviceState(id) }.getOrDefault(true) },
+                    rotate = {
+                        runCatching { AndroidKeystoreIdentityKey.reset() }
+                            .onFailure { android.util.Log.w("Bridgey", "IDENTITY reset failed: ${it.javaClass.simpleName}") }
+                            .onSuccess { newKey = it }
+                            .isSuccess
+                    },
+                )
+                // Only pairings VERIFIED as removed are listed as "pair again"; the list accumulates over attempts.
+                val blockedIds = IdentityResetPlan.notConfirmed(outcome, paired)
+                pairAgain.record(names, blockedIds)
+                mutableDevicesToPairAgain.value = pairAgain.names()
+                when (outcome) {
+                    IdentityResetPlan.Outcome.Completed -> {
+                        identityPrefs.edit().putBoolean(KEY_IDENTITY_CREATED, true).commit()
+                        identity = newKey
+                        mutableIdentityLost.value = false
+                        android.util.Log.i("Bridgey", "IDENTITY reset by the user; ${paired.size} pairings removed")
+                    }
+                    is IdentityResetPlan.Outcome.NotCompleted -> {
+                        android.util.Log.w("Bridgey", "IDENTITY reset stopped: ${outcome.notRemoved.size} pairings not fully removed")
+                        failureMessage = IdentityResetPlan.notCompletedMessage(
+                            removed = paired.count { it !in blockedIds }, notFullyRemoved = outcome.notRemoved.size,
+                        )
+                    }
+                    IdentityResetPlan.Outcome.NotVerified -> {
+                        android.util.Log.w("Bridgey", "IDENTITY reset stopped: the removal could not be verified")
+                        failureMessage = "This phone's identity was not reset: the removal of the paired devices could not be verified. Try again."
+                    }
+                    IdentityResetPlan.Outcome.RotationFailed -> failureMessage = "Could not reset this phone's identity."
+                }
                 refreshState()
             } finally {
                 resetting.set(false)
@@ -1313,20 +1357,40 @@ class PairingCoordinator(
         }
     }
 
-    fun dismissDevicesToPairAgain() { mutableDevicesToPairAgain.value = emptyList() }
+    fun dismissDevicesToPairAgain() {
+        pairAgain.clear()
+        mutableDevicesToPairAgain.value = emptyList()
+    }
 
-    fun forget(deviceId: String) {
-        // QR R6: Forget of a repair target ends that scan.
-        if ((qrMode as? QrScanMode.Repair)?.target?.let { QrPairingInitiator.sameUuid(it, deviceId) } == true) {
-            cancelQr(QrPhoneState.Failed(QrPhoneOutcome.CANCELLED))
-        }
-        // Under the trust lock: a reconnect completing at this moment cannot pin the device again.
-        // N4: the revocation is recorded first, the stores are cleaned and re-read, and the outcome is reported.
-        val forgotten = synchronized(trustLock) { deviceForget.forget(deviceId) }
-        resetDeviceState(deviceId)
-        reportForget(deviceId, forgotten)
-        peers.session(deviceId)?.let { endSession(it, Reconnect.NONE) }
-        android.util.Log.i("Bridgey", "PAIRING revoked peerId=${deviceId.take(8)}")
+    fun forget(deviceId: String) { forgetDevice(deviceId) }
+
+    /** Forget with its result, for the one caller that must not go on when a pairing could not be removed. */
+    private fun forgetDevice(deviceId: String): DeviceForget.Result {
+        val result = forgetFlow.run(deviceId)
+        android.util.Log.i("Bridgey", "PAIRING forget peerId=${deviceId.take(8)} took_effect=${result.tookEffect}")
+        return result
+    }
+
+    /**
+     * N4: the revocation is recorded first (under the trust lock: a reconnect completing at this moment cannot pin
+     * the device again), the stores are cleaned and re-read, and the outcome is reported. The device's other state,
+     * its QR repair and its session are touched only when the Forget took effect (F-B2, see [ForgetFlow]).
+     */
+    private val forgetFlow: ForgetFlow by lazy {
+        ForgetFlow(
+            forget = { id -> synchronized(trustLock) { deviceForget.forget(id) } },
+            effects = ForgetFlow.Effects(
+                cancelQrRepair = { id ->
+                    // QR R6: Forget of a repair target ends that scan.
+                    if ((qrMode as? QrScanMode.Repair)?.target?.let { QrPairingInitiator.sameUuid(it, id) } == true) {
+                        cancelQr(QrPhoneState.Failed(QrPhoneOutcome.CANCELLED))
+                    }
+                },
+                resetDeviceState = ::resetDeviceState,
+                endSession = { id -> peers.session(id)?.let { endSession(it, Reconnect.NONE) } },
+                report = ::reportForget,
+            ),
+        )
     }
 
     private fun reportForget(deviceId: String, result: DeviceForget.Result) {
@@ -4433,7 +4497,9 @@ class PairingCoordinator(
             // R5 / Q-4: a completed connection clears every status mark of this device, also the
             // "still paired there" card (left over when this device was forgotten and paired again).
             mutableStillPairedThere.update { it - id }
-            mutableDevicesToPairAgain.update { names -> names - current.peerName }
+            // A-5: a device that is paired again leaves the list, by id (two devices may share a name).
+            pairAgain.pairedAgain(id)
+            mutableDevicesToPairAgain.value = pairAgain.names()
             // F12: the ephemeral private key is not needed once the session key exists.
             current.keyPair = null
             peers.markConnected(current)

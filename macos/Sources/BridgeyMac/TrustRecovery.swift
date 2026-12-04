@@ -1,33 +1,7 @@
 import Foundation
 
-// N4 pre-commit cleanup: the small decisions around an unreadable trust state and a failed Forget, kept out of
-// PairingCoordinator (which cannot be unit-constructed) so they can be tested on their own.
-
-/// The one status line the UI shows. A message that reports an unresolved SECURITY outcome (a failed Forget) is
-/// "sticky": a successful connection of an unrelated device, which clears ordinary transient errors, must not
-/// clear it. Assigning nil (an explicit user action) clears everything, and a new message replaces the old one,
-/// exactly as before. Only the automatic clear on authentication goes through [clearTransient].
-struct FailureSlot: Equatable {
-    private(set) var message: String?
-    private var isSticky = false
-
-    /// The ordinary assignment: nil clears, a message replaces whatever was shown and is not sticky.
-    mutating func assign(_ newValue: String?) {
-        message = newValue
-        isSticky = false
-    }
-
-    /// A message that must survive unrelated successes (until the user acts or a new message replaces it).
-    mutating func assignSticky(_ newValue: String) {
-        message = newValue
-        isSticky = true
-    }
-
-    /// What an unrelated successful authentication does: clears a transient error, keeps a sticky one.
-    mutating func clearTransient() {
-        if !isSticky { message = nil }
-    }
-}
+// N4: the small decisions around an unreadable trust state, kept out of PairingCoordinator (which cannot be
+// unit-constructed). The coordination built on them is `TrustLifecycle`.
 
 /// Reset Identity must never run on an unreadable pairing list: "no paired device" would be a guess, the identity
 /// would be rotated and the pins that cannot be read would survive and reappear pinned to a key that no longer exists.

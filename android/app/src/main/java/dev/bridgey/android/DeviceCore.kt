@@ -150,6 +150,14 @@ internal class AndroidTrustRegistry(
         return committed && preferences.all.keys.none { ownedBy(it, deviceId) }
     }
 
+    /**
+     * The trusted ids read NOW from the persisted preferences (`preferences.all`), not from the cached
+     * [trustedDeviceIds] flow, so a decision that must not rest on a stale cache can use it. Ids pending revocation
+     * are excluded (they are hidden and are checked through the ledger); unsupported ids are NOT skipped. Null when
+     * the read failed: the caller must fail closed.
+     */
+    fun readTrustedIdsFromStore(): Set<String>? = runCatching { loadIds() }.getOrNull()
+
     /** True when any `peer.<id>.*` key of the device is still stored (verification after [remove]). */
     fun hasStoredState(deviceId: String): Boolean = preferences.all.keys.any { ownedBy(it, deviceId) }
 
@@ -266,6 +274,9 @@ internal class DeviceRegistry(private val trust: AndroidTrustRegistry) {
     fun forget(deviceId: String): Boolean = trust.remove(deviceId)
 
     fun hasStoredState(deviceId: String): Boolean = trust.hasStoredState(deviceId)
+
+    /** The trusted ids read from the persisted store now (not the cache); null if that read failed. */
+    fun readTrustedIdsFromStore(): Set<String>? = trust.readTrustedIdsFromStore()
 
     /** QR Pairing v1 (§6.4): the pin with the same UUID value, and the compare-and-set write. */
     fun pinnedMatchingUuid(deviceId: String): TrustRecord? = trust.storedIdMatchingUuid(deviceId)?.let(trust::record)

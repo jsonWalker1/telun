@@ -64,3 +64,165 @@ internal class DeviceForget(
         return if (ledger.complete(deviceId)) Result.Completed else Result.Pending("ledger")
     }
 }
+
+/** Whether a Forget changed the device's trust: only then may its other state be reset and its session ended. */
+internal val DeviceForget.Result.tookEffect: Boolean
+    get() = this is DeviceForget.Result.Completed || this is DeviceForget.Result.Pending
+
+/**
+ * What PairingCoordinator does around a Forget, with the effects injected so the rule can be tested: the other
+ * state of a device is reset, its QR repair ended and its session closed ONLY when the Forget took effect
+ * (Completed, or Pending = recorded and blocked). `NotStarted` and `InvalidDeviceId` changed nothing: the device
+ * stays trusted, keeps its session and its state, and the result is only reported.
+ */
+internal class ForgetFlow(
+    private val forget: (String) -> DeviceForget.Result,
+    private val effects: Effects,
+) {
+    class Effects(
+        val cancelQrRepair: (String) -> Unit,
+        val resetDeviceState: (String) -> Unit,
+        val endSession: (String) -> Unit,
+        val report: (String, DeviceForget.Result) -> Unit,
+    )
+
+    fun run(deviceId: String): DeviceForget.Result {
+        val result = forget(deviceId)
+        if (result.tookEffect) {
+            effects.cancelQrRepair(deviceId)
+            effects.resetDeviceState(deviceId)
+        }
+        effects.report(deviceId, result)
+        if (result.tookEffect) effects.endSession(deviceId)
+        return result
+    }
+}
+
+/**
+ * Reset identity (M1, Android). The identity key is replaced only after EVERY pairing was removed and verified,
+ * never before: a pairing that could not be removed stops the whole operation with the key unchanged and no
+ * new key presented to anyone. The registry is read first (the ids to remove are a snapshot taken before
+ * anything is deleted) and the result is checked afterwards against a fresh read, so a pin that survived is
+ * never taken for "no pairings".
+ *
+ * Platform limit: Android `SharedPreferences` gives no signal that a file failed to load; a corrupt or
+ * unreadable file looks like an empty one. This plan cannot detect that case. What it does guarantee is that
+ * no pin the app can see is skipped, that a failed Forget stops the reset, and that a genuinely empty registry
+ * resets normally.
+ */
+internal object IdentityResetPlan {
+    sealed interface Outcome {
+        data object Completed : Outcome
+
+        /** Some pairing could not be removed (or one was added meanwhile): the identity was NOT rotated. */
+        data class NotCompleted(val notRemoved: List<String>) : Outcome
+
+        /** The persisted state could not be read to verify the removal: the identity was NOT rotated. */
+        data object NotVerified : Outcome
+
+        /** Every pairing is removed but the new key could not be created. */
+        data object RotationFailed : Outcome
+    }
+
+    /**
+     * The ids that are NOT verified as removed after an attempt: the refused/unfinished/surviving ones for
+     * `NotCompleted`, and every paired id for `NotVerified` (nothing could be verified, so nothing is confirmed).
+     * `Completed` and `RotationFailed` verified everything. This is what "pair again" may list: [paired] minus this.
+     */
+    fun notConfirmed(outcome: Outcome, paired: Set<String>): Set<String> = when (outcome) {
+        is Outcome.NotCompleted -> outcome.notRemoved.toSet()
+        Outcome.NotVerified -> paired
+        Outcome.Completed, Outcome.RotationFailed -> emptySet()
+    }
+
+    /**
+     * The devices a reset works on: the cached ids AND the ids read from the persisted preferences now, so a stale
+     * cache cannot make a trusted device (or an unsupported id) disappear from the reset. Null when the persisted
+     * read failed: the reset must not start (fail closed). Ids hidden by a pending revocation are in neither set;
+     * the ledger blocks them in [run].
+     */
+    fun snapshot(cached: Set<String>, persisted: Set<String>?): Set<String>? = persisted?.let { cached + it }
+
+    /** What really happened when the reset stopped: how many were verified as removed, which are not, identity untouched. */
+    fun notCompletedMessage(removed: Int, notFullyRemoved: Int): String = when {
+        removed == 0 -> "This phone's identity was not reset. $notFullyRemoved paired device(s) are not fully removed (their removal wasn't done or isn't finished). No device was verified as removed. Try again."
+        else -> "This phone's identity was not reset. $removed other device(s) were removed and must be paired again. $notFullyRemoved paired device(s) are not fully removed (their removal wasn't done or isn't finished). Try again."
+    }
+
+    /**
+     * The key is replaced only when ALL of this holds after the Forgets: nothing was refused, every removal that was
+     * only recorded ("pending", blocked by the ledger) was finished by [finishPending] and none is left, a fresh read
+     * shows no trusted device, and no stored state of any paired id remains. A pending removal is NOT a removal:
+     * being blocked by the ledger is not enough to rotate the key. Anything else, or anything unclear, stops the
+     * reset with the key untouched.
+     */
+    fun run(
+        paired: Set<String>,
+        forget: (String) -> DeviceForget.Result,
+        /** Retries every unfinished removal and returns the ids that are STILL unfinished (ledger entries). */
+        finishPending: () -> Set<String>,
+        /**
+         * The trusted ids read NOW from the persisted preferences (never the cached flow). Revocation-pending
+         * devices are not in it; the ledger covers them. Null means the read failed: the reset stops.
+         */
+        stillTrusted: () -> Set<String>?,
+        /** Whether any trust or grant state of the id is still stored, read from the persisted preferences now. */
+        hasStoredState: (String) -> Boolean,
+        rotate: () -> Boolean,
+    ): Outcome {
+        val refused = paired.sorted().filter { id ->
+            when (forget(id)) {
+                DeviceForget.Result.Completed, is DeviceForget.Result.Pending -> false
+                DeviceForget.Result.NotStarted, DeviceForget.Result.InvalidDeviceId -> true
+            }
+        }
+        val unfinished = finishPending()
+        val trusted = stillTrusted() ?: return Outcome.NotVerified // fail closed: nothing can be concluded
+        val survivors = trusted + paired.filter(hasStoredState)
+        val blocked = (refused + unfinished + survivors).distinct().sorted()
+        if (blocked.isNotEmpty()) return Outcome.NotCompleted(blocked)
+        return if (rotate()) Outcome.Completed else Outcome.RotationFailed
+    }
+}
+
+/**
+ * The "pair again" list of a Reset identity: cumulative across attempts, by device id (two devices may share a name),
+ * only devices VERIFIED as removed, and a device leaves it when it is paired again. A device that an attempt could not
+ * finish is remembered, so a later attempt that finds it gone lists it; a device the user forgot earlier is never listed.
+ */
+internal class PairAgainList {
+    // Thread-safety (N1): the list is touched from the reset coroutine (IO), from every authentication that
+    // completes (IO reader threads) and from the UI ("Done"). Every operation holds this object's monitor. No method
+    // calls out of the class (only the pure `sameDevice`), so the monitor is a leaf: it is never held while another
+    // lock is taken, and no call site holds another lock while calling it, hence no lock-order cycle.
+    private val removed = linkedMapOf<String, String>()
+    private val attempted = linkedMapOf<String, String>()
+
+    @Synchronized
+    fun names(): List<String> = removed.values.sorted()
+
+    /** [paired] is the id -> name snapshot of this attempt, [blocked] the ids that are not fully removed. */
+    @Synchronized
+    fun record(paired: Map<String, String>, blocked: Set<String>) {
+        val candidates = paired + attempted.filterKeys { it !in paired }
+        candidates.forEach { (id, name) ->
+            if (id in blocked) {
+                removed.remove(id) // paired and not fully removed now: it is not "removed" (e.g. re-paired meanwhile)
+                attempted[id] = name
+            } else {
+                removed[id] = name
+                attempted.remove(id)
+            }
+        }
+    }
+
+    /** The device was paired again. By id and by UUID value. */
+    @Synchronized
+    fun pairedAgain(deviceId: String) {
+        removed.keys.filter { sameDevice(it, deviceId) }.forEach(removed::remove)
+        attempted.keys.filter { sameDevice(it, deviceId) }.forEach(attempted::remove)
+    }
+
+    @Synchronized
+    fun clear() { removed.clear(); attempted.clear() }
+}

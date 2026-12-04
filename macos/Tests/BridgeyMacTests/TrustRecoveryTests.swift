@@ -64,46 +64,6 @@ final class TrustRecoveryTests: XCTestCase {
         XCTAssertEqual(ResetIdentityGate.decide(known: devices.knownTrustedDeviceIDs), .proceed(paired: [a]))
     }
 
-    // MARK: - L1: a failed Forget survives an unrelated successful authentication
-
-    func testAFailedForgetWarningIsNotClearedByAnotherDevicesSuccessfulAuthentication() {
-        var slot = FailureSlot()
-        let warning = ForgetOutcome.notStarted.message(productName: "Telun")
-        slot.assignSticky(warning!)
-        slot.clearTransient() // what a successful authentication of ANOTHER device does
-        XCTAssertEqual(slot.message, warning)
-        slot.clearTransient()
-        XCTAssertEqual(slot.message, warning)
-    }
-
-    func testAnOrdinaryTransientErrorIsStillClearedByASuccessfulAuthentication() {
-        var slot = FailureSlot()
-        slot.assign("Could not connect to Pixel")
-        slot.clearTransient()
-        XCTAssertNil(slot.message, "existing behaviour for unrelated transient errors is preserved")
-    }
-
-    func testExplicitUserActionsAndNewMessagesStillReplaceAStickyWarning() {
-        var slot = FailureSlot()
-        slot.assignSticky("Couldn't remove this device.")
-        slot.assign("Invalid peer port")
-        XCTAssertEqual(slot.message, "Invalid peer port", "a new failure replaces it and is itself transient")
-        slot.clearTransient()
-        XCTAssertNil(slot.message)
-        slot.assignSticky("again")
-        slot.assign(nil) // an explicit user action (pair, cancel, reset…) clears everything as before
-        XCTAssertNil(slot.message)
-        slot.clearTransient()
-        XCTAssertNil(slot.message)
-    }
-
-    func testAnIncompleteForgetWarningIsAlsoSticky() {
-        var slot = FailureSlot()
-        slot.assignSticky(ForgetOutcome.incomplete.message(productName: "Telun")!)
-        slot.clearTransient()
-        XCTAssertNotNil(slot.message)
-    }
-
     // MARK: - L3: BLE is told once, only after a successful recovery
 
     func testTheRecoveryCallbackRunsOnceAndOnlyAfterTheRegistryIsReadable() throws {

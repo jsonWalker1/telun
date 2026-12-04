@@ -42,15 +42,18 @@ enum ForgetOutcome: Equatable {
     /// The revocation could not be recorded. NOTHING changed: the device is still trusted and may reconnect.
     case notStarted
 
-    /// The text for the user, or nil when nothing needs saying. It never claims more than happened.
-    func message(productName: String) -> String? {
+    /// The user-facing text for the device named, or nil when nothing needs saying. It never claims more than
+    /// happened: `.notStarted` says the device was NOT removed and may be unknown if the Keychain is unreadable;
+    /// `.incomplete` says it is blocked but its removal is not finished.
+    func message(deviceName: String?, productName: String) -> String? {
+        let subject = deviceName.map { "“\($0)”" } ?? "A device"
         switch self {
         case .completed:
             return nil
         case .incomplete:
-            return "Couldn't finish removing this device. It is blocked here and removal will be retried when \(productName) restarts."
+            return "\(subject) is blocked and can't connect, but its removal isn't finished. Restart \(productName) to finish removing it; until then it stays blocked."
         case .notStarted:
-            return "Couldn't remove this device. Nothing was changed. If the Keychain can't be read, its connection status isn't known. Try again once it is readable."
+            return "\(subject) was not removed. Nothing was changed, so it is still paired. If the Keychain can't be read, its connection status isn't known. Try again once it is readable."
         }
     }
 
@@ -235,6 +238,13 @@ final class MacTrustRegistry {
         }
         return true
     }
+
+    /// The Forgets that began and are still not verified complete (empty when the record is unreadable: then
+    /// nothing is known and nothing is claimed). After a load this is what a restart could not finish.
+    func pendingRevocations() -> Set<String> { revocations.read().pendingIDs }
+
+    /// The revocation record with its three states; `unreadable` is never `empty`.
+    func revocationState() -> RevocationState { revocations.read() }
 
     /// True while the device's Forget has begun and is not verified complete (N4).
     func isRevocationPending(_ deviceID: String) -> Bool {

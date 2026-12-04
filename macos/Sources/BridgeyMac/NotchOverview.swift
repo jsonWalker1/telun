@@ -281,6 +281,8 @@ struct NotchOverviewView: View {
             // A notch surface, not a settings panel: no headers, no footer, sections apart by space;
             // the rest (Settings…, history, clearing) is in the context menu and on hover.
             VStack(alignment: .leading, spacing: 18) {
+                // N4: an unresolved trust operation, one compact line (Details expands it), above everything else.
+                NotchTrustWarnings(warnings: state.trustWarnings) { actions.dismissTrustWarning($0) }
                 // UX 2026-11-26: during a call the overview opens with the call first.
                 if let call = state.remoteCall, NotchCall.phase(call) == .active { callSection(call) }
                 if connected.count > 1 { selector }
@@ -382,7 +384,7 @@ struct NotchOverviewView: View {
 
     private var headerStatus: (InkStatus, String) {
         DeviceBand.status(connected: connected.count,
-                          attention: !state.attentionDevices.isEmpty || state.identityRecovery != nil,
+                          attention: !state.attentionDevices.isEmpty || state.identityRecovery != nil || !state.trustWarnings.isEmpty,
                           connecting: { if case .connecting = state.pairingFlow { return true }; return false }())
     }
 

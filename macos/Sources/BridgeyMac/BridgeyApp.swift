@@ -89,7 +89,7 @@ struct BridgeyApp: App {
         } label: {
             // The Thread mark as a template image; the transfer state keeps its arrows.
             let symbol = appState.state.summary.menuBarSymbol
-            if symbol == "arrow.up.arrow.down.circle.fill" {
+            if symbol == "arrow.up.arrow.down.circle.fill" || symbol == "exclamationmark.triangle.fill" {
                 Image(systemName: symbol)
             } else {
                 Image(nsImage: TelunMark.menuBarImage(symbol == "link.circle.fill" ? .connected : .off))
@@ -185,6 +185,13 @@ private struct BridgeyPanel: View {
             .panelInset()
             .accessibilityElement(children: .combine)
 
+            // A-4: shown during onboarding too, and whatever the connection status is.
+            if !state.trustWarnings.isEmpty {
+                VStack(alignment: .leading, spacing: 0) {
+                    TrustWarningList(warnings: state.trustWarnings) { actions.dismissTrustWarning($0) }
+                }
+                .panelInset()
+            }
             if !settings.hasCompletedOnboarding {
                 welcomeCard
             } else {
@@ -282,7 +289,7 @@ private struct BridgeyPanel: View {
 
     private var headerStatus: (InkStatus, String) {
         DeviceBand.status(connected: connectedItems.count,
-                          attention: !attentionItems.isEmpty || state.identityRecovery != nil,
+                          attention: !attentionItems.isEmpty || state.identityRecovery != nil || !state.trustWarnings.isEmpty,
                           connecting: { if case .connecting = state.pairingFlow { return true }; return false }())
     }
 
@@ -1053,7 +1060,21 @@ private struct SettingsView: View {
 
     // MARK: Devices: a list beside the selected device's detail
 
+    /// Unresolved trust operations (a failed Forget) are shown where the user acted, above the device list.
     private var devices: some View {
+        VStack(spacing: 0) {
+            if !state.trustWarnings.isEmpty {
+                VStack(alignment: .leading, spacing: 0) {
+                    TrustWarningList(warnings: state.trustWarnings) { actions.dismissTrustWarning($0) }
+                }
+                .padding(.horizontal, 16).padding(.top, 8)
+                Divider()
+            }
+            devicesBody
+        }
+    }
+
+    private var devicesBody: some View {
         HStack(spacing: 0) {
             VStack(alignment: .leading, spacing: 8) {
                 Button("Pair New Phone…") { actions.showQrPairing(repair: nil) }

@@ -15,6 +15,7 @@ extension PairingCoordinator {
         core.identityLostThere = peerIdentityLostDeviceIDs
         core.identityRecovery = identityRecovery
         core.pairingState = state
+        core.trustWarnings = trustWarnings
         core.devicesToPairAgain = devicesToPairAgain
         core.stillPairedThere = stillPairedThere
         core.trustedDeviceIDs = trustedDeviceIDs
