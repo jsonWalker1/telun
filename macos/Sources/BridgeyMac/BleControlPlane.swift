@@ -20,9 +20,11 @@ struct LinkCapabilities {
     private var byDevice: [String: [String: Bool]] = [:]
     private let defaults: UserDefaults?
 
-    init(defaults: UserDefaults? = nil, trustedDeviceIDs: Set<String> = []) {
+    /// `trustedDeviceIDs == nil` means the trust state is UNKNOWN (unreadable): nothing is loaded and nothing is
+    /// deleted. An empty set is a known "no trusted device" and prunes every record (N4, F1).
+    init(defaults: UserDefaults? = nil, trustedDeviceIDs: Set<String>? = []) {
         self.defaults = defaults
-        guard let defaults else { return }
+        guard let defaults, let trustedDeviceIDs else { return }
         for (key, value) in defaults.dictionaryRepresentation()
         where key.hasPrefix(Self.keyPrefix) && key.hasSuffix(Self.keySuffix) {
             let deviceID = String(key.dropFirst(Self.keyPrefix.count).dropLast(Self.keySuffix.count))

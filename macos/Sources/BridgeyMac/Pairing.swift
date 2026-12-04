@@ -412,7 +412,12 @@ final class PairingCoordinator: ObservableObject {
     private var featureLifecycle: FeatureLifecycleHandler?
     private let localProfile: DeviceProfile
     private var authorizationSnapshot: (global: [BridgeyFeature: Bool], perDevice: [String: [BridgeyFeature: Bool]])
-    private var failureMessage: String?
+    /// The status line (see `FailureSlot`): a failed Forget is sticky and survives an unrelated authentication.
+    private var failureSlot = FailureSlot()
+    private var failureMessage: String? {
+        get { failureSlot.message }
+        set { failureSlot.assign(newValue) }
+    }
     private var discoveryCancellable: AnyCancellable?
     /// Discovery, for re-resolving a peer's service after a failed connect (endpoint refresh).
     private weak var discovery: BonjourDiscovery?
@@ -563,11 +568,16 @@ final class PairingCoordinator: ObservableObject {
         self.registry = registry
         peers = PeerSessionManager(localDeviceID: local.deviceID)
         trustedDeviceIDs = registry.trustedDeviceIDs
-        settings.migratePreferredDevice(trustedDeviceIDs: registry.trustedDeviceIDs)
+        // N4 F1: an unreadable trust state is UNKNOWN, not "no trusted device". The consumers below prune or
+        // mark migrations done on the strength of that set, so they get nil and do nothing until the state is
+        // readable (see `runDeferredTrustConsumers`).
+        let knownTrusted = registry.knownTrustedDeviceIDs
+        trustConsumersDeferred = knownTrusted == nil
+        settings.migratePreferredDevice(trustedDeviceIDs: knownTrusted)
         // BLE CONTROL PLANE (D1): each phone's last-session capabilities survive a restart.
-        linkCapabilities = LinkCapabilities(defaults: .standard, trustedDeviceIDs: registry.trustedDeviceIDs)
+        linkCapabilities = LinkCapabilities(defaults: .standard, trustedDeviceIDs: knownTrusted)
         // REMOTE NOTIFICATION DOMAIN: the user's dismissals survive a restart (spec §6); expired ones go.
-        notificationDomain = NotificationDomain(intents: dismissIntentStore.load(trustedDeviceIDs: registry.trustedDeviceIDs), now: Date())
+        notificationDomain = NotificationDomain(intents: dismissIntentStore.load(trustedDeviceIDs: knownTrusted), now: Date())
         identityRecovery = local.identity.recoveryReason
         notificationPresenter.onDismiss = { [weak self] notificationID, deviceID in
             Task { @MainActor [weak self] in
@@ -1003,6 +1013,17 @@ final class PairingCoordinator: ObservableObject {
     /// Forget this Mac there, then pair again).
     func resetIdentity() {
         guard identity.recoveryReason != nil else { return }
+        // M1: an unreadable pairing list is unknown, not empty. Refuse before anything changes (no QR offer
+        // invalidated, no identity rotated, no pairing touched); allowed again once the registry is readable.
+        let paired: Set<String>
+        switch ResetIdentityGate.decide(known: registry.knownTrustedDeviceIDs) {
+        case let .refuse(message):
+            failureSlot.assignSticky(message)
+            refreshState()
+            return
+        case let .proceed(known):
+            paired = known
+        }
         qrInvalidate(.identityChanged)
         guard identity.resetForRecovery() else {
             identityRecovery = identity.recoveryReason
@@ -1010,7 +1031,6 @@ final class PairingCoordinator: ObservableObject {
             refreshState()
             return
         }
-        let paired = registry.trustedDeviceIDs
         devicesToPairAgain = registry.devices.map(\.name).sorted()
         paired.forEach { forget(deviceID: $0) }
         identityRecovery = nil
@@ -1028,11 +1048,21 @@ final class PairingCoordinator: ObservableObject {
         } else {
             qrPublish()
         }
-        registry.forget(deviceID)
+        // N4: the revocation is recorded first and the outcome is reported; an incomplete removal keeps the
+        // device untrusted (the registry hides it) and is finished at the next launch.
+        let outcome = registry.forget(deviceID)
         trustedDeviceIDs = registry.trustedDeviceIDs
-        resetDeviceState(deviceID)
-        if let current = peers.session(for: deviceID) { endSession(current, scheduleReconnect: false) }
-        NSLog("PAIRING revoked peerId=%@", String(deviceID.prefix(8)))
+        // F3: only a Forget that took effect resets the device's state and ends its session. When the revocation
+        // could not even be recorded the device is still trusted and keeps its session; the message says so.
+        if outcome.tookEffect {
+            resetDeviceState(deviceID)
+            if let current = peers.session(for: deviceID) { endSession(current, scheduleReconnect: false) }
+        }
+        if let message = outcome.message(productName: ProductName.display) {
+            failureSlot.assignSticky(message)
+            refreshState()
+        }
+        NSLog("PAIRING forget peerId=%@ outcome=%@", String(deviceID.prefix(8)), String(describing: outcome))
     }
 
     /// Everything this Mac keeps per device besides its pin, back to safe defaults: Forget, and a QR
@@ -4717,7 +4747,7 @@ final class PairingCoordinator: ObservableObject {
             peers.markConnected(current)
             // QR §7.2 step 5 (Q-3): the Mac's features.update is its first message in the v1 session.
             if current.qrPaired { sendFeatureState(to: current) }
-            failureMessage = nil
+            failureSlot.clearTransient() // an unrelated success must not clear a failed Forget (L1)
             registry.recordConnection(deviceID: id, name: current.peerName, at: Date())
             diagnostics.record(category: "session", event: "authenticated", peer: id, attempt: current.shadowAttempt,
                                session: sessionPseudonym(current.id),
@@ -5034,7 +5064,43 @@ final class PairingCoordinator: ObservableObject {
     }
 
     /// Dials every trusted, discovered device that has no session yet (lower deviceId dials).
+    private static let trustUnreadableMessage = "Paired devices can't be read from the Keychain, so none can connect. It is retried automatically."
+
+    /// Set while the consumers of the trusted set were skipped at launch because the trust state was unreadable.
+    private var trustConsumersDeferred = false
+
+    /// The cleanup and migrations that were skipped at launch, run once the trust state is readable. While
+    /// locked no session authenticates, so no capability record or dismissal was created meanwhile and
+    /// rebuilding from disk loses nothing; if a replica exists anyway the dismissals stay on disk untouched.
+    private func runDeferredTrustConsumers() {
+        guard trustConsumersDeferred, let trusted = registry.knownTrustedDeviceIDs else { return }
+        trustConsumersDeferred = false
+        settings.migratePreferredDevice(trustedDeviceIDs: trusted)
+        linkCapabilities = LinkCapabilities(defaults: .standard, trustedDeviceIDs: trusted)
+        if notificationDomain.replicas.isEmpty {
+            notificationDomain = NotificationDomain(intents: dismissIntentStore.load(trustedDeviceIDs: trusted), now: Date())
+        }
+    }
+
     private func connectTrustedPeersIfNeeded() {
+        // N4: while the trust state or the revocation record is unreadable no device is trusted and nothing is
+        // written. Each discovery pass retries the read; the error stays visible until it succeeds.
+        switch registry.recoverTrustIfLocked(onRecovered: {
+            trustedDeviceIDs = registry.trustedDeviceIDs
+            runDeferredTrustConsumers()
+            // L3: BLE-only peers are reconsidered now, not at the next discovery or sleep event. Runs once, only
+            // after the registry was read successfully.
+            bleCentral?.peersChanged()
+            // Only the message this path set is cleared: never an unrelated one (for example a failed Forget).
+            if failureMessage == Self.trustUnreadableMessage { failureMessage = nil }
+            refreshState()
+        }) {
+        case .notLocked, .recovered:
+            break
+        case .stillLocked:
+            if failureMessage != Self.trustUnreadableMessage { failureMessage = Self.trustUnreadableMessage; refreshState() }
+            return
+        }
         recordReconnectDecisions(trigger: RetryTrigger.presence.rawValue)
         let targets = ReconnectPlanner.discoveryDialTargets(
             localDeviceID: deviceID,

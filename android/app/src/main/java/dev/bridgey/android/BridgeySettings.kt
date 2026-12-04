@@ -268,21 +268,55 @@ class BridgeySettings internal constructor(private val preferences: SharedPrefer
         mutableState.value = mutableState.value.copy(phoneAppsMacs = macs)
     }
 
+    /**
+     * N4: removes everything this phone stores for [deviceId] in this file, in one `commit()`: every
+     * `device.<id>.*` grant (KVM input, remote screen share, …; by prefix, not by the current feature list, so a
+     * grant of a feature removed from the app cannot survive), the BLE capability record, the Phone & Messages
+     * grant, and the routing preference. The in-memory state is cleared whatever the commit returned, so the
+     * running process never keeps a permission it was asked to revoke. True only when the commit succeeded and a
+     * re-read finds nothing left; false means a restart could bring the old values back (the caller keeps its
+     * revocation entry and retries).
+     */
     @Synchronized
-    fun removeDevice(deviceId: String) {
+    fun removeDevice(deviceId: String): Boolean {
+        if (!isSupportedDeviceId(deviceId)) return false // never delete by a key that cannot be parsed back (A-1)
         val editor = preferences.edit()
-        BridgeyFeature.entries.forEach { editor.remove("device.$deviceId.${it.key}") }
-        editor.putStringSet(KEY_PHONE_APPS_MACS, mutableState.value.phoneAppsMacs - deviceId) // Forget ends the grant
-        val current = mutableState.value
-        if (current.legacyFeaturesDeviceId == deviceId) editor.remove(KEY_LEGACY_FEATURES_DEVICE_ID)
-        if (current.directCallDeviceId == deviceId) editor.remove(KEY_DIRECT_CALL_DEVICE_ID)
-        editor.apply()
-        mutableState.value = current.copy(
-            deviceFeatures = current.deviceFeatures - deviceId,
-            phoneAppsMacs = current.phoneAppsMacs - deviceId,
-            legacyFeaturesDeviceId = current.legacyFeaturesDeviceId.takeIf { it != deviceId },
-            directCallDeviceId = current.directCallDeviceId.takeIf { it != deviceId },
+        preferences.all.keys.filter { ownsKey(it, deviceId) }.forEach { editor.remove(it) }
+        preferences.getStringSet(KEY_PHONE_APPS_MACS, null)?.let { stored ->
+            editor.putStringSet(KEY_PHONE_APPS_MACS, stored.filterNot { sameDevice(it, deviceId) }.toSet()) // Forget ends the grant
+        }
+        // Routing references to the device: the Mac for legacy features, the Mac for direct calls, and the
+        // pre-attention "preferred Mac" for as long as the migration key can still exist.
+        referenceKeys.filter { referencesDevice(it, deviceId) }.forEach { editor.remove(it) }
+        val committed = editor.commit()
+        val state = mutableState.value
+        mutableState.value = state.copy(
+            deviceFeatures = state.deviceFeatures.filterKeys { !sameDevice(it, deviceId) },
+            phoneAppsMacs = state.phoneAppsMacs.filterNot { sameDevice(it, deviceId) }.toSet(),
+            legacyFeaturesDeviceId = state.legacyFeaturesDeviceId?.takeUnless { sameDevice(it, deviceId) },
+            directCallDeviceId = state.directCallDeviceId?.takeUnless { sameDevice(it, deviceId) },
         )
+        return committed && !hasDeviceState(deviceId)
+    }
+
+    /** True when the file still holds a grant, record or reference for [deviceId] (verification after [removeDevice]). */
+    fun hasDeviceState(deviceId: String): Boolean =
+        preferences.all.keys.any { ownsKey(it, deviceId) } ||
+            preferences.getStringSet(KEY_PHONE_APPS_MACS, null).orEmpty().any { sameDevice(it, deviceId) } ||
+            referenceKeys.any { referencesDevice(it, deviceId) }
+
+    /** The keys that hold ONE device id as a routing reference (not a per-device record). */
+    private val referenceKeys get() = listOf(KEY_LEGACY_FEATURES_DEVICE_ID, KEY_DIRECT_CALL_DEVICE_ID, KEY_PREFERRED_DEVICE_ID)
+
+    private fun referencesDevice(key: String, deviceId: String): Boolean =
+        preferences.getString(key, null)?.let { sameDevice(it, deviceId) } == true
+
+    /** `device.<id>.<anything>` and `link.<id>.capabilities` belong to the device. */
+    private fun ownsKey(key: String, deviceId: String): Boolean = when {
+        key.startsWith("device.") -> sameDevice(key.removePrefix("device.").substringBefore('.'), deviceId)
+        key.startsWith(KEY_LINK_CAPABILITIES_PREFIX) && key.endsWith(KEY_LINK_CAPABILITIES_SUFFIX) ->
+            sameDevice(key.removePrefix(KEY_LINK_CAPABILITIES_PREFIX).removeSuffix(KEY_LINK_CAPABILITIES_SUFFIX), deviceId)
+        else -> false
     }
 
     /** BLE CONTROL PLANE (D1): each peer's last-session capabilities, encoded (BleControlPlane.kt). */

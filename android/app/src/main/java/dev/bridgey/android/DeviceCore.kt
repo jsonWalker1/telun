@@ -98,14 +98,22 @@ internal data class TrustRecord(
 )
 
 /** The existing "bridgey.trust" store (peer.<id>.name / peer.<id>.identityKey), plus metadata keys. */
-internal class AndroidTrustRegistry(private val preferences: SharedPreferences) {
+internal class AndroidTrustRegistry(
+    private val preferences: SharedPreferences,
+    /** N4: a device whose Forget is not yet verified complete is untrusted here, whatever the file still holds. */
+    private val revocations: RevocationLedger? = null,
+) {
     private val mutableIds = MutableStateFlow(loadIds())
     val trustedDeviceIds: StateFlow<Set<String>> = mutableIds.asStateFlow()
     private val mutableDevices = MutableStateFlow(loadDevices())
     val trustedDevices: StateFlow<List<TrustedDevice>> = mutableDevices.asStateFlow()
 
+    /** True while the device's Forget has begun and is not verified complete (N4). */
+    fun isRevocationPending(deviceId: String): Boolean = revocations?.isPending(deviceId) == true
+
     @Synchronized
     fun save(deviceId: String, name: String, identityKey: String) {
+        if (isRevocationPending(deviceId)) return
         preferences.edit()
             .putString("peer.$deviceId.name", name)
             .putString("peer.$deviceId.identityKey", identityKey)
@@ -127,15 +135,31 @@ internal class AndroidTrustRegistry(private val preferences: SharedPreferences) 
         return true
     }
 
+    /**
+     * N4: removes EVERY `peer.<id>.*` key of the device (not a fixed suffix list, so a key added later cannot be
+     * left behind), under any spelling of the id, in one `commit()`. True only when the commit succeeded and a
+     * re-read finds nothing left; the caller must not report a Forget as done otherwise.
+     */
     @Synchronized
-    fun remove(deviceId: String) {
-        preferences.edit().apply {
-            METADATA_SUFFIXES.forEach { remove("peer.$deviceId.$it") }
-        }.apply()
+    fun remove(deviceId: String): Boolean {
+        if (!isSupportedDeviceId(deviceId)) return false // never delete by a key that cannot be parsed back (A-1)
+        val editor = preferences.edit()
+        preferences.all.keys.filter { ownedBy(it, deviceId) }.forEach { editor.remove(it) }
+        val committed = editor.commit()
         publish()
+        return committed && preferences.all.keys.none { ownedBy(it, deviceId) }
     }
 
-    fun identityKey(deviceId: String): String? = preferences.getString("peer.$deviceId.identityKey", null)
+    /** True when any `peer.<id>.*` key of the device is still stored (verification after [remove]). */
+    fun hasStoredState(deviceId: String): Boolean = preferences.all.keys.any { ownedBy(it, deviceId) }
+
+    private fun ownedBy(key: String, deviceId: String): Boolean {
+        if (!key.startsWith("peer.")) return false
+        return sameDevice(key.removePrefix("peer.").substringBefore('.'), deviceId)
+    }
+
+    fun identityKey(deviceId: String): String? =
+        if (isRevocationPending(deviceId)) null else preferences.getString("peer.$deviceId.identityKey", null)
 
     /** QR path only (§4.3, E3): the stored deviceId with the same UUID value, whatever its spelling. */
     fun storedIdMatchingUuid(deviceId: String): String? = loadIds().firstOrNull { QrPairingInitiator.sameUuid(it, deviceId) }
@@ -147,6 +171,7 @@ internal class AndroidTrustRegistry(private val preferences: SharedPreferences) 
      */
     @Synchronized
     fun replacePin(deviceId: String, expectedKey: String?, identityKey: String, name: String, lastSeenMillis: Long): PinWriteResult {
+        if (isRevocationPending(deviceId)) return PinWriteResult.Failed // finish the Forget first (N4)
         val existing = storedIdMatchingUuid(deviceId)
         val current = existing?.let(::identityKey)
         if (current != expectedKey || (existing == null && name.isBlank())) return PinWriteResult.Failed
@@ -159,7 +184,7 @@ internal class AndroidTrustRegistry(private val preferences: SharedPreferences) 
         }
         val editor = preferences.edit()
         // SharedPreferences applies removals before puts in one commit.
-        if (result is PinWriteResult.Replaced) METADATA_SUFFIXES.forEach { editor.remove("peer.$id.$it") }
+        if (result is PinWriteResult.Replaced) preferences.all.keys.filter { ownedBy(it, id) }.forEach { editor.remove(it) }
         val stored = editor
             .putString("peer.$id.name", storedName)
             .putString("peer.$id.identityKey", identityKey)
@@ -191,15 +216,12 @@ internal class AndroidTrustRegistry(private val preferences: SharedPreferences) 
         .asSequence()
         .filter { it.startsWith("peer.") && it.endsWith(".identityKey") }
         .map { it.removePrefix("peer.").removeSuffix(".identityKey") }
+        .filterNot(::isRevocationPending)
         .toSet()
 
     private fun loadDevices(): List<TrustedDevice> = loadIds().map { id ->
         TrustedDevice(id, preferences.getString("peer.$id.name", null) ?: "Unknown device")
     }.sortedBy { it.name.lowercase() }
-
-    private companion object {
-        val METADATA_SUFFIXES = listOf("name", "identityKey", "platform", "deviceType", "protocolVersion", "lastSeen")
-    }
 }
 
 /** The result of a QR pin write (§6.4). */
@@ -229,6 +251,7 @@ internal class DeviceRegistry(private val trust: AndroidTrustRegistry) {
     /** Creates or refreshes a pairwise trust record. Never rebinds a deviceId to another key. */
     fun remember(deviceId: String, name: String, identityKey: String): Boolean {
         if (evaluate(deviceId, identityKey) == TrustEvaluation.IDENTITY_MISMATCH) return false
+        if (trust.isRevocationPending(deviceId)) return false // finish the Forget first (N4)
         trust.save(deviceId, name, identityKey)
         return true
     }
@@ -239,7 +262,10 @@ internal class DeviceRegistry(private val trust: AndroidTrustRegistry) {
         return trust.updateMetadata(deviceId, name, hints?.platform, hints?.deviceType, hints?.protocolVersion, atMillis)
     }
 
-    fun forget(deviceId: String) = trust.remove(deviceId)
+    /** N4: true only when the pin and all its stored metadata are durably gone. */
+    fun forget(deviceId: String): Boolean = trust.remove(deviceId)
+
+    fun hasStoredState(deviceId: String): Boolean = trust.hasStoredState(deviceId)
 
     /** QR Pairing v1 (§6.4): the pin with the same UUID value, and the compare-and-set write. */
     fun pinnedMatchingUuid(deviceId: String): TrustRecord? = trust.storedIdMatchingUuid(deviceId)?.let(trust::record)

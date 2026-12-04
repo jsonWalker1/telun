@@ -582,8 +582,13 @@ class PairingCoordinator(
     val devicesToPairAgain: StateFlow<List<String>> = mutableDevicesToPairAgain.asStateFlow()
     // MULTI-DEVICE CORE (DeviceCore.kt): trust + presence per deviceId and one independent
     // PeerSession per device. Nothing below the routing seam is limited to a single peer.
+    // N4: a Forget that has begun and is not verified complete keeps the device untrusted (RevocationLedger).
+    private val revocations = RevocationLedger(context.applicationContext.getSharedPreferences("bridgey.revoked", Context.MODE_PRIVATE))
     private val registry = DeviceRegistry(
-        AndroidTrustRegistry(context.applicationContext.getSharedPreferences("bridgey.trust", Context.MODE_PRIVATE)),
+        AndroidTrustRegistry(
+            context.applicationContext.getSharedPreferences("bridgey.trust", Context.MODE_PRIVATE),
+            revocations,
+        ),
     )
     private val peers = PeerSessionManager<Session>(localDeviceId)
     private val mediaActionIdempotency = MediaActionIdempotency(now = SystemClock::elapsedRealtime)
@@ -655,6 +660,7 @@ class PairingCoordinator(
     private val mutableFileTransferStatus = MutableStateFlow<String?>(null)
     /** Files shared to a Mac while it was away, sent when it is back (ux 2026-11-21). */
     private val outbox = FileOutbox(appContext)
+    private val deviceForget = DeviceForget(revocations, registry, settings, outbox::clear)
     private val mutableQueuedFiles = MutableStateFlow(outbox.apply { prune() }.counts())
     val queuedFiles: StateFlow<Map<String, Int>> = mutableQueuedFiles.asStateFlow()
     val fileTransferStatus: StateFlow<String?> = mutableFileTransferStatus.asStateFlow()
@@ -1078,6 +1084,10 @@ class PairingCoordinator(
     }
 
     fun start() {
+        // N4: a Forget interrupted before it was verified complete is finished before anything connects.
+        deviceForget.resumePending().forEach { (id, result) ->
+            if (result !is DeviceForget.Result.Completed) android.util.Log.w("Bridgey", "PAIRING forget still pending peerId=${id.take(8)}")
+        }
         if (acceptJob != null) return
         diagnostics.record("transport", "listener_started")
         registerPowerReceiver()
@@ -1311,10 +1321,31 @@ class PairingCoordinator(
             cancelQr(QrPhoneState.Failed(QrPhoneOutcome.CANCELLED))
         }
         // Under the trust lock: a reconnect completing at this moment cannot pin the device again.
-        synchronized(trustLock) { registry.forget(deviceId) }
+        // N4: the revocation is recorded first, the stores are cleaned and re-read, and the outcome is reported.
+        val forgotten = synchronized(trustLock) { deviceForget.forget(deviceId) }
         resetDeviceState(deviceId)
+        reportForget(deviceId, forgotten)
         peers.session(deviceId)?.let { endSession(it, Reconnect.NONE) }
         android.util.Log.i("Bridgey", "PAIRING revoked peerId=${deviceId.take(8)}")
+    }
+
+    private fun reportForget(deviceId: String, result: DeviceForget.Result) {
+        when (result) {
+            DeviceForget.Result.Completed -> Unit
+            is DeviceForget.Result.Pending -> {
+                android.util.Log.w("Bridgey", "PAIRING forget incomplete peerId=${deviceId.take(8)} step=${result.failedStep}; blocked, retried at next start")
+                failureMessage = "Couldn't finish removing this device. It is blocked and removal will be retried."
+            }
+            DeviceForget.Result.InvalidDeviceId -> {
+                android.util.Log.e("Bridgey", "PAIRING forget refused: unsupported device id (${deviceId.length} chars)")
+                failureMessage = "This device has an unsupported ID and can't be removed. Nothing was changed."
+            }
+            DeviceForget.Result.NotStarted -> {
+                android.util.Log.e("Bridgey", "PAIRING forget refused peerId=${deviceId.take(8)}: the revocation could not be recorded")
+                failureMessage = "Couldn't remove this device. Nothing was changed."
+            }
+        }
+        refreshState()
     }
 
     /**

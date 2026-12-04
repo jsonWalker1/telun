@@ -32,10 +32,51 @@ enum PinWriteResult: Equatable {
     case failed
 }
 
+/// What a Forget actually did (N4, F3). The three outcomes are different facts for the user.
+enum ForgetOutcome: Equatable {
+    /// Removed and verified; the revocation entry is cleared.
+    case completed
+    /// The revocation is recorded and the device is untrusted from now on, but a store could not be finished;
+    /// the next launch retries.
+    case incomplete
+    /// The revocation could not be recorded. NOTHING changed: the device is still trusted and may reconnect.
+    case notStarted
+
+    /// The text for the user, or nil when nothing needs saying. It never claims more than happened.
+    func message(productName: String) -> String? {
+        switch self {
+        case .completed:
+            return nil
+        case .incomplete:
+            return "Couldn't finish removing this device. It is blocked here and removal will be retried when \(productName) restarts."
+        case .notStarted:
+            return "Couldn't remove this device. Nothing was changed. If the Keychain can't be read, its connection status isn't known. Try again once it is readable."
+        }
+    }
+
+    /// Only a Forget that really took effect resets the device's other state and ends its session.
+    var tookEffect: Bool { self != .notStarted }
+}
+
+/// Why this registry cannot answer trust questions (N4). While it is set the registry exposes NO pin, accepts no
+/// write and never touches the Keychain blob: an unreadable trust state is not an empty one.
+enum TrustLock: Equatable {
+    /// The trust blob could not be read or decoded.
+    case trustUnreadable
+    /// The revocation record could not be read, so which devices were forgotten is unknown.
+    case revocationsUnreadable
+}
+
 final class MacTrustRegistry {
     private let service: String
     private let account: String
-    private var devicesByID: [String: MacTrustedDevice]
+    private let legacyStores: [UserDefaults]
+    private let revocations: RevocationStoring
+    private let keychain: KeychainItemAccess
+    private var devicesByID: [String: MacTrustedDevice] = [:]
+
+    /// Non-nil while trust cannot be established; see [TrustLock]. Authentication fails closed meanwhile.
+    private(set) var lock: TrustLock?
 
     /// Test seam: replaces the Keychain write (true = stored).
     private let persist: ((Data) -> Bool)?
@@ -44,13 +85,62 @@ final class MacTrustRegistry {
         service: String = "dev.bridgey.mac.trust",
         account: String = "trusted-devices-v1",
         migrating defaultsStores: [UserDefaults] = [.standard],
-        persist: ((Data) -> Bool)? = nil
+        persist: ((Data) -> Bool)? = nil,
+        revocations: RevocationStoring? = nil,
+        keychain: KeychainItemAccess = SystemKeychainItem()
     ) {
         self.service = service
         self.account = account
         self.persist = persist
-        devicesByID = Self.loadFromKeychain(service: service, account: account)
-        defaultsStores.forEach(migrateDefaults)
+        self.legacyStores = defaultsStores
+        self.keychain = keychain
+        self.revocations = revocations ?? KeychainRevocationStore(service: service + ".revoked", keychain: keychain)
+        load()
+    }
+
+    /// True while the registry cannot establish trust (see [lock]).
+    var isLocked: Bool { lock != nil }
+
+    /// Reads the trust blob and the revocation record again, e.g. after the Keychain became readable. Returns
+    /// true when trust is established. Safe to call at any time: nothing is written until both reads succeeded.
+    @discardableResult
+    func retryLoad() -> Bool {
+        load()
+        return lock == nil
+    }
+
+    /// The only place that fills `devicesByID`. A failed read never becomes an empty registry: it sets [lock],
+    /// leaves the registry empty and writes nothing, so the Keychain blob (which may still hold every pin) is
+    /// never overwritten with what could not be read.
+    private func load() {
+        lock = nil
+        devicesByID = [:]
+        switch keychain.read(service: service, account: account) {
+        case .notFound:
+            break // a successfully read, empty registry
+        case .failure:
+            lock = .trustUnreadable
+            return
+        case let .found(data):
+            guard let decoded = try? JSONDecoder().decode([String: MacTrustedDevice].self, from: data) else {
+                lock = .trustUnreadable // present but not decodable: never treated as empty, never overwritten
+                return
+            }
+            devicesByID = decoded.filter { id, device in
+                id == device.id && UUID(uuidString: id) != nil && Data(base64Encoded: device.identityKey) != nil
+            }
+        }
+        // F2: the revocation record is read ONCE per load. Every later step uses this snapshot, so a transient
+        // failure of a second read can never turn a pending revocation into "nothing pending".
+        let snapshot = revocations.read()
+        if snapshot == .unreadable {
+            devicesByID = [:] // which devices were forgotten is unknown: trust none of them, write nothing
+            lock = .revocationsUnreadable
+            return
+        }
+        let revoked = snapshot.pendingIDs
+        finishPendingRemovals(revoked)
+        legacyStores.forEach { migrateDefaults($0, revoked: revoked) }
     }
 
     var deviceIDs: Set<String> { Set(devicesByID.keys) }
@@ -75,6 +165,7 @@ final class MacTrustRegistry {
     func replacePin(deviceID: String, expected: PinExpectation, identityKey: String, name: String,
                     verifiedPlatform: String, at date: Date) -> PinWriteResult {
         guard UUID(uuidString: deviceID) != nil, Data(base64Encoded: identityKey) != nil else { return .failed }
+        guard lock == nil, !isRevocationPending(deviceID) else { return .failed } // finish the Forget first (N4)
         let existing = device(matchingUUIDOf: deviceID)
         switch (expected, existing) {
         case (.absent, nil): break
@@ -111,6 +202,7 @@ final class MacTrustRegistry {
         guard UUID(uuidString: deviceID) != nil,
               !name.isEmpty,
               Data(base64Encoded: identityKey) != nil else { return false }
+        guard lock == nil, !isRevocationPending(deviceID) else { return false } // finish the Forget first (N4)
         let previous = devicesByID[deviceID]
         if var existing = previous, existing.identityKey == identityKey {
             existing.name = name
@@ -144,16 +236,71 @@ final class MacTrustRegistry {
         return true
     }
 
-    func remove(deviceID: String) {
-        let previous = devicesByID.removeValue(forKey: deviceID)
-        if !save(), let previous { devicesByID[deviceID] = previous }
+    /// True while the device's Forget has begun and is not verified complete (N4).
+    func isRevocationPending(_ deviceID: String) -> Bool {
+        switch revocations.read() {
+        case .unreadable: return true // unknown is treated as pending: no pin is created or refreshed meanwhile
+        case .empty: return false
+        case let .ids(ids): return ids.contains { Self.sameDevice($0, deviceID) }
+        }
     }
 
-    private func migrateDefaults(_ defaults: UserDefaults) {
+    /// N4: Forget. The revocation is recorded first; then the record is removed from memory and the Keychain
+    /// blob (one atomic `SecItemUpdate`, the pin and all its metadata are one record), the legacy
+    /// `UserDefaults` copy that a later launch could re-import is removed, and only then is the record
+    /// cleared. The record is removed from memory whatever happens, so this process never trusts the device
+    /// again. Returns true only when the removal reached the Keychain and the revocation entry is cleared;
+    /// false means it is incomplete (the entry stays, the device stays untrusted, the next launch retries)
+    /// or, if the revocation could not be recorded at all, that nothing was changed. Never rolls back silently.
+    @discardableResult
+    func remove(deviceID: String) -> Bool { forget(deviceID: deviceID) == .completed }
+
+    /// [remove] with the outcome spelled out, for the one caller that must tell the user the truth.
+    func forget(deviceID: String) -> ForgetOutcome {
+        guard revocations.begin(deviceID) else { return .notStarted } // nothing changed: the device stays trusted
+        return finishRemoval(of: deviceID) ? .completed : .incomplete
+    }
+
+    private func finishRemoval(of deviceID: String) -> Bool {
+        for id in devicesByID.keys where Self.sameDevice(id, deviceID) { devicesByID.removeValue(forKey: id) }
+        removeLegacyCopies(of: deviceID)
+        guard save() else { return false } // refused while locked: the blob is never rewritten from an unread state
+        return revocations.complete(deviceID)
+    }
+
+    /// A Forget interrupted before it was verified complete is finished before anything connects. Only called
+    /// with both the blob and the revocation record read successfully; `revoked` is that one snapshot.
+    private func finishPendingRemovals(_ revoked: Set<String>) {
+        for id in revoked { _ = finishRemoval(of: id) }
+    }
+
+    /// The pre-Keychain copies (`trusted.<id>.*`, `trustedDeviceIDs`) that `migrateDefaults` would import again.
+    private func removeLegacyCopies(of deviceID: String) {
+        for defaults in legacyStores {
+            for key in defaults.dictionaryRepresentation().keys where key.hasPrefix("trusted.") {
+                let id = key.dropFirst("trusted.".count).prefix { $0 != "." }
+                if Self.sameDevice(String(id), deviceID) { defaults.removeObject(forKey: key) }
+            }
+            if let ids = defaults.stringArray(forKey: "trustedDeviceIDs") {
+                let kept = ids.filter { !Self.sameDevice($0, deviceID) }
+                if kept.count != ids.count { defaults.set(kept, forKey: "trustedDeviceIDs") }
+            }
+        }
+    }
+
+    /// The same device, exact or by UUID value.
+    static func sameDevice(_ a: String, _ b: String) -> Bool {
+        if a == b { return true }
+        guard let x = UUID(uuidString: a), let y = UUID(uuidString: b) else { return false }
+        return x == y
+    }
+
+    private func migrateDefaults(_ defaults: UserDefaults, revoked: Set<String>) {
         let ids = defaults.stringArray(forKey: "trustedDeviceIDs") ?? []
         var importedKeys: [String] = []
         var changed = false
-        for id in ids where UUID(uuidString: id) != nil {
+        guard lock == nil else { return } // never import into, or write over, a trust state that is unreadable
+        for id in ids where UUID(uuidString: id) != nil && !revoked.contains(where: { Self.sameDevice($0, id) }) {
             let identityKeyName = "trusted.\(id).identityKey"
             let nameKey = "trusted.\(id).name"
             guard let identityKey = defaults.string(forKey: identityKeyName),
@@ -172,34 +319,11 @@ final class MacTrustRegistry {
         defaults.removeObject(forKey: "trustedDeviceIDs")
     }
 
-    private static func loadFromKeychain(service: String, account: String) -> [String: MacTrustedDevice] {
-        var query = baseQuery(service: service, account: account)
-        query[kSecReturnData as String] = true
-        query[kSecMatchLimit as String] = kSecMatchLimitOne
-        var item: CFTypeRef?
-        guard SecItemCopyMatching(query as CFDictionary, &item) == errSecSuccess,
-              let data = item as? Data,
-              let decoded = try? JSONDecoder().decode([String: MacTrustedDevice].self, from: data) else {
-            return [:]
-        }
-        return decoded.filter { id, device in
-            id == device.id && UUID(uuidString: id) != nil && Data(base64Encoded: device.identityKey) != nil
-        }
-    }
-
     private func save() -> Bool {
+        guard lock == nil else { return false } // an unreadable trust state is never overwritten
         guard let data = try? JSONEncoder().encode(devicesByID) else { return false }
         if let persist { return persist(data) }
-        let status = SecItemUpdate(
-            baseQuery as CFDictionary,
-            [kSecValueData as String: data] as CFDictionary
-        )
-        if status == errSecSuccess { return true }
-        guard status == errSecItemNotFound else { return false }
-        var item = baseQuery
-        item[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
-        item[kSecValueData as String] = data
-        return SecItemAdd(item as CFDictionary, nil) == errSecSuccess
+        return keychain.write(service: service, account: account, data: data)
     }
 
     func deleteStorageForTesting() {
