@@ -13,6 +13,7 @@ Shared by Claude Code and OpenCode. OpenCode's local model team: OPENCODE.md.
 5. Do not touch crypto, handshake, keys, pairing or trust unless the task says so.
 6. Mac and Android are two halves of one protocol: always check the other side.
 7. Done = code + tests green + comments/docs updated + short report. Not before.
+   What "tests green" must mean for a task: Engineering procedure below.
 
 ## The project
 Telun (working name; the code, package and repo are still called Bridgey — never
@@ -46,11 +47,17 @@ UI → App → Features → Core → Platform adapters.
   in a new session.
 - Before editing, read only what that step needs. Start editing within your
   first ~8 tool calls; if you are still reading after that, stop and say what
-  is missing.
+  is missing. Exception: for security-relevant, protocol or cross-platform
+  work, phases 1 to 3 of the Engineering procedure come before the first edit
+  and may take longer; then report the plan and the missing pieces instead of
+  starting to edit.
 - When a step is done, end with "Hotovo: <step>" + what the next step needs to
   know (file:line of what you changed), so the next session can start cold.
 
 ## Workflow
+Session mechanics. How deep to understand and verify is set by the Engineering
+procedure that follows this list.
+
 1. Plan: todo list of 3–6 steps.
 2. Find: `grep -n -i <term> REPO_INDEX.md`, then grep in the code.
 3. Understand: read exact ranges; delegate big files per your tool's team rules.
@@ -60,6 +67,55 @@ UI → App → Features → Core → Platform adapters.
 6. Review: a reviewer on the diff (Claude Code: code-reviewer; OpenCode: review); fix confirmed findings.
 7. Report in Czech: changed files (file:line), test results, review findings,
    what is unverified or needs a hardware test.
+
+## Engineering procedure (default for every task)
+Applies to every area: Android, macOS, transport, pairing and identity, Trust
+Registry and authorization, media and continuity, KVM, persistence, the Agent
+Session Engine and backend. Scale the depth to the risk: a doc-only change needs
+phases 1 and 6; a protocol, crypto, trust or revocation change needs all seven,
+written down. No bureaucracy: a one-line fix gets a one-line plan.
+The task's own authorization wins ("read only", "no builds or tests", "do not
+commit"): follow it and report what stayed unverified because of it.
+
+1. **Understand.** Read the code and the other platform's half. List the
+   components, dependencies, security and reliability implications. Keep facts
+   (read this session), inferences and unknowns apart; say "neověřeno" for the last.
+2. **Define behaviour.** Expected behaviour, normal and failure paths, edge and
+   lifecycle cases (cancel, restart, sleep, reconnect), acceptance criteria, and
+   how each criterion will be verified.
+3. **Design tests.** Find what is already covered by reading assertions, not test
+   names. List the missing tests with their level (unit, component or
+   integration, cross-platform, hardware) and the expected result. No duplicates.
+   Wire formats and crypto get shared vectors that both platforms consume.
+4. **Implement.** The smallest reasonable change, tests added in the same step,
+   existing architecture and conventions kept, no unrelated refactoring.
+5. **Verify, widening.** Relevant unit tests, then component or integration tests,
+   then cross-platform checks, then the whole suite of the platform (commands:
+   Build and test), then hardware or real environment where OS, radio, keystore,
+   sleep, camera or input behaviour matters (docs/project-handbook.md,
+   "Testování"). Compiling, or having written a test, verifies nothing.
+6. **Review.** Read the final diff: security and failure paths, regressions, side
+   effects, acceptance criteria. Specialist agents are proposed, never started
+   on your own (CLAUDE.md).
+7. **Complete.** Done only when the acceptance criteria and the planned
+   verification are met. Report what changed, what was tested, what passed and
+   failed, what is unverified, remaining risks and follow-ups.
+
+Default principles:
+- Every meaningful change has a verification strategy before it is written.
+- Every found bug gets a regression test where practical.
+- Tests come from the expected behaviour, not from the code as written.
+- Security-critical failure paths (reject, rollback, revoke, expiry, replay) have
+  explicit tests of the failing branch, not only of success.
+- Mac and Android behaviour and protocol are checked against each other.
+- Unit tests do not replace integration tests; neither replaces hardware
+  verification when hardware behaviour matters.
+- A successful build proves nothing about behaviour. Never claim a verification
+  that did not happen.
+- A failing test is never skipped or silenced: report the exact error and whether
+  it predates your change.
+- Keep existing uncommitted changes. Stay inside the task's scope. Never commit,
+  and never widen the scope or refactor on your own.
 
 ## Where things are
 - Mac core + app: macos/Sources/BridgeyMac/*.swift,

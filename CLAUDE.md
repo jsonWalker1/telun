@@ -95,6 +95,15 @@ at the user's request, because of Bridgey's custom crypto, BLE transport
 and input-capture surface; marketing-specialist on 2026-11-22, at the
 user's request, for Telun's launch and promotion.)
 
+## Engineering procedure (every task)
+
+Follow the "Engineering procedure" section of `AGENTS.md` (understand, define
+behaviour, design tests, implement small, verify in widening steps, review,
+complete) on every task, in every area of Telun. Claude Code loads this file
+automatically, not `AGENTS.md`: read that section at the start of a task. The
+rules above on agents still decide who starts a review, and a task's own
+authorization (read only, no builds, no commits) always wins.
+
 ---
 
 ## Local AI coworker (Ollama on this Mac, via `tools/lai.py`)
