@@ -1,0 +1,66 @@
+# History of the TLS 1.3 / I-B design
+
+Why this file exists: `tls.auth` is the core of Telun's device authentication. This is the record of **how the design
+got here**, including what was tried, what turned out wrong and what was corrected, so a later reader (or a
+reviewer) can follow the reasoning and not only read the result. It is a log, not a specification: the
+specification is [wire.md](wire.md) and the design documents listed in [README.md](README.md). Dates are the
+dates of the work. Evidence labels as in the README ([OBS] = observed in a spike, one run unless said).
+
+## Timeline
+
+| Date | Step | Result |
+|---|---|---|
+| 2026-12-03 | T0 discovery and first proposal (revision 1) of TLS 1.3 over TCP and Noise over BLE; decisions D01–D35. Owner: TCP uses native TLS 1.3, BLE uses Noise, `minSdk` 31, no bundled Conscrypt, no TOFU, pins (P-256) stay | `architecture.md`, `identity-model.md`, `pairing.md`, `migration.md`, `threat-model.md`, `decisions.md` |
+| after 2026-12-03 | Independent security review R1–R6 of revision 1 | **R1 (high): the identity-issued per-launch certificate (I-C) is weaker than today's authentication**: an attacker with brief code execution can have the identity key sign a certificate for the attacker's own key (mint-and-leave), valid until `Vmax`. The claim "not weaker" was withdrawn |
+| after the review | Revision 2: **I-B primary** (throw-away certificates + a per-session identity signature over a TLS exporter), I-C fallback with an accepted weakening, I-A (identity key as the TLS key) unavailable on macOS (no `SecKey` from the CryptoKit Secure Enclave blob) | `remediation.md` answers R1–R6 |
+| 2026-12-08 | Integration of the QR pairing work (M2.x) with Durable Forget (revocation recorded first, no rollback, a pending revocation blocks any new pin); deployed to Samsung, Mac, Xiaomi; manual forget/pair test passed | `docs/qr-pairing-v2/DURABLE_FORGET_INTEGRATION.md`. The TLS documents predate it, which became audit finding A5 |
+| before the spikes | Hardware key work: the Mac identity key is in the Secure Enclave (or `SoftwareIdentityKey` as fallback), the Android key in the TEE; key-use limitation design (12 h window from a real unlock, biometric on Android, 30 min grace for a call or transfer); lab experiments on Mac key authentication | `HW_IDENTITY_KEY_AUDIT.md`, `KEY_USE_LIMITATION_DESIGN.md`, `MAC_KEY_AUTH_LAB_PROTOCOL.md`. Owner froze the key policy until spike SP-03 |
+| before the spikes | Competitor survey (KDE Connect, Syncthing, Apple Handoff, Quick Share, Phone Link, FIDO hybrid) and a security review of I-B versus classic TLS 1.3 + pinning | Verdict: classic mTLS + pinning cannot meet D04 (existing pins) and R3 without an identity signature; I-B approved **with conditions**; findings F1 (secondary connections), F2 (order of proof), F3 (retry after a signing failure) |
+| 2026-12-09 | **S3**: exporter equality, mutual TLS 1.3, macOS ↔ Android ↔ OpenSSL | Equal in all runs; macOS needs **no context** (empty context returns nil) [OBS] |
+| 2026-12-09 | **S4 / S4b**: the Mac identity held in memory (PKCS#12 import to memory), then a throw-away leaf generated at runtime on both platforms | Works; first Mac recipe used the private `SecIdentityCreate` SPI [OBS] |
+| 2026-12-09 | **S-A (v1 order, dialer first)**: `tls.auth` with the real hardware keys, both directions, negative cases | All negatives rejected; showed the early disclosure behind F2 [OBS] |
+| 2026-12-10 | **S4c / S4d**: public-API alternative for the Mac | The app builds its own PKCS#12; Apple requires a **MAC** and a **shrouded** (encrypted) key bag [OBS] |
+| 2026-12-10 | **Data transfer on the authenticated connection** (F1 question) | 64 MiB each way, SHA-256 OK; heartbeat delayed up to ~3 s while the phone sends (bufferbloat, one stream) [OBS] |
+| 2026-12-10 | Internal audit [AUDIT_2026-12-10.md](AUDIT_2026-12-10.md) (14 findings, none blocking) | A1/A2/A3 must go into the wire specification before the TLS channel |
+| 2026-12-10 | Owner decisions: F2 acceptor proves first; `minSdk` 31 confirmed; PKCS#12 is the Mac path; video and KVM input are out of the TLS plan until long before release; F3 delegated to the technical lead; six rules for the acceptor | [wire.md](wire.md) draft 1 |
+| 2026-12-10 | **S-A v2**: the `wire.md` handshake in both directions, silent close, signing budget, pending revocation, rogue acceptor | All cases behaved as specified [OBS]; see `experiments/tls-exporter-spike/RESULTS.md` |
+| 2026-12-10 | **Shared test vectors** for the signed context: fixed test keys, exact context bytes, 2 positive and 16 negative cases | Python+OpenSSL (generator verifies), Swift 20/20, Android device 18/18; [vectors/](vectors/README.md) |
+
+## Decisions and why
+
+| Decision | Reason | Evidence |
+|---|---|---|
+| Throw-away TLS leaf + per-session identity signature (I-B) instead of an identity-issued certificate (I-C) | I-C lets a brief compromise mint a credential that works off-device; I-B keeps today's strength (a signature per session by a non-exportable key) | review R1, `identity-model.md` §3, S-A negative tests |
+| Existing pins, no re-pairing | D04 approved by the owner | — |
+| Mac leaf identity from a PKCS#12 built in memory | public API, no keychain entry; `SecIdentityCreate` is a private SPI | S4b, S4d |
+| `minSdk` 31 | the TLS exporter API in the platform is API 31; no bundled Conscrypt; old devices are not a target | owner, 2026-12-03 and 2026-12-10 |
+| Acceptor proves first (F2) | the dialer should not sign for an unauthenticated acceptor (SIGMA-I property) | S-A v1 disclosure |
+| Acceptor-first only with conditions (pinned peer, own id, no pending revocation, signing budget, key usable, silent close, no public key on the wire) | otherwise the acceptor's hardware key is a signing oracle for any LAN host | audit A2, S-A v2 |
+| Video/KVM out of the TLS plan for now | not shipping for a long time; files already use the control connection | owner, 2026-12-10 |
+
+## Wrong turns and corrections
+
+Kept on purpose; each of these cost time or would have misled.
+
+- **"As strong as the v1 reconnect" for I-C** was wrong (review R1). It was withdrawn in `identity-model.md` and `pairing.md`.
+- **A test that proved nothing.** A first PKCS#12 run printed success while the Swift compile had failed: the old binary ran, and it accepted any value of the `EPHEMERAL` variable. It was noticed because the output did not show the new code path. Rule since then: compile result is checked before a test counts, and the test prints which path it used.
+- **Apple's PKCS#12 importer is stricter than its error codes say.** Without a MAC it fails (-26275 `errSecDecode`); with a plain (not shrouded) key bag it returns **success and a certificate but no identity**, also for a file made by OpenSSL. Found by comparing with OpenSSL output, not by reading documentation.
+- **`SecIdentityCreate`** worked first and was nearly adopted; it is a private SPI and was demoted to an emergency path.
+- **`sec_identity_create_with_certificates`** looked like a public replacement; its header shows it takes a `SecIdentityRef`, so it does not remove the need for one.
+- **The spike exposed what the review predicted (F2)** and a cost the review had not mentioned: acceptor-first makes the acceptor's hardware key a signing oracle (audit A2).
+- **Environment problems that looked like protocol failures:** the Mac's LAN address alternated between two values (hard-coded host gave "No route to host"); a locked or dozing phone does not accept inbound connections; wireless adb port changes after a reconnect; Android `Dozing` state made the Mac see an open port but no handshake. None was a protocol bug.
+- **`logcat -c` must not be used** on the owner's phone while the owner's own capture runs; a command that did it was refused, and per-run log filtering by timestamp replaced it.
+- **A wrong statement in earlier hardware notes** (apps with the same signing certificate can read each other's Keychain items) was corrected after a lab run: a different identifier is blocked.
+- **The data-transfer throughput looked low.** The phone's Wi-Fi link was 78 Mbit/s at −72 dBm, so it is not evidence about TLS cost; no non-TLS baseline was taken.
+
+## Open at this point (2026-12-10)
+
+Human cryptographic review; real limits (P9) for the signing budget and the connection cap; Android API 31/32 and a
+second vendor; the second Mac (Secure Enclave versus software key); battery and traffic comparison against the
+baseline (`~/projekty/telun/debug/cases/2026-12-tls-baseline`, outside the repository); the QR-over-TLS bootstrap spike;
+BLE Noise spike S6; shared test vectors for the Kotlin and Swift implementations.
+
+## How to keep this file useful
+
+Append a row to the timeline for every spike, decision or review; move a mistake into "Wrong turns" when it is found,
+and state what exposed it. Do not rewrite earlier rows; add a correction row instead.
