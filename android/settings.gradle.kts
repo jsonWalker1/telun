@@ -40,6 +40,7 @@ dependencyResolutionManagement {
 }
 
 rootProject.name = "Bridgey"
-include(":app", ":core:discovery")
+include(":app", ":core:discovery", ":core:tls-auth")
 project(":core").projectDir = file("../platform/android")
 project(":core:discovery").projectDir = file("../platform/android/discovery")
+project(":core:tls-auth").projectDir = file("../core/connection/tls-auth/android")

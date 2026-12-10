@@ -70,6 +70,14 @@ let package = Package(
             exclude: everythingExcept(appSources),
             sources: appSources
         ),
+        // TLS authentication core (docs/architecture/security/tls13/interfaces.md): a separate target so that the public
+        // surface is the only way in. Nothing depends on it yet; core/ is excluded from the app targets by everythingExcept.
+        .target(name: "TelunTlsAuth", path: "core/connection/tls-auth/macos/Sources/TelunTlsAuth"),
+        .testTarget(
+            name: "TelunTlsAuthTests",
+            dependencies: ["TelunTlsAuth"],
+            path: "core/connection/tls-auth/macos/Tests/TelunTlsAuthTests"
+        ),
         .testTarget(
             name: "BridgeyMacTests",
             dependencies: ["BridgeyMac"],
