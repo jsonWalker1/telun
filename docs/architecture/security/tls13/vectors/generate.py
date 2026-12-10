@@ -1,5 +1,5 @@
 #!/usr/bin/env python3 -I
-"""Generates tls-auth-v1.json: shared test vectors for the `tls.auth` signed context (wire.md draft 1, section 5).
+"""Generates tls-auth-v2.json: shared test vectors for the `tls.auth` signed context (wire.md draft 2, section 5; draft 2 added `version` to the context).
 
 Run once to (re)create the vectors; the committed JSON is the reference. The context bytes are deterministic. ECDSA signatures are
 not (random k), so the signatures in the JSON are fixed once and every implementation must (a) rebuild the context from the listed
@@ -37,8 +37,8 @@ def H(b):
     return hashlib.sha256(b).digest()
 
 
-def ctx(role, dialer_id, acceptor_id, leaf_d, leaf_a, ik_d, ik_a, exporter):
-    return (L(b"telun-tls-auth-v1") + L(role.encode()) + L(dialer_id.encode()) + L(acceptor_id.encode())
+def ctx(role, dialer_id, acceptor_id, leaf_d, leaf_a, ik_d, ik_a, exporter, version=1):
+    return (L(b"telun-tls-auth-v1") + L(bytes([version])) + L(role.encode()) + L(dialer_id.encode()) + L(acceptor_id.encode())
             + L(H(leaf_d)) + L(H(leaf_a)) + L(H(ik_d)) + L(H(ik_a)) + L(exporter))
 
 
@@ -65,7 +65,7 @@ def lp16(b):
 
 
 def main():
-    out = sys.argv[1] if len(sys.argv) > 1 else os.path.join(os.path.dirname(os.path.abspath(__file__)), "tls-auth-v1.json")
+    out = sys.argv[1] if len(sys.argv) > 1 else os.path.join(os.path.dirname(os.path.abspath(__file__)), "tls-auth-v2.json")
     with tempfile.TemporaryDirectory() as tmp:
         ikd_pem, ikd_priv, ikd_pub = genkey(tmp, "ik_dialer")
         ika_pem, ika_priv, ika_pub = genkey(tmp, "ik_acceptor")
@@ -79,7 +79,7 @@ def main():
 
         def c(role, **over):
             p = dict(base); p.update(over)
-            return ctx(role, p["dialer_id"], p["acceptor_id"], p["leaf_d"], p["leaf_a"], p["ik_d"], p["ik_a"], p["exporter"])
+            return ctx(role, p["dialer_id"], p["acceptor_id"], p["leaf_d"], p["leaf_a"], p["ik_d"], p["ik_a"], p["exporter"], p.get("version", 1))
 
         ctx_acc, ctx_dia = c("acceptor"), c("dialer")
         sig_acc, sig_dia = sign(tmp, ika_pem, ctx_acc), sign(tmp, ikd_pem, ctx_dia)
@@ -90,6 +90,7 @@ def main():
             ("wrong_role_acceptor_signature_checked_as_dialer", "acceptor", dict(role="dialer")),
             ("wrong_role_dialer_signature_checked_as_acceptor", "dialer", dict(role="acceptor")),
             ("exporter_one_bit", None, dict(exporter=flip(exporter))),
+            ("version_changed", None, dict(version=2)),
             ("dialer_id_changed", None, dict(dialer_id="phone-0002")),
             ("acceptor_id_changed", None, dict(acceptor_id="mac-0002")),
             ("leaf_dialer_changed", None, dict(leaf_d=bytes.fromhex(leafa_pub))),
@@ -106,15 +107,15 @@ def main():
                 data = c(r, **o)
                 assert not verify(tmp, ika_pem if role == "acceptor" else ikd_pem, data, sig), name
                 negatives.append(dict(name=f"{name}/{role}_signature", signer_role=role, checked_role=r,
-                                      overrides={k: (v.hex() if isinstance(v, bytes) else v) for k, v in o.items()},
+                                      overrides={k: (v.hex() if isinstance(v, bytes) else str(v) if isinstance(v, int) else v) for k, v in o.items()},
                                       ctx_hex=data.hex(), signature_hex=sig.hex(), expected_valid=False))
 
         doc = dict(
-            format="telun tls.auth test vectors", version=1, spec="docs/architecture/security/tls13/wire.md draft 1 section 5",
+            format="telun tls.auth test vectors", version=2, spec="docs/architecture/security/tls13/wire.md draft 2 section 5",
             warning="TEST KEYS ONLY. Never use these keys or signatures for anything else.",
             encoding=dict(L="u32 big endian length followed by the bytes", H="SHA-256", point="uncompressed X9.63 04||X||Y",
                           signature="DER ECDSA P-256 over SHA-256 of the context bytes (randomised; verify, do not compare)",
-                          ctx="L('telun-tls-auth-v1') L(role) L(dialerId) L(acceptorId) L(H(leaf_dialer)) L(H(leaf_acceptor)) L(H(IK_dialer)) L(H(IK_acceptor)) L(exporter)"),
+                          ctx="L('telun-tls-auth-v1') L(version) L(role) L(dialerId) L(acceptorId) L(H(leaf_dialer)) L(H(leaf_acceptor)) L(H(IK_dialer)) L(H(IK_acceptor)) L(exporter)"),
             inputs=dict(dialer_id=base["dialer_id"], acceptor_id=base["acceptor_id"], exporter_hex=exporter.hex(),
                         leaf_dialer_pub_hex=leafd_pub, leaf_acceptor_pub_hex=leafa_pub,
                         ik_dialer_priv_hex=ikd_priv, ik_dialer_pub_hex=ikd_pub, ik_acceptor_priv_hex=ika_priv, ik_acceptor_pub_hex=ika_pub),

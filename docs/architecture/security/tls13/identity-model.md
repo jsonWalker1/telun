@@ -82,6 +82,8 @@ not rest on it). Authentication is one message each way, inside TLS, before any 
 ```
 exp   = TLS exporter("EXPORTER-telun-auth-v1", context = "", 32)            [S3]
 spkiD = SHA-256(dialer leaf SPKI)      spkiA = SHA-256(acceptor leaf SPKI)
+
+> **Superseded (2026-12-10):** the exact signed context, the message order and the acceptor rules are now specified in [wire.md](wire.md) (draft 2, §5): length-prefixed fields, the protocol `version`, both TLS leaf hashes **and** both identity-key hashes, exporter. The formula below is the earlier sketch.
 ctx(role) = "telun-tls-auth-v1" ‖ 0x00 ‖ role ‖ deviceIdD ‖ 0x00 ‖ deviceIdA ‖ 0x00 ‖ spkiD ‖ spkiA ‖ exp
 dialer   → acceptor : tls.auth { deviceId, identityKey, sig = ECDSA_identity(ctx(D)) }     (first bytes on the connection)
 acceptor → dialer   : tls.auth { deviceId, identityKey, sig = ECDSA_identity(ctx(A)) }     (only after verifying the dialer's)

@@ -25,6 +25,8 @@ dates of the work. Evidence labels as in the README ([OBS] = observed in a spike
 | 2026-12-10 | Owner decisions: F2 acceptor proves first; `minSdk` 31 confirmed; PKCS#12 is the Mac path; video and KVM input are out of the TLS plan until long before release; F3 delegated to the technical lead; six rules for the acceptor | [wire.md](wire.md) draft 1 |
 | 2026-12-10 | **S-A v2**: the `wire.md` handshake in both directions, silent close, signing budget, pending revocation, rogue acceptor | All cases behaved as specified [OBS]; see `experiments/tls-exporter-spike/RESULTS.md` |
 | 2026-12-10 | **Shared test vectors** for the signed context: fixed test keys, exact context bytes, 2 positive and 16 negative cases | Python+OpenSSL (generator verifies), Swift 20/20, Android device 18/18; [vectors/](vectors/README.md) |
+| 2026-12-10 | **Security-reviewer on `wire.md` draft 1** (explicit owner request): approve with conditions, F1–F10 | `wire.md` draft 2 (version inside the signed context, state machine, endpoint-block instead of permanent state, /64 budget key, TOCTOU re-checks, id rules); vectors v2 agreed by Python+OpenSSL, Swift 22/22, Android 20/20 |
+| 2026-12-10 | Owner decisions on the review: pair-secret proof in `hello` **deferred as accepted risk** (new long-lived secret at pairing, conflicts with D04 for existing pairs, benefit limited to LAN availability); legacy path refused after `tls.auth` | `wire.md` §6, §14, §16; backlog TLS-13, TLS-14 |
 
 ## Decisions and why
 
@@ -52,6 +54,8 @@ Kept on purpose; each of these cost time or would have misled.
 - **`logcat -c` must not be used** on the owner's phone while the owner's own capture runs; a command that did it was refused, and per-run log filtering by timestamp replaced it.
 - **A wrong statement in earlier hardware notes** (apps with the same signing certificate can read each other's Keychain items) was corrected after a lab run: a different identifier is blocked.
 - **The data-transfer throughput looked low.** The phone's Wi-Fi link was 78 Mbit/s at −72 dBm, so it is not evidence about TLS cost; no non-TLS baseline was taken.
+
+- **Two of my own statements were wrong and the review caught them:** `wire.md` draft 1 claimed that silent closing hides which ids are paired (reply versus silence enumerates them), and the audit justified acceptor-first by protecting the initiator's identity although `dialerId` is sent in clear in `hello`. Both were corrected in draft 2 and the audit.
 
 ## Open at this point (2026-12-10)
 

@@ -129,3 +129,9 @@ normal ×2 OK · forged, replay, tamper: silent close after 500 ms · pending re
 - The signing budget and the revocation check stopped the hardware key from being used (signature counter did not move) [OBS].
 - The silent-close timings of the three pre-signing refusals differ by ~110 ms (536/588/645 ms), within the run-to-run noise of one sample; whether the timing leaks which check failed was **not** studied.
 - Not covered: the real `isRevocationPending` source (a file/flag stands in), per-source accounting behind NAT, real P9 limits, Android API 31/32, a second Mac, the QR-over-TLS bootstrap.
+
+## Note on the spike handshake versus `wire.md` draft 2 (2026-12-10)
+
+The spike handshake (S-A v2) implements `wire.md` **draft 1**. Draft 2, after the security review, additionally puts the protocol `version` inside the
+signed context, defines a state machine, re-checks pin/revocation before each signature, uses a /64 key for the per-source budget, and changes the failure
+classes. The spike handshake was **not** updated; the shared test vectors (v2) and their checkers (Python+OpenSSL, Swift 22/22, Android device 20/20) follow draft 2.
