@@ -265,7 +265,9 @@ let preAuthCap = 1024, silentDelay = 0.5
 let budgetPerSource = Int(env["BUDGET_SRC"] ?? "3")!, budgetGlobal = Int(env["BUDGET_GLOBAL"] ?? "6")!, budgetWindow = Double(env["BUDGET_WINDOW"] ?? "10")!
 let reservedSlots = Int(env["RESERVED"] ?? "0")! // part of the global budget usable only by sources that completed tls.auth recently
 var knownSources: [String: Date] = [:]
-var cAccepted = 0, cClosed = 0, cSigned = 0, cSilent = 0, cOk = 0, cBudgetDenied = 0
+var cAccepted = 0, cClosed = 0, cSigned = 0, cSilent = 0, cOk = 0, cBudgetDenied = 0, cPreDenied = 0
+let preRate = Int(env["PRE_RATE"] ?? "0")!, prePending = Int(env["PRE_PENDING"] ?? "0")! // new TCP connections per source per budget window / total pending; 0 = off
+var preLog: [String: [Date]] = [:]
 let myID = "mac"
 final class FrameConn {
     let conn: NWConnection; var buf = Data()
@@ -329,6 +331,22 @@ func budgetAllows(_ key: String, known: Bool) -> Bool {
     let generalCap = known ? budgetGlobal : budgetGlobal - reservedSlots // unknown sources cannot touch the reserved slice
     if (sourceLog[key] ?? []).count >= budgetPerSource || globalLog.count >= generalCap { cBudgetDenied += 1; return false }
     sourceLog[key, default: []].append(now); globalLog.append(now); return true
+}
+/// Pre-handshake admission: decided on the TCP connection BEFORE any TLS work. Returns false = refuse (the connection is cancelled unstarted).
+func admit(_ conn: NWConnection) -> Bool {
+    if preRate == 0 && prePending == 0 { return true }
+    var source = "?", prefix64: String? = nil
+    if case let .hostPort(h, _) = conn.endpoint {
+        source = "\(h)"
+        if case let .ipv6(a) = h { prefix64 = a.rawValue.prefix(8).map { String(format: "%02x", $0) }.joined() + "::/64" }
+    }
+    let known = (knownSources[source].map { Date().timeIntervalSince($0) < 600 }) ?? false
+    let key = budgetKey(source, prefix64: prefix64, known: known)
+    let now = Date(), cut = now.addingTimeInterval(-budgetWindow)
+    preLog[key] = (preLog[key] ?? []).filter { $0 > cut }
+    if prePending > 0 && !known && (cAccepted - cClosed) >= prePending { cPreDenied += 1; return false }
+    if preRate > 0 && !known && (preLog[key] ?? []).count >= preRate { cPreDenied += 1; return false }
+    preLog[key, default: []].append(now); return true
 }
 func silentClose(_ conn: NWConnection, _ why: String) {
     cSilent += 1
@@ -456,7 +474,7 @@ func runFlood(host: String, port: UInt16, total: Int, concurrency: Int, claim: S
                 default: break
                 }
             }
-            queue.asyncAfter(deadline: .now() + 8) { finish("timeout") }
+            queue.asyncAfter(deadline: .now() + (Double(env["FLOOD_TIMEOUT"] ?? "8") ?? 8)) { finish("timeout") }
             conn.start(queue: queue)
         }
     }
@@ -479,7 +497,7 @@ func runSlowloris(host: String, port: UInt16, n: Int, holdSeconds: Double) {
 }
 func statsTicker() {
     queue.asyncAfter(deadline: .now() + 2) {
-        out("BENCH stats accepted=\(cAccepted) closed=\(cClosed) pending=\(cAccepted - cClosed) signed=\(cSigned) silent=\(cSilent) ok=\(cOk) budgetDenied=\(cBudgetDenied)")
+        out("BENCH stats accepted=\(cAccepted) closed=\(cClosed) pending=\(cAccepted - cClosed) signed=\(cSigned) silent=\(cSilent) ok=\(cOk) budgetDenied=\(cBudgetDenied) preDenied=\(cPreDenied)")
         statsTicker()
     }
 }
@@ -488,7 +506,7 @@ let args = CommandLine.arguments
 let base = FileManager.default.currentDirectoryPath
 if args.count >= 3, args[1] == "serve" {
     let listener = try! NWListener(using: parameters(identityPath: "\(base)/../certs/mac.p12"), on: NWEndpoint.Port(rawValue: UInt16(args[2])!)!)
-    listener.newConnectionHandler = { conn in cAccepted += 1; out("server: new connection from \(conn.endpoint)"); session(conn, role: "server") }
+    listener.newConnectionHandler = { conn in if !admit(conn) { conn.cancel(); return }; cAccepted += 1; out("server: new connection from \(conn.endpoint)"); session(conn, role: "server") }
     listener.stateUpdateHandler = { out("server: listener \($0)") }
     listener.start(queue: queue)
     if env["STATS"] != nil { statsTicker() }

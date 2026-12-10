@@ -1,4 +1,6 @@
-# P9 measurements, rounds 1 and 2 (2026-12-10)
+# P9 measurements, rounds 1 to 3 (2026-12-10)
+
+**Status: CLOSED as a completed measurement (2026-12-10), with explicit limitations (section 12).** The values in sections 4, 8 and 11 are *starting values* for the implementation, configurable, not approved final limits. Scenarios that were not verified are tracked in the backlog (TLS-23 to TLS-27) and do **not** block the TLS work.
 
 Purpose: replace the placeholders `[Pn]` of [wire.md](wire.md) §6 and §7 (signing budget, connection cap, delays, timeouts) with evidence. This is **round 1**:
 one Mac (Mac16,13, macOS 27.0.1, Secure Enclave key), one Samsung S23 Ultra (API 37, Keystore TEE), one Wi-Fi network, one run per row unless stated. Everything
@@ -99,3 +101,61 @@ and `cpuinfo` for the spike app did not change during the test and were discarde
 - **Battery energy:** not measured (section 7).
 - **v1 handshake baseline on the same Wi-Fi:** not measured, so no statement about the relative cost of `tls.auth`.
 - **Distributed attackers and spoofed sources:** not tested; TCP prevents blind spoofing, a large botnet is out of scope for a LAN threat model.
+
+## 10. Round 3: admission before the TLS handshake (2026-12-10)
+
+The spike now refuses a new TCP connection **before any TLS work**: Mac `newConnectionHandler` cancels the unstarted `NWConnection`, Android closes the accepted socket before `startHandshake`. Rules tested:
+per source at most 20 new connections per 10 s window (a source keyed like the budget, section 6) and at most 64 connections in flight in total; a **known** source (completed `tls.auth` in the last 10 minutes) is not limited here.
+
+| Where | Flood (8 in flight on the Mac, loopback client, 0.3 s client timeout) | Result |
+|---|---|---|
+| Mac acceptor, budget only | 221 handshakes accepted in ≈ 6 s | CPU of the server 4.9–5.5 % of one core, 8.0–8.4 MB |
+| Mac acceptor, budget + admission | 20 accepted, **201 refused before TLS** | CPU **0.8–0.9 %**, 7.5–7.8 MB |
+| Phone acceptor (flood over Wi-Fi, 48 in flight, 1.5 s client timeout) unbudgeted / budget only / budget + admission | accepted 146 / 99 / **20**; signed 109 / 3 / 3; refused before TLS 0 / 0 / **48** | CPU **not measured reliably**: the Wi-Fi link (RSSI ≈ −72 dBm) and the flood client's own timeouts kept the phone's CPU near 0 % at the sampling moments, so no phone CPU figure is claimed; the evidence is the number of handshakes that reached the phone |
+
+Reading: admission removes the handshake work for a flood from an unknown source on the Mac (CPU from ≈ 5 % to < 1 % of a core at ≈ 35–50 attempts per second) and cut the handshakes reaching the phone by about 5× in the same period. A refused connection still
+costs a TCP accept. **Not shown:** that a real peer is unaffected by admission while a flood runs on the phone (the phone does not accept inbound IPv6 TCP from the Mac in this network, so the legitimate dialer and the flood could not be given different source addresses; a known-source exemption was therefore only exercised
+on the Mac side in sections 2 and 6, not through the admission limiter).
+
+### NAT burst (two devices behind one address)
+
+A real phone (screen unlocked, app in the foreground) did **8 sequential dials in about 8 s** (gap 1 s) from one source address, which is the worst-case reconnect of two devices behind one NAT (about 4 attempts each under the backoff). The Mac acceptor used a per-source limit of 5, 8 and 10 per 10 s (global 100, no reserve), one run each:
+
+| Per-source limit per 10 s | Dials authenticated |
+|---|---|
+| 5 | **5 of 8** (the 6th to 8th were refused) |
+| 8 | 8 of 8 |
+| 10 | 8 of 8 |
+
+So a limit of 5 refuses a legitimate second device behind the same NAT; 8 is just enough for exactly this burst and leaves no margin. (An earlier attempt with a locked screen stalled after 3–4 dials because Android restricts the background app's network; that attempt produced no figure and is not counted.)
+
+## 11. Updated starting values after round 3
+
+| Parameter | Value |
+|---|---|
+| Per-source signatures | **known sources 10 per 10 s** (keyed by full address: covers two devices behind one NAT with margin over the measured burst of 8), **unknown sources 5 per 10 s** (keyed by the /64, section 6) |
+| Global signatures | 20 per 10 s, of which 10 reserved for known sources |
+| Pre-handshake admission, unknown sources | 20 new connections per 10 s per source key, 64 in flight in total, known sources exempt (to be validated with a real peer during a flood) |
+| Everything else | as in sections 4 and 8 |
+
+Still open: a flood measured against a real peer on the phone (inbound IPv6 to the phone did not work here), energy, a second vendor and API 31/32, the v1 baseline, three or more devices behind one NAT.
+
+## 12. Closure of P9 and explicit limitations
+
+What P9 established ([OBS], one Mac Mac16,13 / macOS 27.0.1, one Samsung S23 Ultra / API 37, one Wi-Fi network, one run per row unless stated):
+the cost of a hardware signature and of a throw-away leaf (section 1); that an unbudgeted listener is a hardware-saturation lever (215 signed connections/s); that a budget without a reserved slice lets two flooding sources block a real peer and a reserved slice prevents it; that idle pre-authentication connections cost ≈ 68 KB each and need a cap and a timeout; that keying the per-source budget by the /64 alone blocks the real peer on a home LAN and a known-by-address / unknown-by-/64 key does not; that admission before the TLS handshake removes the handshake cost of a flood on the Mac; and that a per-source limit of 5 refuses a legitimate second device behind one NAT while 8 and 10 do not.
+
+**Limitations of this evidence (stated, not hidden):**
+
+| Limitation | Consequence |
+|---|---|
+| One Mac, one phone, one network, one run per row | no confidence interval; every number is a starting value to be re-measured on the first implementation |
+| Phone CPU under a flood not measured (weak Wi-Fi, −72 dBm throttled the flood) | only the number of handshakes reaching the phone is evidence; no CPU or energy figure for the phone |
+| No flood against a real peer on the phone (inbound IPv6 TCP to the phone failed in this network, so attacker and peer shared a source) | the known-source exemption was verified on the Mac only |
+| NAT tested with one device simulating two (a burst of 8 dials) | three or more devices behind one address are not covered |
+| No second Android vendor, no API 31/32, no second Mac | `minSdk` 31 behaviour of Conscrypt and Secure Enclave versus software key are not covered |
+| No v1 handshake baseline on the same network | no statement about the relative cost of `tls.auth` |
+| Energy not measured | CPU time only as a proxy, and only on the Mac |
+| The spike handshake is `wire.md` draft 1 plus a budget and an admission limiter added for the tests | the measured code is not the production code |
+
+Follow-up scenarios are in the backlog as TLS-23 to TLS-27. None of them is a precondition for starting the implementation; the limits are configuration (see [interfaces.md](interfaces.md)).

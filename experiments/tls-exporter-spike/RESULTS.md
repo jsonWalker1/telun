@@ -154,3 +154,12 @@ Report: `docs/architecture/security/tls13/P9_MEASUREMENTS.md` §6–9. Spike add
 - Mac CPU (top, % of one core): unbudgeted flood 20.1 / 24.3 %, 22–25 MB; defended 3.1 / 3.0 %, ≈ 6.7 MB.
 - Phone CPU (`top -b -d 2 -n 3 -p`): unbudgeted 71.4 / 74.0 / 64.5 % of one core, RES 142–156 MB; defended 17.8 / 17.5 / 10.5 %, RES ≈ 135 MB. Counters: defended accepted 198 / signed 6; unbudgeted accepted 831 / signed 829 in ≈ 15 s.
 - `dumpsys batterystats` and `dumpsys cpuinfo` showed no change for the spike app during the flood and were discarded; no energy figure exists.
+
+## P9 round 3 (2026-12-10)
+
+Report: `P9_MEASUREMENTS.md` §10–11. Spike additions: Mac `PRE_RATE`, `PRE_PENDING` (admission before TLS), `FLOOD_TIMEOUT`; phone `--ei prerate`, `--ei prepending`, `--es mode burst --ei n --el gap`.
+- Mac, flood over loopback (8 in flight, 0.3 s client timeout): budget only → server CPU 4.9 / 5.5 %, stats accepted 221, preDenied 0; budget + admission (20 per 10 s per source, 64 pending) → CPU 0.9 / 0.8 %, accepted 20, preDenied 201.
+- Phone acceptor, flood over Wi-Fi (48 in flight, `FLOOD_TIMEOUT=1.5`): unbudgeted accepted 146 / signed 109; budget only accepted 99 / signed 3; budget + admission accepted 20 / signed 3 / preDenied 48; `top` showed 0.0–3.7 % CPU at the sampling moments (not a valid load measurement).
+- Phone acceptor over IPv6 from the Mac: all 10 test connections timed out at 2 s although ping6 worked (inbound IPv6 TCP to the phone did not complete in this network); not investigated further.
+- Burst of 8 dials/8 s: stalled after 3–4 dials, the server never received the fifth connection; screen locked (keyguard showing) while the app was in the background. No result.
+- NAT burst repeated with an unlocked phone (keyguard hidden, app in the foreground), 8 dials, gap 1 s, Mac global limit 100: per-source limit 5 → 5 of 8 authenticated; 8 → 8 of 8; 10 → 8 of 8. The earlier locked-screen attempt is not counted.

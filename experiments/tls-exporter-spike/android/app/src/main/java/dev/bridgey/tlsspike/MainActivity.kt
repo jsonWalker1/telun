@@ -49,12 +49,14 @@ class MainActivity : Activity() {
         setContentView(root)
         intent.getStringExtra("macpin")?.let { getSharedPreferences("auth", MODE_PRIVATE).edit().putString("macpin", it).apply(); log("provisioned the Mac pin ${it.take(16)}…") }
         intent.getStringExtra("revoked")?.let { getSharedPreferences("auth", MODE_PRIVATE).edit().putString("revoked", it).apply(); log("pending revocation set for: $it") }
+        if (intent.getStringExtra("mode") == "burst") { thread { Thread.sleep(500); runBurst(intent.getIntExtra("n", 8), intent.getLongExtra("gap", 1000)) }; return }
         if (intent.getStringExtra("mode") == "bench") { thread { Thread.sleep(500); runBench() }; return }
         if (intent.getStringExtra("mode") == "vectors") { thread { runVectors() }; return }
         if (intent.getStringExtra("mode") == "showkey") { log("IK_PUB=${hex(myIk())}"); return }
         quiet = intent.getBooleanExtra("quiet", false)
         if (intent.hasExtra("bsrc")) budgetPerSource = intent.getIntExtra("bsrc", 3)
         if (intent.hasExtra("bglob")) budgetGlobal = intent.getIntExtra("bglob", 6)
+        preRate = intent.getIntExtra("prerate", 0); prePending = intent.getIntExtra("prepending", 0)
         if (intent.getBooleanExtra("listen", false)) thread { listen(true, intent.getBooleanExtra("loop", false)) }
         intent.getStringExtra("mode")?.let { m -> thread { Thread.sleep(500); dial(m) } }
         log("API ${android.os.Build.VERSION.SDK_INT}; exporter supported by platform: ${android.os.Build.VERSION.SDK_INT >= 31}")
@@ -156,6 +158,21 @@ class MainActivity : Activity() {
     private var budgetPerSource = 3; private var budgetGlobal = 6; private var budgetWindowMs = 10_000L
     private val sourceLog = HashMap<String, MutableList<Long>>(); private val globalLog = mutableListOf<Long>()
     private var signatures = 0
+    private var preRate = 0; private var prePending = 0 // pre-handshake admission: new connections per source per window / total in flight (0 = off)
+    private val cPreDenied = java.util.concurrent.atomic.AtomicInteger(); private val inflight = java.util.concurrent.atomic.AtomicInteger()
+    private val preLog = HashMap<String, MutableList<Long>>(); private val knownSources = java.util.concurrent.ConcurrentHashMap<String, Long>()
+    private fun admit(source: String): Boolean {
+        if (preRate == 0 && prePending == 0) return true
+        val now = System.currentTimeMillis(); val known = (knownSources[source] ?: 0L) > now - 600_000
+        if (known) return true // a source that completed tls.auth recently is not limited here
+        if (prePending > 0 && inflight.get() >= prePending) return false
+        synchronized(preLog) {
+            val l = preLog.getOrPut(source) { mutableListOf() }; l.removeAll { it < now - budgetWindowMs }
+            if (preRate > 0 && l.size >= preRate) return false
+            l.add(now)
+        }
+        return true
+    }
 
     private fun lp16(b: ByteArray) = byteArrayOf((b.size shr 8).toByte(), b.size.toByte()) + b
     private fun sendFrame(socket: SSLSocket, type: Int, body: ByteArray) {
@@ -236,7 +253,7 @@ class MainActivity : Activity() {
         val second = readFrame(inp)
         if (second == null || second.first != 3) return silent("no auth_dialer (dialer refused or closed)")
         if (!verify(pin, authContext("dialer", dialerId, "phone", dialerLeaf, ownLeafX963, pin, ik, ex), second.second)) return silent("dialer signature invalid for this session")
-        sendFrame(socket, 4, ByteArray(0)); cOk.incrementAndGet()
+        sendFrame(socket, 4, ByteArray(0)); cOk.incrementAndGet(); knownSources[source] = System.currentTimeMillis()
         log("auth[acceptor]: OK dialer verified against the pin, ok sent (no public key was sent by either side)")
     }
 
@@ -344,6 +361,13 @@ class MainActivity : Activity() {
         log("bench: whole connection (leaf, TCP, TLS 1.3, hello, 2 hardware signatures, ok) phone->Mac: ${sum(conn)}")
     }
 
+    // NAT simulation: a burst of sequential dials from one source address (what two devices behind one NAT do in a worst-case reconnect)
+    private fun runBurst(n: Int, gapMs: Long) {
+        var ok = 0
+        for (i in 1..n) { authOk = false; dial("normal"); if (authOk) ok++; log("BENCH burst dial $i/$n: ${if (authOk) "OK" else "refused"}"); Thread.sleep(gapMs) }
+        log("BENCH burst result: $ok of $n dials authenticated (gap $gapMs ms)")
+    }
+
     private fun dial(mode: String? = null) {
         runCatching {
             val socket = context().socketFactory.createSocket(host.text.toString(), port.text.toString().toInt()) as SSLSocket
@@ -367,10 +391,13 @@ class MainActivity : Activity() {
             server.needClientAuth = true
             if (loop) {
                 log("BENCH acceptor loop on 42901 (per source $budgetPerSource, global $budgetGlobal per ${budgetWindowMs / 1000} s)")
-                thread { while (true) { Thread.sleep(5000); log("BENCH stats accepted=${cAccepted.get()} signed=${cSigned.get()} silent=${cSilent.get()} ok=${cOk.get()}") } }
+                thread { while (true) { Thread.sleep(5000); log("BENCH stats accepted=${cAccepted.get()} signed=${cSigned.get()} silent=${cSilent.get()} ok=${cOk.get()} preDenied=${cPreDenied.get()}") } }
                 while (true) {
-                    val sock = server.accept() as SSLSocket; cAccepted.incrementAndGet()
-                    thread { runCatching { sock.soTimeout = 3000; sock.startHandshake(); authAccept(sock) }; runCatching { sock.close() } }
+                    val sock = server.accept() as SSLSocket
+                    val src = (sock.remoteSocketAddress as java.net.InetSocketAddress).address.hostAddress ?: "?"
+                    if (!admit(src)) { cPreDenied.incrementAndGet(); runCatching { sock.close() }; continue } // refused before any TLS work
+                    cAccepted.incrementAndGet(); inflight.incrementAndGet()
+                    thread { runCatching { sock.soTimeout = 3000; sock.startHandshake(); authAccept(sock) }; runCatching { sock.close() }; inflight.decrementAndGet() }
                 }
             }
             log("phone-acceptor: listening on 42901 (one connection, 60 s)")
