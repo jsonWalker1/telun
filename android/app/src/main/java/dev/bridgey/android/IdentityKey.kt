@@ -55,6 +55,46 @@ interface TelunIdentityKey {
     fun sign(data: ByteArray): String
 
     fun securityLevel(): IdentitySecurityLevel
+
+    /**
+     * One non-interactive signing attempt for tls.auth: it never retries, never selects another key and returns what the caller may do next.
+     * Android Keystore itself never shows a dialog: a key that needs the user throws `UserNotAuthenticatedException`, which is the refusal
+     * reported as [IdentitySignOutcome.UserInteractionRequired]. The existing [sign] is unchanged.
+     */
+    fun signNonInteractive(data: ByteArray): IdentitySignOutcome = IdentitySigning.sign(this, data)
+}
+
+enum class IdentityTemporaryReason { KEYSTORE_LOCKED, HARDWARE_BUSY, NOT_YET_AVAILABLE }
+enum class IdentityPermanentReason { KEY_MISSING, KEY_INVALIDATED, SIGNATURE_ERROR }
+
+sealed interface IdentitySignOutcome {
+    /** DER ECDSA-SHA256, the bytes [TelunIdentityKey.sign] returns as Base64. */
+    class Signed(val der: ByteArray) : IdentitySignOutcome
+    /** The key would need the user (screen lock, biometrics); the request was non-interactive and was refused. */
+    object UserInteractionRequired : IdentitySignOutcome
+    data class TemporarilyUnavailable(val reason: IdentityTemporaryReason) : IdentitySignOutcome
+    data class PermanentFailure(val reason: IdentityPermanentReason) : IdentitySignOutcome
+}
+
+object IdentitySigning {
+    /**
+     * Evidence: `UserNotAuthenticatedException` from a Keystore key with an authentication window was OBSERVED on a Samsung S23 Ultra (key-window
+     * spike). The other mappings follow the platform documentation and are NOT observed on a device: an unknown error is temporary, which the
+     * reconnect planner bounds by its consecutive key-failure cap, so a misclassified permanent error costs a few attempts, never an endless loop.
+     */
+    fun classify(error: Throwable): IdentitySignOutcome = when (error) {
+        // Both are InvalidKeyExceptions: the specific classes are checked first.
+        is android.security.keystore.UserNotAuthenticatedException -> IdentitySignOutcome.UserInteractionRequired
+        is android.security.keystore.KeyPermanentlyInvalidatedException -> IdentitySignOutcome.PermanentFailure(IdentityPermanentReason.KEY_INVALIDATED)
+        is java.security.InvalidKeyException, is java.security.UnrecoverableKeyException -> IdentitySignOutcome.PermanentFailure(IdentityPermanentReason.KEY_INVALIDATED)
+        // `store.getKey(alias, null) as PrivateKey` throws NullPointerException when the alias holds no key.
+        is NullPointerException -> IdentitySignOutcome.PermanentFailure(IdentityPermanentReason.KEY_MISSING)
+        else -> IdentitySignOutcome.TemporarilyUnavailable(IdentityTemporaryReason.HARDWARE_BUSY)
+    }
+
+    /** The single place that turns one signing attempt into an outcome. */
+    fun sign(key: TelunIdentityKey, data: ByteArray): IdentitySignOutcome =
+        try { IdentitySignOutcome.Signed(java.util.Base64.getDecoder().decode(key.sign(data))) } catch (e: Throwable) { classify(e) }
 }
 
 /** How this phone's identity starts, decided only from local state (never from anything a peer sends). */

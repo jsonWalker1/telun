@@ -1,5 +1,7 @@
 import CryptoKit
 import Foundation
+import LocalAuthentication
+import Security
 
 // IDENTITY KEY BACKENDS - how the private half of this Mac's long-term identity is held. The
 // handshake never sees a backend: it uses MacIdentity.publicKey (base64 X9.63 P-256) and
@@ -25,6 +27,60 @@ protocol TelunIdentityKey {
     var protection: IdentityProtection { get }
     /// DER ECDSA-SHA256 signature.
     func signature(for data: Data) throws -> Data
+    /// The same signature for a request that must never show a system dialog: a key that would need the user throws instead of asking.
+    /// For keys that cannot prompt (every key of this app today) this is `signature(for:)`.
+    func signatureNonInteractive(for data: Data) throws -> Data
+}
+
+extension TelunIdentityKey {
+    func signatureNonInteractive(for data: Data) throws -> Data { try signature(for: data) }
+}
+
+// NON-INTERACTIVE SIGNING (tls.auth, docs/architecture/security/tls13/interfaces.md section 3.1). One attempt, never a retry, never another key,
+// never a prompt. The outcome says what the caller may do next; the operating-system errors behind it are classified in IdentitySigningError.
+
+enum IdentityTemporaryReason: Equatable { case keyStoreLocked, hardwareBusy, notYetAvailable }
+enum IdentityPermanentReason: Equatable { case keyMissing, keyInvalidated, signatureError }
+
+enum IdentitySignOutcome: Equatable {
+    /// DER ECDSA-SHA256, byte-identical to `MacIdentity.sign` (which returns it as Base64).
+    case signed(Data)
+    /// The key would need the user (Touch ID, password); the request was non-interactive and was refused.
+    case userInteractionRequired
+    case temporarilyUnavailable(IdentityTemporaryReason)
+    case permanentFailure(IdentityPermanentReason)
+}
+
+enum IdentitySigningError {
+    /// Evidence: LocalAuthentication -1004 for a Secure Enclave key that requires the user was OBSERVED on macOS 27.0.1 (lab 2026-12-nonint-sign);
+    /// NSOSStatus -25308 for a Secure Enclave key signing while the Mac was locked was OBSERVED (lab M8, key policy WhenUnlocked). The other
+    /// mappings follow Apple's documentation or this policy and are NOT observed: an unknown error is temporary, which the reconnect planner bounds
+    /// by its consecutive key-failure cap, so a misclassified permanent error costs a few attempts and never an endless loop.
+    static func classify(_ error: Error) -> IdentitySignOutcome {
+        if let identity = error as? IdentityKeyError {
+            switch identity {
+            case .malformed: return .permanentFailure(.keyInvalidated)
+            case .enclaveRefused: return .temporarilyUnavailable(.hardwareBusy)
+            }
+        }
+        if let crypto = error as? CryptoKitError {
+            switch crypto {
+            case .incorrectKeySize, .incorrectParameterSize, .invalidParameter: return .permanentFailure(.signatureError)
+            default: return .temporarilyUnavailable(.hardwareBusy)
+            }
+        }
+        let ns = error as NSError
+        if ns.domain == LAError.errorDomain { return .userInteractionRequired }          // any LocalAuthentication error means the key wants the user
+        if ns.domain == NSOSStatusErrorDomain && ns.code == Int(errSecInteractionNotAllowed) { return .temporarilyUnavailable(.keyStoreLocked) }
+        return .temporarilyUnavailable(.hardwareBusy)
+    }
+}
+
+enum IdentitySigning {
+    /// The single place that turns one signing attempt into an outcome.
+    static func sign(_ data: Data, with key: TelunIdentityKey) -> IdentitySignOutcome {
+        do { return .signed(try key.signatureNonInteractive(for: data)) } catch { return IdentitySigningError.classify(error) }
+    }
 }
 
 enum IdentityKeyError: Error, Equatable {
@@ -109,4 +165,16 @@ struct SecureEnclaveIdentityKey: TelunIdentityKey {
     }
 
     func signature(for data: Data) throws -> Data { try key.signature(for: data).derRepresentation }
+
+    /// Signs with the same Secure Enclave key through a context that is not allowed to interact with the user, so a key that would need
+    /// Touch ID or a password fails at once instead of showing a dialog. The key itself, its storage and its access policy are untouched:
+    /// only the in-memory reference is re-opened with a non-interactive authentication context for this one call.
+    func signatureNonInteractive(for data: Data) throws -> Data { try Self.signNonInteractively(key: key, data: data) }
+
+    static func signNonInteractively(key: SecureEnclave.P256.Signing.PrivateKey, data: Data) throws -> Data {
+        let context = LAContext()
+        context.interactionNotAllowed = true
+        let reopened = try SecureEnclave.P256.Signing.PrivateKey(dataRepresentation: key.dataRepresentation, authenticationContext: context)
+        return try reopened.signature(for: data).derRepresentation
+    }
 }

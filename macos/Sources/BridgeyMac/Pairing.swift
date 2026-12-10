@@ -6690,6 +6690,19 @@ final class MacIdentity {
         return try? key.signature(for: data).base64EncodedString()
     }
 
+    /// One non-interactive signing attempt for tls.auth: never shows a dialog, never retries, never creates, replaces or falls back to another key,
+    /// never touches the Keychain. Without a loaded key the outcome says why, from this Mac's own state only.
+    func signNonInteractive(_ data: Data) -> IdentitySignOutcome {
+        guard let key else {
+            switch status {
+            case .unavailable: return .temporarilyUnavailable(.notYetAvailable)
+            case .lost, .available: return .permanentFailure(.keyMissing)
+            case .unreadable, .conflict: return .permanentFailure(.keyInvalidated)
+            }
+        }
+        return IdentitySigning.sign(data, with: key)
+    }
+
     /// Retries a failed load (e.g. Keychain locked at launch). Never replaces an existing key.
     @discardableResult
     func reloadIfUnavailable() -> Bool {
