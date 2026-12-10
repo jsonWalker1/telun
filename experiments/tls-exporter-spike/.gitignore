@@ -1,0 +1,9 @@
+certs/*.key
+certs/*.p12
+build/
+.gradle/
+local.properties
+*.o
+mac/tlsspike
+mac/state/
+android/app/src/main/assets/tls-auth-v1.json
