@@ -117,6 +117,17 @@ Default principles:
 - Keep existing uncommitted changes. Stay inside the task's scope. Never commit,
   and never widen the scope or refactor on your own.
 
+### Standing review requirement: QR pairing call sites
+Canonical statement (referenced from docs/QR_PAIRING_V1.md §11.1; do not copy it elsewhere).
+- Production QR pairing code uses the secure default generation path. The call sites
+  `QrPairingInitiator(` in `PairingCoordinator.kt` and `QrPairingResponder(` in `Pairing.swift` must not
+  pass `fresh` (`QrInitiatorValues`), `ephemeralKey`, deterministic test values or custom randomness
+  (a custom `random`).
+- The injection points exist for testability only (fixed values replay the shared reference vector in the tests).
+  Test values live in test sources and `protocol/test-vectors/` and never in production code or configuration.
+- Any future diff that touches `PairingCoordinator.kt` or `Pairing.swift` must say, in its review, that this was
+  checked. The source scans in `QrPairingVectorReplayTest(s)` are a supplementary safeguard, not a substitute.
+
 ## Where things are
 - Mac core + app: macos/Sources/BridgeyMac/*.swift,
   tests macos/Tests/BridgeyMacTests/
