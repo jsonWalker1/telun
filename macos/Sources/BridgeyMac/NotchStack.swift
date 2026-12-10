@@ -151,13 +151,18 @@ struct NotchStackSection: View {
     private func detail(_ group: PhoneNotificationGroup) -> some View {
         let newest = group.newest
         return VStack(alignment: .leading, spacing: 4) {
-            // Oldest of the five at the top, like a conversation.
+            // Oldest of the five at the top, like a conversation. A click opens that message, like the row does.
             ForEach(group.items.prefix(Self.messagesPerGroup).reversed()) { item in
-                Text(item.text)
-                    .font(.system(size: 12))
-                    .foregroundStyle(Ink.ink)
-                    .lineLimit(3)
-                    .frame(maxWidth: .infinity, alignment: .leading)
+                Button { actions.clickPhoneNotification(item) } label: {
+                    Text(item.text)
+                        .font(.system(size: 12))
+                        .foregroundStyle(Ink.ink)
+                        .lineLimit(3)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .help("Open")
             }
             HStack(spacing: 6) {
                 if newest.replyToken != nil {

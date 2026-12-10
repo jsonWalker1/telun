@@ -1,5 +1,6 @@
 package dev.bridgey.android
 
+import java.security.KeyPair
 import java.security.KeyPairGenerator
 import java.security.MessageDigest
 import java.security.SecureRandom
@@ -35,6 +36,20 @@ internal data class QrPhonePinWrite(
 /** What the phone needs to continue as the v1 session after M6 (§5.5, decision B). */
 internal class QrHandOver(val macDeviceId: String, val macName: String, val identityKey: String, val sessionId: String, val sessionKey: ByteArray)
 
+/**
+ * The values one handshake takes fresh: its id, the phone's ephemeral ECDH key pair and its nonce. Production
+ * always uses [generate]; a test may supply fixed values.
+ */
+internal class QrInitiatorValues(val handshakeId: String, val ephemeral: KeyPair, val nonce: ByteArray) {
+    companion object {
+        fun generate(random: SecureRandom): QrInitiatorValues = QrInitiatorValues(
+            UUID.randomUUID().toString().lowercase(),
+            KeyPairGenerator.getInstance("EC").apply { initialize(ECGenParameterSpec("secp256r1"), random) }.generateKeyPair(),
+            ByteArray(32).also(random::nextBytes),
+        )
+    }
+}
+
 internal class QrPairingInitiator(
     private val payload: QrPairingV1.Payload,
     private val mode: QrScanMode,
@@ -47,6 +62,7 @@ internal class QrPairingInitiator(
     /** A pin looked up by UUID value. */
     private val pinned: (String) -> QrPinned?,
     private val random: SecureRandom = SecureRandom(),
+    private val fresh: QrInitiatorValues = QrInitiatorValues.generate(random),
 ) {
     sealed interface Precheck {
         /** Dial the Mac whose deviceId has these 16 bytes. */
@@ -70,11 +86,11 @@ internal class QrPairingInitiator(
 
     private enum class State { NEW, AWAIT_RESP, AWAIT_MAC_AUTH, AWAIT_DONE, DONE, FAILED }
 
-    val handshakeId: String = UUID.randomUUID().toString().lowercase()
+    val handshakeId: String = fresh.handshakeId
     private var state = State.NEW
     private var expected: QrPinned? = null
-    private val ephemeral = KeyPairGenerator.getInstance("EC").apply { initialize(ECGenParameterSpec("secp256r1"), random) }.generateKeyPair()
-    private val nonce = ByteArray(32).also(random::nextBytes)
+    private val ephemeral = fresh.ephemeral
+    private val nonce = fresh.nonce
     private val context = QrPairingV1.context(payload.pid, payload.macId, payload.macFingerprint, handshakeId)
     private val early = QrPairingV1.EarlySecret(payload.secret)
     private var t1 = ByteArray(0)

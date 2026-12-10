@@ -180,7 +180,7 @@ class BridgeyNotificationListenerService : NotificationListenerService() {
         // After storeActions: it drops the previous tokens of this id, and with them its call mark.
         if (callType != null) forwardedCallIds += notificationId
         if (!resync && callType == null) {
-            missedNotifications.posted(notificationId, hadTarget = bridgey.pairing.notificationTargetId() != null, alerting = hasSound)
+            missedNotifications.posted(notificationId, hadTarget = bridgey.pairing.notificationTargetReachable(), alerting = hasSound)
         }
         val send = Runnable {
             pendingCallPosts.remove(notificationId)

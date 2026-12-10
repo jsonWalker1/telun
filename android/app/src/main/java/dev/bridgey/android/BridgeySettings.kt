@@ -73,8 +73,18 @@ data class BridgeySettingsState(
     val autoPocketDetectionEnabled: Boolean,
     /** Multi-device routing preference (no UI yet). Routing only: never identity or trust. */
     val deviceRoutingMode: DeviceRoutingMode = DeviceRoutingMode.SINGLE_ACTIVE,
-    /** The device today's single-peer features prefer when it is connected. Kept while offline. */
-    val preferredDeviceId: String? = null,
+    /**
+     * The Mac the user chose for legacy single-peer features (screen sharing, Mac media controls,
+     * Photo Sync, dropped files) when it is connected; set only by the user ("Use X for these
+     * features"). Never phone alerts: those follow the attention Mac (Attention.kt).
+     */
+    val legacyFeaturesDeviceId: String? = null,
+    /**
+     * The Mac whose call requests may be placed as set (AS_SET, CallRequestGate.kt): the first Mac
+     * that connected (the pre-attention rule, kept until direct calls get their own permission).
+     * Never moved by attention or a reconnect.
+     */
+    val directCallDeviceId: String? = null,
     /** BLE transport: the authenticated BLE link behind the BLE control plane. On by default. */
     val bleTransportEnabled: Boolean = true,
 )
@@ -231,30 +241,29 @@ class BridgeySettings internal constructor(private val preferences: SharedPrefer
     }
 
     @Synchronized
-    fun setPreferredDevice(deviceId: String?) {
-        if (mutableState.value.preferredDeviceId == deviceId) return
-        preferences.edit().putString(KEY_PREFERRED_DEVICE_ID, deviceId).apply()
-        mutableState.value = mutableState.value.copy(preferredDeviceId = deviceId)
+    fun setLegacyFeaturesDevice(deviceId: String?) {
+        if (mutableState.value.legacyFeaturesDeviceId == deviceId) return
+        preferences.edit().putString(KEY_LEGACY_FEATURES_DEVICE_ID, deviceId).apply()
+        mutableState.value = mutableState.value.copy(legacyFeaturesDeviceId = deviceId)
     }
 
-    /** One-time: an install from the single-device era keeps routing to its only trusted device. */
     @Synchronized
-    fun migratePreferredDevice(trustedDeviceIds: Set<String>) {
-        val migrated = preferences.getBoolean(KEY_PREFERRED_MIGRATED, false)
-        DeviceRouting.migratedPreferredDeviceId(mutableState.value.preferredDeviceId, migrated, trustedDeviceIds)
-            ?.let(::setPreferredDevice)
-        preferences.edit().putBoolean(KEY_PREFERRED_MIGRATED, true).apply()
+    fun setDirectCallDevice(deviceId: String?) {
+        if (mutableState.value.directCallDeviceId == deviceId) return
+        preferences.edit().putString(KEY_DIRECT_CALL_DEVICE_ID, deviceId).apply()
+        mutableState.value = mutableState.value.copy(directCallDeviceId = deviceId)
     }
 
     /**
      * One-time (per-Mac grant, 2026-11-24): an install that had Phone & Messages on before the grant
-     * existed keeps working for the Mac it uses (preferred, else its only Mac); with several Macs and
-     * none preferred, nothing is allowed and the user chooses. Runs after [migratePreferredDevice].
+     * existed keeps working for the Mac it used (the former preferred Mac, now [directCallDeviceId],
+     * else its only Mac); with several Macs and none of them that Mac, nothing is allowed and the
+     * user chooses.
      */
     @Synchronized
     fun migratePhoneAppsMacs(trustedDeviceIds: Set<String>) {
         if (preferences.contains(KEY_PHONE_APPS_MACS)) return
-        val macs = phoneAppsMacsAfterUpdate(mutableState.value.phoneAppsEnabled, mutableState.value.preferredDeviceId, trustedDeviceIds)
+        val macs = phoneAppsMacsAfterUpdate(mutableState.value.phoneAppsEnabled, mutableState.value.directCallDeviceId, trustedDeviceIds)
         preferences.edit().putStringSet(KEY_PHONE_APPS_MACS, macs).apply()
         mutableState.value = mutableState.value.copy(phoneAppsMacs = macs)
     }
@@ -264,9 +273,16 @@ class BridgeySettings internal constructor(private val preferences: SharedPrefer
         val editor = preferences.edit()
         BridgeyFeature.entries.forEach { editor.remove("device.$deviceId.${it.key}") }
         editor.putStringSet(KEY_PHONE_APPS_MACS, mutableState.value.phoneAppsMacs - deviceId) // Forget ends the grant
+        val current = mutableState.value
+        if (current.legacyFeaturesDeviceId == deviceId) editor.remove(KEY_LEGACY_FEATURES_DEVICE_ID)
+        if (current.directCallDeviceId == deviceId) editor.remove(KEY_DIRECT_CALL_DEVICE_ID)
         editor.apply()
-        mutableState.value = mutableState.value.copy(deviceFeatures = mutableState.value.deviceFeatures - deviceId,
-                                                     phoneAppsMacs = mutableState.value.phoneAppsMacs - deviceId)
+        mutableState.value = current.copy(
+            deviceFeatures = current.deviceFeatures - deviceId,
+            phoneAppsMacs = current.phoneAppsMacs - deviceId,
+            legacyFeaturesDeviceId = current.legacyFeaturesDeviceId.takeIf { it != deviceId },
+            directCallDeviceId = current.directCallDeviceId.takeIf { it != deviceId },
+        )
     }
 
     /** BLE CONTROL PLANE (D1): each peer's last-session capabilities, encoded (BleControlPlane.kt). */
@@ -288,7 +304,21 @@ class BridgeySettings internal constructor(private val preferences: SharedPrefer
 
     private fun linkCapabilitiesKey(deviceId: String) = "$KEY_LINK_CAPABILITIES_PREFIX$deviceId$KEY_LINK_CAPABILITIES_SUFFIX"
 
+    /**
+     * Multi-Mac attention (2026-11-30): the former preferred Mac stops routing anything. Its value
+     * survives only as the direct-call Mac (AS_SET), the one thing it still decided that attention
+     * must not inherit (security review A1); the stored preference is then removed.
+     */
+    private fun migratePreferredDevice() {
+        if (!preferences.contains(KEY_PREFERRED_DEVICE_ID) && !preferences.contains(KEY_PREFERRED_MIGRATED)) return
+        val editor = preferences.edit()
+        val preferred = preferences.getString(KEY_PREFERRED_DEVICE_ID, null)
+        if (preferred != null && !preferences.contains(KEY_DIRECT_CALL_DEVICE_ID)) editor.putString(KEY_DIRECT_CALL_DEVICE_ID, preferred)
+        editor.remove(KEY_PREFERRED_DEVICE_ID).remove(KEY_PREFERRED_MIGRATED).apply()
+    }
+
     private fun load(defaultDeviceName: String): BridgeySettingsState {
+        migratePreferredDevice()
         val globals = BridgeyFeature.entries.associateWith {
             preferences.getBoolean("global.${it.key}", it !in OPT_IN_FEATURES)
         }
@@ -325,7 +355,8 @@ class BridgeySettings internal constructor(private val preferences: SharedPrefer
                 .takeIf { it in FOLDER_LIMIT_CHOICES_GB } ?: DEFAULT_FOLDER_LIMIT_GB,
             autoPocketDetectionEnabled = preferences.getBoolean(KEY_AUTO_POCKET_DETECTION_ENABLED, false),
             deviceRoutingMode = DeviceRoutingMode.fromKey(preferences.getString(KEY_ROUTING_MODE, null)),
-            preferredDeviceId = preferences.getString(KEY_PREFERRED_DEVICE_ID, null),
+            legacyFeaturesDeviceId = preferences.getString(KEY_LEGACY_FEATURES_DEVICE_ID, null),
+            directCallDeviceId = preferences.getString(KEY_DIRECT_CALL_DEVICE_ID, null),
             bleTransportEnabled = preferences.getBoolean(KEY_BLE_TRANSPORT_ENABLED, true),
         )
     }
@@ -354,8 +385,11 @@ class BridgeySettings internal constructor(private val preferences: SharedPrefer
         private const val KEY_AUTO_POCKET_DETECTION_ENABLED = "pocket_mode.auto_detection_enabled"
         private const val KEY_ROUTING_MODE = "routing.mode"
         private const val KEY_BLE_TRANSPORT_ENABLED = "transport.ble.enabled"
+        // Pre-attention "preferred Mac": read once by migratePreferredDevice(), then removed.
         private const val KEY_PREFERRED_DEVICE_ID = "routing.preferred_device_id"
         private const val KEY_PREFERRED_MIGRATED = "routing.preferred_migrated"
+        private const val KEY_LEGACY_FEATURES_DEVICE_ID = "routing.legacy_features_device_id"
+        private const val KEY_DIRECT_CALL_DEVICE_ID = "calls.direct_call_device_id"
     }
 }
 

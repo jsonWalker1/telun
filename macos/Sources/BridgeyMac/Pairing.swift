@@ -1021,18 +1021,30 @@ final class PairingCoordinator: ObservableObject {
 
     func dismissDevicesToPairAgain() { devicesToPairAgain = [] }
 
-    func forget(deviceID: String) {
+    /// Forget. True when the pin is gone from the Keychain. When it could not be removed (B-02) the device
+    /// is still paired: its per-device state is not reset, its live session is ended without a reconnect
+    /// (the user asked to cut it), the failure is shown and no revocation is logged. Forget can be repeated.
+    @discardableResult
+    func forget(deviceID: String) -> Bool {
         // QR R6: Forget of a repair target ends that offer (a locked session gets its reject first).
         if let reply = qrResponder.deviceForgotten(deviceID), let locked = qrLockedSession {
             performQr(reply, on: locked, handshakeID: locked.id)
         } else {
             qrPublish()
         }
-        registry.forget(deviceID)
-        trustedDeviceIDs = registry.trustedDeviceIDs
-        resetDeviceState(deviceID)
-        if let current = peers.session(for: deviceID) { endSession(current, scheduleReconnect: false) }
-        NSLog("PAIRING revoked peerId=%@", String(deviceID.prefix(8)))
+        return QrRevocation.forget(deviceID, registry: registry, effects: ForgetEffects(
+            logFailed: { NSLog("PAIRING forget failed peerId=%@: the pin is still stored", String(deviceID.prefix(8))) },
+            trustChanged: { [unowned self] in trustedDeviceIDs = registry.trustedDeviceIDs },
+            endLiveSession: { [unowned self] in
+                if let current = peers.session(for: deviceID) { endSession(current, scheduleReconnect: false) }
+            },
+            resetDeviceState: { [unowned self] in resetDeviceState(deviceID) },
+            reportFailure: { [unowned self] name in
+                failureMessage = "Couldn't forget \(name ?? "this device"). It is still paired. Try again after unlocking."
+                refreshState()
+            },
+            logRevoked: { NSLog("PAIRING revoked peerId=%@", String(deviceID.prefix(8))) }
+        ))
     }
 
     /// Everything this Mac keeps per device besides its pin, back to safe defaults: Forget, and a QR
@@ -2918,7 +2930,7 @@ final class PairingCoordinator: ObservableObject {
     /// A strictly decoded qrpair.* message. §7.1: M1 only on an incoming session in mode `none` that
     /// has not identified; everything else only on the locked session; any other case closes.
     private func receiveQr(_ message: QrPairingMessage, in current: Session) {
-        guard !current.qrClosing, peers.contains(current) else { return }
+        guard QrSessionRules.acceptsMessage(closing: current.qrClosing, registered: peers.contains(current)) else { return }
         let reply: QrPairingResponder.Reply
         if current.qrMode {
             reply = qrResponder.receive(message, from: ObjectIdentifier(current))
@@ -2970,31 +2982,26 @@ final class PairingCoordinator: ObservableObject {
     /// session of the device ends, the device's state is reset on a replacement, and the QR session
     /// is identified and connected with the v1 session key; its first v1 message is features.update.
     private func completeQrPairing(_ write: QrPinWrite, on current: Session) {
-        let result = registry.replacePin(deviceID: write.deviceID, expected: write.expected, identityKey: write.identityKey,
-                                         name: write.name, verifiedPlatform: write.verifiedPlatform)
-        guard qrResponder.pinWritten(result) else {
+        let effects = QrTrustEffects(
+            pinWritten: { [unowned self] in qrLockedSession = nil },
+            endOtherSessions: { [unowned self, unowned current] id in
+                for other in peers.pendingSessions where other !== current
+                    && other.expectedDeviceID.map({ QrPairingResponder.sameUUID($0, id) }) == true {
+                    endSession(other, scheduleReconnect: false)
+                }
+                if let other = peers.session(for: id), other !== current { endSession(other, scheduleReconnect: false) }
+            },
+            resetDeviceState: { [unowned self] id in resetDeviceState(id) },
+            cancelReconnect: { [unowned self] id in reconnectWork.removeValue(forKey: id)?.cancel() },
+            trustChanged: { [unowned self] in
+                trustedDeviceIDs = registry.trustedDeviceIDs
+                bleCentral?.peersChanged()
+            })
+        guard let (id, result) = QrCompletion.commitPin(write, registry: registry, responder: qrResponder, effects: effects) else {
             diagnostics.record(category: "qr", event: "failed", outcome: "save_failed")
             performQr(.close(.failed), on: current, handshakeID: current.id)
             return
         }
-        let id: String
-        switch result {
-        case let .created(deviceID), let .refreshed(deviceID), let .replaced(deviceID): id = deviceID
-        case .failed: return
-        }
-        qrLockedSession = nil
-        for other in peers.pendingSessions where other !== current
-            && other.expectedDeviceID.map({ QrPairingResponder.sameUUID($0, id) }) == true {
-            endSession(other, scheduleReconnect: false)
-        }
-        if let other = peers.session(for: id), other !== current { endSession(other, scheduleReconnect: false) }
-        if case .replaced = result {
-            resetDeviceState(id)
-        } else {
-            reconnectWork.removeValue(forKey: id)?.cancel()
-        }
-        trustedDeviceIDs = registry.trustedDeviceIDs
-        bleCentral?.peersChanged()
         current.qrMode = false
         current.qrPaired = true
         current.id = write.sessionID

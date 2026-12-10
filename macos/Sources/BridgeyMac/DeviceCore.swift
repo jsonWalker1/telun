@@ -143,7 +143,9 @@ final class DeviceRegistry {
         )
     }
 
-    func forget(_ deviceID: String) { trust.remove(deviceID: deviceID) }
+    /// True when the pin is gone from the Keychain; false when it could not be removed and is still trusted.
+    @discardableResult
+    func forget(_ deviceID: String) -> Bool { trust.remove(deviceID: deviceID) }
 
     /// QR Pairing v1 (§6.4): the record with the same UUID value, and the compare-and-set pin write.
     func device(matchingUUIDOf deviceID: String) -> MacTrustedDevice? { trust.device(matchingUUIDOf: deviceID) }

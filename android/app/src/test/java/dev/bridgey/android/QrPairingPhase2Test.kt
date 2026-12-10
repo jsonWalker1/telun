@@ -160,6 +160,18 @@ class QrPairingPhase2Test {
     }
 
     @Test
+    fun aLineIsAtMostTheProtocolFrameLimitBeforeItsNewline() {
+        val clock = longArrayOf(0)
+        fun line(text: String) = readQrLine(DripStream(text, clock, 0), 1_000_000, { clock[0] }) {}
+        val limit = MAX_PROTOCOL_FRAME_BYTES
+        assertEquals("exactly the limit is a line", "x".repeat(limit), line("x".repeat(limit) + "\n"))
+        assertNull("one byte more is not", line("x".repeat(limit + 1) + "\n"))
+        assertNull("a megabyte without a newline", line("x".repeat(1_000_000)))
+        assertNull("a megabyte with a newline", line("x".repeat(1_000_000) + "\n"))
+        assertNull("the limit without a newline is no line", line("x".repeat(limit)))
+    }
+
+    @Test
     fun endOfStreamBeforeANewlineIsNoLine() {
         assertNull(readQrLine(DripStream("partial", longArrayOf(0), 1), 1_000, { 0 }) {})
     }

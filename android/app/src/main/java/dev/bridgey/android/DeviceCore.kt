@@ -23,6 +23,7 @@ import kotlinx.coroutines.launch
 //                      said who they are. Sessions are fully independent of each other.
 //   DeviceRouting      the routing/compatibility seam: which connected device today's
 //                      single-peer features use (activePeer). Not a property of any session.
+//   AttentionTracker   the Mac phone alerts go to (Attention.kt); independent of activePeer.
 //   MD-1               addressed delivery (connectedSession/deliver), receive identity
 //                      (connectedDeviceId), DeviceDirectory, PeerLifecycle, DeviceAuthorization.
 //
@@ -126,12 +127,34 @@ internal class AndroidTrustRegistry(private val preferences: SharedPreferences) 
         return true
     }
 
+    /**
+     * Removes the pin and its metadata with `commit()` and reports whether the removal reached storage.
+     * A failed commit has already dropped the values from the in-memory preferences while the disk still
+     * holds them, so they are put back: the pin stays trusted, as it will be after a restart, and the
+     * caller must not claim the device was forgotten (B-01).
+     */
     @Synchronized
-    fun remove(deviceId: String) {
-        preferences.edit().apply {
+    fun remove(deviceId: String): Boolean {
+        val stored = preferences.all
+        val previous = METADATA_SUFFIXES.mapNotNull { suffix -> stored["peer.$deviceId.$suffix"]?.let { suffix to it } }
+        if (previous.isEmpty()) return true
+        val removed = preferences.edit().apply {
             METADATA_SUFFIXES.forEach { remove("peer.$deviceId.$it") }
-        }.apply()
+        }.commit()
+        if (!removed) {
+            preferences.edit().apply {
+                previous.forEach { (suffix, value) ->
+                    val key = "peer.$deviceId.$suffix"
+                    when (value) {
+                        is String -> putString(key, value)
+                        is Int -> putInt(key, value)
+                        is Long -> putLong(key, value)
+                    }
+                }
+            }.commit()
+        }
         publish()
+        return removed
     }
 
     fun identityKey(deviceId: String): String? = preferences.getString("peer.$deviceId.identityKey", null)
@@ -156,6 +179,9 @@ internal class AndroidTrustRegistry(private val preferences: SharedPreferences) 
             current == identityKey -> PinWriteResult.Refreshed(id)
             else -> PinWriteResult.Replaced(id)
         }
+        // What is stored before the write, to put back when commit() fails (O-1; same as remove).
+        val all = preferences.all
+        val previous = METADATA_SUFFIXES.mapNotNull { suffix -> all["peer.$id.$suffix"]?.let { suffix to it } }
         val editor = preferences.edit()
         // SharedPreferences applies removals before puts in one commit.
         if (result is PinWriteResult.Replaced) METADATA_SUFFIXES.forEach { editor.remove("peer.$id.$it") }
@@ -164,6 +190,21 @@ internal class AndroidTrustRegistry(private val preferences: SharedPreferences) 
             .putString("peer.$id.identityKey", identityKey)
             .putLong("peer.$id.lastSeen", lastSeenMillis)
             .commit()
+        if (!stored) {
+            // A failed commit() has already changed the in-memory values: restore them before anything is
+            // published, so a pin the user was told was not saved is never trusted.
+            preferences.edit().apply {
+                METADATA_SUFFIXES.forEach { remove("peer.$id.$it") }
+                previous.forEach { (suffix, value) ->
+                    val key = "peer.$id.$suffix"
+                    when (value) {
+                        is String -> putString(key, value)
+                        is Int -> putInt(key, value)
+                        is Long -> putLong(key, value)
+                    }
+                }
+            }.commit()
+        }
         publish()
         return if (stored) result else PinWriteResult.Failed
     }
@@ -238,7 +279,8 @@ internal class DeviceRegistry(private val trust: AndroidTrustRegistry) {
         return trust.updateMetadata(deviceId, name, hints?.platform, hints?.deviceType, hints?.protocolVersion, atMillis)
     }
 
-    fun forget(deviceId: String) = trust.remove(deviceId)
+    /** True when the pin is gone from storage; false when it could not be removed and is still trusted. */
+    fun forget(deviceId: String): Boolean = trust.remove(deviceId)
 
     /** QR Pairing v1 (§6.4): the pin with the same UUID value, and the compare-and-set write. */
     fun pinnedMatchingUuid(deviceId: String): TrustRecord? = trust.storedIdMatchingUuid(deviceId)?.let(trust::record)
@@ -495,24 +537,15 @@ enum class DeviceRoutingMode(val key: String) {
 object DeviceRouting {
     /**
      * The device today's single-peer features use. A pure function of the connected sessions and
-     * the user's preference: it never changes trust, capabilities or connection state.
-     * Preferred device if connected, otherwise the earliest-connected device.
+     * the user's explicit choice: it never changes trust, capabilities or connection state.
+     * The Mac the user chose for these features if connected, otherwise the earliest-connected device.
+     * Phone alerts never come from here: they follow the attention Mac (Attention.kt).
      */
     @Suppress("UNUSED_PARAMETER")
-    fun activePeer(mode: DeviceRoutingMode, preferredDeviceId: String?, connected: List<ConnectedPeer>): String? {
+    fun activePeer(mode: DeviceRoutingMode, legacyFeaturesDeviceId: String?, connected: List<ConnectedPeer>): String? {
         // Both modes select the same legacy peer until features route by deviceId themselves.
-        if (preferredDeviceId != null && connected.any { it.deviceId == preferredDeviceId }) return preferredDeviceId
+        if (legacyFeaturesDeviceId != null && connected.any { it.deviceId == legacyFeaturesDeviceId }) return legacyFeaturesDeviceId
         return connected.minByOrNull { it.order }?.deviceId
-    }
-
-    /**
-     * One-time migration from the single-device era: the only trusted device becomes the
-     * preferred one, so an existing user keeps routing features to the same device.
-     */
-    fun migratedPreferredDeviceId(stored: String?, migrated: Boolean, trustedDeviceIds: Set<String>): String? {
-        if (stored != null) return stored
-        if (migrated || trustedDeviceIds.size != 1) return null
-        return trustedDeviceIds.first()
     }
 }
 

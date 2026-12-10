@@ -88,6 +88,6 @@ internal object SendToMac {
      * wait for it in the queue), never silently another Mac (user 2026-11-22: files chosen for the
      * private Mac went to the work Mac while the private one reconnected). No choice: as [target].
      */
-    fun dropTarget(state: AppState, preferredDeviceId: String?): DeviceState? =
-        preferredDeviceId?.let { id -> state.devices.firstOrNull { it.item.deviceId == id } } ?: target(state)
+    fun dropTarget(state: AppState, legacyFeaturesDeviceId: String?): DeviceState? =
+        legacyFeaturesDeviceId?.let { id -> state.devices.firstOrNull { it.item.deviceId == id } } ?: target(state)
 }

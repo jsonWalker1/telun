@@ -29,8 +29,8 @@ Payloads: `notifications.*` in [docs/protocol.md](../../docs/protocol.md).
 History and measurements: [BRIDGEY_NOTIFICATIONS_STATE.md](../../BRIDGEY_NOTIFICATIONS_STATE.md).
 
 ## Rules
-- MD-9: a phone mirrors to exactly one Mac - the preferred Mac (no fallback while it is offline),
-  else the routed one (`NotificationRouting.kt`). Other Macs get an empty `notifications.sync` once
+- MD-9: a phone mirrors to exactly one Mac - the attention Mac (Multi-Mac attention, Phase 1:
+  `android/.../Attention.kt`), shared with calls and Now Playing. Other Macs get an empty `notifications.sync` once
   per session, so a former target keeps no copies. Only the target may dismiss or act. The Mac shows
   notifications from any eligible phone and answers each notification's own phone. See
   docs/protocol.md, "One target Mac per phone".

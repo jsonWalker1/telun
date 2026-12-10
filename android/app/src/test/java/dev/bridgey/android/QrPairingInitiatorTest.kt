@@ -23,6 +23,8 @@ import org.junit.Test
 class QrPairingInitiatorTest {
     private val q = QrPairingV1
 
+    private enum class RecordFault { NONE, TAMPERED, WRONG_DIRECTION }
+
     private fun keyPair(): KeyPair = KeyPairGenerator.getInstance("EC").apply { initialize(ECGenParameterSpec("secp256r1")) }.generateKeyPair()
 
     private fun x963(pair: KeyPair): ByteArray {
@@ -57,6 +59,11 @@ class QrPairingInitiatorTest {
         var checkCode = -1
         var signAs: KeyPair = key
 
+        // Faults for the failing-branch tests (M2.2); all off by default, so the other tests are unchanged.
+        var finishedFault = false
+        var idOverride: String? = null
+        var recordFault = RecordFault.NONE
+
         fun replies(m1: QrPairingMessage.Initiate): List<QrPairingMessage> {
             ctx = q.context(payload.pid, payload.macId, payload.macFingerprint, m1.handshakeId)
             val early = QrPairingV1.EarlySecret(payload.secret)
@@ -70,15 +77,20 @@ class QrPairingInitiatorTest {
             t2 = q.item(0x20, eMRaw) + q.item(0x21, nM)
             val keys = early.handshake(q.sharedSecret(eM.private, m1.ephemeralKey)!!, q.transcriptHash(ctx, t1, t2))
             hs = keys
-            val idM = q.item(0x30, deviceId.toByteArray()) + q.item(0x31, name.toByteArray()) + q.item(0x32, publicKey)
+            val idM = q.item(0x30, (idOverride ?: deviceId).toByteArray()) + q.item(0x31, name.toByteArray()) + q.item(0x32, publicKey)
             val sig = Signature.getInstance("SHA256withECDSA").apply {
                 initSign(signAs.private); update(q.signatureInput(mac = true, q.transcriptHash(ctx, t1, t2, idM)))
             }.sign()
             val sigM = q.item(0x33, sig)
-            t3 = idM + sigM + q.item(0x34, q.mac(keys.macToPhone.finishedKey, q.transcriptHash(ctx, t1, t2, idM, sigM)))
+            val finM = if (finishedFault) ByteArray(32) else q.mac(keys.macToPhone.finishedKey, q.transcriptHash(ctx, t1, t2, idM, sigM))
+            t3 = idM + sigM + q.item(0x34, finM)
+            val sealKeys = if (recordFault == RecordFault.WRONG_DIRECTION) keys.phoneToMac else keys.macToPhone
+            val record = QrPairingV1.OneShotSealer(sealKeys).seal(t3, q.macAuthAad(payload.pid)).let { sealed ->
+                if (recordFault == RecordFault.TAMPERED) sealed.copyOf().also { it[3] = (it[3].toInt() xor 1).toByte() } else sealed
+            }
             return listOf(
                 QrPairingMessage.Response(m1.handshakeId, eMRaw, nM),
-                QrPairingMessage.MacAuth(m1.handshakeId, QrPairingV1.OneShotSealer(keys.macToPhone).seal(t3, q.macAuthAad(payload.pid))),
+                QrPairingMessage.MacAuth(m1.handshakeId, record),
             )
         }
 
@@ -272,6 +284,89 @@ class QrPairingInitiatorTest {
         assertEquals(phoneId, mac.phoneAuth!!.deviceId)
         assertEquals(64, mac.phoneAuth!!.name.length)
     }
+
+    // region M3 failing branches (M2.2, P0-2): each fault makes exactly one check fail
+
+    /** The phone after M1 (precheck passed), with the Mac's M2 and M3. */
+    private fun afterM1(mac: TestMac): Triple<QrPairingInitiator, QrPairingMessage, QrPairingMessage> {
+        val phone = initiator(mac)
+        assertEquals(QrPairingInitiator.Precheck.Ok, phone.precheck())
+        val replies = mac.replies(phone.m1() as QrPairingMessage.Initiate)
+        return Triple(phone, replies[0], replies[1])
+    }
+
+    @Test
+    fun aSoundM3ShowsTheCodeAndSendsM4() {
+        // Control: the harness without a fault reaches M4, so the failures below are the faults' own.
+        val (phone, m2, m3) = afterM1(TestMac())
+        assertNull(phone.receive(m2))
+        val show = phone.receive(m3)
+        assertTrue("expected ShowCode, got $show", show is QrPairingInitiator.Step.ShowCode)
+        assertTrue((show as QrPairingInitiator.Step.ShowCode).message is QrPairingMessage.PhoneAuth)
+    }
+
+    @Test
+    fun anM3WithAWrongFinishedIsRejectedAndNoM4IsSent() {
+        val (phone, m2, m3) = afterM1(TestMac().apply { finishedFault = true })
+        assertNull(phone.receive(m2))
+        assertEquals(QrPairingInitiator.Step.Fail(QrPairingInitiator.Failure.WRONG_MAC), phone.receive(m3))
+    }
+
+    @Test
+    fun anM3ForAnotherDeviceIdThanTheScannedMidIsRejected() {
+        // The signature and Finished are valid over the other id: only the id-against-mid check can fail.
+        val (phone, m2, m3) = afterM1(TestMac().apply { idOverride = UUID.randomUUID().toString().lowercase() })
+        assertNull(phone.receive(m2))
+        assertEquals(QrPairingInitiator.Step.Fail(QrPairingInitiator.Failure.WRONG_MAC), phone.receive(m3))
+    }
+
+    @Test
+    fun aTamperedM3RecordIsRejected() {
+        val (phone, m2, m3) = afterM1(TestMac().apply { recordFault = RecordFault.TAMPERED })
+        assertNull(phone.receive(m2))
+        assertEquals(QrPairingInitiator.Step.Fail(QrPairingInitiator.Failure.WRONG_MAC), phone.receive(m3))
+    }
+
+    @Test
+    fun anM3SealedWithTheOtherDirectionKeyIsRejected() {
+        val (phone, m2, m3) = afterM1(TestMac().apply { recordFault = RecordFault.WRONG_DIRECTION })
+        assertNull(phone.receive(m2))
+        assertEquals(QrPairingInitiator.Step.Fail(QrPairingInitiator.Failure.WRONG_MAC), phone.receive(m3))
+    }
+
+    @Test
+    fun anInvalidEphemeralKeyInM2IsRejected() {
+        val phone = initiator(TestMac()).also { it.precheck(); it.m1() }
+        val offCurve = byteArrayOf(4) + ByteArray(64) { 0xFF.toByte() }
+        assertEquals(QrPairingInitiator.Step.Fail(QrPairingInitiator.Failure.WRONG_MAC),
+            phone.receive(QrPairingMessage.Response(phone.handshakeId, offCurve, ByteArray(32))))
+        val phone2 = initiator(TestMac()).also { it.precheck(); it.m1() }
+        assertEquals(QrPairingInitiator.Step.Fail(QrPairingInitiator.Failure.WRONG_MAC),
+            phone2.receive(QrPairingMessage.Response(phone2.handshakeId, ByteArray(65), ByteArray(32))))
+    }
+
+    @Test
+    fun m3BeforeM2IsAProtocolFailureAndEveryLaterMessageFailsToo() {
+        val (phone, m2, m3) = afterM1(TestMac())
+        assertEquals(QrPairingInitiator.Step.Fail(QrPairingInitiator.Failure.PROTOCOL), phone.receive(m3))
+        // A failure is final: the (valid) messages that follow cannot revive the handshake.
+        assertEquals(QrPairingInitiator.Step.Fail(QrPairingInitiator.Failure.PROTOCOL), phone.receive(m2))
+        assertEquals(QrPairingInitiator.Step.Fail(QrPairingInitiator.Failure.PROTOCOL), phone.receive(m3))
+    }
+
+    @Test
+    fun aDuplicateM2OrM3IsAProtocolFailure() {
+        val (phoneA, m2a, _) = afterM1(TestMac())
+        assertNull(phoneA.receive(m2a))
+        assertEquals(QrPairingInitiator.Step.Fail(QrPairingInitiator.Failure.PROTOCOL), phoneA.receive(m2a))
+
+        val (phoneB, m2b, m3b) = afterM1(TestMac())
+        assertNull(phoneB.receive(m2b))
+        assertTrue(phoneB.receive(m3b) is QrPairingInitiator.Step.ShowCode)
+        assertEquals(QrPairingInitiator.Step.Fail(QrPairingInitiator.Failure.PROTOCOL), phoneB.receive(m3b))
+    }
+
+    // endregion
 
     @Test
     fun displayNamesAreSanitized() {

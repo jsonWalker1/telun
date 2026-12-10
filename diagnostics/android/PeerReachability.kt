@@ -78,8 +78,8 @@ internal data class PeerReachability(
     val ble: BleReachability,
     val presence: PresenceReachability,
     val features: Map<String, FeatureFreshness>,
-    /** Routing context, informational only (never changed here). */
-    val preferred: Boolean,
+    /** Routing context, informational only (never changed here): the attention Mac (Attention.kt). */
+    val attention: Boolean,
     val active: Boolean,
 ) {
     val authenticatedPath: AuthenticatedPath
@@ -120,7 +120,7 @@ internal data class PeerReachability(
         .put("features", JSONObject().apply { features.forEach { (k, v) -> put(k, v.token) } })
         .put("authenticatedPath", authenticatedPath.token)
         .put("reachable", reachable)
-        .put("preferred", preferred)
+        .put("attention", attention)
         .put("active", active)
 }
 
@@ -143,7 +143,7 @@ internal object PeerReachabilityBuilder {
         val ble: BleStatus?,
         val presence: PeerPresence?,
         val capabilitiesReceived: Boolean,
-        val preferred: Boolean,
+        val attention: Boolean,
         val active: Boolean,
     )
 
@@ -183,6 +183,6 @@ internal object PeerReachabilityBuilder {
                 else -> FeatureFreshness.NOT_RECEIVED
             },
         )
-        return PeerReachability(input.deviceId, tcp, ble, presence, features, input.preferred, input.active)
+        return PeerReachability(input.deviceId, tcp, ble, presence, features, input.attention, input.active)
     }
 }

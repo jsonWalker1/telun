@@ -171,29 +171,14 @@ class DeviceListTest {
     }
 
     @Test
-    fun theOnlyConnectedMacStandingInForAnOfflinePreferredMacOffersTheSwitch() {
-        // Preferred = home Mac (offline); the work Mac is the only connected one and routed as a stand-in.
-        val items = DeviceList.items(
-            listOf(
-                entry(air, "MacBook Air", DevicePlatform.MACOS, DeviceKind.COMPUTER, routed = true),
-                entry(mac, "Tomášův MacBook", DevicePlatform.MACOS, DeviceKind.COMPUTER, connected = false),
-            ),
-        )
-        val context = SelectedDeviceContext.make(items, DeviceList.reconcile(null, items), air, preferredDeviceId = mac)
-        assertTrue(context.legacyFeaturesApply)
-        assertNull("routed == selected, so the other-peer row is not shown", context.legacyFeaturesUseOtherPeer)
-        assertTrue("the explicit switch must still be reachable", context.selectedStandsInForPreferred)
-    }
-
-    @Test
-    fun noStandInWhenThePreferredMacIsTheRoutedOneOrNoneIsSet() {
-        val items = DeviceList.items(listOf(entry(air, "MacBook Air", DevicePlatform.MACOS, DeviceKind.COMPUTER, routed = true)))
-        assertFalse(SelectedDeviceContext.make(items, air, air, preferredDeviceId = air).selectedStandsInForPreferred)
-        assertFalse(SelectedDeviceContext.make(items, air, air, preferredDeviceId = null).selectedStandsInForPreferred)
-        assertFalse(
-            "another selected peer uses the existing row instead",
-            SelectedDeviceContext.make(DeviceList.items(three), air, mac, preferredDeviceId = mac).selectedStandsInForPreferred,
-        )
+    fun phoneAlertsShowOnTheMacRowNextToItsConnection() {
+        val here = DeviceListItem(air, "MacBook Air", DevicePlatform.MACOS, DeviceKind.COMPUTER, isConnected = true, alerts = PhoneAlerts.HERE)
+        assertEquals("Alerts here", here.statusText)
+        assertEquals("Alerts here · Bluetooth", here.copy(bluetoothOnly = true).statusText)
+        assertEquals("Offline", here.copy(isConnected = false).statusText)
+        val off = here.copy(alerts = PhoneAlerts.OFF)
+        assertEquals("Connected · Alerts off", off.statusText)
+        assertEquals("Connected", here.copy(alerts = PhoneAlerts.NOT_SHOWN).statusText)
     }
 
     // endregion

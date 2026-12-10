@@ -917,6 +917,10 @@ handshake secrets, keys, IVs, finished keys, sealed M3/M4, `TH4`, `MS`, `DONE_*`
 signatures are injected where transcript bytes depend on them. One shared JSON vector file.
 Vectors exist and pass on both platforms **before** any network integration.
 
+Test-only injection: the state machines accept fixed ephemeral keys, nonces and handshake ids so that the tests can
+replay this vector. Production call sites must keep the secure defaults and never use that injection; the standing
+review requirement is in `AGENTS.md` ("Standing review requirement: QR pairing call sites").
+
 ### 11.2 Negative tests (fail closed, nothing pinned, offer as stated)
 
 | Test | Expected |

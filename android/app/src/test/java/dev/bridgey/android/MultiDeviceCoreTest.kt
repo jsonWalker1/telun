@@ -385,11 +385,6 @@ class MultiDeviceCoreTest {
         assertNull(record.platform)
         assertNull(record.lastSeenMillis)
 
-        assertEquals(a, DeviceRouting.migratedPreferredDeviceId(null, false, registry.trustedDeviceIds()))
-        assertNull(DeviceRouting.migratedPreferredDeviceId(null, true, setOf(a)))
-        assertNull(DeviceRouting.migratedPreferredDeviceId(null, false, setOf(a, b)))
-        assertEquals(b, DeviceRouting.migratedPreferredDeviceId(b, false, setOf(a)))
-
         registry.updatePresence(DevicePresence.group(listOf(peer("Bridgey-a", a, platform = "macos", type = "computer")), local))
         assertTrue(registry.recordConnection(a, "MacBook", 1_800_000_000_000L))
         val reloaded = DeviceRegistry(AndroidTrustRegistry(preferences))
@@ -403,10 +398,9 @@ class MultiDeviceCoreTest {
 
     @Test fun singleDeviceBehaviourIsUnchangedWithOnePeer() {
         val manager = PeerSessionManager<FakeSession>(local)
-        val preferred = DeviceRouting.migratedPreferredDeviceId(null, false, setOf(a))
-        assertNull(active(manager, preferred))
+        assertNull(active(manager, null))
         connect(manager, a)
-        assertEquals(a, active(manager, preferred))
+        assertEquals(a, active(manager, null))
     }
 
     // endregion

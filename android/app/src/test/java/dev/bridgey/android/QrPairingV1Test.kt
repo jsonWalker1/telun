@@ -62,6 +62,75 @@ class QrPairingV1Test {
         assertEquals(QrPairingV1.ScanResult.NewerVersion, q.scan(uri.replace("?v=1&", "?v=12&")))
     }
 
+    /** The four `key=value` fields of the vector URI, in order: p, s, m, f. */
+    private fun fields() = text("uri").removePrefix("bridgey://pair?v=1&").split("&")
+
+    @Test
+    fun everyVersionFormIsClassifiedAsTheSpecificationSays() {
+        // §3.2: `v` is the single ASCII digit 1; any other `v` with an otherwise valid prefix is "update Bridgey".
+        val body = text("uri").removePrefix("bridgey://pair?v=1&")
+        fun scan(v: String) = q.scan("bridgey://pair?v=$v&$body")
+        assertTrue(scan("1") is QrPairingV1.ScanResult.Code)
+        listOf("0", "2", "01", "10", "007", "99999999999999999999").forEach {
+            assertEquals("v=$it", QrPairingV1.ScanResult.NewerVersion, scan(it))
+        }
+        // Not digits only, or not ASCII digits: not a Bridgey code at all.
+        listOf("", "1x", "x", "-1", "+1", "%31", "\uFF11", "\u0661", " 1", "1 ", "1.0", "1e0", "0x1", "1,", "1\u0301").forEach {
+            assertEquals("v=$it", QrPairingV1.ScanResult.NotBridgey, scan(it))
+        }
+        assertEquals(QrPairingV1.ScanResult.NotBridgey, q.scan("bridgey://pair?v=2"))
+        assertEquals(QrPairingV1.ScanResult.NotBridgey, q.scan("bridgey://pair?v="))
+        assertEquals(QrPairingV1.ScanResult.NotBridgey, q.scan("bridgey://pair?v=&"))
+        assertEquals(QrPairingV1.ScanResult.NewerVersion, q.scan("bridgey://pair?v=2&"))
+        assertEquals("a newer shape is not parsed", QrPairingV1.ScanResult.NewerVersion, q.scan("bridgey://pair?v=2&anything=else"))
+    }
+
+    @Test
+    fun everyMalformedShapeOfAVersionOneCodeIsNotAPairingCode() {
+        val (p, s, m, f) = fields()
+        val pv = p.drop(2)
+        val head = "bridgey://pair?v=1"
+        val bad = listOf(
+            "$head&$p&$s&$m",                          // a field missing
+            "$head&$p&$s&$m&$f&$f",                    // one too many
+            "$head&$p&$s&$m&$f&",                      // trailing separator
+            "$head&&$p&$s&$m&$f",                      // leading empty field
+            "$head&$p&&$s&$m&$f",                      // empty field between
+            "$head&p=&$s&$m&$f", "$head&$p&$s&$m&f=",  // empty values
+            "$head&$p&$p&$m&$f",                       // duplicate key
+            "$head&$s&$p&$m&$f",                       // another order
+            "$head&p=$pv=&$s&$m&$f",                   // padding
+            "$head&p=+${pv.drop(1)}&$s&$m&$f",         // standard base64 alphabet
+            "$head&p=/${pv.drop(1)}&$s&$m&$f",
+            "$head&p=${pv.take(5)} ${pv.drop(6)}&$s&$m&$f",   // a space inside
+            "$head&p=${pv.take(5)}\t${pv.drop(6)}&$s&$m&$f", // a tab inside
+            "$head&p=${pv.take(5)}\n${pv.drop(6)}&$s&$m&$f", // a newline inside
+            "$head&$p&$s&$m&$f\u0000", "$head&$p&$s&$m&$f\n", "$head&$p&$s&$m&$f\r\n",
+            "$head&p=\u0410${pv.drop(1)}&$s&$m&$f",   // Cyrillic look-alike of 'A'
+            "$head&$p&$s&$m&$f\u0301",                // a combining mark after the last character
+            "$head&$p&$s&$m&$f#x", "$head&$p&$s&$m&$f?", "$head&$p%26$s&$m&$f",
+            "$head&P=$pv&$s&$m&$f", "bridgey://pair?V=1&$p&$s&$m&$f",
+            "bridgey://pair/?v=1&$p&$s&$m&$f", "bridgey:/pair?v=1&$p&$s&$m&$f", "bridgey://pair?v=1$p&$s&$m&$f",
+        )
+        bad.forEach { assertEquals(it, QrPairingV1.ScanResult.NotBridgey, q.scan(it)) }
+        assertTrue("the unmodified code still scans", q.scan("$head&$p&$s&$m&$f") is QrPairingV1.ScanResult.Code)
+    }
+
+    @Test(timeout = 20_000)
+    fun hugeInputsAreRejectedQuicklyAndWithoutFailing() {
+        val (p, s, m, f) = fields()
+        val big = 1_000_000
+        val head = "bridgey://pair?v=1"
+        assertEquals(QrPairingV1.ScanResult.NotBridgey, q.scan("$head&$p&$s&$m&$f" + "A".repeat(big)))
+        assertEquals(QrPairingV1.ScanResult.NotBridgey, q.scan("$head&p=" + "A".repeat(big)))
+        assertEquals(QrPairingV1.ScanResult.NotBridgey, q.scan("$head&$p&$s&$m&$f" + "&".repeat(big)))
+        assertEquals(QrPairingV1.ScanResult.NotBridgey, q.scan(head + "&".repeat(big)))
+        assertEquals(QrPairingV1.ScanResult.NotBridgey, q.scan("bridgey://pair?v=" + "9".repeat(big)))
+        assertEquals(QrPairingV1.ScanResult.NewerVersion, q.scan("bridgey://pair?v=" + "9".repeat(big) + "&x"))
+        assertEquals(QrPairingV1.ScanResult.NotBridgey, q.scan("x".repeat(big)))
+        assertEquals(QrPairingV1.ScanResult.NotBridgey, q.scan("bridgey://pair?v=1&" + "p=A&".repeat(big / 4)))
+    }
+
     @Test
     fun aNonCanonicalBase64UrlFieldIsRejected() {
         val pid = q.base64Url(input("pid"))
@@ -226,6 +295,43 @@ class QrPairingV1Test {
         assertNull("another platform", q.parseAuthentication(q.item(0x40, phoneId.toByteArray()) + base + q.item(0x45, "macos".toByteArray()) + tail, mac = false))
         assertNull("short UUID form", q.parseAuthentication(q.item(0x40, "1-1-1-1-1".padEnd(36, '0').toByteArray()) + base + q.item(0x45, "android".toByteArray()) + tail, mac = false))
         assertNotNull(q.parseAuthentication(q.item(0x40, phoneId.toByteArray()) + base + q.item(0x45, "android".toByteArray()) + tail, mac = false))
+    }
+
+    /**
+     * B-1 (M2.2, P0-3): an identity key that fails point validation makes the whole auth payload invalid, in
+     * the Mac's M3 and in the phone's M4. Mirror of the Mac's `testAnInvalidIdentityKeyInTheAuthPayloadIsRejected`.
+     */
+    @Test
+    fun anInvalidIdentityKeyInTheAuthPayloadIsRejected() {
+        val hs = QrPairingV1.EarlySecret(input("ps")).handshake(data("z"), data("th2"))
+        val pid = input("pid")
+        val payloads = listOf(
+            Triple("M3", q.open(data("macAuthRecord"), hs.macToPhone, q.macAuthAad(pid))!!, input("macIdentityKey")) to true,
+            Triple("M4", q.open(data("phoneAuthRecord"), hs.phoneToMac, q.phoneAuthAad(pid))!!, input("phoneIdentityKey")) to false,
+        )
+        val invalid = json.getJSONObject("invalidPoints")
+        val tried = mutableSetOf<String>()
+        payloads.forEach { (payload, isMac) ->
+            val (label, plaintext, key) = payload
+            assertNotNull("control: the untouched $label payload parses", q.parseAuthentication(plaintext, isMac))
+            val at = indexOf(plaintext, key)
+            assertTrue("the identity key sits in the $label payload", at >= 0)
+            invalid.keys().forEach { name ->
+                val bad = Base64.getDecoder().decode(invalid.getString(name))
+                if (bad.size != 65) return@forEach
+                val tampered = plaintext.copyOf().also { bad.copyInto(it, at) }
+                assertNull("$name in $label", q.parseAuthentication(tampered, isMac))
+                tried += name
+            }
+        }
+        assertTrue("the off-curve and both unreduced points were tried: $tried", tried.containsAll(listOf("offCurve", "xPlusP", "yPlusP")))
+    }
+
+    private fun indexOf(haystack: ByteArray, needle: ByteArray): Int {
+        for (start in 0..haystack.size - needle.size) {
+            if ((needle.indices).all { haystack[start + it] == needle[it] }) return start
+        }
+        return -1
     }
 
     // endregion

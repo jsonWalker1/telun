@@ -726,10 +726,9 @@ private fun BridgeyApp(
                 appState = appState,
                 deviceItems = deviceItems,
                 selectedDeviceId = selection,
-                preferredDeviceId = settingsState.preferredDeviceId,
                 onSelectDevice = { selectedDeviceId = if (selection == it) null else it },
                 // Changes the legacy routed peer only; the selection is untouched.
-                onUseForFeatures = { settings.setPreferredDevice(it) },
+                onUseForFeatures = { settings.setLegacyFeaturesDevice(it) },
                 enabledFeatures = BridgeyFeature.entries.associateWith { feature ->
                     settings.isEnabled(feature, appState.sessionDeviceId) && feature !in appState.sessionRemoteOff
                 },
@@ -1159,9 +1158,11 @@ private fun SettingsScreen(
                             feature in device.offRemotely -> "Off on ${device.name}"
                             else -> null
                         }
+                        // Multi-Mac attention: this grant decides whether phone alerts may come here.
+                        val alerts = feature == BridgeyFeature.NOTIFICATIONS
                         SettingsSwitch(
-                            title = feature.title,
-                            subtitle = caption,
+                            title = if (alerts) "Show phone alerts on this Mac" else feature.title,
+                            subtitle = caption ?: if (alerts) "Notifications, calls and Now Playing appear on the Mac you're using." else null,
                             checked = globallyOn && state.deviceFeatures[device.id]?.get(feature) != false,
                             enabled = globallyOn,
                             onChanged = { onDeviceFeatureChanged(device.id, feature, it) },
@@ -1505,7 +1506,6 @@ private fun DeviceScreen(
     appState: AppState,
     deviceItems: List<DeviceListItem>,
     selectedDeviceId: String?,
-    preferredDeviceId: String?,
     onSelectDevice: (String) -> Unit,
     onUseForFeatures: (String) -> Unit,
     enabledFeatures: Map<BridgeyFeature, Boolean>,
@@ -1560,7 +1560,6 @@ private fun DeviceScreen(
             deviceItems,
             selectedDeviceId,
             appState.routedDeviceId,
-            preferredDeviceId,
         )
         // BLE CONTROL PLANE: a Mac reachable only over Bluetooth keeps its whole card (nothing disappears).
         val legacy = context.legacyFeaturesApply || context.selected?.bluetoothOnly == true
@@ -1629,17 +1628,6 @@ private fun DeviceScreen(
                         routedName = routed.name,
                         selected = context.selected,
                         transferActive = appState.transferActive,
-                        onUseForFeatures = onUseForFeatures,
-                    )
-                }
-            }
-            // The preferred Mac is offline and the selected one only stands in for it: notifications
-            // and Mac media reach no Mac until the user switches (no automatic fallback, MD-9/10).
-            context.selected?.takeIf { context.selectedStandsInForPreferred }?.let { selected ->
-                item {
-                    PreferredDeviceOfflineRow(
-                        preferredName = appState.knownDeviceNames[preferredDeviceId] ?: "another device",
-                        selected = selected,
                         onUseForFeatures = onUseForFeatures,
                     )
                 }
@@ -2065,7 +2053,8 @@ private fun formattedByteCount(context: Context, bytes: Long): String = Formatte
 
 /**
  * MD-4b: explains the compatibility routing of features that are not multi-device yet and offers
- * the explicit switch (setPreferredDevice). Selection and routing stay separate.
+ * the explicit switch (setLegacyFeaturesDevice). Selection and routing stay separate. Phone alerts
+ * are not among these features: they follow the attention Mac (Attention.kt).
  */
 @Composable
 private fun LegacyRoutingRow(routedName: String, selected: DeviceListItem?, transferActive: Boolean, onUseForFeatures: (String) -> Unit) {
@@ -2081,19 +2070,6 @@ private fun LegacyRoutingRow(routedName: String, selected: DeviceListItem?, tran
                 Text("Switching stops the file transfer in progress.", style = MaterialTheme.typography.labelSmall)
             }
         }
-    }
-}
-
-/** The preferred device is not connected: say that nothing is forwarded and offer the explicit switch. */
-@Composable
-private fun PreferredDeviceOfflineRow(preferredName: String, selected: DeviceListItem, onUseForFeatures: (String) -> Unit) {
-    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-        Text(
-            "Notifications and Mac media are set to $preferredName, which is not connected, so they are not forwarded.",
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
-        TextButton(onClick = { onUseForFeatures(selected.deviceId) }) { Text("Use ${selected.name} for these features") }
     }
 }
 

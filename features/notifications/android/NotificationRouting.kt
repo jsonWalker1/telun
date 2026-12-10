@@ -2,22 +2,11 @@ package dev.bridgey.android
 
 // NOTIFICATIONS: ONE TARGET MAC (MD-9)
 //
-// Android mirrors its notifications to exactly one Mac at a time: the preferred Mac when it is
-// eligible, else the routed one, else the first eligible Mac (user decision 2026-11-23: a preferred
-// Mac that dropped off Wi-Fi must not swallow every message; still one Mac, never all of them). When
-// the preferred Mac returns it becomes the target again: the fallback Mac's copies are cleared and the
-// preferred one is reconciled. The wire format is unchanged: the destination is the session a message
-// is sent on, the sender is the authenticated session it arrived on.
-
-/**
- * The Mac notifications go to: the preferred Mac, else the routed one, else the [current] target while
- * it is still eligible (so the fallback does not flip with the list's order), else the first eligible.
- */
-internal fun notificationTarget(preferredDeviceId: String?, routedDeviceId: String?, eligible: List<String>, current: String? = null): String? =
-    preferredDeviceId?.takeIf { it in eligible }
-        ?: routedDeviceId?.takeIf { it in eligible }
-        ?: current?.takeIf { it in eligible }
-        ?: eligible.firstOrNull()
+// Android mirrors its notifications to exactly one Mac at a time: the attention Mac (Attention.kt),
+// which notifications share with calls and Now Playing; never all of them. When the attention Mac
+// changes, the new one is reconciled and the previous one's copies are cleared. The wire format is
+// unchanged: the destination is the session a message is sent on, the sender is the authenticated
+// session it arrived on.
 
 /** Dismiss / dismissMany / action are accepted only from the current target Mac. */
 internal fun acceptsNotificationCommand(sender: String?, target: String?): Boolean = sender != null && sender == target

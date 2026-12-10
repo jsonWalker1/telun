@@ -144,9 +144,17 @@ final class MacTrustRegistry {
         return true
     }
 
-    func remove(deviceID: String) {
-        let previous = devicesByID.removeValue(forKey: deviceID)
-        if !save(), let previous { devicesByID[deviceID] = previous }
+    /// Removes the pin. True when the pin is gone from the Keychain too (or there was none); false when the
+    /// Keychain write failed, in which case the record is restored and stays trusted (B-02): the caller
+    /// must not report the device as forgotten.
+    @discardableResult
+    func remove(deviceID: String) -> Bool {
+        guard let previous = devicesByID.removeValue(forKey: deviceID) else { return true }
+        guard save() else {
+            devicesByID[deviceID] = previous
+            return false
+        }
+        return true
     }
 
     private func migrateDefaults(_ defaults: UserDefaults) {

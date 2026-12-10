@@ -101,7 +101,7 @@ internal data class AppState(
     /** Discovered devices that are neither connected nor listed under Needs attention. */
     val nearby: List<DiscoveredPeer> = emptyList(),
     val trustedDeviceIds: Set<String> = emptySet(),
-    /** Names of every device in the directory, also offline ones (e.g. the preferred Mac). */
+    /** Names of every device in the directory, also offline ones. */
     val knownDeviceNames: Map<String, String> = emptyMap(),
     /** File transfers, newest first. */
     val transfers: List<FileTransferState> = emptyList(),
@@ -134,6 +134,10 @@ internal data class AppState(
 /** Everything the projector reads, as plain values taken from the core at one moment. */
 internal data class CoreSnapshot(
     val directory: List<DeviceDirectoryEntry> = emptyList(),
+    /** Multi-Mac attention: the Mac phone alerts go to now (PairingCoordinator.attentionDeviceId). */
+    val attentionDeviceId: String? = null,
+    /** Paired devices this phone sends no phone alerts to (their notifications grant is off). */
+    val alertsOff: Set<String> = emptySet(),
     val bluetoothLinked: Set<String> = emptySet(),
     val blocked: Set<String> = emptySet(),
     val forgottenThere: Set<String> = emptySet(),
@@ -181,7 +185,7 @@ internal object AppStateProjector {
             blocked = core.blocked,
             forgottenThere = core.forgottenThere,
             identityLostThere = core.identityLostThere,
-        )
+        ).let { items -> withPhoneAlerts(items, core) }
         val routed = core.directory.firstOrNull { it.isRouted }?.deviceId
         val shown = items.map { it.deviceId }.toSet()
         return AppState(
@@ -215,6 +219,20 @@ internal object AppStateProjector {
             webHandoffTargets = core.webHandoffTargets,
             screenSharing = core.screenSharing,
         )
+    }
+
+    /** "Alerts here" / "Alerts off" on each Mac's row, only while two or more Macs are paired. */
+    private fun withPhoneAlerts(items: List<DeviceListItem>, core: CoreSnapshot): List<DeviceListItem> {
+        val macs = core.directory.count { it.isTrusted && it.platform == DevicePlatform.MACOS }
+        if (macs < 2) return items
+        return items.map { item ->
+            when {
+                item.platform != DevicePlatform.MACOS -> item
+                item.deviceId in core.alertsOff -> item.copy(alerts = PhoneAlerts.OFF)
+                item.deviceId == core.attentionDeviceId -> item.copy(alerts = PhoneAlerts.HERE)
+                else -> item
+            }
+        }
     }
 
     private fun sessionDeviceId(core: CoreSnapshot): String? = (core.pairingState as? PairingState.Connected)?.deviceId
@@ -359,7 +377,7 @@ internal class PairingActions(private val pairing: PairingCoordinator) : AppActi
 
     override fun disconnect(deviceId: String) = pairing.disconnect(deviceId)
 
-    override fun forget(deviceId: String) = pairing.forget(deviceId)
+    override fun forget(deviceId: String) { pairing.forget(deviceId) }
 
     override fun screenShows(deviceId: String?) = pairing.showTelemetry(deviceId)
 

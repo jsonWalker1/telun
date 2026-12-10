@@ -10,6 +10,8 @@ internal fun PairingCoordinator.appStateSnapshot(discovered: List<DiscoveredPeer
     val trusted = trustedDevices.value.map { it.id }
     return CoreSnapshot(
         directory = directory,
+        attentionDeviceId = attentionDeviceId(),
+        alertsOff = ids.filterNot(::phoneAlertsAllowed).toSet(),
         bluetoothLinked = bluetoothLinkedDeviceIds.value,
         blocked = blockedDeviceIds.value,
         forgottenThere = forgottenThereDeviceIds.value,

@@ -159,13 +159,16 @@ final class QrPairingResponder {
     private let isRepairable: (String) -> Bool
     private let now: () -> TimeInterval
     private let random: (Int) -> Data?
+    /// The Mac's ephemeral ECDH key for one handshake. Production: a fresh key. A test may supply a fixed one.
+    private let ephemeralKey: () -> P256.KeyAgreement.PrivateKey
 
     /// `pinnedDevice` looks a deviceId up by UUID value (§4.3). `now` must count system sleep (N9).
     init(localDeviceID: String, localName: @escaping () -> String, identityKey: @escaping () -> Data?,
          sign: @escaping (Data) -> Data?, pinnedDevice: @escaping (String) -> QrPinnedDevice?,
          isRepairable: @escaping (String) -> Bool,
          now: @escaping () -> TimeInterval = QrPairingResponder.continuousNow,
-         random: @escaping (Int) -> Data? = QrPairingResponder.secureRandom) {
+         random: @escaping (Int) -> Data? = QrPairingResponder.secureRandom,
+         ephemeralKey: @escaping () -> P256.KeyAgreement.PrivateKey = { P256.KeyAgreement.PrivateKey() }) {
         self.localDeviceID = localDeviceID
         self.localName = localName
         self.identityKey = identityKey
@@ -174,6 +177,7 @@ final class QrPairingResponder {
         self.isRepairable = isRepairable
         self.now = now
         self.random = random
+        self.ephemeralKey = ephemeralKey
     }
 
     /// Seconds on a clock that keeps counting while the Mac sleeps (CLOCK_MONOTONIC on Darwin is
@@ -272,7 +276,7 @@ final class QrPairingResponder {
         }
         // Step 8: LOCKED (the caller sets the session's mode to `qr` and cancels its generic timer).
         // Step 9: eM, nM, keys, M2 and M3.
-        let macKey = P256.KeyAgreement.PrivateKey()
+        let macKey = ephemeralKey()
         guard let macNonce = random(32), let z = Q.sharedSecret(macKey, peer: phoneKey) else {
             end(.failed)
             return .close(.failed)

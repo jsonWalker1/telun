@@ -197,11 +197,13 @@ class MediaContinuityBleTest {
         assertTrue(gone.candidates(emptyMap(), emptyMap(), allowed).releasedOverLink.isEmpty())
     }
 
-    @Test fun theTargetRuleStillNeverMovesToAnotherMac() {
+    @Test fun aMacWithNoRouteLeftIsNoMediaCandidate() {
         val ble = MediaContinuityBle()
         ble.candidates(mapOf(macA to sessionA), emptyMap(), allowed)
-        val eligible = ble.candidates(emptyMap(), emptyMap(), allowed).tokens.keys.toList() // macA fully gone, macB not a candidate
-        assertNull("preferred macA unavailable: no fallback", mediaRemoteTarget(macA, macB, eligible))
+        val eligible = ble.candidates(emptyMap(), emptyMap(), allowed).tokens.keys // macA fully gone, macB not a candidate
+        // Now Playing is on the attention Mac only while it is eligible here (PairingCoordinator.refreshMediaTarget).
+        assertFalse(macA in eligible)
+        assertFalse(macB in eligible)
     }
 
     @Test fun aStateThatDoesNotFitDropsOnlyItsArtworkAndAnythingElseTooLargeIsNotSent() {

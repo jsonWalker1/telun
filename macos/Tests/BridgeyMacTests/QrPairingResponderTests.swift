@@ -27,75 +27,7 @@ final class QrPairingResponderTests: XCTestCase {
             now: { [unowned self] in self.clock })
     }
 
-    /// The phone side of §6.5 from the phase 1 core only.
-    private final class Phone {
-        let deviceID: String
-        let name: String
-        let key: P256.Signing.PrivateKey
-        let payload: Q.Payload
-        let hsid = UUID().uuidString.lowercased()
-        private let ephemeral = P256.KeyAgreement.PrivateKey()
-        private let nonce = Data((0..<32).map { _ in UInt8.random(in: 0...255) })
-        private var context = Data(), t1 = Data(), t2 = Data(), t3 = Data(), t4 = Data(), th4 = Data()
-        private var keys: Q.Handshake?
-        private(set) var checkCode: UInt32?
-        private(set) var macName: String?
-        private(set) var sessionID: String?
-        private(set) var sessionKey: Data?
-
-        init(uri: String, deviceID: String = UUID().uuidString.lowercased(), name: String = "Pixel",
-             key: P256.Signing.PrivateKey = P256.Signing.PrivateKey(), secretOverride: Data? = nil) {
-            guard case let .payload(scanned) = Q.scan(uri) else { fatalError("bad uri") }
-            payload = secretOverride.map { Q.Payload(pid: scanned.pid, secret: $0, macID: scanned.macID, macFingerprint: scanned.macFingerprint) } ?? scanned
-            self.deviceID = deviceID
-            self.name = name
-            self.key = key
-        }
-
-        func m1() -> QrPairingMessage {
-            context = Q.context(pid: payload.pid, macID: payload.macID, macFingerprint: payload.macFingerprint, handshakeID: hsid)
-            let eP = ephemeral.publicKey.x963Representation
-            let binder = Q.EarlySecret(pairingSecret: payload.secret).binder(context: context, phoneEphemeralKey: eP, phoneNonce: nonce)
-            t1 = Q.item(0x10, eP) + Q.item(0x11, nonce) + Q.item(0x12, binder)
-            return .initiate(handshakeID: hsid, pid: payload.pid, ephemeralKey: eP, nonce: nonce, binder: binder)
-        }
-
-        /// M2 + M3 → M4 (nil when M3 does not verify).
-        func m4(_ replies: [QrPairingMessage]) -> QrPairingMessage? {
-            guard replies.count == 2, case let .response(_, eM, nM) = replies[0], case let .macAuth(_, record) = replies[1],
-                  let z = Q.sharedSecret(ephemeral, peer: eM) else { return nil }
-            t2 = Q.item(0x20, eM) + Q.item(0x21, nM)
-            let hs = Q.EarlySecret(pairingSecret: payload.secret).handshake(sharedSecret: z, th2: Q.transcriptHash(context, t1, t2))
-            keys = hs
-            guard let plain = Q.open(record, keys: hs.macToPhone, aad: Q.macAuthAAD(pid: payload.pid)),
-                  let auth = Q.parseAuthentication(plain, mac: true), Q.uuidBytes(auth.deviceID) == payload.macID,
-                  Data(SHA256.hash(data: auth.identityKey)) == payload.macFingerprint,
-                  let ik = try? P256.Signing.PublicKey(x963Representation: auth.identityKey),
-                  let sig = try? P256.Signing.ECDSASignature(derRepresentation: auth.signature),
-                  ik.isValidSignature(sig, for: Q.signatureInput(mac: true, transcriptHash: Q.transcriptHash(context, t1, t2, auth.identityItems))),
-                  Q.macEquals(Q.mac(hs.macToPhone.finishedKey, Q.transcriptHash(context, t1, t2, auth.identityItems, auth.signatureItem)), auth.finished)
-            else { return nil }
-            macName = auth.name
-            t3 = plain
-            let idP = Q.item(0x40, Data(deviceID.utf8)) + Q.item(0x41, Data(name.utf8)) + Q.item(0x42, key.publicKey.x963Representation)
-                + Q.item(0x45, Data("android".utf8))
-            let sigP = Q.item(0x43, try! key.signature(for: Q.signatureInput(mac: false, transcriptHash: Q.transcriptHash(context, t1, t2, t3, idP))).derRepresentation)
-            let finP = Q.item(0x44, Q.mac(hs.phoneToMac.finishedKey, Q.transcriptHash(context, t1, t2, t3, idP, sigP)))
-            t4 = idP + sigP + finP
-            th4 = Q.transcriptHash(context, t1, t2, t3, t4)
-            checkCode = hs.checkCode(th4: th4)
-            sessionID = hs.sessionID(th4: th4)
-            sessionKey = hs.sessionKey(th4: th4)
-            return .phoneAuth(handshakeID: hsid, record: try! Q.OneShotSealer(keys: hs.phoneToMac).seal(t4, aad: Q.phoneAuthAAD(pid: payload.pid)))
-        }
-
-        /// M5 → M6 (nil when M5 does not verify).
-        func m6(_ m5: QrPairingMessage) -> QrPairingMessage? {
-            guard case let .done(_, mac) = m5, let keys, Q.macEquals(keys.doneMac(th4: th4), mac) else { return nil }
-            let th5 = Q.transcriptHash(context, t1, t2, t3, t4, Q.item(0x50, mac))
-            return .done(handshakeID: hsid, mac: keys.donePhone(th4: th4, th5: th5))
-        }
-    }
+    private typealias Phone = QrTestPhone
 
     private func sent(_ reply: QrPairingResponder.Reply) -> [QrPairingMessage] {
         guard case let .send(messages) = reply else { XCTFail("expected send, got \(reply)"); return [] }
@@ -420,6 +352,202 @@ final class QrPairingResponderTests: XCTestCase {
         XCTAssertEqual(QrPairingNames.display("A\u{0000}B\u{200F}C\u{2066}D"), "ABCD")
         XCTAssertEqual(QrPairingNames.display(String(repeating: "x", count: 64)).count, 40)
         XCTAssertEqual(QrPairingNames.display("\u{202E}"), "Android phone")
+    }
+
+    // MARK: - M4 failing branches (M2.2, P0-1): a valid record with an invalid authentication
+
+    /// Starts an offer, runs the phone to M4 with `fault`, and returns the Mac's answer to that M4.
+    private func answerToM4(_ fault: Phone.M4Fault, deviceID: String = UUID().uuidString.lowercased(),
+                            mac: QrPairingResponder) throws -> QrPairingResponder.Reply {
+        let phone = Phone(uri: try XCTUnwrap(mac.start(mode: .new)), deviceID: deviceID)
+        let replies = sent(mac.receiveInit(phone.m1(), from: session))
+        let m4 = try XCTUnwrap(phone.m4(replies, fault: fault), "M3 must verify on the phone")
+        return mac.receive(m4, from: session)
+    }
+
+    func testAnM4WithAValidRecordButAnInvalidAuthenticationFailsAndWritesNothing() throws {
+        // Control: the same harness without a fault reaches the prompt, so each failure below is the fault's.
+        let control = responder()
+        XCTAssertEqual(try answerToM4(.none, mac: control), .send([]))
+        guard case .confirm = control.phase else { return XCTFail("control must reach the prompt: \(control.phase)") }
+
+        let faults: [(String, Phone.M4Fault)] = [
+            ("SIG_P made by another key than IK_P", .signatureByAnotherKey),
+            ("SIG_P over another transcript", .signatureOverAnotherTranscript),
+            ("FIN_P wrong", .wrongFinished),
+            ("phone deviceId in upper case (N6)", .uppercaseDeviceID),
+            ("platform macos (decision A)", .platform("macos")),
+            ("platform empty", .platform("")),
+        ]
+        for (name, fault) in faults {
+            let mac = responder()
+            XCTAssertEqual(try answerToM4(fault, mac: mac), .close(.failed), name)
+            XCTAssertEqual(mac.phase, .ended(.failed), name)
+            XCTAssertNil(mac.accept(), "\(name): there is nothing to accept")
+        }
+    }
+
+    func testAPhoneThatClaimsTheMacsOwnDeviceIdFails() throws {
+        let mac = responder()
+        XCTAssertEqual(try answerToM4(.none, deviceID: macID, mac: mac), .close(.failed))
+        XCTAssertEqual(mac.phase, .ended(.failed))
+        XCTAssertNil(mac.accept())
+    }
+
+    // MARK: - Pin write results and lifecycle edges (M2.2, P1-1, P1-2)
+
+    func testARefreshAndAReplacementResultBothEndPairedUnderTheStoredName() throws {
+        // refreshed: mode new, the same key
+        var mac = responder()
+        var id = UUID().uuidString.lowercased()
+        let key = P256.Signing.PrivateKey()
+        pins[id] = QrPinnedDevice(deviceID: id, name: "Stored name", identityKey: key.publicKey.x963Representation.base64EncodedString())
+        var phone = Phone(uri: try XCTUnwrap(mac.start(mode: .new)), deviceID: id, name: "Claimed", key: key)
+        _ = try prompt(mac, phone)
+        _ = try complete(mac, phone)
+        XCTAssertTrue(mac.pinWritten(.refreshed(deviceID: id)))
+        XCTAssertEqual(mac.phase, .paired(name: "Stored name"))
+        // After PAIRED nothing more is accepted and no second write result is taken.
+        XCTAssertNil(mac.accept())
+        XCTAssertNil(mac.decline())
+        XCTAssertEqual(mac.receive(.done(handshakeID: phone.hsid, mac: Data(count: 32)), from: session), .close(.failed))
+        XCTAssertEqual(mac.phase, .paired(name: "Stored name"), "a late message cannot undo PAIRED")
+        XCTAssertFalse(mac.pinWritten(.created(deviceID: id)), "no pending write after PAIRED")
+
+        // replaced: repair with another key
+        mac = responder()
+        id = UUID().uuidString.lowercased()
+        let oldKey = P256.Signing.PrivateKey().publicKey.x963Representation.base64EncodedString()
+        pins[id] = QrPinnedDevice(deviceID: id, name: "My Pixel", identityKey: oldKey)
+        phone = Phone(uri: try XCTUnwrap(mac.start(mode: .repair(target: id, storedName: "My Pixel", pinnedKey: oldKey))), deviceID: id)
+        _ = try prompt(mac, phone)
+        _ = try complete(mac, phone)
+        XCTAssertTrue(mac.pinWritten(.replaced(deviceID: id)))
+        XCTAssertEqual(mac.phase, .paired(name: "My Pixel"))
+    }
+
+    func testEveryInvalidationEndsALockedHandshakeWithItsOwnOutcome() throws {
+        let cases: [(QrPairingResponder.Invalidation, QrPairingResponder.Outcome)] = [
+            (.identityChanged, .identityChanged), (.targetForgotten, .targetForgotten),
+            (.sleep, .sleep), (.screenLocked, .screenLocked),
+        ]
+        for (reason, outcome) in cases {
+            let mac = responder()
+            _ = sent(mac.receiveInit(Phone(uri: try XCTUnwrap(mac.start(mode: .new))).m1(), from: session))
+            XCTAssertEqual(mac.invalidate(reason), .close(.failed), "\(reason): D4 reject before close")
+            XCTAssertEqual(mac.phase, .ended(outcome), "\(reason)")
+            XCTAssertNil(mac.accept(), "\(reason)")
+        }
+    }
+
+    func testForgettingTheTargetWhileLockedRejectsThenEndsAndAnotherDeviceChangesNothing() throws {
+        let mac = responder()
+        let id = UUID().uuidString.lowercased()
+        let key = P256.Signing.PrivateKey()
+        let pinned = key.publicKey.x963Representation.base64EncodedString()
+        pins[id] = QrPinnedDevice(deviceID: id, name: "My Pixel", identityKey: pinned)
+        let phone = Phone(uri: try XCTUnwrap(mac.start(mode: .repair(target: id, storedName: "My Pixel", pinnedKey: pinned))),
+                          deviceID: id, key: key)
+        _ = sent(mac.receiveInit(phone.m1(), from: session))
+        XCTAssertNil(mac.deviceForgotten(UUID().uuidString.lowercased()), "another device")
+        XCTAssertEqual(mac.phase, .connecting, "the locked handshake is untouched")
+        XCTAssertEqual(mac.deviceForgotten(id.uppercased()), .close(.failed), "the target, by UUID value")
+        XCTAssertEqual(mac.phase, .ended(.targetForgotten))
+    }
+
+    func testSessionEndedOnlyEndsTheLockedHandshakeAndNeverOverwritesATerminalPhase() throws {
+        var mac = responder()
+        _ = sent(mac.receiveInit(Phone(uri: try XCTUnwrap(mac.start(mode: .new))).m1(), from: session))
+        mac.sessionEnded(otherSession)
+        XCTAssertEqual(mac.phase, .connecting, "another session ending changes nothing")
+        mac.sessionEnded(session)
+        XCTAssertEqual(mac.phase, .ended(.failed))
+
+        mac = responder()
+        _ = try prompt(mac, Phone(uri: try XCTUnwrap(mac.start(mode: .new))))
+        _ = mac.decline()
+        mac.sessionEnded(session)
+        XCTAssertEqual(mac.phase, .ended(.declined), "a terminal phase keeps its outcome")
+    }
+
+    func testAcceptAndDeclineDoNothingOutsideTheirPhase() throws {
+        let mac = responder()
+        let uri = try XCTUnwrap(mac.start(mode: .new))
+        XCTAssertNil(mac.accept())
+        XCTAssertNil(mac.decline())
+        guard case .showing = mac.phase else { return XCTFail("showing expected, got \(mac.phase)") }
+
+        let phone = Phone(uri: uri)
+        let replies = sent(mac.receiveInit(phone.m1(), from: session))
+        XCTAssertNil(mac.accept(), "before M4")
+        XCTAssertNil(mac.decline(), "before M4")
+        XCTAssertEqual(mac.phase, .connecting)
+
+        XCTAssertEqual(mac.receive(try XCTUnwrap(phone.m4(replies)), from: session), .send([]))
+        XCTAssertNotNil(mac.accept())
+        XCTAssertNil(mac.accept(), "a second accept")
+        XCTAssertNil(mac.decline(), "decline after accept")
+        XCTAssertEqual(mac.phase, .finishing)
+    }
+
+    // MARK: - Exact timer boundaries (M2.2, P1-3)
+
+    func testTheOfferLifetimeIsInclusiveOfExactlyOneHundredTwentySecondsForM1AndTick() throws {
+        // exactly 120 s: still valid for M1 and for tick
+        clock = 1_000
+        var mac = responder()
+        var uri = try XCTUnwrap(mac.start(mode: .new))
+        clock = 1_120
+        XCTAssertNil(mac.tick())
+        guard case .showing = mac.phase else { return XCTFail("still showing at exactly 120 s: \(mac.phase)") }
+        XCTAssertEqual(sent(mac.receiveInit(Phone(uri: uri).m1(), from: session)).count, 2)
+
+        // just past 120 s: expired for M1 ...
+        clock = 1_000
+        mac = responder()
+        uri = try XCTUnwrap(mac.start(mode: .new))
+        clock = 1_120.001
+        XCTAssertEqual(mac.receiveInit(Phone(uri: uri).m1(), from: session), .close(.expiredOrUnknown))
+        XCTAssertEqual(mac.phase, .ended(.expired))
+
+        // ... and for tick
+        clock = 1_000
+        mac = responder()
+        _ = mac.start(mode: .new)
+        clock = 1_120.001
+        XCTAssertNil(mac.tick())
+        XCTAssertEqual(mac.phase, .ended(.expired))
+    }
+
+    func testEachStepTimerFiresExactlyAtItsDeadlineAndNotBefore() throws {
+        // M4: 15 s after the lock
+        clock = 1_000
+        var mac = responder()
+        _ = sent(mac.receiveInit(Phone(uri: try XCTUnwrap(mac.start(mode: .new))).m1(), from: session))
+        clock = 1_014.999
+        XCTAssertNil(mac.tick())
+        XCTAssertEqual(mac.phase, .connecting)
+        clock = 1_015
+        XCTAssertEqual(mac.tick()?.reply, .close(.failed))
+
+        // the Mac user: 120 s after M4 was accepted by the Mac's checks
+        clock = 1_000
+        mac = responder()
+        _ = try prompt(mac, Phone(uri: try XCTUnwrap(mac.start(mode: .new))))
+        clock = 1_119.999
+        XCTAssertNil(mac.tick())
+        clock = 1_120
+        XCTAssertEqual(mac.tick()?.reply, .close(.failed))
+
+        // M6: 130 s after the Mac's Accept
+        clock = 1_000
+        mac = responder()
+        _ = try prompt(mac, Phone(uri: try XCTUnwrap(mac.start(mode: .new))))
+        _ = mac.accept()
+        clock = 1_129.999
+        XCTAssertNil(mac.tick())
+        clock = 1_130
+        XCTAssertEqual(mac.tick()?.reply, .close(.failed))
     }
 
     // MARK: - Coordinator rules (§7.1, §7.3)
