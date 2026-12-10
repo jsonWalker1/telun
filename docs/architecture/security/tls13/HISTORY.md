@@ -30,6 +30,8 @@ dates of the work. Evidence labels as in the README ([OBS] = observed in a spike
 | 2026-12-10 | **P9 round 1**: hardware signing 3–5 ms, listener flood, reserved slice, idle connections | Without a reserved slice two flooding sources blocked a real dial 4 of 4; with 2 of 6 reserved 0 of 4; no `hello` timeout held 300 idle connections at ≈ 68 KB each; [P9_MEASUREMENTS.md](P9_MEASUREMENTS.md) |
 | 2026-12-10 | **P9 round 2**: IPv6 budget keying, CPU on both platforms | Keying by the /64 alone refused the real phone (0 of 4) because a home LAN is one /64; known-by-address + unknown-by-/64 worked (4 of 4); handshakes still cost the phone 10–18 % of a core under a defended flood; [P9_MEASUREMENTS.md](P9_MEASUREMENTS.md) §6–9 |
 | 2026-12-10 | **P9 round 3**: admission before the TLS handshake; NAT burst attempted | Mac CPU ≈ 5 % → < 1 % of a core under flood with admission; handshakes reaching the phone ≈ 5× fewer; the phone CPU was **not** measured (weak Wi-Fi); the NAT burst, repeated with an unlocked phone, gave 5 of 8 dials at a per-source limit of 5 and 8 of 8 at 8 and 10, so known sources get 10 ([P9_MEASUREMENTS.md](P9_MEASUREMENTS.md) §10–11) |
+| 2026-12-10 | P9 closed as a completed measurement with explicit limitations; follow-up scenarios moved to the backlog (TLS-23 to TLS-27); **production interface design** | [P9_MEASUREMENTS.md](P9_MEASUREMENTS.md) §12; [interfaces.md](interfaces.md): sans-I/O core, ports, machines, budget/admission, `SecureChannel`, adapters, test plan, phasing |
+| 2026-12-10 | **`interfaces.md` draft 2** after the owner's architecture decisions | module boundary (Gradle module + SwiftPM target under `core/connection/tls-auth`), non-interactive signing with classified outcomes, no persistence of known sources, limiter redesigned as charge-on-signature / release-on-success so a NAT burst passes after a restart without any address privilege; facts, decisions and discrepancies separated (§11) |
 
 ## Decisions and why
 
@@ -63,6 +65,8 @@ Kept on purpose; each of these cost time or would have misled.
 - **The reviewer's own recommendation needed correcting:** `/64` keying for the per-source budget (review F3) refused the real phone in the first IPv6 test; the corrected rule is in `wire.md` §7 (P9 round 2).
 
 - **Round 3: one measurement did not work and is not claimed** (the phone CPU under a flood: the Wi-Fi link throttled the flood and the sampling missed it). The NAT burst first failed because a locked screen cut the app's network after 3–4 dials and was repeated successfully with an unlocked phone.
+
+- **A claim about Kotlin in the first draft of `interfaces.md` was wrong** (that a `sealed interface` implemented in one file cannot be implemented elsewhere); sealed only requires the same package and module. Found while re-reading the text against the repository's module layout, corrected: the compile-time boundary needs a separate module, otherwise a scan test and review.
 
 ## Open at this point (2026-12-10)
 
