@@ -36,7 +36,7 @@ Verified facts [V]: `core/README.md` places "do we have an authenticated session
 `Package.swift` has one executable target and one test target, both with `path: "."` and a computed `exclude`, so a new library target under `core/...` is excluded from them automatically (`everythingExcept`) and the manifest
 header requires the lists to stay in sync with `android/app/build.gradle.kts`.
 
-### 2.1 Visibility: what each platform really enforces [V from language rules, to be proven by a failing-compile test in Phase A]
+### 2.1 Visibility: what each platform really enforces [Swift: proven by a failing-compile test; Kotlin: source scan only, see §12]
 
 | Question | Swift (separate SwiftPM target) | Kotlin (separate Gradle module) |
 |---|---|---|
@@ -87,7 +87,7 @@ public protocol TimerPort { func schedule(after: TimeInterval, _ fire: @escaping
 class PinnedPeer(val deviceId: String, val identityKey: ByteArray)
 interface PinDirectory { fun pinnedPeer(deviceId: String): PinnedPeer? }
 interface RevocationView { fun isRevocationPending(deviceId: String): Boolean }
-fun interface MonotonicClock { fun nowNanos(): Long }
+fun interface MonotonicClock { fun nowSeconds(): Double }   // implemented: seconds, like the Swift TimeInterval
 enum class SignInteraction { FORBIDDEN, ALLOWED }
 sealed interface SignOutcome {
     class Signed(val der: ByteArray) : SignOutcome
@@ -111,15 +111,30 @@ Requirements (owner): authentication must never raise a system dialog; if the ke
 | Mac `MacIdentity.sign` returns `String?` and Android `TelunIdentityKey.sign` returns a `String`; neither classifies a failure | **required additive change** (below) |
 | Mac can fall back to `SoftwareIdentityKey` when the Secure Enclave is unavailable **at creation** (existing behaviour) | the signing port adds **no** fallback of its own: `sign` uses the key that is currently loaded and never selects, creates or switches to another key |
 
-**Required additive change to the production identity classes (NOT made in Phase A, needs the owner's approval because it touches the identity classes):**
+**Implemented additive change to the production identity classes (2026-12-10, owner approval; no key, format, storage, Trust Registry or pairing change):**
 
-| | Mac `MacIdentity` | Android `TelunIdentityKey` implementations |
+| | macOS | Android |
 |---|---|---|
-| New method | `signNonInteractive(_ data: Data) -> IdentitySignOutcome` | `signNonInteractive(data: ByteArray): IdentitySignOutcome` |
-| Mapping [P, to be validated on hardware] | key not loaded or Keychain not yet available (`isAvailable == false`, `reloadIfUnavailable`) → `temporarilyUnavailable`; a thrown error that names user interaction (`LAError.interactionNotAllowed`, `errSecInteractionNotAllowed` with the device locked [U: ambiguous], `errSecAuthFailed`) → `userInteractionRequired`; missing/invalid key → `permanentFailure` | `UserNotAuthenticatedException` → `userInteractionRequired`; `KeyPermanentlyInvalidatedException`, `UnrecoverableKeyException`, `InvalidKeyException` → `permanentFailure`; `ProviderException` / `KeyStoreException` / `SignatureException` while the Keystore is busy → `temporarilyUnavailable` |
-| Guarantee | the existing `sign` is untouched; the new method calls the same signing primitive once, never retries, never prompts, never selects another key | same |
+| API | `MacIdentity.signNonInteractive(_:) -> IdentitySignOutcome`; `TelunIdentityKey.signatureNonInteractive(for:)` (default = `signature(for:)`); `SecureEnclaveIdentityKey.signNonInteractively(key:data:)` | `TelunIdentityKey.signNonInteractive(data): IdentitySignOutcome` (default method); `IdentitySigning.classify/sign` |
+| How a prompt is excluded | the Secure Enclave key is re-opened **for that one call** with an `LAContext` whose `interactionNotAllowed` is true; the stored reference, the access policy and the key are untouched | Android Keystore never shows a dialog by itself: a key that needs the user throws, which is the refusal (`UserNotAuthenticatedException`) |
+| No fallback, no loop | one attempt per call, no retry, no second key; without a loaded key the outcome is derived from `MacIdentity.status` only and nothing is created, replaced or written | one attempt per call; no other key |
+| Existing `sign` | unchanged | unchanged |
 
-The mapping tables above are a proposal: the exact error codes must be validated against the lab protocol (`MAC_KEY_AUTH_LAB_PROTOCOL.md`, where `interactionNotAllowed` probes were found invalid) before the change is made.
+**Error mapping and its evidence (this replaces the earlier proposal, which was wrong in one row):**
+
+| Platform error | Outcome | Evidence |
+|---|---|---|
+| macOS LocalAuthentication `-1004` (`LAError.notInteractive`) from a Secure Enclave key that requires user presence, non-interactive context | `userInteractionRequired` | **OBSERVED** on this Mac (macOS 27.0.1): the call returned at once, no dialog (lab `2026-12-nonint-sign`; the repository test `testRealSecureEnclaveKeyThatNeedsTheUserIsRefusedWithoutAPrompt` repeats it on every Mac with a Secure Enclave) |
+| macOS `NSOSStatus -25308` (`errSecInteractionNotAllowed`, "unable to sign digest") from a Secure Enclave key while the Mac was locked | `temporarilyUnavailable(keyStoreLocked)` | **OBSERVED** (lab M8, key policy WhenUnlocked, 7 probes). **The earlier draft mapped this code to `userInteractionRequired`: that was wrong**, the observation shows a locked key store, which clears by itself |
+| macOS identity-policy key (`AfterFirstUnlock`, no user presence) with the non-interactive context | signs normally | **OBSERVED** (lab and test `testRealSecureEnclaveIdentityPolicyKeyIsNotAffectedByTheNonInteractiveContext`) |
+| macOS `MacIdentity.status` `.unavailable` / `.lost` / `.unreadable` / `.conflict` without a loaded key | temporary(`notYetAvailable`) / permanent(`keyMissing`) / permanent(`keyInvalidated`) ×2 | automated test with a scripted Keychain; the states are the existing ones |
+| other LocalAuthentication codes (`-2` and the rest) | `userInteractionRequired` | **not observed**, mapped by policy (any LocalAuthentication error means the key wants the user) |
+| `IdentityKeyError.malformed` / `.enclaveRefused`, `CryptoKitError` key-size errors | permanent / temporary / permanent | **not observed**, mapped by policy |
+| Android `UserNotAuthenticatedException` | `userInteractionRequired` | **OBSERVED** on a Samsung S23 Ultra with an authentication-window key (key-window spike, `KEY_USE_LIMITATION_DESIGN.md` §12); the identity key in production has no such window, so it does not occur today |
+| Android `KeyPermanentlyInvalidatedException`, `InvalidKeyException`, `UnrecoverableKeyException`, `NullPointerException` (missing alias) | permanent | **not observed** (documented API behaviour), JVM tests with simulated exception objects only |
+| Android `ProviderException`, `KeyStoreException`, `SignatureException`, any unknown error; macOS unknown errors | `temporarilyUnavailable(hardwareBusy)` | **policy**: an unknown error is temporary because the planner bounds it by the key-failure cap (a misclassified permanent error costs a few attempts, never an endless loop) |
+
+What the tests prove, per label: **real hardware (this Mac)** rows are automated tests that use the Secure Enclave of the Mac that runs them and are skipped on a Mac without one; **simulated** rows build error objects of the observed shape and prove only the classification; the Android JVM tests cannot touch Keystore, so they prove the classification and the call discipline and **not** the behaviour of Keystore. The remaining Android and macOS states need the hardware procedure in [hardware-tests/non-interactive-signing.md](hardware-tests/non-interactive-signing.md).
 
 ## 4. Core types
 
@@ -192,7 +207,7 @@ authenticate (he does not hold a pinned identity key) only ever accumulates char
 | Global budget exhausted | refusal is silent (wire.md §6); known sources still have the reserved slice; legitimate peers retry by backoff |
 
 **Contracts:** `SigningBudget.reserve(address) -> SigningPermit?`, `SigningPermit.settle(authenticated:)` (idempotent, a permit that is dropped without settling counts as failed), `KnownSources` (in memory, TTL, `markAuthenticated`, `isKnown`, **no
-persistence API**), `ListenerAdmission.decide(address, pending: PendingCounts) -> AdmissionDecision` (used by the adapter **before** TLS). `SigningBudget` and `ListenerAdmission` share one `SourceKey` function so they cannot disagree.
+persistence API**), `ListenerAdmission.admit(address) -> AdmissionDecision` (`admit(ticket)` or `refuseBeforeTLS(reason)`; the ticket's `release()` ends the pending accounting, so the limiter owns the pending counts; used by the adapter **before** TLS). `SigningBudget` and `ListenerAdmission` share one `SourceKey` function so they cannot disagree.
 
 **Status [U]:** the charge-and-release rule was **not** measured in P9 (P9 validated the known-source reserve and the burst numbers). It is a design change made for the owner's requirement and is validated only by unit tests with a fake
 clock until backlog TLS-27 repeats the P9 scenarios on the production code. The 40 per window for known sources is an assumption of this design.
@@ -221,7 +236,7 @@ public protocol ReconnectPlanner {
 }
 ```
 
-Rules: a bad signature never creates a permanent state (F1); backoff `min(2^n, 30) s` as today, **plus jitter**; `userInteractionRequired` → `waitForKeyStateChange` (nothing to retry); `temporarilyUnavailable` is retried by the backoff but
+Key block state (implemented 2026-12-10): the planner remembers `keyNeedsUserInteraction` (wait), a permanent key failure and the consecutive-failure cap (stop); **late results of attempts that were already in flight do not resume retries**, key failures are not counted while blocked, failures that are not about the key (network) are unaffected, and `keyStateChanged()` / `authenticated(peer:)` are idempotent, so duplicate unlock notifications re-arm exactly once. Rules: a bad signature never creates a permanent state (F1); backoff `min(2^n, 30) s` as today, **plus jitter**; `userInteractionRequired` → `waitForKeyStateChange` (nothing to retry); `temporarilyUnavailable` is retried by the backoff but
 after `maxConsecutiveKeyFailures` (default 5) in a row the planner returns `stop` until `keyStateChanged()` (no infinite signing requests); `permanentFailure` → `keyFailed`, no retry; the signer is called **once per handshake** and the
 machine never re-requests a signature; no fallback to another key at any layer.
 
@@ -247,7 +262,7 @@ decision point, so a forget between two checks cannot produce a signature or an 
 | Signer outcomes | `userInteractionRequired`, `temporarilyUnavailable`, `permanentFailure` on both sides; exactly one `sign` call per handshake; no second request |
 | Failure classes / planner | bad signature at endpoint A then real acceptor at B connects; permanent only from local facts; backoff reset only after `ok`; jitter bounds; consecutive key failures → `stop` → `keyStateChanged` re-arms; `userInteractionRequired` → `waitForKeyStateChange` |
 | Limiter | fake clock: charge-and-release; NAT burst of 8 from an unknown source at a restart state passes; concurrent unresolved above the cap deferred; attacker never releases; global exhaustion; reserved slice only for known; pending caps (total and per source); IPv6 /64 key for unknown, full address for known; known TTL; no persistence API exists; claimed identity grants nothing; timeouts (hello, handshake, silent-close deadline) |
-| Boundary | `SecureChannel` cannot be constructed outside its file/module: a **failing-compile** check in each language and a source-scan test; no handler runs before `ok` |
+| Boundary | `SecureChannel` cannot be constructed outside its file/module: a **failing-compile** check in Swift (done) and a source-scan test in both languages (Kotlin has **no** failing-compile check); no handler runs before `ok` |
 | Not in Phase A | adapters, hardware keys, network, production reconnect, the non-interactive identity methods (§3.1) |
 
 ## 9. Phasing
@@ -263,6 +278,8 @@ decision point, so a forget between two checks cannot produce a signature or an 
 
 Phase A does **not**: change the production transport; switch any production connection to TLS; change QR pairing; change the Trust Registry; change or regenerate identity keys; implement production TLS adapters; remove the current
 encryption; change Durable Forget beyond the contracts the machines read (`RevocationView`). It is not committed without a separate evaluation and the owner's agreement.
+
+**Exception approved by the owner on 2026-12-10:** the additive non-interactive signing methods of `MacIdentity` and `TelunIdentityKey` (section 3.1). It changes no key, no key format, no storage, no access policy beyond the non-interactive call, no Trust Registry and no pairing. Everything else of the fence stands.
 
 ## 11. Facts, decisions and open questions
 
@@ -282,3 +299,48 @@ a successful `tls.auth`; P9 values as default **configuration**; phase A fence o
 
 **Open questions:** (1) validation of the error mapping in §3.1 on hardware; (2) is 40 per window the right finite limit for known sources, and does charge-and-release hold under real load (TLS-27); (3) deviceId self-certifying (wire.md §5, F8); (4) logging policy and a debug-build scan test; (5) monotonic clock source per platform;
 (6) IPv6 on the Android listener (TLS-23); (7) when the key-use policy (SP-03) is unfrozen; (8) update of `core/connection/README.md` and the protocol documents (discrepancy 1).
+
+## 12. Status of the implementation (2026-12-10)
+
+Labels used below: **implemented** (code exists), **automated** (an automated test passes), **hardware** (observed on real hardware, say which), **proposed** (design only), **unmeasured**, **open risk**.
+
+| Item | Status |
+|---|---|
+| Core: configuration, ports, addresses, frame codec, signed context, `KnownSources` / `SigningBudget` / `SigningPermit` / `ListenerAdmission`, failure classes, planner, acceptor and dialer machines, driver, `SecureChannel`, minimal `ApplicationRouter` | implemented; automated (Swift 112 tests, Kotlin 110 tests, 0 failures) |
+| Module boundary | Swift target `TelunTlsAuth`, Gradle module `:core:tls-auth`; Swift: compiler refusal proven by a failing-compile test on the built module (automated); Kotlin: sealed interface + private implementation + source scans (automated), **no compiler-enforced boundary inside the module** (open risk) |
+| Charge-and-release | implemented; automated with a fake clock and parallel callers (section 13); **unmeasured** under load, real timing, NAT or IPv6 in the field (TLS-27) |
+| Limit values (P9 defaults, known-source admission 40) | configuration; the 40 is an **unmeasured working assumption**, not approved |
+| Non-interactive signing in `MacIdentity` / `TelunIdentityKey` | implemented; automated (macOS 11 tests, of which 4 use the real Secure Enclave; Android 7 JVM tests); hardware: macOS `-1004` and `-25308` observed, Android `UserNotAuthenticatedException` observed in a spike; other mappings **not observed**, procedure in `hardware-tests/non-interactive-signing.md` |
+| Adapters, leaf factories, `TlsConnectionRegistry`, integration, production listener/dialer | **not implemented** (out of scope, §10) |
+| Production transport, QR pairing, Trust Registry, identity keys and storage | unchanged |
+
+Manifest changes outside the new directories: `Package.swift` (one library target and one test target), `android/settings.gradle.kts` (one include and one `projectDir`), `.gitignore` (`core/**/build/`).
+Deviations of the implementation from the sketches: Kotlin clock and timers use seconds (`nowSeconds`, `afterSeconds`); the limiter owns the pending counts through `AdmissionTicket`; the machines, codec, context and verifier are `internal`; ids are 1 to 128 printable ASCII bytes (an open value of wire.md §5, fixed here as a proposal).
+
+Boundary enforcement in detail: Swift: `final` class, `fileprivate` initializer, separate target; a test compiles Swift snippets against the built module and requires the compiler to refuse `SecureChannel.init` ("inaccessible") and a subclass ("final"); if its control program does not compile the test is skipped, not passed.
+Kotlin: other modules cannot implement the sealed interface; inside the module a file of the same package could, so the rule rests on scan tests and review. **Possible tightening, not done:** declare `SecureChannel` as an `abstract class` with a private constructor and the implementation as a nested class, which makes a second subclass a compile error inside the module too; the factory would still be reachable from the module, so the scan test stays. A further step (moving the authenticator into its own module) was judged a larger restructuring than this phase warrants.
+
+## 13. Audit of charge-and-release and the TLS-27 revalidation scenarios
+
+Audit of the eight points (tests `LimiterAuditTests` / `LimiterAuditTest`, fake clock, parallel callers):
+
+| Point | Finding |
+|---|---|
+| 1. Charge taken atomically before the signature | the machine reserves under the budget's lock and only then emits `requestSignature`; test: at the moment the signer is asked the charge exists |
+| 2. Parallel handshakes cannot get past the limit | 400 racing reservations from one unknown source grant exactly 5; 200 racing sources grant exactly 10 (the unknown share of the global budget); 2000 racing reserve+settle leave no leak |
+| 3. Released exactly once | `settle` is idempotent, first call wins; a double settle never releases another permit's charge; a charge that expired is not released again by a late success |
+| 4. Failed, interrupted or duplicate handshakes do not damage the budget | timeout, EOF, revocation and a refusing signer all keep the charge and never mark the address known; an abandoned machine (dropped without any event) keeps its charge until the window expires |
+| 5. Exceptions and early termination | every termination path inside the machine settles as failed; **a permit that is never settled counts as failed** (a design rule, tested) |
+| 6. Success is not unlimited pre-authentication signing | an authenticated source can have at most `knownPerSource` (10) unresolved signatures per window (tested through the machine) |
+| 7. Reserved capacity is not obtainable by claiming an identity | 14 unknown addresses with a valid pinned `hello` obtain exactly 10 signature requests: only the general share (G − R) |
+| 8. Same-address attacker | **open risk, documented and tested as a known limitation**: an attacker behind the legitimate peer's address can use up its per-source allowance and the peer is refused until the window passes |
+
+What these tests **prove**: the accounting rules of the pure limiter and the machines, including parallel callers within one process, with a fake clock. What they **do not prove**: behaviour under real network load or real timing, other schedulers and memory models than the two test runs, NAT in the field, IPv6 /64 on real networks, the effect of the pre-TLS admission on real connection handling, energy, or that 10 / 5 / 20 / 40 are the right numbers.
+
+TLS-27 scenarios (to repeat on the production implementation, on a Samsung S23 Ultra and a Mac, later on a second Android vendor and API 31/32): (1) cost of a hardware signature and a throw-away leaf; (2) unbudgeted flood versus defended flood, CPU and signatures actually produced; (3) two flooding sources against a real known peer, with and without the reserved slice;
+(4) charge-and-release: burst of 8 sequential dials from an unknown source right after a restart, expected 8 of 8 (P9 measured 8 of 8 only for the earlier design); (5) the same burst while an attacker holds the per-source allowance from the same address (expected refusal, the documented risk); (6) concurrent legitimate dials above the per-source cap, expected deferral and success on retry;
+(7) IPv6: three attacker addresses in the peer's /64, expected the peer succeeds because a known source is keyed by its full address; (8) 300 idle pre-authentication connections, expected cap and timeout instead of 68 KB each held forever; (9) a restart during a flood: the known set is empty, the legitimate peer competes in the unknown share (documented); (10) known-source admission 40 per window: measure whether a legitimate reconnect storm ever reaches it.
+
+## 14. Open items
+
+Adapters and leaf factories; validation of the unobserved error mappings on hardware; a compiler-level boundary in Kotlin (optional tightening above); the update of `core/connection/README.md` and the protocol documents when the migration begins; wire-level negative frame vectors (TLS-16); deviceId self-certifying (wire.md §5); logging policy; monotonic clock source per platform; IPv6 on the Android listener (TLS-23).
