@@ -90,7 +90,7 @@ final class MacTrustRegistryTests: XCTestCase {
         XCTAssertNil(registry.device(other))
     }
 
-    // MARK: - Forget reliability (B-02 of docs/qr-pairing-v2/V1_BASELINE_ANALYSIS.md)
+    // MARK: - Forget (the B-02 rollback rule was superseded by N4; see TrustLifecycleTests for failure paths)
 
     func testRemoveDeletesThePinAndReportsSuccess() {
         let registry = memoryRegistry()
@@ -100,67 +100,6 @@ final class MacTrustRegistryTests: XCTestCase {
         XCTAssertNil(registry.identityKey(for: id))
         XCTAssertNil(registry.device(id))
         XCTAssertEqual(registry.deviceIDs, [])
-    }
-
-    func testAFailedKeychainWriteKeepsThePinAndReportsFailure() {
-        var fail = false
-        let registry = memoryRegistry(failing: { fail })
-        let id = UUID().uuidString.lowercased()
-        XCTAssertTrue(registry.remember(deviceID: id, name: "Pixel", identityKey: keyA))
-        XCTAssertTrue(registry.updateMetadata(deviceID: id, name: "Pixel", platform: "android", deviceType: "phone",
-                                              protocolVersion: 1, lastSeen: Date()))
-        let before = registry.device(id)
-
-        fail = true
-        XCTAssertFalse(registry.remove(deviceID: id), "Forget must not report success while the pin remains")
-
-        XCTAssertEqual(registry.identityKey(for: id), keyA, "the pin is still trusted")
-        XCTAssertEqual(registry.device(id), before, "every field of the record is back")
-        XCTAssertEqual(registry.deviceIDs, [id])
-    }
-
-    func testForgetCanBeRepeatedAfterAFailure() {
-        var fail = false
-        let registry = memoryRegistry(failing: { fail })
-        let id = UUID().uuidString.lowercased()
-        XCTAssertTrue(registry.remember(deviceID: id, name: "Pixel", identityKey: keyA))
-        fail = true
-        XCTAssertFalse(registry.remove(deviceID: id))
-        fail = false
-        XCTAssertTrue(registry.remove(deviceID: id))
-        XCTAssertNil(registry.identityKey(for: id))
-    }
-
-    func testAFailedRemovalDoesNotTouchOtherPins() {
-        var fail = false
-        let registry = memoryRegistry(failing: { fail })
-        let id = UUID().uuidString.lowercased()
-        let other = UUID().uuidString.lowercased()
-        XCTAssertTrue(registry.remember(deviceID: id, name: "Pixel", identityKey: keyA))
-        XCTAssertTrue(registry.remember(deviceID: other, name: "Galaxy", identityKey: keyB))
-        fail = true
-        XCTAssertFalse(registry.remove(deviceID: id))
-        XCTAssertEqual(registry.identityKey(for: other), keyB)
-        XCTAssertEqual(registry.deviceIDs, [id, other])
-    }
-
-    func testRemovingADeviceThatIsNotPinnedIsNotAFailure() {
-        let registry = memoryRegistry(failing: { true })
-        XCTAssertTrue(registry.remove(deviceID: UUID().uuidString.lowercased()))
-    }
-
-    func testTheDeviceRegistryPropagatesTheOutcomeOfForget() {
-        var fail = false
-        let trust = memoryRegistry(failing: { fail })
-        let devices = DeviceRegistry(trust: trust)
-        let id = UUID().uuidString.lowercased()
-        XCTAssertTrue(devices.remember(deviceID: id, name: "Pixel", identityKey: keyA))
-        fail = true
-        XCTAssertFalse(devices.forget(id))
-        XCTAssertEqual(devices.evaluate(deviceID: id, identityKey: keyA), .trusted, "still pinned")
-        fail = false
-        XCTAssertTrue(devices.forget(id))
-        XCTAssertEqual(devices.evaluate(deviceID: id, identityKey: keyA), .unknown)
     }
 
     func testOnlyAQrPinWriteSetsTheVerifiedPlatform() {

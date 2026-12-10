@@ -584,7 +584,7 @@ writing, and reports `failed` otherwise. `refreshed` means `newPin` has the key 
 same step. The lookup is by UUID value (E3); an existing pin keeps its stored deviceId string.
 - Mac: one step on the main queue; the Keychain write result is checked and the in-memory state
   rolled back on failure.
-- Android: under `trustLock` (the lock that also guards Forget and legacy completion), written with
+- Android: under `TrustTransactions.lock` (the lock that also guards Forget, through `underLock`, and legacy completion), written with
   `SharedPreferences.commit()` and its result checked (never `apply()`).
 - `DeviceRegistry.remember` (which refuses rebinding) stays the only writer for legacy refreshes;
   `MacTrustRegistry.remember` is never called directly for QR.
@@ -689,7 +689,7 @@ in a QR session fails the session instead of being dropped. The gate's inputs gr
 
 - A QR session stays **unidentified** until PAIRED. While in mode `qr` it is excluded from the
   generic pending timeout, the Android 30 s watchdog and `identify()`.
-- At PAIRED, in **one step** (Mac: one main-queue block; Android: under `trustLock`):
+- At PAIRED, in **one step** (Mac: one main-queue block; Android: under `TrustTransactions.lock`):
   1. `replacePin` (§6.4); on failure FAILED, nothing else happens;
   2. every other session of that deviceId — connected, pending, or held in `CompletionGate` — is
      ended without reconnect, so no older session can complete afterwards against the new pin;
@@ -704,7 +704,7 @@ in a QR session fails the session instead of being dropped. The gate's inputs gr
      of the session ("didn't finish"); afterwards it sends its own `features.update` as usual.
 - Legacy completion stays fail-closed: the Mac's legacy `saveTrust` must check its result and not
   mark a session connected when the write failed (R3-7); Android already re-checks
-  `evaluate == trusted` under `trustLock`.
+  `evaluate == trusted` under `TrustTransactions.lock`.
 - Re-pairing a currently connected phone (same key) ends in exactly one connected session.
 
 ### 7.3 Connection limits (M1, M2, N4)
@@ -1129,7 +1129,7 @@ implementation and its tests (security review 3 follows).
 | N12 | Info | No size limit for M4; `qrpair.done` used for M5 and M6; tag order 0x45 before 0x43; "no longer trusts this phone" promises more than the phone knows | Size limit, distinct kinds considered, text fixed (§10.5) |
 
 Revision 4 makes each of them normative: N1 §6.4 "Legacy writes"; N2 §6.5, §7.2, §7.3, §6.4
-(`replacePin` with `commit()` under `trustLock`); N3 §6.3; N4 §7.3, §6.5; N5 §4.1, §7.4
+(`replacePin` with `commit()` under `TrustTransactions.lock`); N3 §6.3; N4 §7.3, §6.5; N5 §4.1, §7.4
 (implemented in phase 1); N6 §4.3, §6.4 step 1–2 (implemented for `ID_P` in phase 1); N7 §7.4; N8
 §10.1; N9 §6.1, §6.2; N10 §7.4; N11 §7.4, §6.0 R7; N12 §4.1, §4.3, §10.5. `qrpair.done` stays one kind
 for M5 and M6, separated by role and state (§7.1).

@@ -1,9 +1,10 @@
 package dev.bridgey.android
 
 /**
- * The three places where the phone's pins change under one lock (M2.3c): the QR pin write, Forget and
- * the completion guard. The code is moved out of PairingCoordinator unchanged, in the same order, so that
- * the real logic can be called from a JVM test without a coordinator. The lock is owned here and nowhere else.
+ * The places where the phone's pins change under one lock (M2.3c): the QR pin write and the completion guard
+ * run here; Forget (Durable Forget, N4) is run by the coordinator inside [underLock], so that it is serialised
+ * with them. The code was moved out of PairingCoordinator so that the real logic can be called from a JVM test
+ * without a coordinator. The lock is owned here and nowhere else.
  */
 internal class TrustTransactions(private val registry: DeviceRegistry) {
     /** Guards a pin's check-and-write against Forget (was PairingCoordinator.trustLock). */
@@ -30,8 +31,11 @@ internal class TrustTransactions(private val registry: DeviceRegistry) {
         return true
     }
 
-    /** Under the lock: a reconnect completing at this moment cannot pin the device again. True when the pin is gone. */
-    fun forget(deviceId: String): Boolean = synchronized(lock) { registry.forget(deviceId) }
+    /**
+     * Runs [block] under the trust lock: a reconnect completing at this moment cannot pin the device again.
+     * N4's Forget (recording the revocation, cleaning and re-reading the stores) runs inside it.
+     */
+    fun <T> underLock(block: () -> T): T = synchronized(lock) { block() }
 
     /**
      * The check and the write of a completing session are one step under the lock, against a Forget in

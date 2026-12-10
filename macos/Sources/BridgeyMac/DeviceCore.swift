@@ -109,6 +109,27 @@ final class DeviceRegistry {
     }
 
     var trustedDeviceIDs: Set<String> { trust.deviceIDs }
+
+    /// N4: non-nil while the trust state or the revocation record cannot be read. No device is trusted then.
+    var trustLock: TrustLock? { trust.lock }
+
+    /// The trusted set ONLY when it is known. nil means unknown (unreadable): consumers that prune, migrate or
+    /// mark something done on the strength of this set must do nothing then. An empty set here is a real "no
+    /// trusted device" (F1).
+    var knownTrustedDeviceIDs: Set<String>? { trust.lock == nil ? trust.deviceIDs : nil }
+
+    /// The revocation record with its three states (`unreadable` is never `empty`).
+    func revocationState() -> RevocationState { trust.revocationState() }
+
+    /// The Forgets that began and are not verified complete (what a restart could not finish).
+    func pendingRevocations() -> Set<String> { trust.pendingRevocations() }
+
+    /// True while the device's Forget has begun and is not verified complete (or that cannot be told).
+    func isRevocationPending(_ deviceID: String) -> Bool { trust.isRevocationPending(deviceID) }
+
+    /// Reads the trust state again; true when it is established (e.g. the Keychain became readable).
+    @discardableResult
+    func retryTrustLoad() -> Bool { trust.retryLoad() }
     var devices: [MacTrustedDevice] { trust.devices }
     var presentDeviceIDs: [String] { Array(presence.keys) }
 
@@ -143,9 +164,9 @@ final class DeviceRegistry {
         )
     }
 
-    /// True when the pin is gone from the Keychain; false when it could not be removed and is still trusted.
+    /// N4: what the Forget actually did (see [ForgetOutcome]).
     @discardableResult
-    func forget(_ deviceID: String) -> Bool { trust.remove(deviceID: deviceID) }
+    func forget(_ deviceID: String) -> ForgetOutcome { trust.forget(deviceID: deviceID) }
 
     /// QR Pairing v1 (§6.4): the record with the same UUID value, and the compare-and-set pin write.
     func device(matchingUUIDOf deviceID: String) -> MacTrustedDevice? { trust.device(matchingUUIDOf: deviceID) }

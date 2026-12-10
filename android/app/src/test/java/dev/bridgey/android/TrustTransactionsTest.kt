@@ -33,6 +33,8 @@ class TrustTransactionsTest {
         val trust = AndroidTrustRegistry(preferences)
         val registry = DeviceRegistry(trust)
         val tx = TrustTransactions(registry)
+        /** Forget as the coordinator runs it: the registry's N4 removal under the trust lock. */
+        fun forget(id: String): Boolean = tx.underLock { registry.forget(id) }
     }
 
     private fun write(expectedKey: String?, key: String = keyA, id: String = mac) =
@@ -40,6 +42,31 @@ class TrustTransactionsTest {
 
     private fun confirm(f: Fixture, owns: Boolean = true, mustBePinned: Boolean = true, writes: Boolean = false, key: String = keyA) =
         f.tx.confirmSession({ owns }, { mustBePinned }, { writes }, mac, key, "Studio Mac")
+
+    @Test
+    fun theCompletionGuardRefusesAndPinsNothingForADeviceWithAPendingForget() {
+        val ledger = RevocationLedger(FlakyPreferences())
+        val trust = AndroidTrustRegistry(FlakyPreferences(), ledger)
+        val tx = TrustTransactions(DeviceRegistry(trust))
+        trust.save(mac, "Studio Mac", keyA) // a pin that exists before the Forget began (QR path: must be pinned)
+        assertTrue(ledger.begin(mac))
+        assertFalse("QR path: the pin is no longer evaluated as trusted", tx.confirmSession({ true }, { true }, { false }, mac, keyA, "Studio Mac"))
+        assertFalse("legacy path: the write is refused", tx.confirmSession({ true }, { false }, { true }, mac, keyB, "Studio Mac"))
+        assertNull(trust.identityKey(mac))
+    }
+
+    @Test
+    fun aQrPinWriteForADeviceWithAPendingForgetIsRefusedAndPinsNothing() {
+        // Durable Forget (N4) + QR: a Forget that began and is not verified complete blocks a new pin (integration check).
+        val ledger = RevocationLedger(FlakyPreferences())
+        assertTrue(ledger.begin(mac))
+        val trust = AndroidTrustRegistry(FlakyPreferences(), ledger)
+        val tx = TrustTransactions(DeviceRegistry(trust))
+        val effects = Recorder()
+        assertFalse(tx.commitQrPin(write(null), 1_000L, effects))
+        assertEquals(listOf("recorded:Failed"), effects.calls)
+        assertNull("nothing was pinned", trust.identityKey(mac))
+    }
 
     @Test
     fun aSuccessfulPairingWritesOnePinThenEndsOlderSessionsAndTheGuardPasses() {
@@ -65,7 +92,7 @@ class TrustTransactionsTest {
     fun forgetDuringFinishingLeavesNoPinAndTheGuardRefuses() {
         val f = Fixture()
         assertTrue(f.tx.commitQrPin(write(null), 10L, Recorder()))
-        assertTrue(f.tx.forget(mac))
+        assertTrue(f.forget(mac))
         assertNull(f.trust.identityKey(mac))
         assertFalse(confirm(f))
         assertNull("the guard of a QR session never writes a pin", f.trust.identityKey(mac))
@@ -75,7 +102,7 @@ class TrustTransactionsTest {
     fun forgetBeforeARefreshCommitMakesTheCommitFail() {
         val f = Fixture()
         assertTrue(f.tx.commitQrPin(write(null), 10L, Recorder()))
-        assertTrue(f.tx.forget(mac))
+        assertTrue(f.forget(mac))
         val effects = Recorder()
         assertFalse(f.tx.commitQrPin(write(keyA), 11L, effects))
         assertEquals(listOf("recorded:Failed"), effects.calls)
@@ -111,7 +138,7 @@ class TrustTransactionsTest {
     fun aReconnectCompletingAfterForgetOfAConfirmedPairedSessionCannotPinTheDeviceAgain() {
         val f = Fixture()
         f.trust.save(mac, "Studio Mac", keyA)
-        assertTrue(f.tx.forget(mac))
+        assertTrue(f.forget(mac))
         assertFalse(confirm(f, mustBePinned = true, writes = true))
         assertNull(f.trust.identityKey(mac))
     }
@@ -144,7 +171,7 @@ class TrustTransactionsTest {
             val effects = object : QrPinEffects {
                 override fun recorded(result: PinWriteResult) {
                     // another thread takes the lock: it would block if the effect still held it
-                    assertTrue(pool.submit<Boolean> { f.tx.forget(mac) }.get(2, TimeUnit.SECONDS))
+                    assertTrue(pool.submit<Boolean> { f.forget(mac) }.get(2, TimeUnit.SECONDS))
                 }
                 override fun endSessionsOf(deviceId: String) {}
                 override fun resetDeviceState(deviceId: String) {}
@@ -170,7 +197,7 @@ class TrustTransactionsTest {
                 guardResult.set(f.tx.confirmSession({ inGuard.countDown(); release.await(5, TimeUnit.SECONDS); true }, { true }, { false }, mac, keyA, "Studio Mac"))
             }
             assertTrue(inGuard.await(2, TimeUnit.SECONDS))
-            pool.submit { f.tx.forget(mac); forgetDone.countDown() }
+            pool.submit { f.forget(mac); forgetDone.countDown() }
             assertFalse("forget waits while the guard holds the lock", forgetDone.await(300, TimeUnit.MILLISECONDS))
             assertNotNull("the pin is still there during the guard", f.trust.identityKey(mac))
             release.countDown()
@@ -199,7 +226,7 @@ class TrustTransactionsTest {
         try {
             pool.submit { commitResult.set(f.tx.commitQrPin(write(null), 10L, Recorder())) }
             assertTrue(inCommit.await(2, TimeUnit.SECONDS))
-            pool.submit { f.tx.forget(mac); forgetDone.countDown() }
+            pool.submit { f.forget(mac); forgetDone.countDown() }
             assertFalse("forget waits while the write holds the lock", forgetDone.await(300, TimeUnit.MILLISECONDS))
             release.countDown()
             assertTrue(forgetDone.await(2, TimeUnit.SECONDS))
@@ -219,7 +246,7 @@ class TrustTransactionsTest {
             val pool = Executors.newFixedThreadPool(2)
             try {
                 val commit = pool.submit<Boolean> { start.await(); f.tx.commitQrPin(write(keyA), 5L, Recorder()) }
-                val forget = pool.submit<Boolean> { start.await(); f.tx.forget(mac) }
+                val forget = pool.submit<Boolean> { start.await(); f.forget(mac) }
                 start.countDown()
                 val committed = commit.get(5, TimeUnit.SECONDS)
                 assertTrue(forget.get(5, TimeUnit.SECONDS))

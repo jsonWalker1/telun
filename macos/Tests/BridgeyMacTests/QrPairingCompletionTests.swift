@@ -2,7 +2,7 @@ import CryptoKit
 import XCTest
 @testable import BridgeyMac
 
-/// M2.3c: the trust step of QR PAIRED and the revocation step of Forget, called without a coordinator and
+/// M2.3c: the trust step of QR PAIRED (and its interplay with Forget through the registry), called without a coordinator and
 /// without a listener (docs/qr-pairing-v2/M2_3B_COORDINATOR_TEST_SEAM_DESIGN.md §5.2). The Mac side is the real
 /// responder and the real registry code over an injected `persist:`; the phone is the shared QrTestPhone.
 /// The registry has its own service name, so the production Keychain item is never named.
@@ -15,6 +15,13 @@ final class QrPairingCompletionTests: XCTestCase {
     private var session: ObjectIdentifier { ObjectIdentifier(sessionObject) }
     private var failWrites = false
     private var log: [String] = []
+
+    private final class PendingRevocations: RevocationStoring {
+        var entries: Set<String> = []
+        func read() -> RevocationState { entries.isEmpty ? .empty : .ids(entries) }
+        func begin(_ id: String) -> Bool { entries.insert(id); return true }
+        func complete(_ id: String) -> Bool { entries = entries.filter { !MacTrustRegistry.sameDevice($0, id) }; return true }
+    }
 
     private func makeRegistry() -> DeviceRegistry {
         DeviceRegistry(trust: MacTrustRegistry(service: "dev.bridgey.tests.qrcompletion.\(UUID().uuidString)", migrating: [],
@@ -38,16 +45,6 @@ final class QrPairingCompletionTests: XCTestCase {
             resetDeviceState: { [unowned self] id in log.append("reset:\(id)") },
             cancelReconnect: { [unowned self] id in log.append("cancelReconnect:\(id)") },
             trustChanged: { [unowned self] in log.append("trustChanged") })
-    }
-
-    private func forgetEffects() -> ForgetEffects {
-        ForgetEffects(
-            logFailed: { [unowned self] in log.append("logFailed") },
-            trustChanged: { [unowned self] in log.append("trustChanged") },
-            endLiveSession: { [unowned self] in log.append("endLive") },
-            resetDeviceState: { [unowned self] in log.append("reset") },
-            reportFailure: { [unowned self] name in log.append("report:\(name ?? "nil")") },
-            logRevoked: { [unowned self] in log.append("revoked") })
     }
 
     /// Drives the real responder through the whole handshake to the write.
@@ -84,6 +81,21 @@ final class QrPairingCompletionTests: XCTestCase {
         XCTAssertEqual(mac.phase, .paired(name: "Pixel"))
     }
 
+    /// Durable Forget (N4) + QR: a Forget that began and is not verified complete blocks a new pin (integration check).
+    func testAQrPinWriteForADeviceWithAPendingForgetIsRefusedAndPinsNothing() throws {
+        let revocations = PendingRevocations()
+        let registry = DeviceRegistry(trust: MacTrustRegistry(service: "dev.bridgey.tests.qrcompletion.\(UUID().uuidString)", migrating: [],
+                                                              persist: { _ in true }, revocations: revocations))
+        let mac = makeResponder(registry)
+        let id = UUID().uuidString.lowercased()
+        let write = try writeFor(mac, mode: .new) { QrTestPhone(uri: $0, deviceID: id) }
+        XCTAssertTrue(revocations.begin(id))
+        XCTAssertNil(QrCompletion.commitPin(write, registry: registry, responder: mac, effects: trustEffects()))
+        XCTAssertEqual(log, [], "no effect after a refused write")
+        XCTAssertNil(registry.identityKey(for: id), "the pending Forget keeps the device unpinned")
+        XCTAssertEqual(mac.phase, .ended(.saveFailed))
+    }
+
     func testAFailedPinWriteChangesNothingAndRunsNoEffect() throws {
         let registry = makeRegistry()
         let mac = makeResponder(registry)
@@ -103,7 +115,7 @@ final class QrPairingCompletionTests: XCTestCase {
         pin(registry, id: id, key: keyString(key))
         let write = try writeFor(mac, mode: .new) { QrTestPhone(uri: $0, deviceID: id, key: key) }
         XCTAssertEqual(write.expected, .key(keyString(key)))
-        XCTAssertTrue(QrRevocation.forget(id, registry: registry, effects: forgetEffects()))
+        XCTAssertEqual(registry.forget(id), .completed)
         log = []
         XCTAssertNil(QrCompletion.commitPin(write, registry: registry, responder: mac, effects: trustEffects()))
         XCTAssertEqual(log, [])
@@ -152,45 +164,15 @@ final class QrPairingCompletionTests: XCTestCase {
 
     // MARK: - Forget (scenarios 3b, 3c, 7)
 
-    func testForgetRemovesThePinThenResetsAndEndsTheLiveSession() {
-        let registry = makeRegistry()
-        let id = UUID().uuidString.lowercased()
-        pin(registry, id: id, key: keyString(P256.Signing.PrivateKey()))
-        XCTAssertTrue(QrRevocation.forget(id, registry: registry, effects: forgetEffects()))
-        XCTAssertEqual(log, ["trustChanged", "reset", "endLive", "revoked"])
-        XCTAssertNil(registry.identityKey(for: id))
-    }
-
-    func testAFailedForgetKeepsThePinAndNeitherResetsNorLogsARevocation() {
-        let registry = makeRegistry()
-        let id = UUID().uuidString.lowercased()
-        let key = keyString(P256.Signing.PrivateKey())
-        pin(registry, id: id, key: key, name: "My Pixel")
-        failWrites = true
-        XCTAssertFalse(QrRevocation.forget(id, registry: registry, effects: forgetEffects()))
-        XCTAssertEqual(log, ["logFailed", "trustChanged", "endLive", "report:My Pixel"])
-        XCTAssertEqual(registry.identityKey(for: id), key, "still paired")
-        failWrites = false
-        log = []
-        XCTAssertTrue(QrRevocation.forget(id, registry: registry, effects: forgetEffects()), "Forget can be repeated")
-        XCTAssertNil(registry.identityKey(for: id))
-    }
-
     func testForgetAfterCompletionLeavesNoPinAndANewCommitOfTheOldWriteFails() throws {
         let registry = makeRegistry()
         let mac = makeResponder(registry)
         let id = UUID().uuidString.lowercased()
         let write = try writeFor(mac, mode: .new) { QrTestPhone(uri: $0, deviceID: id) }
         XCTAssertNotNil(QrCompletion.commitPin(write, registry: registry, responder: mac, effects: trustEffects()))
-        XCTAssertTrue(QrRevocation.forget(id, registry: registry, effects: forgetEffects()))
+        XCTAssertEqual(registry.forget(id), .completed)
         XCTAssertNil(registry.identityKey(for: id))
         XCTAssertTrue(registry.trustedDeviceIDs.isEmpty)
-    }
-
-    func testForgetOfADeviceThatIsNotPinnedIsNotAFailure() {
-        let registry = makeRegistry()
-        XCTAssertTrue(QrRevocation.forget(UUID().uuidString.lowercased(), registry: registry, effects: forgetEffects()))
-        XCTAssertEqual(log, ["trustChanged", "reset", "endLive", "revoked"])
     }
 
     // MARK: - A message for a closing or removed session (scenario 6)

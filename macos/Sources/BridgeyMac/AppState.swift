@@ -151,6 +151,9 @@ struct AppState: Equatable {
     /// Set while this Mac's own key is lost or unusable (Reset Identity is the way out).
     var identityRecovery: MacIdentity.Status?
     var pairingFlow: PairingFlow = .idle
+    /// Unresolved trust operations (a failed Forget, a refused Reset Identity). Shown next to the connection
+    /// status, whatever the connection state is; only their own resolution or the user's Dismiss removes them.
+    var trustWarnings: [TrustWarning] = []
     /// Connected devices first, then those that need attention (DeviceList order).
     var devices: [DeviceState] = []
     /// Names to pair again after Reset Identity.
@@ -204,6 +207,7 @@ struct CoreSnapshot {
     var identityLostThere: Set<String> = []
     var identityRecovery: MacIdentity.Status?
     var pairingState: PairingState = .idle
+    var trustWarnings: [TrustWarning] = []
     var devicesToPairAgain: [String] = []
     var stillPairedThere: [String: String] = [:]
     var trustedDeviceIDs: Set<String> = []
@@ -270,7 +274,10 @@ enum AppStateProjector {
         case let .failed(message): .failed(message)
         }
         state.devices = devices
-        state.devicesToPairAgain = core.devicesToPairAgain
+        state.trustWarnings = core.trustWarnings
+        // A-6: "pair again" is shown only when its action exists: Pair New Phone is disabled while this Mac's
+        // identity is still lost, so the list waits until the reset has completed.
+        state.devicesToPairAgain = core.identityRecovery == nil ? core.devicesToPairAgain : []
         state.stillPairedThere = core.stillPairedThere.sorted { $0.key < $1.key }.map { StillPairedDevice(deviceID: $0.key, name: $0.value) }
         state.nearby = core.discovered.filter { peer in peer.deviceIDHint.map { !shown.contains($0) } ?? true }
         state.trustedDeviceIDs = core.trustedDeviceIDs
@@ -376,7 +383,10 @@ enum AppStateProjector {
             }
         }
         let symbol: String
-        if core.fileTransferActive {
+        if !core.trustWarnings.isEmpty {
+            // A-4: an unresolved trust operation is visible in the menu bar too (from the same list as the cards).
+            symbol = "exclamationmark.triangle.fill"
+        } else if core.fileTransferActive {
             symbol = "arrow.up.arrow.down.circle.fill"
         } else if case .connected = core.pairingState {
             symbol = "link.circle.fill"
@@ -464,6 +474,7 @@ protocol AppActions {
     func pair(_ peer: DiscoveredPeer)
     func confirmPairing()
     func cancelPairing()
+    func dismissTrustWarning(_ id: String)
     func showQrPairing(repair deviceID: String?)
     func dismissPairAgain()
     func resetIdentity()
@@ -538,6 +549,7 @@ struct PairingActions: AppActions {
 
     func confirmPairing() { pairing.confirm() }
     func cancelPairing() { pairing.cancel() }
+    func dismissTrustWarning(_ id: String) { pairing.dismissTrustWarning(id) }
     func showQrPairing(repair deviceID: String?) { pairing.showQrPairingWindow(repair: deviceID) }
     func dismissPairAgain() { pairing.dismissDevicesToPairAgain() }
     func resetIdentity() { pairing.resetIdentity() }

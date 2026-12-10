@@ -155,7 +155,7 @@ network changes it: not a different key, not an unauthenticated status or flag, 
 ### C.4 Trust pinning
 
 - **Mac:** synchronous, checked Keychain write (IMPLEMENTED).
-- **Android:** QR pins are written with a checked `commit()` under `trustLock` (`replacePin`, IMPLEMENTED);
+- **Android:** QR pins are written with a checked `commit()` under `TrustTransactions.lock` (`replacePin`, IMPLEMENTED);
   legacy refreshes of existing pins still use `apply()`.
 - **Pins from the old six-digit pairing** might in theory have come from an F1 MITM. There is no evidence of
   that, and forced re-pairing was judged unjustified. Status: OPEN decision.

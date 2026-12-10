@@ -74,11 +74,61 @@ class BridgeySettingsTest {
 
     @Test
     fun forgetClearsTheDirectCallAndLegacyFeaturesMac() {
+        val home = "11111111-1111-4111-8111-111111111111"
         val settings = BridgeySettings(InMemoryPreferences(), "Phone")
-        settings.setDirectCallDevice("mac-home")
-        settings.setLegacyFeaturesDevice("mac-home")
-        settings.removeDevice("mac-home")
+        settings.setDirectCallDevice(home)
+        settings.setLegacyFeaturesDevice(home)
+        assertTrue(settings.removeDevice(home))
         assertNull(settings.state.value.directCallDeviceId)
         assertNull(settings.state.value.legacyFeaturesDeviceId)
+        assertFalse(settings.hasDeviceState(home))
+    }
+
+    @Test
+    fun forgetLeavesNoStoredRoutingReferenceAndSurvivesARestart() {
+        val home = "11111111-1111-4111-8111-111111111111"
+        val other = "22222222-2222-4222-8222-222222222222"
+        val prefs = InMemoryPreferences()
+        val settings = BridgeySettings(prefs, "Phone")
+        settings.setDirectCallDevice(home)
+        settings.setLegacyFeaturesDevice(home)
+        assertTrue(settings.removeDevice(home))
+        val reloaded = BridgeySettings(prefs, "Phone").state.value
+        assertNull(reloaded.directCallDeviceId)
+        assertNull(reloaded.legacyFeaturesDeviceId)
+        assertTrue("no stored value still names the device", prefs.all.values.none { it == home })
+        // Another Mac's references are never touched.
+        settings.setDirectCallDevice(other)
+        settings.setLegacyFeaturesDevice(other)
+        assertTrue(settings.removeDevice(home))
+        assertEquals(other, settings.state.value.directCallDeviceId)
+        assertEquals(other, settings.state.value.legacyFeaturesDeviceId)
+    }
+
+    @Test
+    fun hasDeviceStateReportsEachRoutingReferenceSoForgetIsNotCompleteWhileOneRemains() {
+        val home = "11111111-1111-4111-8111-111111111111"
+        val upper = home.uppercase() // another spelling of the same device
+        for (setter in listOf<(BridgeySettings) -> Unit>(
+            { it.setDirectCallDevice(home) },
+            { it.setLegacyFeaturesDevice(home) },
+        )) {
+            val settings = BridgeySettings(InMemoryPreferences(), "Phone")
+            assertFalse(settings.hasDeviceState(home))
+            setter(settings)
+            assertTrue("a remaining reference must keep Forget unfinished", settings.hasDeviceState(home))
+            assertTrue("also by another spelling of the UUID", settings.hasDeviceState(upper))
+        }
+        // The pre-attention preferred-Mac key is still a reference while the migration can read it.
+        val old = InMemoryPreferences().apply { edit().putString("routing.preferred_device_id", home).commit() }
+        assertTrue(BridgeySettings(old, "Phone").hasDeviceState(home))
+    }
+
+    @Test
+    fun removeDeviceRefusesAnIdItCannotParseBackAndChangesNothing() {
+        val settings = BridgeySettings(InMemoryPreferences(), "Phone")
+        settings.setDirectCallDevice("mac-home")
+        assertFalse(settings.removeDevice("mac-home"))
+        assertEquals("mac-home", settings.state.value.directCallDeviceId)
     }
 }

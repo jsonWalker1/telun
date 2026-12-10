@@ -101,6 +101,7 @@ Verified facts [V]: Mac keeps all pins in one Keychain blob (`MacTrustRegistry`,
 fields reset. Android keeps pins in `SharedPreferences` under `peer.<id>.<suffix>`; `AndroidTrustRegistry.remove`
 deletes **only** the keys in `METADATA_SUFFIXES` (`name, identityKey, platform, deviceType, protocolVersion, lastSeen`);
 `save`, `updateMetadata` and `remove` use `.apply()` (asynchronous), only `replacePin` uses `.commit()`.
+**Update 2026-12-08 (integration with Durable Forget, N4):** this describes the state before N4. `remove` now deletes every `peer.<id>.*` key (any spelling of the id) with `commit()` and re-reads the store; `METADATA_SUFFIXES` is used by neither `remove` nor `replacePin` any more (`replacePin` rolls back every key of the device after a failed commit).
 A Codable struct re-encoded by an older build silently drops fields it does not know.
 
 Design:
@@ -114,7 +115,7 @@ Design:
    different key (row 10 makes this explicit).
 3. **Forget deletes by prefix.** The Android forget path must delete every key with the prefix of that device
    (`peer.<id>.` and the transport-state prefix), not a fixed suffix list, so a future field cannot be left behind. The
-   existing `METADATA_SUFFIXES` pattern is the cause of the stale-state risk (review R6). The Mac forget deletes the
+   existing `METADATA_SUFFIXES` pattern was the cause of the stale-state risk (review R6; fixed for the pin keys by N4, see the update above). The Mac forget deletes the
    whole record. Test: enumerate all keys after forget; none may contain the deviceId.
 4. **Synchronous writes for security state.** Ratchet and admission-key writes on Android use `commit()` and check the result;
    a failed write means the connection is not established (row 17). The Mac checks the `SecItem` result (the existing

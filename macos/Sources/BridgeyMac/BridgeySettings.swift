@@ -323,7 +323,10 @@ final class BridgeySettings: ObservableObject {
     }
 
     /// One-time: an install from the single-device era keeps routing to its only trusted device.
-    func migratePreferredDevice(trustedDeviceIDs: Set<String>) {
+    /// `trustedDeviceIDs == nil` means the trust state is UNKNOWN (unreadable): the migration neither runs nor is
+    /// marked done, so it can still run once the trust state is readable (N4, F1).
+    func migratePreferredDevice(trustedDeviceIDs: Set<String>?) {
+        guard let trustedDeviceIDs else { return }
         let key = "settings.routing.preferredMigrated"
         let migrated = defaults.bool(forKey: key)
         if let id = DeviceRouting.migratedPreferredDeviceID(stored: preferredDeviceID, migrated: migrated, trustedDeviceIDs: trustedDeviceIDs) {
@@ -332,11 +335,19 @@ final class BridgeySettings: ObservableObject {
         defaults.set(true, forKey: key)
     }
 
+    /// N4: removes every `settings.device.<id>.*` grant of the device, by prefix and under any spelling of the
+    /// id (a grant of a feature that no longer exists cannot survive), and the routing reference. `UserDefaults`
+    /// has no synchronous, failable write: this is memory plus the preferences daemon, which keeps the value
+    /// across an app crash but not guaranteed across a power loss. The trust decision does not depend on it:
+    /// the pin is gone (`MacTrustRegistry`), so a stale grant for a deviceId that is not trusted authorizes nothing.
     func removeDevice(_ deviceID: String) {
-        for feature in BridgeyFeature.allCases {
-            defaults.removeObject(forKey: "settings.device.\(deviceID).\(feature.rawValue)")
+        let prefix = "settings.device."
+        for key in defaults.dictionaryRepresentation().keys where key.hasPrefix(prefix) {
+            let id = key.dropFirst(prefix.count).prefix { $0 != "." }
+            if MacTrustRegistry.sameDevice(String(id), deviceID) { defaults.removeObject(forKey: key) }
         }
-        deviceFeatures.removeValue(forKey: deviceID)
+        deviceFeatures = deviceFeatures.filter { !MacTrustRegistry.sameDevice($0.key, deviceID) }
+        if let preferred = preferredDeviceID, MacTrustRegistry.sameDevice(preferred, deviceID) { setPreferredDevice(nil) }
     }
 
     func chooseReceiveFolder() {

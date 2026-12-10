@@ -32,6 +32,21 @@ class ReplacePinRollbackTest {
     private fun snapshot() = preferences.all.toSortedMap()
 
     @Test
+    fun aFailedReplacementPutsBackKeysOfAnotherSpellingOfTheIdAndOfEveryStoredType() {
+        // Stored by an older build under the upper-case spelling, with keys the registry does not know today.
+        val upper = id.uppercase()
+        assertTrue(preferences.edit()
+            .putString("peer.$upper.name", "Old Mac").putString("peer.$upper.identityKey", keyA).putLong("peer.$upper.lastSeen", 5L)
+            .putInt("peer.$upper.protocolVersion", 7).putBoolean("peer.$upper.futureFlag", true)
+            .putFloat("peer.$upper.futureScore", 1.5f).putStringSet("peer.$upper.futureSet", mutableSetOf("a", "b"))
+            .commit())
+        val before = snapshot()
+        preferences.failCommits = true
+        assertEquals(PinWriteResult.Failed, trust.replacePin(id, keyA, keyB, "New name", 99L))
+        assertEquals("every key of the device is back, whatever its spelling or type", before, snapshot())
+    }
+
+    @Test
     fun aFailedCreateLeavesNoPinAnywhere() {
         preferences.failCommits = true
         assertEquals(PinWriteResult.Failed, trust.replacePin(id, null, keyA, "Studio Mac", 10L))

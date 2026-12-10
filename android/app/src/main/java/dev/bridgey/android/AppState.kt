@@ -377,7 +377,7 @@ internal class PairingActions(private val pairing: PairingCoordinator) : AppActi
 
     override fun disconnect(deviceId: String) = pairing.disconnect(deviceId)
 
-    override fun forget(deviceId: String) { pairing.forget(deviceId) }
+    override fun forget(deviceId: String) = pairing.forget(deviceId)
 
     override fun screenShows(deviceId: String?) = pairing.showTelemetry(deviceId)
 

@@ -11,8 +11,9 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /**
- * Forget must report what really happened (B-01 of docs/qr-pairing-v2/V1_BASELINE_ANALYSIS.md): the pin is
- * removed with commit() and a failed commit leaves the pin trusted and reports failure.
+ * Forget must report what really happened: the pin and all its keys are removed with commit() (N4, Durable Forget).
+ * The old B-01 rule (a failed commit leaves the pin trusted) was superseded by N4: a failed removal records a
+ * revocation, keeps the device untrusted and is retried (DurableForgetTest, ForgetFlowTest).
  */
 class ForgetReliabilityTest {
     private val keyA = Base64.getEncoder().encodeToString(ByteArray(65) { 1 })
@@ -37,22 +38,6 @@ class ForgetReliabilityTest {
     }
 
     @Test
-    fun aFailedCommitKeepsThePinAndReportsFailure() {
-        val preferences = FlakyPreferences()
-        val (trust, id, _) = pinned(preferences)
-        val before = trust.record(id)
-        assertNotNull(before)
-
-        preferences.failCommits = true
-        assertFalse("Forget must not report success while the pin remains", trust.remove(id))
-
-        assertEquals("the pin is still trusted", keyA, trust.identityKey(id))
-        assertEquals("every field of the record is back, typed", before, trust.record(id))
-        assertTrue(trust.trustedDeviceIds.value.contains(id))
-        assertEquals(listOf("Studio Mac"), trust.trustedDevices.value.map { it.name })
-    }
-
-    @Test
     fun forgetCanBeRepeatedAfterAFailure() {
         val preferences = FlakyPreferences()
         val (trust, id, _) = pinned(preferences)
@@ -64,36 +49,4 @@ class ForgetReliabilityTest {
         assertFalse(trust.trustedDeviceIds.value.contains(id))
     }
 
-    @Test
-    fun aFailedRemovalDoesNotTouchOtherPins() {
-        val preferences = FlakyPreferences()
-        val (trust, id, _) = pinned(preferences)
-        val other = UUID.randomUUID().toString()
-        trust.save(other, "Work Mac", keyB)
-        preferences.failCommits = true
-        assertFalse(trust.remove(id))
-        assertEquals(keyB, trust.identityKey(other))
-        assertEquals(setOf(id, other), trust.trustedDeviceIds.value)
-    }
-
-    @Test
-    fun removingADeviceThatIsNotPinnedIsNotAFailure() {
-        val preferences = FlakyPreferences()
-        val trust = AndroidTrustRegistry(preferences)
-        preferences.failCommits = true
-        assertTrue(trust.remove(UUID.randomUUID().toString()))
-    }
-
-    @Test
-    fun theDeviceRegistryReportsTheOutcomeOfForget() {
-        val preferences = FlakyPreferences()
-        val (trust, id, _) = pinned(preferences)
-        val registry = DeviceRegistry(trust)
-        preferences.failCommits = true
-        assertFalse(registry.forget(id))
-        assertEquals("still pinned: evaluate sees the key", TrustEvaluation.TRUSTED, registry.evaluate(id, keyA))
-        preferences.failCommits = false
-        assertTrue(registry.forget(id))
-        assertEquals(TrustEvaluation.UNKNOWN, registry.evaluate(id, keyA))
-    }
 }

@@ -40,37 +40,6 @@ enum QrCompletion {
     }
 }
 
-struct ForgetEffects {
-    /// NSLog of a failed removal; first, as before.
-    var logFailed: () -> Void
-    var trustChanged: () -> Void
-    var endLiveSession: () -> Void
-    var resetDeviceState: () -> Void
-    /// `failureMessage` and `refreshState()`; gets the name read before the removal.
-    var reportFailure: (_ name: String?) -> Void
-    var logRevoked: () -> Void
-}
-
-/// The revocation step of Forget (B-02), moved unchanged out of `forget(deviceID:)` (M2.3c).
-enum QrRevocation {
-    /// True when the pin is gone. The responder's `deviceForgotten` call stays in the coordinator, before this.
-    static func forget(_ deviceID: String, registry: DeviceRegistry, effects: ForgetEffects) -> Bool {
-        let name = registry.device(deviceID)?.name
-        guard registry.forget(deviceID) else {
-            effects.logFailed()
-            effects.trustChanged()
-            effects.endLiveSession()
-            effects.reportFailure(name)
-            return false
-        }
-        effects.trustChanged()
-        effects.resetDeviceState()
-        effects.endLiveSession()
-        effects.logRevoked()
-        return true
-    }
-}
-
 extension QrSessionRules {
     /// The first line of `receiveQr`: a message for a closing or no longer registered session is dropped.
     static func acceptsMessage(closing: Bool, registered: Bool) -> Bool { !closing && registered }

@@ -15,8 +15,10 @@ struct DismissIntentStore {
         self.defaults = defaults
     }
 
-    func load(trustedDeviceIDs: Set<String>) -> [DismissIntent] {
-        guard let defaults else { return [] }
+    /// `trustedDeviceIDs == nil` means the trust state is UNKNOWN (unreadable): nothing is returned and nothing is
+    /// deleted. An empty set is a known "no trusted device" and prunes every record (N4, F1).
+    func load(trustedDeviceIDs: Set<String>?) -> [DismissIntent] {
+        guard let defaults, let trustedDeviceIDs else { return [] }
         var loaded: [DismissIntent] = []
         for (key, value) in defaults.dictionaryRepresentation()
         where key.hasPrefix(Self.keyPrefix) && key.hasSuffix(Self.keySuffix) {

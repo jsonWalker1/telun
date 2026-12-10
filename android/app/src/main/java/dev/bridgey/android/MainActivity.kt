@@ -1565,7 +1565,9 @@ private fun DeviceScreen(
         val legacy = context.legacyFeaturesApply || context.selected?.bluetoothOnly == true
         // Only while this phone's own key is lost (never because of a peer).
         if (identityLost) item(key = "identity-recovery") { IdentityRecoveryCard(actions::resetIdentity) }
-        if (devicesToPairAgain.isNotEmpty()) item(key = "pair-again") {
+        // A-6: "pair again" is offered only when its action exists: scanning needs this phone's key, which is lost
+        // until the reset has completed.
+        if (devicesToPairAgain.isNotEmpty() && !identityLost) item(key = "pair-again") {
             NoticeCard(
                 title = "Pair your Macs again",
                 detail = "Pair ${devicesToPairAgain.joinToString(", ")} again: on each Mac click Pair New Phone…, then tap Scan pairing code here.",
