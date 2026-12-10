@@ -135,3 +135,22 @@ normal ×2 OK · forged, replay, tamper: silent close after 500 ms · pending re
 The spike handshake (S-A v2) implements `wire.md` **draft 1**. Draft 2, after the security review, additionally puts the protocol `version` inside the
 signed context, defines a state machine, re-checks pin/revocation before each signature, uses a /64 key for the per-source budget, and changes the failure
 classes. The spike handshake was **not** updated; the shared test vectors (v2) and their checkers (Python+OpenSSL, Swift 22/22, Android device 20/20) follow draft 2.
+
+## P9 round 1 (2026-12-10)
+
+Summary and proposed limits: `docs/architecture/security/tls13/P9_MEASUREMENTS.md`. Raw observations (spike handshake = draft 1 plus a budget and an optional reserved slice via `RESERVED=n`):
+
+- `bench-sign 300` (Mac, Secure Enclave): p50 4.4 ms, p95 4.6 ms, max 4.8 ms, 227 signatures/s; throw-away leaf + PKCS#12 import n=20: p50 2.3 ms, p95 3.0 ms.
+- `--es mode bench` (phone, Keystore TEE): sign n=200 p50 3.1 ms, p95 4.1 ms, max 8.1 ms, 305 signatures/s; leaf + KeyStore + SSLContext n=20 p50 0.9 ms; whole phone→Mac connection n=10 p50 79.7 ms, p95 97.8 ms, max 102.8 ms.
+- `flood 127.0.0.1 42900 600 8`, unbudgeted: 600 connections in 2.8 s = 215.5 conn/s, signed 600, connect→`auth_acceptor` p50 36.7 ms, p95 37.8 ms.
+- Two floods (127.0.0.1 and the LAN address, 4 in flight, 400 each) with the draft budget: server counters accepted 415 / signed 19 / silent 414 / budgetDenied 396 (no reserve) and accepted 407 / signed 15 / silent 402 / budgetDenied 392 (reserve 2). Phone dials during the flood: 0 of 4 without the reserve, 4 of 4 with it (all after a warm-up dial that made the phone a known source).
+- `slowloris 127.0.0.1 42900 300 20`: 300 TLS connections ready after 5 s and still ready after 20 s, Mac RSS 11 712 KB → 32 128 KB (≈ 68 KB each); a phone dial alongside succeeded.
+- Not measured: CPU, battery, IPv6 /64, NAT, other hardware (see the P9 report, section 5).
+
+## P9 round 2 (2026-12-10)
+
+Report: `docs/architecture/security/tls13/P9_MEASUREMENTS.md` §6–9. Spike additions: `KEYMODE=addr|p64|p64known` and `RESERVED`/`BUDGET_*` on the Mac acceptor, `FLOOD_ACCEPTOR`, phone acceptor loop (`--ez listen true --ez loop true --ez quiet true`, `--ei bsrc`, `--ei bglob`).
+- IPv6 (Mac: three global addresses in one /64, phone in the same /64; budget 5 per source, 20 global, reserve 10): real phone dials during a three-address flood: `addr` 4/4 (server accepted 609, signed 33), `p64` 0/4 (596, 16), `p64known` 4/4 (608, 20).
+- Mac CPU (top, % of one core): unbudgeted flood 20.1 / 24.3 %, 22–25 MB; defended 3.1 / 3.0 %, ≈ 6.7 MB.
+- Phone CPU (`top -b -d 2 -n 3 -p`): unbudgeted 71.4 / 74.0 / 64.5 % of one core, RES 142–156 MB; defended 17.8 / 17.5 / 10.5 %, RES ≈ 135 MB. Counters: defended accepted 198 / signed 6; unbudgeted accepted 831 / signed 829 in ≈ 15 s.
+- `dumpsys batterystats` and `dumpsys cpuinfo` showed no change for the spike app during the flood and were discarded; no energy figure exists.

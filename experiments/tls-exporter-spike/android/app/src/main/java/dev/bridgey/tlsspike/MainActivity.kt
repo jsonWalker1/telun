@@ -49,14 +49,23 @@ class MainActivity : Activity() {
         setContentView(root)
         intent.getStringExtra("macpin")?.let { getSharedPreferences("auth", MODE_PRIVATE).edit().putString("macpin", it).apply(); log("provisioned the Mac pin ${it.take(16)}…") }
         intent.getStringExtra("revoked")?.let { getSharedPreferences("auth", MODE_PRIVATE).edit().putString("revoked", it).apply(); log("pending revocation set for: $it") }
+        if (intent.getStringExtra("mode") == "bench") { thread { Thread.sleep(500); runBench() }; return }
         if (intent.getStringExtra("mode") == "vectors") { thread { runVectors() }; return }
         if (intent.getStringExtra("mode") == "showkey") { log("IK_PUB=${hex(myIk())}"); return }
-        if (intent.getBooleanExtra("listen", false)) thread { listen(true) }
+        quiet = intent.getBooleanExtra("quiet", false)
+        if (intent.hasExtra("bsrc")) budgetPerSource = intent.getIntExtra("bsrc", 3)
+        if (intent.hasExtra("bglob")) budgetGlobal = intent.getIntExtra("bglob", 6)
+        if (intent.getBooleanExtra("listen", false)) thread { listen(true, intent.getBooleanExtra("loop", false)) }
         intent.getStringExtra("mode")?.let { m -> thread { Thread.sleep(500); dial(m) } }
         log("API ${android.os.Build.VERSION.SDK_INT}; exporter supported by platform: ${android.os.Build.VERSION.SDK_INT >= 31}")
     }
 
+    @Volatile private var quiet = false
+    private val cAccepted = java.util.concurrent.atomic.AtomicInteger(); private val cSigned = java.util.concurrent.atomic.AtomicInteger()
+    private val cSilent = java.util.concurrent.atomic.AtomicInteger(); private val cOk = java.util.concurrent.atomic.AtomicInteger()
+
     private fun log(message: String) {
+        if (quiet && !message.startsWith("BENCH")) return
         Log.i(tag, message)
         runOnUiThread { logView.append(message + "\n"); scroll.post { scroll.fullScroll(ScrollView.FOCUS_DOWN) } }
     }
@@ -144,7 +153,7 @@ class MainActivity : Activity() {
     // ---- tls.auth v2 (wire.md draft 1): hello -> acceptor checks -> auth_acceptor -> dialer verifies -> auth_dialer -> ok ----
     // frame: [u32 length of (type+body)][u8 type][body]; 1 hello, 2 auth_acceptor, 3 auth_dialer, 4 ok. Spike constants (placeholders for P9 numbers).
     private val preAuthCap = 1024; private val silentDelayMs = 500L
-    private val budgetPerSource = 3; private val budgetGlobal = 6; private val budgetWindowMs = 10_000L
+    private var budgetPerSource = 3; private var budgetGlobal = 6; private var budgetWindowMs = 10_000L
     private val sourceLog = HashMap<String, MutableList<Long>>(); private val globalLog = mutableListOf<Long>()
     private var signatures = 0
 
@@ -204,7 +213,7 @@ class MainActivity : Activity() {
         val dialerLeaf = x963(socket.session.peerCertificates[0].publicKey as java.security.interfaces.ECPublicKey)
         val source = (socket.remoteSocketAddress as java.net.InetSocketAddress).address.hostAddress ?: "?"
         val inp = java.io.DataInputStream(socket.inputStream.buffered(8192))
-        fun silent(why: String) { log("auth[acceptor]: SILENT CLOSE after $silentDelayMs ms, nothing sent ($why)"); Thread.sleep(silentDelayMs) }
+        fun silent(why: String) { cSilent.incrementAndGet(); log("auth[acceptor]: SILENT CLOSE after $silentDelayMs ms, nothing sent ($why)"); Thread.sleep(silentDelayMs) }
         val first = readFrame(inp)
         if (first == null || first.first != 1) return silent("first frame is not hello (or oversize/closed)")
         val b = first.second; if (b.isEmpty() || b[0].toInt() != 1) return silent("malformed hello")
@@ -221,13 +230,13 @@ class MainActivity : Activity() {
         }
         if (!allowed) return silent("signing budget exhausted for $source")
         val ik = myIk()
-        signatures++
+        signatures++; cSigned.incrementAndGet()
         sendFrame(socket, 2, signCtx(authContext("acceptor", dialerId, "phone", dialerLeaf, ownLeafX963, pin, ik, ex)))
         log("auth[acceptor]: acceptor signed (signature #$signatures, Keystore TEE)")
         val second = readFrame(inp)
         if (second == null || second.first != 3) return silent("no auth_dialer (dialer refused or closed)")
         if (!verify(pin, authContext("dialer", dialerId, "phone", dialerLeaf, ownLeafX963, pin, ik, ex), second.second)) return silent("dialer signature invalid for this session")
-        sendFrame(socket, 4, ByteArray(0))
+        sendFrame(socket, 4, ByteArray(0)); cOk.incrementAndGet()
         log("auth[acceptor]: OK dialer verified against the pin, ok sent (no public key was sent by either side)")
     }
 
@@ -318,6 +327,23 @@ class MainActivity : Activity() {
         log("vectors: ${total - failures}/$total passed (platform verifier: ${java.security.Signature.getInstance("SHA256withECDSA").provider.name})")
     }
 
+    // ---- P9 measurements on the phone: Keystore TEE signing cost, throw-away leaf cost, whole connection time ----
+    private fun runBench() {
+        fun pct(l: List<Double>, q: Double) = if (l.isEmpty()) Double.NaN else l.sorted()[((l.size - 1) * q).toInt()]
+        fun sum(l: List<Double>) = "n=${l.size} p50=${"%.1f".format(pct(l, .5))} ms p95=${"%.1f".format(pct(l, .95))} ms max=${"%.1f".format(l.maxOrNull() ?: Double.NaN)} ms"
+        val data = ByteArray(200) { 7 }
+        val entry = identityKey()
+        val ks = java.security.KeyFactory.getInstance(entry.privateKey.algorithm, "AndroidKeyStore").getKeySpec(entry.privateKey, android.security.keystore.KeyInfo::class.java)
+        val lat = mutableListOf<Double>(); val t0 = System.nanoTime()
+        repeat(200) { val t = System.nanoTime(); java.security.Signature.getInstance("SHA256withECDSA").apply { initSign(entry.privateKey); update(data) }.sign(); lat.add((System.nanoTime() - t) / 1e6) }
+        log("bench: sign (Keystore, secureHardware=${ks.isInsideSecureHardware}) sequential: ${sum(lat)}, throughput ${"%.1f".format(200 / ((System.nanoTime() - t0) / 1e9))} signatures/s")
+        val gen = mutableListOf<Double>(); repeat(20) { val t = System.nanoTime(); context(); gen.add((System.nanoTime() - t) / 1e6) }
+        log("bench: throw-away leaf + KeyStore + SSLContext: ${sum(gen)}")
+        val conn = mutableListOf<Double>()
+        repeat(10) { authOk = false; val t = System.nanoTime(); dial("normal"); conn.add((System.nanoTime() - t) / 1e6); if (!authOk) log("bench: dial ${it + 1} did not authenticate") }
+        log("bench: whole connection (leaf, TCP, TLS 1.3, hello, 2 hardware signatures, ok) phone->Mac: ${sum(conn)}")
+    }
+
     private fun dial(mode: String? = null) {
         runCatching {
             val socket = context().socketFactory.createSocket(host.text.toString(), port.text.toString().toInt()) as SSLSocket
@@ -334,11 +360,19 @@ class MainActivity : Activity() {
         }.onFailure { log("phone-dialer: FAILED ${it.javaClass.simpleName}: ${it.message}") }
     }
 
-    private fun listen(auth: Boolean = false) {
+    private fun listen(auth: Boolean = false, loop: Boolean = false) {
         runCatching {
             val server = context().serverSocketFactory.createServerSocket(42901) as SSLServerSocket
             server.enabledProtocols = arrayOf("TLSv1.3")
             server.needClientAuth = true
+            if (loop) {
+                log("BENCH acceptor loop on 42901 (per source $budgetPerSource, global $budgetGlobal per ${budgetWindowMs / 1000} s)")
+                thread { while (true) { Thread.sleep(5000); log("BENCH stats accepted=${cAccepted.get()} signed=${cSigned.get()} silent=${cSilent.get()} ok=${cOk.get()}") } }
+                while (true) {
+                    val sock = server.accept() as SSLSocket; cAccepted.incrementAndGet()
+                    thread { runCatching { sock.soTimeout = 3000; sock.startHandshake(); authAccept(sock) }; runCatching { sock.close() } }
+                }
+            }
             log("phone-acceptor: listening on 42901 (one connection, 60 s)")
             server.soTimeout = 60000
             val socket = server.accept() as SSLSocket

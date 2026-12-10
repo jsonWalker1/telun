@@ -27,6 +27,8 @@ dates of the work. Evidence labels as in the README ([OBS] = observed in a spike
 | 2026-12-10 | **Shared test vectors** for the signed context: fixed test keys, exact context bytes, 2 positive and 16 negative cases | Python+OpenSSL (generator verifies), Swift 20/20, Android device 18/18; [vectors/](vectors/README.md) |
 | 2026-12-10 | **Security-reviewer on `wire.md` draft 1** (explicit owner request): approve with conditions, F1–F10 | `wire.md` draft 2 (version inside the signed context, state machine, endpoint-block instead of permanent state, /64 budget key, TOCTOU re-checks, id rules); vectors v2 agreed by Python+OpenSSL, Swift 22/22, Android 20/20 |
 | 2026-12-10 | Owner decisions on the review: pair-secret proof in `hello` **deferred as accepted risk** (new long-lived secret at pairing, conflicts with D04 for existing pairs, benefit limited to LAN availability); legacy path refused after `tls.auth` | `wire.md` §6, §14, §16; backlog TLS-13, TLS-14 |
+| 2026-12-10 | **P9 round 1**: hardware signing 3–5 ms, listener flood, reserved slice, idle connections | Without a reserved slice two flooding sources blocked a real dial 4 of 4; with 2 of 6 reserved 0 of 4; no `hello` timeout held 300 idle connections at ≈ 68 KB each; [P9_MEASUREMENTS.md](P9_MEASUREMENTS.md) |
+| 2026-12-10 | **P9 round 2**: IPv6 budget keying, CPU on both platforms | Keying by the /64 alone refused the real phone (0 of 4) because a home LAN is one /64; known-by-address + unknown-by-/64 worked (4 of 4); handshakes still cost the phone 10–18 % of a core under a defended flood; [P9_MEASUREMENTS.md](P9_MEASUREMENTS.md) §6–9 |
 
 ## Decisions and why
 
@@ -56,6 +58,8 @@ Kept on purpose; each of these cost time or would have misled.
 - **The data-transfer throughput looked low.** The phone's Wi-Fi link was 78 Mbit/s at −72 dBm, so it is not evidence about TLS cost; no non-TLS baseline was taken.
 
 - **Two of my own statements were wrong and the review caught them:** `wire.md` draft 1 claimed that silent closing hides which ids are paired (reply versus silence enumerates them), and the audit justified acceptor-first by protecting the initiator's identity although `dialerId` is sent in clear in `hello`. Both were corrected in draft 2 and the audit.
+
+- **The reviewer's own recommendation needed correcting:** `/64` keying for the per-source budget (review F3) refused the real phone in the first IPv6 test; the corrected rule is in `wire.md` §7 (P9 round 2).
 
 ## Open at this point (2026-12-10)
 

@@ -10,7 +10,8 @@ let label = "EXPORTER-telun-auth-v1"
 let queue = DispatchQueue(label: "tlsspike")
 func hex(_ d: Data) -> String { d.map { String(format: "%02x", $0) }.joined() }
 func stamp() -> String { let f = DateFormatter(); f.dateFormat = "HH:mm:ss.SSS"; return f.string(from: Date()) }
-func out(_ s: String) { print("\(stamp()) \(s)"); fflush(stdout) }
+let quiet = ProcessInfo.processInfo.environment["QUIET"] != nil
+func out(_ s: String) { if quiet && !s.hasPrefix("BENCH") { return }; print("\(stamp()) \(s)"); fflush(stdout) }
 
 
 // S4b: an ephemeral P-256 key and a self-signed X.509 built at runtime, identity assembled in memory (no keychain, no PKCS#12).
@@ -259,7 +260,12 @@ func xferServe(_ conn: NWConnection) {
 
 // ---- tls.auth v2 (wire.md draft 1): hello -> acceptor checks -> auth_acceptor -> dialer verifies -> auth_dialer -> ok ----
 // frame: [u32 length of (type+body)][u8 type][body]; 1 hello, 2 auth_acceptor, 3 auth_dialer, 4 ok. Spike constants (placeholders for P9 numbers):
-let preAuthCap = 1024, silentDelay = 0.5, budgetPerSource = 3, budgetGlobal = 6, budgetWindow = 10.0
+let env = ProcessInfo.processInfo.environment
+let preAuthCap = 1024, silentDelay = 0.5
+let budgetPerSource = Int(env["BUDGET_SRC"] ?? "3")!, budgetGlobal = Int(env["BUDGET_GLOBAL"] ?? "6")!, budgetWindow = Double(env["BUDGET_WINDOW"] ?? "10")!
+let reservedSlots = Int(env["RESERVED"] ?? "0")! // part of the global budget usable only by sources that completed tls.auth recently
+var knownSources: [String: Date] = [:]
+var cAccepted = 0, cClosed = 0, cSigned = 0, cSilent = 0, cOk = 0, cBudgetDenied = 0
 let myID = "mac"
 final class FrameConn {
     let conn: NWConnection; var buf = Data()
@@ -309,20 +315,35 @@ func tlsFacts(_ conn: NWConnection) -> (ex: Data, peerLeaf: Data)? {
 }
 var signatures = 0
 var sourceLog: [String: [Date]] = [:], globalLog: [Date] = []
-func budgetAllows(_ source: String) -> Bool {
+/// Budget key per KEYMODE: addr = full address; p64 = the /64 prefix for IPv6; p64known = full address for a source that completed tls.auth recently, /64 prefix otherwise.
+func budgetKey(_ full: String, prefix64: String?, known: Bool) -> String {
+    switch env["KEYMODE"] ?? "addr" {
+    case "p64": return prefix64 ?? full
+    case "p64known": return known ? full : (prefix64 ?? full)
+    default: return full
+    }
+}
+func budgetAllows(_ key: String, known: Bool) -> Bool {
     let now = Date(), cut = now.addingTimeInterval(-budgetWindow)
-    sourceLog[source] = (sourceLog[source] ?? []).filter { $0 > cut }; globalLog = globalLog.filter { $0 > cut }
-    if (sourceLog[source] ?? []).count >= budgetPerSource || globalLog.count >= budgetGlobal { return false }
-    sourceLog[source, default: []].append(now); globalLog.append(now); return true
+    sourceLog[key] = (sourceLog[key] ?? []).filter { $0 > cut }; globalLog = globalLog.filter { $0 > cut }
+    let generalCap = known ? budgetGlobal : budgetGlobal - reservedSlots // unknown sources cannot touch the reserved slice
+    if (sourceLog[key] ?? []).count >= budgetPerSource || globalLog.count >= generalCap { cBudgetDenied += 1; return false }
+    sourceLog[key, default: []].append(now); globalLog.append(now); return true
 }
 func silentClose(_ conn: NWConnection, _ why: String) {
+    cSilent += 1
     out("auth: SILENT CLOSE after \(Int(silentDelay * 1000)) ms, nothing sent (\(why))")
     queue.asyncAfter(deadline: .now() + silentDelay) { conn.cancel() }
 }
 func authAcceptor(_ conn: NWConnection) {
     guard let f = tlsFacts(conn) else { out("auth: no exporter"); conn.cancel(); return }
     let fc = FrameConn(conn)
-    let source = { if case let .hostPort(h, _) = conn.endpoint { return "\(h)" } else { return "?" } }()
+    var source = "?", prefix64: String? = nil
+    if case let .hostPort(h, _) = conn.endpoint {
+        source = "\(h)"
+        if case let .ipv6(a) = h { prefix64 = a.rawValue.prefix(8).map { String(format: "%02x", $0) }.joined() + "::/64" }
+    }
+    let knownNow = (knownSources[source].map { Date().timeIntervalSince($0) < 600 }) ?? false
     fc.next { frame in
         guard let (type, body) = frame, type == 1 else { return silentClose(conn, "first frame is not hello (or oversize/closed)") }
         guard body.count >= 1 else { return silentClose(conn, "malformed hello") }
@@ -331,15 +352,16 @@ func authAcceptor(_ conn: NWConnection) {
         guard acceptorID == myID else { return silentClose(conn, "hello names another acceptor") }
         guard dialerID == "phone", let pin = stateRead("peer.pin") else { return silentClose(conn, "claimed dialer is not a pinned peer") }
         if let r = stateRead("revoked"), String(decoding: r, as: UTF8.self).contains(dialerID) { return silentClose(conn, "pending revocation") }
-        guard budgetAllows(source) else { return silentClose(conn, "signing budget exhausted for \(source)") }
+        guard budgetAllows(budgetKey(source, prefix64: prefix64, known: knownNow), known: knownNow) else { return silentClose(conn, "signing budget exhausted for \(budgetKey(source, prefix64: prefix64, known: knownNow))") }
         let ctx = ctx2(role: "acceptor", dialerID: dialerID, acceptorID: myID, dialerLeaf: f.peerLeaf, acceptorLeaf: ownLeafX963, ikDialer: pin, ikAcceptor: identityKey.pub, exporter: f.ex)
-        signatures += 1
+        signatures += 1; cSigned += 1
         fc.send(2, identityKey.sign(ctx))
         out("auth: acceptor signed (signature #\(signatures), key: \(identityKey.kind))")
         fc.next { frame2 in
             guard let (t2, sig) = frame2, t2 == 3 else { return silentClose(conn, "no auth_dialer (dialer refused or closed)") }
             let dctx = ctx2(role: "dialer", dialerID: dialerID, acceptorID: myID, dialerLeaf: f.peerLeaf, acceptorLeaf: ownLeafX963, ikDialer: pin, ikAcceptor: identityKey.pub, exporter: f.ex)
             guard verifyDER(pin, sig, dctx) else { return silentClose(conn, "dialer signature invalid for this session") }
+            knownSources[source] = Date(); cOk += 1
             fc.send(4, Data()) {
                 out("auth: OK dialer verified against the pin, ok sent (no public key was sent by either side)")
                 if ProcessInfo.processInfo.environment["XFER"] != nil { xferServe(conn) } else { queue.asyncAfter(deadline: .now() + 0.5) { conn.cancel() } }
@@ -386,22 +408,100 @@ func session(_ conn: NWConnection, role: String) {
             }
         case let .failed(e): out("\(role): FAILED \(e)")
         case let .waiting(e): out("\(role): waiting \(e)")
-        case .cancelled: out("\(role): closed")
+        case .cancelled: cClosed += 1; out("\(role): closed")
         default: break
         }
     }
     conn.start(queue: queue)
 }
 
+// ---- P9 measurements: hardware signing cost, leaf generation cost, listener flood, pending-connection (slowloris) ----
+func pct(_ a: [Double], _ q: Double) -> Double { a.isEmpty ? .nan : a.sorted()[Int(Double(a.count - 1) * q)] }
+func f1(_ d: Double) -> String { String(format: "%.1f", d) }
+func summary(_ a: [Double]) -> String { "n=\(a.count) p50=\(f1(pct(a, 0.5))) ms p95=\(f1(pct(a, 0.95))) ms max=\(f1(a.max() ?? .nan)) ms" }
+func benchSign(_ n: Int) {
+    let data = Data(repeating: 7, count: 200)
+    var lat = [Double](), t0 = Date()
+    for _ in 0..<n { let t = Date(); _ = identityKey.sign(data); lat.append(Date().timeIntervalSince(t) * 1000) }
+    out("BENCH sign (\(identityKey.kind)) sequential: \(summary(lat)), throughput \(f1(Double(n) / Date().timeIntervalSince(t0))) signatures/s")
+    var gen = [Double]()
+    for _ in 0..<20 { let t = Date(); _ = p12Identity(cn: "bench", withMAC: true); gen.append(Date().timeIntervalSince(t) * 1000) }
+    out("BENCH throw-away leaf + PKCS#12 import: \(summary(gen))")
+}
+func runFlood(host: String, port: UInt16, total: Int, concurrency: Int, claim: String) {
+    let params = parameters(identityPath: "")
+    var started = 0, inflight = 0, finished = 0
+    var lat: [String: [Double]] = [:]
+    let t0 = Date()
+    func report() {
+        let dur = Date().timeIntervalSince(t0)
+        var line = "BENCH flood \(host) claim=\(claim) concurrency=\(concurrency): \(finished) connections in \(f1(dur)) s = \(f1(Double(finished) / dur)) conn/s;"
+        for (k, v) in lat.sorted(by: { $0.key < $1.key }) { line += " [\(k) \(summary(v))]" }
+        out(line); exit(0)
+    }
+    func launch() {
+        while inflight < concurrency && started < total {
+            started += 1; inflight += 1
+            let conn = NWConnection(host: NWEndpoint.Host(host), port: NWEndpoint.Port(rawValue: port)!, using: params)
+            let t = Date(); var done = false
+            func finish(_ r: String) {
+                if done { return }; done = true
+                lat[r, default: []].append(Date().timeIntervalSince(t) * 1000); conn.cancel(); inflight -= 1; finished += 1
+                if finished >= total { report() } else { launch() }
+            }
+            conn.stateUpdateHandler = { st in
+                switch st {
+                case .ready: let fc = FrameConn(conn); fc.send(1, Data([1]) + sid(claim) + sid(env["FLOOD_ACCEPTOR"] ?? "mac")); fc.next { fr in finish(fr?.0 == 2 ? "signed" : "silent") }
+                case .failed: finish("error")
+                default: break
+                }
+            }
+            queue.asyncAfter(deadline: .now() + 8) { finish("timeout") }
+            conn.start(queue: queue)
+        }
+    }
+    queue.async { launch() }
+}
+func runSlowloris(host: String, port: UInt16, n: Int, holdSeconds: Double) {
+    let params = parameters(identityPath: "")
+    var conns = [NWConnection]()
+    for _ in 0..<n {
+        let c = NWConnection(host: NWEndpoint.Host(host), port: NWEndpoint.Port(rawValue: port)!, using: params)
+        c.start(queue: queue); conns.append(c)
+    }
+    queue.asyncAfter(deadline: .now() + 5) {
+        out("BENCH slowloris: opened \(n), TLS ready after 5 s: \(conns.filter { if case .ready = $0.state { return true } else { return false } }.count)")
+    }
+    queue.asyncAfter(deadline: .now() + holdSeconds) {
+        out("BENCH slowloris: after \(Int(holdSeconds)) s without sending any byte, still ready: \(conns.filter { if case .ready = $0.state { return true } else { return false } }.count)")
+        exit(0)
+    }
+}
+func statsTicker() {
+    queue.asyncAfter(deadline: .now() + 2) {
+        out("BENCH stats accepted=\(cAccepted) closed=\(cClosed) pending=\(cAccepted - cClosed) signed=\(cSigned) silent=\(cSilent) ok=\(cOk) budgetDenied=\(cBudgetDenied)")
+        statsTicker()
+    }
+}
+
 let args = CommandLine.arguments
 let base = FileManager.default.currentDirectoryPath
 if args.count >= 3, args[1] == "serve" {
     let listener = try! NWListener(using: parameters(identityPath: "\(base)/../certs/mac.p12"), on: NWEndpoint.Port(rawValue: UInt16(args[2])!)!)
-    listener.newConnectionHandler = { conn in out("server: new connection from \(conn.endpoint)"); session(conn, role: "server") }
+    listener.newConnectionHandler = { conn in cAccepted += 1; out("server: new connection from \(conn.endpoint)"); session(conn, role: "server") }
     listener.stateUpdateHandler = { out("server: listener \($0)") }
     listener.start(queue: queue)
+    if env["STATS"] != nil { statsTicker() }
     out("tls.auth: Mac identity key = \(identityKey.kind), IK_PUB=\(hex(identityKey.pub))")
     out("S4 note: identity imported in memory (kSecImportToMemoryOnly); nothing is written to a keychain by this tool")
+    dispatchMain()
+} else if args.count >= 3, args[1] == "bench-sign" {
+    benchSign(Int(args[2])!)
+} else if args.count >= 6, args[1] == "flood" {
+    runFlood(host: args[2], port: UInt16(args[3])!, total: Int(args[4])!, concurrency: Int(args[5])!, claim: args.count > 6 ? args[6] : "phone")
+    dispatchMain()
+} else if args.count >= 5, args[1] == "slowloris" {
+    runSlowloris(host: args[2], port: UInt16(args[3])!, n: Int(args[4])!, holdSeconds: args.count > 5 ? Double(args[5])! : 15)
     dispatchMain()
 } else if args.count >= 4, args[1] == "dial" {
     let conn = NWConnection(host: NWEndpoint.Host(args[2]), port: NWEndpoint.Port(rawValue: UInt16(args[3])!)!, using: parameters(identityPath: "\(base)/../certs/mac.p12"))

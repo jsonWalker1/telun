@@ -120,12 +120,12 @@ Paired ids are probably public already through discovery and BLE advertisements 
 
 The acceptor MUST bound the number of signatures it produces **per source** and **globally** within a time window;
 when the budget is exhausted it closes without signing. Concrete limits and the window are **not estimated in this
-draft** and are taken from P9. Rules fixed now (F3):
+draft** and are taken from P9: [P9_MEASUREMENTS.md](P9_MEASUREMENTS.md) (round 1, 2026-12-10) gives measured costs and **proposed starting values** (per source 5 per 10 s, global 20 per 10 s of which 10 reserved, 64 pending connections, `hello` timeout 2 s, silent-close delay 300 ms) that the owner has not yet approved and that round 2 must validate. Measured in round 1: without a reserved slice two flooding sources blocked a real dial 4 of 4 times, with it 0 of 4. Rules fixed now (F3):
 
-- the source key for the per-source budget is the full address for IPv4 and the **/64 prefix for IPv6** (a host
-  can otherwise rotate addresses inside its /64);
+- the budget key (P9 round 2): a source that completed `tls.auth` recently (10 minutes) is keyed by its **full address**, every other source by its **/64 prefix** for IPv6 and by the full address for IPv4. A /64 key for everyone was measured to block the real peer on a home LAN, where all devices share one /64; a full-address key for everyone lets a host rotate addresses ([P9_MEASUREMENTS.md](P9_MEASUREMENTS.md) §6);
 - a slice of the global budget is **reserved** for peers that have recently completed `tls.auth`, so that one
   claimant of a known id cannot starve every real dialer;
+- the budget bounds signatures, not handshakes: a refused connection still costs a TLS handshake (≈ 10–18 % of one phone core under a flood, P9 §7), so a **connection-rate limit before the handshake** and the pending cap are also required [Pn];
 - exhausting the budget **is a denial of service** by a LAN host that claims a known pinned id and spends only a
   TLS handshake; this is accepted and documented, and the fallback is another transport (BLE) [Pn]. The only
   complete remedy is the pair-secret proof in `hello` (**DEFERRED**, §6, §16).

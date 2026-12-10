@@ -23,6 +23,7 @@ wired to any transport (`protocol/record-layer-v2.md`).
 | [wire.md](wire.md) | **Normative draft 1** of `tls.auth`: handshake order, signed context, acceptor protection, signing budget, key lifecycle, failure classes (2026-12-10) |
 | [AUDIT_2026-12-10.md](AUDIT_2026-12-10.md) | Internal audit of the whole design with the spike evidence: 14 findings, none blocking (not an independent audit) |
 | [vectors/](vectors/README.md) | Shared `tls.auth` test vectors (JSON), generator and independent checkers |
+| [P9_MEASUREMENTS.md](P9_MEASUREMENTS.md) | Round 1 measurements: signing and leaf cost, listener flood, reserved-slice test, idle connections, proposed limits |
 | [HISTORY.md](HISTORY.md) | How the design got here: timeline, decisions with reasons, wrong turns and corrections |
 | `experiments/tls-exporter-spike/` (repository root) | The throwaway spikes (Mac Swift, Android Kotlin), `RESULTS.md` with every observation, `README.md` how to reproduce |
 
