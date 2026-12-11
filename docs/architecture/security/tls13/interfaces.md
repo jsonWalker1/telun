@@ -344,3 +344,93 @@ TLS-27 scenarios (to repeat on the production implementation, on a Samsung S23 U
 ## 14. Open items
 
 Adapters and leaf factories; validation of the unobserved error mappings on hardware; a compiler-level boundary in Kotlin (optional tightening above); the update of `core/connection/README.md` and the protocol documents when the migration begins; wire-level negative frame vectors (TLS-16); deviceId self-certifying (wire.md §5); logging policy; monotonic clock source per platform; IPv6 on the Android listener (TLS-23).
+
+## 15. Phase B: adapters and leaf factories (plan, 2026-12-10, before the code)
+
+Scope (owner): per platform a **throw-away TLS leaf identity factory** (key, certificate, in-memory container) and the **TLS adapter pieces** the core needs: TLS 1.3-only configuration with tickets and resumption off, the "accept any certificate" verify policy of wire.md §2,
+extraction of `TlsFacts` (exporter, both leaf public keys, remote endpoint) and a `ByteStream` over the TLS connection. **Out of scope:** a production listener or dialer (accept loop, admission wiring, connect and retry), switching the transport, wiring the complete `tls.auth` into the transport, QR pairing, the Trust Registry, long-term identity storage, resumption/0-RTT, BLE, video, KVM. Nothing is committed in this phase.
+
+**Discrepancy recorded (not rewritten above):** §2 places adapters in `platform/macos/transport`, but `Package.swift` lists that directory in `platformSources`, i.e. it is **compiled into the shipping app target**; unused new code there would change the production binary. The decision below deviates from §2 for that reason and must be confirmed.
+
+| Decision | Choice made (a proposal; alternatives) |
+|---|---|
+| Location | new directories `platform/macos/tls-transport` (SwiftPM target `TelunTlsTransport`, tests `TelunTlsTransportTests`) and `platform/android/tls-transport` (Gradle module `:core:tls-transport`, package `dev.bridgey.core.tlstransport`). Alternatives: put the code in the existing `platform/macos/transport` (rejected: changes the app binary), or inside the `TelunTlsAuth` target (rejected: it must stay free of Network and Security, enforced by a test) |
+| Android `minSdk` | the new module has `minSdk` 31 (the owner confirmed 31; the exporter API is 31). The app has 26 today and does **not** depend on it; raising the app's `minSdk` is a Phase C decision |
+| Leaf certificate | self-signed, ECDSA P-256 / SHA-256, random 8-byte positive serial, random subject `CN=telun-tls-` plus 8 random hex characters, `notBefore` = now − 1 day, `notAfter` = now + 30 days, no extensions, one certificate, **no authority**. Validity and subject are proposals; the verify policy ignores them, so they carry no security meaning |
+| macOS container | PKCS#12 built in memory (MAC HMAC-SHA256, key in a PBES2 shrouded bag: PBKDF2-HMAC-SHA256 + AES-256-CBC), imported with `SecPKCS12Import` and `kSecImportToMemoryOnly`; the password is random per leaf and never logged; no `SecIdentityCreate` or other private SPI |
+| Android container | in-memory `KeyStore` of type PKCS12 and a `KeyManagerFactory`; the key pair comes from the default `EC` provider, never from `AndroidKeyStore` |
+| Verify policy | the platform accepts any certificate; the adapter requires after the handshake exactly one peer certificate with a P-256 key, TLS 1.3, no early data (macOS: read-only API), otherwise it returns a typed error and the caller closes |
+| ALPN / port | none: D22 is open |
+| Long-term identity | the factories take **no** identity or signer argument: a leaf cannot be derived from or signed by the device identity (tested) |
+
+Evidence plan: macOS tests run real Security and Network.framework on this Mac (leaf identity import, keychain item counts before and after, TLS 1.3 mutual handshake over loopback in test code, exporter equality, facts). Android: JVM tests for the factory and for a JDK TLS handshake with the produced certificates; tests on a real device with the real Conscrypt and `AndroidKeyStore` alias listing are written as `androidTest` and were NOT RUN when this plan was written and passed on a phone later the same day (15.2). Anything not observed stays labelled.
+
+### 15.1 Phase B results (2026-12-10, not committed)
+
+Labels: **implemented**, **automated** (a test passes), **hardware** (observed on real hardware, which), **unobserved**, **NOT RUN**.
+
+| Item | Status |
+|---|---|
+| macOS leaf identity factory (`TlsLeafIdentityFactory`): P-256 software key, hand-built self-signed certificate, PKCS#12 built in memory (MAC + shrouded key), `SecPKCS12Import` with `kSecImportToMemoryOnly`, no private SPI | implemented; **automated on this Mac (macOS 27.0.1)**: identity imported, certificate public key proved to be the private key's by a signature, P-256 and fields checked by Security.framework **and** an independent parser (`/usr/bin/openssl`), every identity different, no keychain write (item counts of key, certificate, identity and password classes in the legacy and data-protection keychains before and after, with a **negative control** that adds an item and sees the count change), wrong PKCS#12 password refused, failure injections (generation, signing, rejected certificate, import status, import without identity, memory-only unavailable) |
+| macOS adapter pieces: `TlsTransportParameters` (TLS 1.3 only, tickets and resumption off, accept-any verify policy, peer authentication required), `NetworkTlsFacts`, `NWByteStream`, `SystemMonotonicClock`, `DispatchTimerPort` | implemented; **automated with real Network.framework over loopback (listener and dialer exist in test code only)**: mutual TLS 1.3 completes with certificates nobody trusts, exporters equal on both ends and different per connection, peer leaf keys cross-match, TLS 1.2-only client refused, a dialer without a certificate cannot use the connection, byte stream both ways, close reported once, receiver replacement inside a callback loses no byte |
+| Adapter contract test (test code only): the Phase A core driven through these facts and streams over real loopback TLS | automated: genuine pair authenticates and exchanges application bytes, an impostor is closed silently. **Not** production wiring |
+| Android leaf identity factory, `TlsContextFactory`, `SslFacts`, `SslSocketByteStream`, `PlatformTls`, `ExecutorTimerPort` (module `:core:tls-transport`, `minSdk` 31) | implemented; **automated on a host JVM (22 tests)** with the JDK TLS provider: certificate content, key pair, in-memory PKCS#12 key store, distinct identities, no use of the platform key store in the sources, failure injections, mutual TLS 1.3 loopback, TLS 1.2 client refused, facts, byte stream |
+| Android on a real phone (real Conscrypt, real `AndroidKeyStore` alias listing, real exporter equality, `setUseSessionTickets`, contract test, non-interactive identity signing) | **hardware (2026-12-10, Samsung SM-S918B, Android 17 (API 37), security patch 2026-11-05, Wi-Fi ADB)**: 8/8 passed, 0 skipped; details in 15.2 |
+| Tickets and resumption off | set on both platforms; **unobserved**: no packet capture was made, the platform behaviour on the Android server side and on macOS is not verified here (S9 of migration.md) |
+| 0-RTT | macOS: no setter exists in the public SDK; the adapter fails closed if `sec_protocol_metadata_get_early_data_accepted` is true (automated: false in the tests). Android: the adapter never sends before authentication; early data on the Conscrypt server is **unobserved** |
+
+**Findings that the design did not contain:**
+
+1. **`kSecImportToMemoryOnly` exists only from macOS 15**, while `Package.swift` sets macOS 13 as the deployment target. Without the flag `SecPKCS12Import` adds the key to the default keychain, so there is **no fallback**: the factory returns `memoryOnlyImportUnavailable` before it generates a key (tested). TLS pairs therefore cannot work on macOS 13 and 14 with this design. **Open decision (owner):** raise the deployment target for the TLS path to macOS 15, accept that older Macs stay on the current protocol, or choose another container mechanism (a temporary keychain file, rejected earlier as deprecated; the private `SecIdentityCreate`, rejected as primary).
+2. **Location discrepancy:** `platform/macos/transport` is part of the shipping app target (`platformSources`), so the adapters live in `platform/macos/tls-transport` instead (section 15). The Android module is `platform/android/tls-transport` with `minSdk` 31; the app (`minSdk` 26) does not depend on it.
+3. The leaf certificate is a **proposal** (validity 30 days from now − 1 day, random subject and serial, no extensions): it has no security meaning because the verify policy ignores it, but a leaf that outlives its `notAfter` in a long-running process is a Phase C concern (rotation).
+4. On Android a **blocking reader thread per connection** is used by `SslSocketByteStream`; the threading model is an integration decision.
+
+Where the throw-away keys live and for how long: the private key exists in the process only, from `create`/`make` until the identity object and the connections that use it are released. On macOS the key was imported with `kSecImportToMemoryOnly` and is held by Security.framework in this process (no keychain item; it is a software key). On Android it is a `PrivateKey` of the default provider held by an in-memory PKCS#12 `KeyStore` and the `KeyManager`s. There is no code that serialises or writes it, and no logging in either adapter (a source scan test on each platform). Keys are not zeroised on release (the platforms do not expose it): the protection is process memory only.
+
+What remains for Phase C: the listener and dialer lifecycle (accept loop with `ListenerAdmission`, connect and retry with the planner), leaf rotation, the macOS minimum-OS decision and the Android `minSdk` change for the app, the threading model, the hook of `TlsConnectionRegistry` to forget, running the device test and a packet capture for tickets/early data, and wiring the identity ports to `MacIdentity.signNonInteractive` and `TelunIdentityKey.signNonInteractive`.
+
+### 15.2 Phase B closure (2026-12-10, not committed)
+
+**Decision D-B1 (owner, 2026-12-10): the TLS transport requires macOS 15 or later.** Reason: `kSecImportToMemoryOnly` exists from macOS 15; without it `SecPKCS12Import` writes the key to the default keychain, so there is no safe fallback. On macOS 13 and 14 the TLS transport is **unavailable**: the leaf factory returns `memoryOnlyImportUnavailable` before a key is generated (automated test), and the caller must refuse the connection. There is no automatic fallback to the previous transport; whether and how an older Mac talks to a peer at all is a Phase C product decision, never a silent downgrade.
+
+*Application minimum versus TLS minimum.* The app's deployment target stays macOS 13 (`Package.swift` `platforms: [.macOS(.v13)]`); it is **not** raised. Proposed enforcement, for Phase C to implement:
+1. Build time: `platforms` is package-wide in SwiftPM, so the TLS minimum is expressed with `@available(macOS 15.0, *)` on the public entry points of `TelunTlsTransport` (the factory and `TlsTransportParameters`). Any caller built for macOS 13 then fails to compile unless it is inside `if #available(macOS 15, *)`. Today only the import call carries the check; moving it to the entry points is a small change deliberately left for Phase C, because the target has no caller yet.
+2. Run time: the integration code asks one question, `TlsTransportAvailability.isAvailable` (true from macOS 15), before it creates a listener or dialer. Unavailable means: no TLS listener, no TLS dial, one typed reason surfaced to the owner-facing state, and the existing transport is used **only** where the protocol design already allows it, not as a fallback for a failed TLS attempt.
+3. Android is the same rule with `minSdk` 31 for the TLS path: the app (`minSdk` 26) must check `Build.VERSION.SDK_INT >= 31` at run time before touching the module.
+Tested today: the refusal on macOS < 15 is covered by an injected availability flag only; **no macOS 13/14 machine was available**, so the real behaviour there is unobserved.
+
+**Structure confirmed:** `platform/macos/tls-transport` and `platform/android/tls-transport`. Neither is referenced by an app target (`rg` over the repository: only `Package.swift` and `android/settings.gradle.kts` name them; `BridgeyMac` and `:app` have no dependency). `git diff` over `macos/`, `android/app/`, `platform/macos/transport`, `core/connection` is empty.
+
+**Android hardware validation: PASSED, 8/8, 0 skipped (2026-12-10, Samsung SM-S918B, Android 17 (API 37), security patch 2026-11-05, Wi-Fi ADB).** The earlier "no device" in this session was the sandbox blocking LAN/mDNS discovery, not an absent phone. Observed on the real Conscrypt and AndroidKeyStore: TLS 1.3 mutual handshake with certificates nobody trusts; equal exporter on both ends and a different one per connection; a TLS 1.2-only client refused; the leaf key is not an AndroidKeyStore key and creating leaves adds no alias; the Phase A core authenticates over the adapter and an impostor is refused; the production identity class signs non-interactively on the real Keystore without a new alias, an authentication-bound key is classified as user-interaction-required, a missing alias as permanent failure. The test APK was removed afterwards (no `tlstransport` package on the phone); Telun (`dev.bridgey.android`) was not touched. Still unobserved: tickets, resumption, early data; other phones and OS versions.
+
+### 15.3 Phase B audit (static unless stated)
+
+| Check | Result | Evidence kind |
+|---|---|---|
+| No persistent write of temporary TLS keys | macOS: keychain item counts unchanged around real imports, with a negative control. Android: sources have no store/file/preferences use; the Keystore alias list was unchanged on the phone (hardware) | macOS automated; Android hardware plus static |
+| No logging of sensitive material | no logging call in either adapter (source scan tests) | static (+ scan tests); runtime logs not captured |
+| No private SPI | no `SecIdentityCreate`, `dlsym`, private symbol in the macOS sources | static |
+| Long-term identity keys unchanged | the factories take no identity or signer; no diff in identity files | static (diff) |
+| QR pairing, Trust Registry unchanged | no diff | static (diff) |
+| App has no dependency on the new modules | see 15.2 | static |
+| No implicit downgrade | the factory refuses on unavailable platforms; no code path chooses another transport | static + automated refusal test (injected) |
+| No TLS listener/dialer in production | listener/dialer exist in test code only | static |
+
+Static checks are not claims about runtime security: a source scan does not prove that Network.framework or Conscrypt never log or cache something internally.
+
+**Known limitations:** (a) the platforms do not guarantee zeroing of a throw-away private key on release; protection is process memory only; (b) Android JVM tests use the JDK provider and a test double for the exporter and ticket calls; they do not replace the Conscrypt test, which has run once, on one phone (Android 17); (c) switching tickets and resumption off is a configuration, **not** an observation: it is verified only by capturing the traffic (no NewSessionTicket after the handshake, no resumed handshake, no early data), which has not been done.
+
+### 15.4 Phase C proposal (not implemented)
+
+Entry conditions: D-B1 recorded (above); the Android device run (passed 8/8, see 15.2); the macOS leaf factory and adapters stay as tested; app `minSdk` decision (raise to 31, or load the module only on API 31+).
+Scope, in order:
+1. **Availability gate and error surface** (15.2 items 1-3) before any socket.
+2. **Listener (acceptor)**: NWListener / SSLServerSocket with `ListenerAdmission` and limits before the handshake finishes and before any signing; one `SigningBudget`; `tls.auth` is the first and only thing read; **no application byte is readable or writable until `Authenticated`** (the channel hands the stream over only then; test with a hostile peer that sends application data first).
+3. **Dialer** with the Phase A planner for retry; acceptor-first order exactly as the wire spec.
+4. **Leaf rotation**: one leaf per listener start and per N hours or connections, never shared between roles; overlap rule for connections in flight.
+5. **Durable Forget**: closing live TLS sessions and refusing pinned-key removal races; hook to the existing forget path.
+6. **`signNonInteractive` wiring** as the `IdentitySigner` on both platforms; outcomes mapped to the Phase A planner (user-needed, temporary, permanent).
+7. **Ticket and early-data evidence**: packet capture on loopback and LAN for both roles (no NewSessionTicket, no resumption, no early data accepted), recorded as hardware evidence.
+8. **Tests**: both directions (Mac dials phone, phone dials Mac) and both roles per device, on real devices; impostor, wrong pin, replay of another connection's `tls.auth`, cut connection at each stage, locked store, revoked peer; Android on API 31+ phones and the Mac on macOS 15+; the app on macOS 13/14 proves the TLS path is absent and the old path unchanged.
+Out of Phase C: production switch-over default, QR changes, Trust Registry changes, BLE, resumption/0-RTT.

@@ -163,3 +163,11 @@ Report: `P9_MEASUREMENTS.md` §10–11. Spike additions: Mac `PRE_RATE`, `PRE_PE
 - Phone acceptor over IPv6 from the Mac: all 10 test connections timed out at 2 s although ping6 worked (inbound IPv6 TCP to the phone did not complete in this network); not investigated further.
 - Burst of 8 dials/8 s: stalled after 3–4 dials, the server never received the fifth connection; screen locked (keyguard showing) while the app was in the background. No result.
 - NAT burst repeated with an unlocked phone (keyguard hidden, app in the foreground), 8 dials, gap 1 s, Mac global limit 100: per-source limit 5 → 5 of 8 authenticated; 8 → 8 of 8; 10 → 8 of 8. The earlier locked-screen attempt is not counted.
+
+## Phase B production code versus the spike (2026-12-10)
+
+The PKCS#12 recipe of S4d (MAC HMAC-SHA256 plus a shrouded key bag, PBES2 PBKDF2-HMAC-SHA256 and AES-256-CBC) was reimplemented as `platform/macos/tls-transport` (`TlsLeafIdentityFactory`) and imports with `SecPKCS12Import` and `kSecImportToMemoryOnly`
+on macOS 27.0.1; the production code also passes an independent parse (`/usr/bin/openssl x509`). New observation: the import flag exists only from macOS 15 (compile-time availability), so older systems must refuse, not fall back. The macOS loopback TLS 1.3 handshake, equal exporters and
+leaf-key cross-matching were reproduced with the production adapter pieces (26 tests). The Android side first ran on a host JVM only; the phone run of the same day passed (see the closure note).
+
+Closure note (2026-12-10): the Android exporter, Conscrypt and Keystore observations of Phase B passed on a real Samsung SM-S918B (Android 17), 8/8. Ticket/resumption/early-data behaviour is configured, not observed. macOS 13/14 behaviour is unobserved; the TLS path requires macOS 15 (interfaces.md D-B1).

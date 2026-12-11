@@ -34,3 +34,13 @@ The production identity key has no authentication requirement, so most outcomes 
 ## Reporting
 
 Add each executed row to `experiments/tls-exporter-spike/RESULTS.md` or a dated section here with device, OS, observed error and elapsed time. A row stays **NOT RUN** until a real device or Mac produced the observation.
+
+
+## Phase B device test (TLS adapter on a real phone)
+
+Not an identity-signing test, but the same rule applies: a phone must produce the result. Command (phone connected over USB, unlocked, API 31 or later):
+`JAVA_HOME=/opt/homebrew/opt/openjdk@21/libexec/openjdk.jdk/Contents/Home android/gradlew -p android :core:tls-transport:connectedDebugAndroidTest`.
+It installs a test APK, so it adds an app to the phone. Expected: 8 tests (5 in `DeviceTlsTest`, 3 in `DeviceIdentityTest`; one may be skipped on a phone without a secure lock screen, and a skip is not a pass) (leaf key not Keystore-backed and no alias added or removed; TLS 1.3 with real Conscrypt and equal exporters; distinct exporter per connection; TLS 1.2 client refused; core authenticates over the adapter and an impostor is refused).
+Record the phone model, API level and the result here. Status: **PASSED, Samsung SM-S918B / Android 17, 2026-12-10**.
+
+Result 2026-12-10: **PASSED, 8/8, 0 skipped** on Samsung SM-S918B, Android 17 (API 37), security patch 2026-11-05, Wi-Fi ADB. Exit code 0; per-test list in `platform/android/tls-transport/build/outputs/androidTest-results/connected/debug/`. The test APK was uninstalled afterwards. (An earlier attempt the same day saw no device because the sandbox blocked LAN discovery.)

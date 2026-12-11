@@ -73,6 +73,14 @@ let package = Package(
         // TLS authentication core (docs/architecture/security/tls13/interfaces.md): a separate target so that the public
         // surface is the only way in. Nothing depends on it yet; core/ is excluded from the app targets by everythingExcept.
         .target(name: "TelunTlsAuth", path: "core/connection/tls-auth/macos/Sources/TelunTlsAuth"),
+        // TLS adapters and throw-away leaf identities (interfaces.md section 15): a separate target outside the app's platformSources, so no new
+        // code enters the shipping binary. Nothing depends on it yet.
+        .target(name: "TelunTlsTransport", dependencies: ["TelunTlsAuth"], path: "platform/macos/tls-transport/Sources/TelunTlsTransport"),
+        .testTarget(
+            name: "TelunTlsTransportTests",
+            dependencies: ["TelunTlsTransport", "TelunTlsAuth"],
+            path: "platform/macos/tls-transport/Tests/TelunTlsTransportTests"
+        ),
         .testTarget(
             name: "TelunTlsAuthTests",
             dependencies: ["TelunTlsAuth"],
