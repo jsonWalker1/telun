@@ -434,3 +434,7 @@ Scope, in order:
 7. **Ticket and early-data evidence**: packet capture on loopback and LAN for both roles (no NewSessionTicket, no resumption, no early data accepted), recorded as hardware evidence.
 8. **Tests**: both directions (Mac dials phone, phone dials Mac) and both roles per device, on real devices; impostor, wrong pin, replay of another connection's `tls.auth`, cut connection at each stage, locked store, revoked peer; Android on API 31+ phones and the Mac on macOS 15+; the app on macOS 13/14 proves the TLS path is absent and the old path unchanged.
 Out of Phase C: production switch-over default, QR changes, Trust Registry changes, BLE, resumption/0-RTT.
+
+## 16. Phase C plan (2026-12-11, revision 2, plan only)
+
+Phase C integrates TLS into the **control connection** after Phase B (`e1cf4fc`). The plan, with every item labelled APPROVED / PROVISIONAL / OPEN / UNVERIFIED / BLOCKING, is [phase-c-plan.md](phase-c-plan.md): port 42459 (PROVISIONAL), discovery TXT `tls=<port>`, per-device state machine (rules R1-R4: `TLS_ANNOUNCED` informational, `TLS_REQUIRED` only after a successful `tls.auth`, no time-based transition) and its remaining open questions, the `features.update` announcement (also in `docs/protocol.md`, marked not implemented), leaf rotation, the real retry scheduler, the verification strategy for API 26-30 and macOS 13/14, milestones C1-C11 and the open questions. Nothing in sections 1-15 changes; no production code was edited for this plan. D35 (end of v1) stays OPEN and removing v1 is not part of Phase C.

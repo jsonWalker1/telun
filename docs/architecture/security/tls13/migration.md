@@ -26,6 +26,8 @@ cryptographic review have examined them.
    For new pairs the capability is carried in the signed pairing messages ([pairing.md](pairing.md) §3.3).
 4. No unauthenticated fallback. No application byte on any transport before the peer is authenticated.
 
+> **Superseded in part (2026-12-11, owner rules R1-R4).** In this section the following is **no longer valid for Phase C**: the restrictive meaning of `TLS_ANNOUNCED`, rule **R-ANN**, the `deadline` and transition **row 3** (`TLS_ANNOUNCED` → `TLS_REQUIRED` by deadline), row 1's `deadline`, the §3.2 lines and the clock-manipulation line that depend on a deadline, and the M5/T9 mentions of a deadline. They are kept below as the record of revision 2. The valid transition table is **§9**. In Phase C `TLS_ANNOUNCED` is an informational, non-restrictive record, and `TLS_REQUIRED` follows only a successful `tls.auth`.
+
 ## 3. State model
 
 Per paired device, persisted outside the pin record (§5):
@@ -191,3 +193,29 @@ through the beta channel. Short coexistence is recommended; the length is the ow
 | T12 | v1 attempt claiming a `TLS_REQUIRED` deviceId is closed before key work and changes nothing |
 | T13 | bootstrap: an unpinned peer on the normal listener is rejected; the pairing listener accepts only `qrpair.*` and only during an offer |
 | T14 | interop matrix Mac ↔ S23 on API 31 and the newest, both dial directions, TLS and BLE |
+
+## 8. Notes of 2026-12-11 (Phase C planning; the text above is unchanged)
+
+- D22: a separate TLS port is the working decision (42459, PROVISIONAL); section 2 item 1 stays as the original record.
+- Owner rules of 2026-12-11 that differ from section 3.1: the announcement is informational only and **never** leads to `TLS_REQUIRED`, and `TLS_REQUIRED` follows only a **verified `tls.auth`**. Rows 1 and 3 were therefore recorded as in dispute (OQ-R1, OQ-R2); the owner resolved them the same day (R1, R2): see section 9.
+- New pairs start in `V1_ONLY` in Phase C; row 4 (born TLS) needs the QR decisions D24 and D24a and is not implemented.
+- The crash-point analysis of the two-sided write order is in phase-c-plan.md section 4.4; the statement "Final TLS flight dropped ... benign" in section 3.2 holds for safety (nothing becomes weaker) but not for liveness.
+- Discovery: TXT `tls=<port>` (phase-c-plan.md section 3).
+
+## 9. Valid transition table for Phase C (2026-12-11, normative; supersedes rows 1-3 and R-ANN above)
+
+Rules R1-R4 and the full table with the security consequences are in [phase-c-plan.md](phase-c-plan.md) section 4. Summary:
+
+| Current state | Event | New state | Security consequence |
+|---|---|---|---|
+| `NONE` | pairing completes (QR v1) | `V1_ONLY` | none |
+| `V1_ONLY` | peer's TLS announcement in an authenticated v1 session | `TLS_ANNOUNCED` | none; informational, non-restrictive |
+| `TLS_ANNOUNCED` | `tls.auth` succeeds | `TLS_REQUIRED` | v1 refused from now on; state written before the connection is declared connected |
+| `TLS_ANNOUNCED` | time, deadline, pair age, D35 | unchanged | **no time-based transition** |
+| `V1_ONLY` | `tls.auth` succeeds | not defined (OPEN, OQ-R7) | state unchanged until decided |
+| `TLS_REQUIRED` | v1 attempt, TLS failure, TXT missing or forged | `TLS_REQUIRED` | no v1, no fallback |
+| `TLS_REQUIRED` | explicit local override | `TLS_REQUIRED` + `v1Override{until}` | bounded, visible, audited |
+| any | Forget / QR `.replaced` | `NONE` / `V1_ONLY` | all transport state deleted or reset |
+| any | unreadable store or ambiguous write | no weaker state chosen | treated as possibly `TLS_REQUIRED` for gating (PROVISIONAL, OQ-R5) |
+
+The notes of section 8 are updated by this section: OQ-R1 and OQ-R2 are resolved by R1 and R2. Rows 4-17 not named here keep their meaning, except that born-TLS (row 4) is not implemented in Phase C.

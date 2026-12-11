@@ -80,6 +80,7 @@ is stopped only by the application-level checks, never by the transport.
 
 1. **Pre-ratchet window** (A5): until a pair reaches `TLS_REQUIRED` (in `V1_ONLY`, or in `TLS_ANNOUNCED` before its deadline) it can be held on v1 by an attacker who
    blocks TLS. Level equals today's v1. Mitigation is a short coexistence (migration.md §3, §5).
+   *Update 2026-12-11:* there is no deadline any more (migration.md §9, rule R2): a pair leaves this window only through a successful `tls.auth`, so the window has no end by itself and is bounded by the owner's decision on D35 (OPEN) and by the user's actions; the level stays that of v1.
 2. **Photographed or shared QR** (A4): unchanged by this migration; QR §9.5 residual "Limited".
 3. **No remote revocation** (A6): a lost phone stays trusted by the Mac until the user forgets it on the
    Mac, and vice versa. There is no server to push a revocation. Under I-B nothing portable is ever minted; under I-C a minted credential lives until `Vmax`. A time-limited certificate does not

@@ -71,3 +71,5 @@ the pairing and ratchet milestones until the security-reviewer re-examines this 
 been re-reviewed by the security-reviewer**; the new constructions (the `XXpsk0` admission, the bootstrap flow, the
 state machine, the I-B signature context) are exactly the parts a re-review and later human cryptographic review
 must examine.
+
+> **Note 2026-12-11.** The state model described in the R4 row (`TLS_ANNOUNCED` as "migration in progress, deadline") is superseded for Phase C by owner rules R1-R4: `TLS_ANNOUNCED` is informational and non-restrictive, there is no deadline, and `TLS_REQUIRED` follows only a successful `tls.auth` ([migration.md](migration.md) §9). This file stays as the record of the review response.

@@ -68,3 +68,47 @@ The owner's direction-level entry is in the personal decision log outside git; t
 | D16 | The existing Secure Enclave key directly as the TLS identity | S1; no `SecKey` form known; a new key changes the pin (D04) |
 | D34 | Change macOS signing (entitlements, provisioning profile) if a Secure Enclave `SecKey` is used | S1; not needed under I-B or I-C with an in-memory leaf |
 | D37 | Exporter equality across macOS, Android and OpenSSL | S3 |
+
+## Phase C decisions (2026-12-11)
+
+Details and consequences: [phase-c-plan.md](phase-c-plan.md) section 1.
+
+| ID | Status | Decision |
+|---|---|---|
+| D22 | **APPROVED (provisional port)** | separate TLS port, v1 stays on 42458; TLS port **42459** pending confirmation (the manual BLE POC under `experiments/` also uses it) |
+| D21 | **APPROVED, in Phase C** | ratchet `V1_ONLY → TLS_ANNOUNCED → TLS_REQUIRED`; born-TLS for new pairs stays tied to D24/D24a (QR), outside Phase C |
+| D35 | **OPEN** | v1 end date, deadline and override expiry: no value; the machine takes them as optional parameters |
+| D-B1 | **APPROVED** | TLS transport needs macOS 15+; the app target stays macOS 13 |
+| D-C1 | **APPROVED** | Android variant A: app `minSdk` 26, TLS API 31+; if safety or compatibility cannot be shown, stop and present variant B |
+| D-C2 | **APPROVED** | Phase C covers the control connection only; video, input and `channelToken` unchanged |
+| D-C3 | **APPROVED** | no "purpose" field and no other wire change without a separate decision and new vectors |
+
+### Update 2026-12-11 (second owner answer; the table above stays as the earlier record)
+
+Labels as in [phase-c-plan.md](phase-c-plan.md) section 0 (PROVISIONAL = an approved working value that is not yet a verified fact).
+
+| ID | Status | Change |
+|---|---|---|
+| D22 | **PROVISIONAL** | 42459 confirmed as the preliminary production TLS endpoint; repository check recorded in phase-c-plan.md section 2 (only the manual BLE POC uses it); other software on user machines not checked |
+| D-C4 | **APPROVED** | discovery: additive TXT key `tls=<port>` on `_bridgey._tcp.`; no second service type; the key is an unsigned hint, never identity or trust |
+| D-C5 | **APPROVED** | new pairs start in `V1_ONLY` (born-TLS needs D24/D24a, not opened) |
+| D-C6 | **APPROVED as direction, structure PROVISIONAL** | TLS availability announced by an additive top-level field `transports` in the encrypted v1 `features.update`; the announcement never moves the ratchet; compatibility with builds older than 2026-08-15 UNVERIFIED |
+| D-C7 | **APPROVED** | leaf rotation: at listener start and every 24 h; existing connections not interrupted |
+| D21 | **APPROVED, with open conflicts** | the 2026-12-11 rules (announcement never advances the ratchet; `TLS_REQUIRED` only after a verified `tls.auth`) differ from migration.md rows 1 and 3 (OQ-R1, OQ-R2 in phase-c-plan.md section 4.5); the earlier text of D21 is kept unchanged |
+| P9 | **PROVISIONAL** | values stay design inputs until checked against the real scheduler (phase-c-plan.md section 7) |
+| D35 | **OPEN** | unchanged; no date, no automatic end of migration |
+
+### Update 2026-12-11 (third owner answer: state machine rules R1-R4; earlier tables and updates stay as the record)
+
+| ID | Status | Change |
+|---|---|---|
+| R1 | **APPROVED** | `V1_ONLY → TLS_ANNOUNCED` on receipt of the peer's TLS announcement. `TLS_ANNOUNCED` is a non-restrictive persistent record of a declared capability: it changes no security requirement, does not forbid v1, proves neither that TLS works nor the peer's identity, and cannot cause `TLS_REQUIRED` |
+| R2 | **APPROVED** | `TLS_ANNOUNCED → TLS_REQUIRED` only after a successful `tls.auth`; **no** transition by deadline, pair age or D35 |
+| R3 | **APPROVED** | declared (TLS_ANNOUNCED), verified (`tls.auth` succeeded) and required (TLS_REQUIRED) are distinct; the unsigned TXT `tls=<port>` replaces none of them |
+| R4 | **APPROVED** | fail-closed: after `TLS_REQUIRED` no automatic return to v1, no downgrade from a missing or forged TXT, no fallback after a TLS failure; the override stays separate, bounded and auditable; an ambiguous persistence result never selects a weaker state |
+| D21 | **superseded in part** | the original D21 text (row 36 above) is kept; where it and migration.md rows 1 and 3 and rule R-ANN differ from R1-R4, R1-R4 apply (see migration.md §9 and phase-c-plan.md §4.2) |
+| D35 | **OPEN, narrowed** | the `TLS_ANNOUNCED` deadline no longer exists (R2); D35 now covers only the end of v1 and the override expiry; it must never contain a time-based transition into `TLS_REQUIRED`. The original wording (row 60 above) is kept as history |
+| OQ-R1, OQ-R2 | **RESOLVED** | by R1 and R2 |
+| OQ-R3, OQ-R4, OQ-R5 | **OPEN** | restore of the declared support after restart; acknowledgement of the announcement; restoring an old store |
+| OQ-R6, OQ-R7 | **OPEN** (OQ-R7 BLOCKING for C7) | acknowledgement of `ok` (wire change); first-TLS-attempt trigger and the undefined `V1_ONLY` + `tls.auth` success. Both are open questions, not decisions |
+| D-C6 | **clarified** | in the second update above "never moves the ratchet" means: an announcement never leads to `TLS_REQUIRED` and never restricts anything; it may set the informational `TLS_ANNOUNCED` (R1). The earlier wording is kept as history |

@@ -110,3 +110,5 @@ application policy that this migration does not change: per-feature opt-ins (`fe
 `FeatureApplicability`), the KVM opt-in `KVM_INPUT` and the Accessibility service, active-session routing
 (`receive`, `deviceAddressedMessageKinds`), BLE allow-lists (`PeerDelivery`), per-device consent for files and
 notifications ([threat-model.md](threat-model.md) §5).
+
+> **Note 2026-12-11 (Phase C).** Where this document says a freshly paired device is never in `V1_ONLY` (born TLS), that needs the QR decisions D24 and D24a, which are not opened. In Phase C new pairs start in `V1_ONLY` and reach `TLS_REQUIRED` only after a successful `tls.auth` ([migration.md](migration.md) §9).

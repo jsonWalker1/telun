@@ -105,6 +105,16 @@ predating this message are treated as enabling the original v1 features for
 compatibility; the later `calls`, `ping`, `links`, `media`, and `telemetry` features are disabled unless a peer
 advertises them explicitly.
 
+### Planned additive field: TLS availability (NOT IMPLEMENTED, PROVISIONAL, 2026-12-11)
+
+Phase C of the TLS migration (`docs/architecture/security/tls13/phase-c-plan.md` section 5) proposes one optional top-level field in the encrypted `features.update` plaintext, beside `version` and `features`:
+
+```
+{ "version": 1, "features": { ... }, "transports": ["tls13-v1"] }
+```
+
+Rules: optional; absent means no announcement; at most 8 entries, each a printable ASCII string of at most 32 characters; unknown entries and a malformed field are ignored (a hint never fails the session); it is not placed inside `features`, where a non-boolean value is rejected by the current decoders. The field carries **only the declaration** that the device supports `tls13-v1`: no key, fingerprint, port, endpoint or signature. It is **not an authentication message** and not proof that TLS works. Receiving it may set only the informational, non-restrictive state `TLS_ANNOUNCED`; it changes no security requirement and **never** leads to `TLS_REQUIRED`: only a successful `tls.auth` does. Compatibility: the current Mac and Android decoders ignore unknown top-level keys (Mac: checked with a scratch script of the same shape; Android: source reading only); builds older than 2026-08-15 are **unverified**. No code sends or reads this field today, and this section is not a guarantee of any shipped behaviour.
+
 ## Pairing flow
 
 Pairing runs only after a user selects a discovered peer:

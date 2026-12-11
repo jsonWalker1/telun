@@ -21,6 +21,7 @@ wired to any transport (`protocol/record-layer-v2.md`).
 | [decisions.md](decisions.md) | Every decision with its status and the evidence it rests on (revision 2) |
 | [remediation.md](remediation.md) | Answer to the independent security review R1–R6: matrix, what changed, what still blocks |
 | [wire.md](wire.md) | **Normative draft 1** of `tls.auth`: handshake order, signed context, acceptor protection, signing budget, key lifecycle, failure classes (2026-12-10) |
+| [phase-c-plan.md](phase-c-plan.md) | Phase C plan, revision 2 (control connection over TLS): decisions with status labels, port, discovery, state machine (R1-R4) and open questions, announcement field, rotation, scheduler map, verification strategy, milestones C1-C11 (2026-12-11, plan only) |
 | [AUDIT_2026-12-10.md](AUDIT_2026-12-10.md) | Internal audit of the whole design with the spike evidence: 14 findings, none blocking (not an independent audit) |
 | [vectors/](vectors/README.md) | Shared `tls.auth` test vectors (JSON), generator and independent checkers |
 | [interfaces.md](interfaces.md) | Design of the production types and contracts for `tls.auth`: sans-I/O core, ports, state machines, budget and admission, `SecureChannel`, adapters, test plan, phasing (draft 2) |
