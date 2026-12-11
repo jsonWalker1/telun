@@ -6,6 +6,7 @@ import Security
 /// POLICY (wire.md section 2): the platform accepts ANY certificate. That is safe only because nothing is trusted until tls.auth has proved the
 /// device identity with the long-term key over this session's exporter, and because the adapter refuses connections whose facts are not usable.
 /// No ALPN and no port policy: decision D22 is open. This builds parameters; it does not listen and does not dial.
+@available(macOS 15.0, *)
 public enum TlsTransportParameters {
     public static func make(identity: TlsLeafIdentity, queue: DispatchQueue) -> NWParameters {
         let tls = NWProtocolTLS.Options()

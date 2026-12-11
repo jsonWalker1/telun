@@ -5,6 +5,7 @@ import XCTest
 @testable import TelunTlsTransport
 
 /// Real Security.framework on the Mac that runs these tests: nothing here is a mock of the operating system, except the explicitly named failure injections.
+@available(macOS 15.0, *)
 final class TlsLeafIdentityTests: XCTestCase {
     private func commonName(of der: Data) -> String? {
         guard let cert = SecCertificateCreateWithData(nil, der as CFData) else { return nil }

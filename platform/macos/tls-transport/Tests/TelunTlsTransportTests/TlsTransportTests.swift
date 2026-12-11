@@ -7,6 +7,7 @@ import XCTest
 @testable import TelunTlsTransport
 
 /// Real Network.framework over loopback, with listener and connection created in TEST code only: the adapter layer has no listener or dialer.
+@available(macOS 15.0, *)
 final class TlsTransportTests: XCTestCase {
     private let queue = DispatchQueue(label: "tls-transport-tests")
     private var listener: NWListener?

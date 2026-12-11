@@ -4,6 +4,7 @@ import TelunTlsAuth
 
 /// A `ByteStream` over an established NWConnection. Receiving starts when the first `onBytes` is set, so the core can attach before any byte is read, and the
 /// callbacks are read at delivery time, so a `SecureChannel` may replace them from inside a delivery without losing a byte. Local `close()` is not reported back.
+@available(macOS 15.0, *)
 public final class NWByteStream: ByteStream {
     private let connection: NWConnection
     private let queue: DispatchQueue

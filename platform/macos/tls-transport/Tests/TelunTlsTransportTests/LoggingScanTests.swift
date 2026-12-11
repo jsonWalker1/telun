@@ -1,6 +1,7 @@
 import XCTest
 
 /// The adapter layer handles the exporter, signatures, a PKCS#12 and its password: it must contain no logging at all.
+@available(macOS 15.0, *)
 final class LoggingScanTests: XCTestCase {
     func testNoLoggingCallAnywhereInTheAdapterSources() throws {
         let directory = repositoryFile("platform/macos/tls-transport/Sources/TelunTlsTransport")

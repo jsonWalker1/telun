@@ -7,6 +7,7 @@ import XCTest
 
 /// ADAPTER CONTRACT TEST, test code only. It drives the public API of the Phase A core with this adapter's facts and byte streams over a real loopback TLS 1.3
 /// connection, to show that the facts and the stream are what the core needs. It is **not** the production wiring of tls.auth into the transport (Phase C).
+@available(macOS 15.0, *)
 final class AdapterContractTests: XCTestCase {
     private let queue = DispatchQueue(label: "adapter-contract")
     private var listener: NWListener?

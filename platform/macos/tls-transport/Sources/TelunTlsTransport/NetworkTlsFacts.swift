@@ -4,6 +4,7 @@ import Network
 import Security
 import TelunTlsAuth
 
+@available(macOS 15.0, *)
 public enum NetworkTlsFactsError: Error, Equatable {
     case noTlsMetadata
     case notTls13
@@ -15,6 +16,7 @@ public enum NetworkTlsFactsError: Error, Equatable {
 }
 
 /// Reads what the core needs from an established connection. Every doubt is a typed error: the caller closes the connection and never sends application data.
+@available(macOS 15.0, *)
 public enum NetworkTlsFacts {
     public static let exporterLabel = "EXPORTER-telun-auth-v1"   // 32 bytes, no context (macOS returns nil for an empty context)
 

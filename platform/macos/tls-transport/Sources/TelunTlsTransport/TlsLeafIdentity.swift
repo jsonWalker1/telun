@@ -7,6 +7,7 @@ import Security
 // They carry no authority: the verify policy of the transport accepts any certificate, and the device is authenticated afterwards by tls.auth with the
 // long-term identity key. This file has no argument, import or call that touches that long-term key or any persistent store.
 
+@available(macOS 15.0, *)
 public enum TlsLeafIdentityError: Error, Equatable {
     case keyGenerationFailed
     case certificateSigningFailed
@@ -17,6 +18,7 @@ public enum TlsLeafIdentityError: Error, Equatable {
     case memoryOnlyImportUnavailable
 }
 
+@available(macOS 15.0, *)
 public struct TlsLeafIdentity {
     /// An imported identity that lives in memory only (kSecImportToMemoryOnly).
     public let secIdentity: SecIdentity
@@ -29,6 +31,7 @@ public struct TlsLeafIdentity {
     public var isHardwareBacked: Bool { false }
 }
 
+@available(macOS 15.0, *)
 public enum TlsLeafIdentityFactory {
     /// The pieces around the real work, replaceable in tests to inject failures. `.system` is the real implementation.
     public struct Dependencies {
