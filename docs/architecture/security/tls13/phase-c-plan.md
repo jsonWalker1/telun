@@ -27,7 +27,8 @@ Revision 1 (2026-12-11) was a first draft, revision 2 folded in the owner's firs
 | D-C6 | TLS availability is **declared** by an additive field in the encrypted v1 `features.update`; the declaration may set only the informational `TLS_ANNOUNCED` and **never** leads to `TLS_REQUIRED` | **APPROVED as direction**; field structure **PROVISIONAL** (§5); compatibility with builds older than 2026-08-15 **UNVERIFIED** |
 | D-C7 | leaf rotation: new leaf at listener start, then every 24 h; existing connections are not interrupted | **APPROVED** |
 | D-B1 | TLS transport needs macOS 15+; app target stays macOS 13 | **APPROVED** |
-| D-C1 | Android variant A: app `minSdk` 26, TLS API 31+; if safety cannot be shown, stop and present variant B | **APPROVED** |
+| D-C1 | Android variant A: app `minSdk` 26, TLS API 31+; if safety cannot be shown, stop and present variant B | **APPROVED, then SUPERSEDED the same day by D-P1** (below); kept as history |
+| D-P1 | **Platform floor:** the official release supports Android 12+ (API 31+) only; Android 8-11 (API 26-30) are not supported, no fallback, no compatibility mode, no alternative transport. macOS: app target stays 13, TLS transport needs 15+ (D-B1) | **APPROVED** (owner, 2026-12-11) |
 | D-C2 | control connection only | **APPROVED** |
 | D-C3 | no wire change without a separate decision and new vectors | **APPROVED** |
 | D35 | end of v1 and the override expiry (the former `TLS_ANNOUNCED` deadline no longer exists, R2) | **OPEN** (no value, no date, **no time-based transition into `TLS_REQUIRED`**) |
@@ -197,6 +198,8 @@ Findings and open points for C3 (**not designed yet**):
 
 ## 8. Older platforms and how they are verified
 
+> **HISTORICAL for Android (superseded by D-P1, 2026-12-11).** The Android API 26-30 verification strategy below no longer applies: those versions are not supported and the Android availability gate and manifest override were removed (section 16). The macOS 13/14 statements remain valid.
+
 Android `minSdk` stays 26, the TLS module needs API 31+ (D-C1); macOS app target stays 13, TLS needs 15+ (D-B1).
 
 Verification strategy (C1 and C11):
@@ -281,7 +284,7 @@ C12 v1 removal: NOT Phase C (needs D35 and C11)
 | OQ-R6 | acknowledgement of `ok` (a wire change) | **OPEN** |
 | OQ-R7 | first-TLS-attempt trigger and dial preference; `V1_ONLY` + `tls.auth` success undefined | **OPEN, BLOCKING C7** |
 | OQ-C1 | builds older than 2026-08-15 in the field | **UNVERIFIED, BLOCKING C6 if they exist** |
-| OQ-C2 | emulator API 26-30 and a macOS 13/14 machine | **UNVERIFIED** until provided |
+| OQ-C2 | emulator API 26-30 and a macOS 13/14 machine | Android part **MOOT** (D-P1: API 26-30 unsupported); the macOS 13/14 machine part stays **UNVERIFIED** |
 | OQ-C3 | override indicator and audit record without new infrastructure | **UNVERIFIED** |
 | OQ-C4 | error classification into the real scheduler; late-result race | **UNVERIFIED**, C3 |
 | D24 / D24a | born-TLS and QR version | **OPEN**, outside Phase C |
@@ -289,3 +292,44 @@ C12 v1 removal: NOT Phase C (needs D35 and C11)
 ## 14. Entry conditions for C1
 
 Phase B committed (done). This plan committed after the owner's approval. An owner choice of how API 26-30 is exercised (emulator with installed images, a device, or only Robolectric, which is labelled as proving less). C1 changes no production behaviour; C6 does not start before OQ-R3, OQ-R5 and OQ-C1 are answered, and C7 not before OQ-R7.
+
+## 15. C1 result (2026-12-11): PASS WITH LIMITATIONS
+
+> **Amended later the same day (section 16).** The Android half of this result (gate, `@RequiresApi`, `tools:overrideLibrary`, the API 26-30 limitations and risk 1 below) is **historical**: D-P1 raised the floor to API 31 and removed them. The macOS half (gate, `@available`) is unchanged.
+
+Implemented in `platform/*/tls-transport` and two lines of the Android app build (not yet committed when written). The V1 production path is unchanged: nothing in the app calls the new modules; the only app edits are the module dependency in `android/app/build.gradle.kts` and `<uses-sdk tools:overrideLibrary="dev.bridgey.core.tlstransport"/>` in the manifest.
+
+**Gate.** macOS: `TlsTransportAvailability.evaluate(majorVersion:)` (pure), `TlsTransportGate.enter()` (one runtime check, returns a `TlsTransportEntry` token or `TlsTransportUnavailable`; the gate file imports only Foundation); every other public declaration is `@available(macOS 15.0, *)`. Android: `TlsTransportGate.evaluate/check/isSupported` (`@ChecksSdkIntAtLeast(31)`); every other public declaration is `@RequiresApi(31)`; the gate class references only `android.os.Build` and its own nested types.
+
+**Evidence by kind.**
+
+| Kind | Result |
+|---|---|
+| Hardware (Samsung SM-S918B, Android 17, API 37) | 9/9 device tests, including `DeviceGateTest` (gate admits the device) |
+| Automated, this Mac (macOS 27) | `TelunTlsTransportTests` 33/33, `TelunTlsAuthTests` 112/112, `BridgeyMacTests` 1163/1163 |
+| Automated, host JVM | `:core:tls-transport` 30/30, `:core:tls-auth` 110/110, `:app` 1094/1094 |
+| Build | `:app:assembleDebug`, `:core:tls-transport:assembleDebugAndroidTest`, `:app:minifyReleaseWithR8` succeed; merged manifests (debug and release) and the debug APK declare `minSdkVersion 26`; macOS package target stays macOS 13 |
+| Build-time enforcement | without the override the manifest merge fails (`minSdkVersion 26 cannot be smaller than version 31 declared in library [:core:tls-transport]`); with it, it passes. A temporary lint probe in the app: an unguarded call is `NewApi` "requires API level 31", a call behind `TlsTransportGate.isSupported()` is not (probe deleted). Code built for macOS 13 that calls the factory without `#available` does not compile (scratch caller) |
+| Static (class files, manifests) | the only API 31 symbol, `SSLSockets.exportKeyingMaterial` (`api-versions.xml` of android-36: class since 29, this method since 31), appears in `AndroidPlatformTls` alone, which no other class references; the gate class lists no other TLS class; the app's merged manifests name no component, provider or initializer of the TLS modules; no `META-INF/services` entry and no reflection in them |
+| R8 release | the release `classes.dex` contains **no** reference to `core/tlstransport` or `core/tlsauth` (R8 removed the unreferenced classes); the debug APK contains them (98 and 359 references) but nothing calls them |
+
+**NOT VERIFIED (runtime).** (1) App start and class loading on **Android API 26-30**: no emulator and no such device; the debug APK carries `AndroidPlatformTls`, which on API 29-30 names a missing method and on 26-28 a missing class. Android's verifier normally defers such a failure to the first load of that class, which nothing triggers, but that is **expected behaviour, not observed here**. (2) **macOS 13 and 14** at run time: no such machine; the refusal is tested through the version argument and by compilation. (3) Other Android vendors and API levels 31-36: only API 37 was run.
+
+**Limitations and risks found by the audit** (none blocks C1):
+
+| # | Finding | Severity |
+|---|---|---|
+| 1 | `tools:overrideLibrary` silences the build's own minSdk check for **all** future API 31 use by this module. The replacement is `@RequiresApi(31)` plus lint, which works (probe) but `:app:lintDebug` already fails on 40 `NewApi` errors in unrelated app files, so lint is **not a gate today**. Without a lint baseline or a targeted check, an unguarded call added in C2+ would not stop the build | Medium |
+| 2 | The debug APK includes the TLS classes (R8 removes them in release while nothing references them; when C2+ references them, R8 will keep the reachable ones). Runtime behaviour on API 26-30 for those classes is unverified (above) | Low now, to re-check in C2 and in C11 |
+| 3 | Module lint at minSdk 31 reports `ObsoleteSdkInt` for the `@RequiresApi(31)` annotations (10 warnings) and `TrustAllX509TrustManager` for the accept-any policy (7 warnings; intended by wire.md section 2, trust rests on `tls.auth`). The annotations are needed by consumers and must not be removed on that basis | Info |
+| 4 | `ExporterUnavailable` handling is unaffected, but the Phase B claim "API 31 for the exporter" is now documented against `api-versions.xml` | Info |
+
+C2 starts only after the owner accepts finding 1 or chooses a remedy (lint baseline, or a targeted lint check of the module's `@RequiresApi` surface); this is a proposal, not a decision.
+
+## 16. Platform floor: Android 12+ (D-P1, 2026-12-11)
+
+Product decision: the official release supports **Android 12 (API 31) and newer only**; **Android 8-11 (API 26-30) are not supported platforms**, with no fallback, compatibility mode or alternative transport. The decision concerns the official release, not every historical experimental build (the experiment modules `hw-key-auth-spike` and `tls-exporter-spike` keep their own `minSdk`). **Unchanged:** the macOS deployment target stays macOS 13, the macOS TLS transport still needs macOS 15+ (D-B1), V1 transport, QR pairing, Trust Registry, identity keys, Durable Forget and the state machine of section 4.
+
+What changed on Android: `minSdk` 31 for the app, `:core:discovery`, `:core:tls-auth` and `:core:tls-transport`; `tools:overrideLibrary` removed; the Android `TlsTransportGate`, its tests and the `@RequiresApi(31)` annotations removed (redundant at a common floor); a static test (`PlatformFloorTest`) now checks the floor of the four modules and the absence of an override; manifest permissions `BLUETOOTH`, `BLUETOOTH_ADMIN` and `WRITE_EXTERNAL_STORAGE` (dead from API 31) removed; legacy Android 8-9 file saving (`LegacyDownloads`, the `legacyFile` branch, the storage permission prompt, the `Download/Telun` FileProvider path) removed; API 26-30 branches removed from calls, notifications and phone apps. CI (`ci.yml`) and the release verification workflow check `minSdkVersion:'31'` of the APK with `aapt2` and CI now also runs the TLS module tests.
+
+Left in place on purpose (out of scope of that change): KVM input, screen sharing and `IdentityKey.kt` still contain API-level conditions that are always true at API 31 (lint reports them as `ObsoleteSdkInt`); other already-constant checks elsewhere (for example BLE permission helper, camera ring, files UI helpers, handoff, telemetry) were not part of the cleanup either. They are harmless and are a candidate for a later, separate cleanup.

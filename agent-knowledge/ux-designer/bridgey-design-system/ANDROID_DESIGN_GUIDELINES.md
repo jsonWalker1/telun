@@ -1,6 +1,6 @@
 # Android design guidelines
 
-Target: minSdk 26 (Android 8.0), targetSdk 36, Jetpack Compose, Material 3. Sources: Android
+Target: minSdk 31 (Android 12), targetSdk 36, Jetpack Compose, Material 3. Sources: Android
 Developers pages in `../SOURCE_REGISTER.md` (Apache 2.0; read 2026-11-01).
 
 ## 1. What an Android user expects

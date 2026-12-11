@@ -8,9 +8,7 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
-import android.os.Build
 import android.telecom.TelecomManager
-import android.telephony.PhoneNumberUtils
 import android.telephony.TelephonyManager
 
 internal enum class RemoteCallResult(val wireKind: String) {
@@ -83,13 +81,8 @@ internal class RemoteCallRequest(private val context: Context) {
         return RemoteCallResult.CONFIRMATION_REQUIRED
     }
 
-    @Suppress("DEPRECATION")
     private fun isEmergencyNumber(number: String): Boolean = runCatching {
-        if (Build.VERSION.SDK_INT >= 29) {
-            context.getSystemService(TelephonyManager::class.java).isEmergencyNumber(number)
-        } else {
-            PhoneNumberUtils.isEmergencyNumber(number)
-        }
+        context.getSystemService(TelephonyManager::class.java).isEmergencyNumber(number)
     }.getOrDefault(true)
 
     companion object {

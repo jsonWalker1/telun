@@ -104,11 +104,10 @@ class CallsControllerTest {
     }
 
     @Test fun systemCallControlsMatchTheResolvedCallState() {
-        assertTrue(systemCallActionTitles("incoming", 36) == listOf("Decline", "Answer"))
-        assertTrue(systemCallActionTitles("ongoing", 36) == listOf("Hang Up"))
-        assertTrue(systemCallActionTitles("screening", 36) == listOf("Hang Up", "Answer"))
-        assertTrue(systemCallActionTitles("incoming", 26) == listOf("Answer"))
-        assertTrue(systemCallActionTitles("unknown", 36).isEmpty())
+        assertTrue(systemCallActionTitles("incoming") == listOf("Decline", "Answer"))
+        assertTrue(systemCallActionTitles("ongoing") == listOf("Hang Up"))
+        assertTrue(systemCallActionTitles("screening") == listOf("Hang Up", "Answer"))
+        assertTrue(systemCallActionTitles("unknown").isEmpty())
     }
 
     @Test fun ongoingCallPostsUseASettleDelayToSuppressTerminalSamsungUpdates() {
@@ -118,22 +117,22 @@ class CallsControllerTest {
     }
 
     @Test fun systemCallActionCandidatesPairEachTitleWithItsTelecomAction() {
-        val incoming = systemCallActionCandidates("incoming", 36)
+        val incoming = systemCallActionCandidates("incoming")
         assertTrue(incoming.map { it.title } == listOf("Decline", "Answer"))
         assertTrue(incoming.first { it.title == "Decline" }.systemCallAction == SystemCallAction.END)
         assertTrue(incoming.first { it.title == "Answer" }.systemCallAction == SystemCallAction.ANSWER)
 
-        val ongoing = systemCallActionCandidates("ongoing", 36)
+        val ongoing = systemCallActionCandidates("ongoing")
         assertTrue(ongoing.single().title == "Hang Up")
         assertTrue(ongoing.single().systemCallAction == SystemCallAction.END)
 
-        assertTrue(systemCallActionCandidates("unknown", 36).isEmpty())
+        assertTrue(systemCallActionCandidates("unknown").isEmpty())
     }
 
     @Test fun systemCallActionCandidatesCarryNoPendingIntentOrRemoteInput() {
         // System call actions are executed via TelecomManager, never by replaying a
         // phone-app PendingIntent, so candidates must not carry one.
-        systemCallActionCandidates("screening", 36).forEach { candidate ->
+        systemCallActionCandidates("screening").forEach { candidate ->
             assertTrue(candidate.pendingIntent == null)
             assertTrue(candidate.remoteInputs.isEmpty())
         }

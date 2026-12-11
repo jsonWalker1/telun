@@ -21,8 +21,12 @@ jobs:
       - uses: gradle/actions/setup-gradle@v5
       - run: chmod +x android/gradlew
       - name: Android lint, tests, and debug build
-        run: ./gradlew :app:lintDebug :core:discovery:lintDebug :app:testDebugUnitTest :core:discovery:testDebugUnitTest :app:assembleDebug
+        run: ./gradlew :app:lintDebug :core:discovery:lintDebug :app:testDebugUnitTest :core:discovery:testDebugUnitTest :core:tls-auth:testDebugUnitTest :core:tls-transport:testDebugUnitTest :app:assembleDebug
         working-directory: android
+      - name: Android release floor is API 31 (Android 12)
+        run: |
+          APK="android/app/build/outputs/apk/debug/app-debug.apk"
+          "$ANDROID_HOME/build-tools/36.0.0/aapt2" dump badging "$APK" | grep -q "^minSdkVersion:'31'" || { echo "minSdkVersion of the debug APK is not 31"; exit 1; }
       - uses: actions/upload-artifact@v7
         if: always()
         with:

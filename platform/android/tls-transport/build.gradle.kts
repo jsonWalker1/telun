@@ -1,6 +1,6 @@
 // TLS adapters and throw-away leaf identities for Android (docs/architecture/security/tls13/interfaces.md section 15).
-// minSdk 31: the TLS exporter API (android.net.ssl.SSLSockets.exportKeyingMaterial) starts at API 31. The app (minSdk 26 today) does NOT depend on this module;
-// raising the app's minSdk is a decision for the integration phase.
+// minSdk 31: the TLS exporter API (android.net.ssl.SSLSockets.exportKeyingMaterial) starts at API 31. The release floor is Android 12 (API 31) for the app and every module
+// (platform decision of 2026-12-11), so no availability gate and no manifest override are needed on Android.
 plugins {
     id("com.android.library")
 }
@@ -36,7 +36,7 @@ val copyIdentityUnderTest by tasks.registering(Copy::class) {
 androidComponents {
     onVariants { variant -> variant.androidTest?.sources?.kotlin?.addStaticSourceDirectory(identityUnderTest.get().asFile.path) }
 }
-tasks.matching { it.name.contains("AndroidTest") && (it.name.startsWith("compile") || it.name.startsWith("ksp") || it.name.startsWith("lint")) }.configureEach { dependsOn(copyIdentityUnderTest) }
+tasks.configureEach { if (name.contains("AndroidTest") && name != "copyIdentityUnderTest") dependsOn(copyIdentityUnderTest) }
 
 dependencies {
     implementation(project(":core:tls-auth"))

@@ -47,8 +47,6 @@
     <uses-permission android:name="android.permission.READ_MEDIA_IMAGES" />
     <uses-permission android:name="android.permission.READ_MEDIA_VIDEO" />
     <uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE" android:maxSdkVersion="32" />
-    <!-- PROD-30 (A): Android 8-9 save received files to Download/Telun (10+ use MediaStore). -->
-    <uses-permission android:name="android.permission.WRITE_EXTERNAL_STORAGE" android:maxSdkVersion="28" />
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
     <!-- Pocket Mode's touch guard: a fully transparent, non-rendering overlay window that only
          intercepts touches while Screen Share is active and the feature is explicitly opted in.
@@ -59,9 +57,7 @@
          the same standard mechanism alarm/call apps use, not a hidden or forced bypass. -->
     <uses-permission android:name="android.permission.ACCESS_NOTIFICATION_POLICY" />
     <!-- BLE control plane: the authenticated BLE link to a paired Mac (BlePeripheral). Android 12+
-         asks for "Nearby devices" at runtime (D2); older versions grant these at install. -->
-    <uses-permission android:name="android.permission.BLUETOOTH" android:maxSdkVersion="30" />
-    <uses-permission android:name="android.permission.BLUETOOTH_ADMIN" android:maxSdkVersion="30" />
+         asks for "Nearby devices" at runtime (D2). -->
     <uses-permission android:name="android.permission.BLUETOOTH_ADVERTISE" />
     <uses-permission android:name="android.permission.BLUETOOTH_CONNECT" />
     <!-- BRIDGEY SMB POC (feasibility spike only, see SmbPocServer.kt) - lets SmbPocService run as a

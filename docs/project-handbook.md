@@ -40,8 +40,10 @@ umí jen jednu věc (přenos souboru), nebo vyžadují účet, cloud, konkrétn�
 - **Pravdivý stav.** Aplikace nikdy neukazuje zastaralý stav jako živý.
 - **Baterie.** Na pozadí se zastavuje jen telemetrie; spojení, notifikace, schránka a hovory fungují dál.
 
-**Platformy:** macOS 13+ (Swift, SwiftUI/AppKit) a Android 8.0+ (Kotlin, Compose). Testovací hardware:
-Samsung Galaxy S23 Ultra a MacBook Air M4; dál Huawei P10 (Android 8) a Xiaomi pro starší Androidy.
+**Platformy:** macOS 13+ (Swift, SwiftUI/AppKit; TLS transport vyžaduje macOS 15+) a Android 12+ (API 31+, Kotlin, Compose).
+Android 11 a starší (API 26–30) oficiálně podporované nejsou (rozhodnutí z 2026-12-11). Testovací hardware: Samsung Galaxy S23 Ultra
+a MacBook Air M4. *Historicky* (do 2026-12-11, kdy byl minimální Android 8.0) se testovalo také na Huawei P10 (Android 8) a na Xiaomi
+se staršími Androidy; ta zařízení už nejsou testovací ani podporovaná a jejich staré logy (TLN-0013, TLN-0014) zůstávají jen jako historie.
 
 **Současný stav:** aktivní vývoj, zatím žádný veřejný Telun release. Poslední build je
 `0.6.0-rc.3` z doby před vlastním verzováním; první Telun release bude `0.7.0` (viz

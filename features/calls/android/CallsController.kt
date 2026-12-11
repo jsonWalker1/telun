@@ -77,7 +77,6 @@ internal fun resolvedNotificationCallType(
 
 internal fun resolvedNotificationCallType(notification: Notification, telephonyCallType: String?): String {
     val reportedType = notificationCallType(notification.extras.getInt("android.callType", 0))
-    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) return reportedType
     val hasAnswer = notification.extras.callActionPendingIntent(Notification.EXTRA_ANSWER_INTENT) != null
     val hasDecline = notification.extras.callActionPendingIntent(Notification.EXTRA_DECLINE_INTENT) != null
     val hasHangUp = notification.extras.callActionPendingIntent(Notification.EXTRA_HANG_UP_INTENT) != null
@@ -99,21 +98,15 @@ internal fun resolvedNotificationCallType(notification: Notification, telephonyC
     return resolvedType
 }
 
-internal fun systemCallActionTitles(callType: String, sdkInt: Int): List<String> = when (callType) {
-    "incoming" -> buildList {
-        if (sdkInt >= Build.VERSION_CODES.P) add("Decline")
-        add("Answer")
-    }
-    "ongoing" -> if (sdkInt >= Build.VERSION_CODES.P) listOf("Hang Up") else emptyList()
-    "screening" -> buildList {
-        if (sdkInt >= Build.VERSION_CODES.P) add("Hang Up")
-        add("Answer")
-    }
+internal fun systemCallActionTitles(callType: String): List<String> = when (callType) {
+    "incoming" -> listOf("Decline", "Answer")
+    "ongoing" -> listOf("Hang Up")
+    "screening" -> listOf("Hang Up", "Answer")
     else -> emptyList()
 }
 
-internal fun systemCallActionCandidates(callType: String, sdkInt: Int): List<NotificationActionCandidate> =
-    systemCallActionTitles(callType, sdkInt).map { title ->
+internal fun systemCallActionCandidates(callType: String): List<NotificationActionCandidate> =
+    systemCallActionTitles(callType).map { title ->
         NotificationActionCandidate(
             title = title,
             systemCallAction = if (title == "Answer") SystemCallAction.ANSWER else SystemCallAction.END,
@@ -175,7 +168,7 @@ internal fun notificationActionCandidates(
     canControlSystemCalls: Boolean,
 ): List<NotificationActionCandidate> {
     if (callType != null && canControlSystemCalls) {
-        return systemCallActionCandidates(callType, Build.VERSION.SDK_INT)
+        return systemCallActionCandidates(callType)
     }
     val candidates = notification.actions.orEmpty().mapNotNull { action ->
         val pendingIntent = action.actionIntent ?: return@mapNotNull null
@@ -185,7 +178,7 @@ internal fun notificationActionCandidates(
             remoteInputs = action.remoteInputs.orEmpty().toList(),
         )
     }.toMutableList()
-    if (callType != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+    if (callType != null) {
         callStyleFallbackActions(callType).forEach { action ->
             val pendingIntent = notification.extras.callActionPendingIntent(action.extraKey) ?: return@forEach
             if (candidates.none { it.pendingIntent == pendingIntent }) {
@@ -238,7 +231,7 @@ internal class CallsController(
         val telecom = context.getSystemService(TelecomManager::class.java)
         val dialers = setOfNotNull(
             runCatching { telecom?.defaultDialerPackage }.getOrNull(),
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) runCatching { telecom?.systemDialerPackage }.getOrNull() else null,
+            runCatching { telecom?.systemDialerPackage }.getOrNull(),
         )
         return isTelephonyCallSource(packageName, uid, dialers)
     }
@@ -257,7 +250,7 @@ internal class CallsController(
                 telecom.acceptRingingCall()
                 true
             }
-            SystemCallAction.END -> Build.VERSION.SDK_INT >= Build.VERSION_CODES.P && telecom.endCall()
+            SystemCallAction.END -> telecom.endCall()
         }
     }
 
@@ -270,37 +263,13 @@ internal class CallsController(
      * ringing, say) just fails to apply rather than crashing; the call itself is unaffected
      * since answering and routing are separate steps.
      */
-    @Suppress("DEPRECATION")
     fun applyAudioRoute(route: String): Boolean {
         if (route !in KNOWN_AUDIO_ROUTES) return false
         val audioManager = context.getSystemService(AudioManager::class.java) ?: return false
         return runCatching {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                val device = audioManager.availableCommunicationDevices.firstOrNull { matchesRoute(it, route) }
-                    ?: return false
-                audioManager.setCommunicationDevice(device)
-            } else {
-                audioManager.mode = AudioManager.MODE_IN_COMMUNICATION
-                when (route) {
-                    "EARPIECE" -> {
-                        audioManager.stopBluetoothSco()
-                        audioManager.isBluetoothScoOn = false
-                        audioManager.isSpeakerphoneOn = false
-                    }
-                    "SPEAKER" -> {
-                        audioManager.stopBluetoothSco()
-                        audioManager.isBluetoothScoOn = false
-                        audioManager.isSpeakerphoneOn = true
-                    }
-                    "BLUETOOTH" -> {
-                        if (!audioManager.isBluetoothScoAvailableOffCall) return false
-                        audioManager.isSpeakerphoneOn = false
-                        audioManager.startBluetoothSco()
-                        audioManager.isBluetoothScoOn = true
-                    }
-                }
-                true
-            }
+            val device = audioManager.availableCommunicationDevices.firstOrNull { matchesRoute(it, route) }
+                ?: return false
+            audioManager.setCommunicationDevice(device)
         }.getOrElse {
             android.util.Log.w("Bridgey", "PLUGIN audio route apply failed route=$route", it)
             false
@@ -309,20 +278,10 @@ internal class CallsController(
 
     /** Clears any call-audio routing back to the system default - called once the call ends, so
      *  Android never gets stuck in speakerphone/Bluetooth-SCO mode afterward. */
-    @Suppress("DEPRECATION")
     fun resetAudioRoute() {
         val audioManager = context.getSystemService(AudioManager::class.java) ?: return
         runCatching {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                audioManager.clearCommunicationDevice()
-            } else {
-                audioManager.isSpeakerphoneOn = false
-                if (audioManager.isBluetoothScoOn) {
-                    audioManager.isBluetoothScoOn = false
-                    audioManager.stopBluetoothSco()
-                }
-                audioManager.mode = AudioManager.MODE_NORMAL
-            }
+            audioManager.clearCommunicationDevice()
         }.onFailure { android.util.Log.w("Bridgey", "PLUGIN audio route reset failed", it) }
     }
 
@@ -331,20 +290,11 @@ internal class CallsController(
     fun availableAudioRoutes(): List<String> {
         val audioManager = context.getSystemService(AudioManager::class.java) ?: return listOf("EARPIECE")
         return runCatching {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                val devices = audioManager.availableCommunicationDevices
-                buildList {
-                    if (devices.any { it.type == AudioDeviceInfo.TYPE_BUILTIN_EARPIECE }) add("EARPIECE")
-                    if (devices.any { it.type == AudioDeviceInfo.TYPE_BUILTIN_SPEAKER }) add("SPEAKER")
-                    if (devices.any { it.type in BLUETOOTH_CALL_DEVICE_TYPES }) add("BLUETOOTH")
-                }
-            } else {
-                @Suppress("DEPRECATION")
-                buildList {
-                    add("EARPIECE")
-                    add("SPEAKER")
-                    if (audioManager.isBluetoothScoAvailableOffCall) add("BLUETOOTH")
-                }
+            val devices = audioManager.availableCommunicationDevices
+            buildList {
+                if (devices.any { it.type == AudioDeviceInfo.TYPE_BUILTIN_EARPIECE }) add("EARPIECE")
+                if (devices.any { it.type == AudioDeviceInfo.TYPE_BUILTIN_SPEAKER }) add("SPEAKER")
+                if (devices.any { it.type in BLUETOOTH_CALL_DEVICE_TYPES }) add("BLUETOOTH")
             }
         }.getOrDefault(listOf("EARPIECE"))
     }
@@ -353,7 +303,6 @@ internal class CallsController(
      *  there's no generic pre-S equivalent). `null` means "show a generic Bluetooth label instead
      *  of a device name" - never a hardcoded device name. */
     fun bluetoothRouteName(): String? {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) return null
         val audioManager = context.getSystemService(AudioManager::class.java) ?: return null
         return runCatching {
             audioManager.availableCommunicationDevices
@@ -371,20 +320,17 @@ internal class CallsController(
     }
 
     fun updateTelephonyCallback(listener: CallActivityListener) {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) return
         unregisterTelephonyCallback()
         if (!isCallIntegrationEnabled()) return
         if (context.checkSelfPermission(Manifest.permission.READ_PHONE_STATE) != PackageManager.PERMISSION_GRANTED) return
         val callback = BridgeyCallStateCallback(listener)
         runCatching {
-            // context.mainExecutor requires API 28+; only reached here on API 31+ (the guard above).
             context.getSystemService(TelephonyManager::class.java).registerTelephonyCallback(context.mainExecutor, callback)
             telephonyCallback = callback
         }.onFailure { android.util.Log.w("Bridgey", "PLUGIN call-state listener registration failed", it) }
     }
 
     fun unregisterTelephonyCallback() {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) return
         telephonyCallback?.let { callback ->
             runCatching { context.getSystemService(TelephonyManager::class.java).unregisterTelephonyCallback(callback) }
         }

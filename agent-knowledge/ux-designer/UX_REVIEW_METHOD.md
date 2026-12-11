@@ -19,7 +19,7 @@ on one side, permission denied, permission revoked mid-session, several devices 
 
 ## 4. Evaluate feasibility
 Say which SwiftUI/AppKit or Compose component implements the proposal and whether it exists on the
-minimum OS (macOS 13, Android 8/API 26). Flag anything that needs a new permission, a protocol change
+minimum OS (macOS 13, Android 12/API 31). Flag anything that needs a new permission, a protocol change
 or a Core change as "needs user/technical decision".
 
 ## 5. Report

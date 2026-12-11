@@ -25,7 +25,7 @@ Platform behaviour to account for (EXTERNAL / UNVERIFIED per change):
 ## 2. Android
 | Fact | Value | Source |
 |---|---|---|
-| SDK | minSdk 26, targetSdk 36, compileSdk 36 | `android/app/build.gradle*:30–35` |
+| SDK | minSdk 31, targetSdk 36, compileSdk 36 | `android/app/build.gradle*:30–35` |
 | UI toolkit | Jetpack Compose, Material 3 1.3.1 | build file `:89–91` |
 | Theme | Custom fixed purple light/dark schemes; **no dynamic colour** | `MainActivity.kt:84–101, 438–439` |
 | Foreground services | `connectedDevice`, `mediaProjection`, `dataSync` | `AndroidManifest.xml:152, 156, 226` |

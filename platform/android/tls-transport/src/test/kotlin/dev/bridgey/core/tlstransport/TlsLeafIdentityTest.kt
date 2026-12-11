@@ -108,7 +108,7 @@ class TlsLeafIdentityTest {
     @Test fun theContainerIsAnInMemoryPkcs12AndNothingIsLoadedFromOrStoredToAFile() {
         var keyStores = 0
         val deps = TlsLeafIdentityFactory.Dependencies().copy(newKeyStore = { keyStores++; KeyStore.getInstance("PKCS12").apply { load(null, null) } })
-        val before = java.io.File(System.getProperty("java.io.tmpdir")).list()?.size
+        val before = java.io.File(requireNotNull(System.getProperty("java.io.tmpdir"))).list()?.size
         TlsLeafIdentityFactory.create(dependencies = deps)
         assertEquals(1, keyStores); assertNotNull(before)
     }

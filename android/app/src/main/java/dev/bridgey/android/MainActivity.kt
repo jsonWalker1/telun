@@ -120,8 +120,6 @@ class MainActivity : ComponentActivity() {
     /** D2: the BLE transport runs but "Nearby devices" is not granted (BLE cannot start). */
     private var nearbyDevicesMissing by mutableStateOf(false)
     private var nearbyDevicesAsked = false
-    /** PROD-30 (A): Android 8–9 cannot save received files without storage permission. */
-    private var filesStorageMissing by mutableStateOf(false)
     private var sharedContent by mutableStateOf<SharedContent?>(null)
     private var showOnboarding by mutableStateOf(false)
     private val notificationPermissionLauncher = registerForActivityResult(ActivityResultContracts.RequestPermission()) {
@@ -137,9 +135,6 @@ class MainActivity : ComponentActivity() {
     private val nearbyDevicesLauncher = registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
         nearbyDevicesAsked = true
         refreshPermissionState() // a grant starts BLE right away (PairingCoordinator.blePermissionsChanged)
-    }
-    private val storagePermissionLauncher = registerForActivityResult(ActivityResultContracts.RequestPermission()) {
-        refreshPermissionState()
     }
     private val mediaPermissionLauncher = registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
         refreshPermissionState()
@@ -196,8 +191,6 @@ class MainActivity : ComponentActivity() {
                     onAllowBackground = { BackgroundRunning.request(this) },
                     nearbyDevicesMissing = nearbyDevicesMissing,
                     onAllowNearbyDevices = ::requestNearbyDevices,
-                    filesStorageMissing = filesStorageMissing,
-                    onAllowFilesStorage = ::requestFilesStorage,
                     onTurnOff = {
                         startService(Intent(this, BridgeyConnectionService::class.java).setAction(BridgeyConnectionService.ACTION_TURN_OFF))
                         finishAndRemoveTask()
@@ -301,8 +294,6 @@ class MainActivity : ComponentActivity() {
         if (::pairing.isInitialized) {
             pairing.blePermissionsChanged()
             nearbyDevicesMissing = pairing.bleNeedsNearbyDevices()
-            pairing.storagePermissionChanged()
-            filesStorageMissing = pairing.filesNeedStorage()
         }
         // Ask once, after the first Mac is paired: without the exemption Samsung's Freecess may
         // freeze Bridgey in the background whenever its foreground service is not running.
@@ -339,17 +330,6 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    /** PROD-30 (A): storage for received files; once Android stops asking, the app's settings. */
-    private fun requestFilesStorage() {
-        if (filesStorageAsked && !shouldShowRequestPermissionRationale(LegacyDownloads.PERMISSION)) {
-            startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.fromParts("package", packageName, null)))
-        } else {
-            filesStorageAsked = true
-            storagePermissionLauncher.launch(LegacyDownloads.PERMISSION)
-        }
-    }
-
-    private var filesStorageAsked = false
 
     private fun requestAppNotifications() {
         if (Build.VERSION.SDK_INT >= 33 && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
@@ -542,8 +522,6 @@ private fun BridgeyApp(
     onAllowBackground: () -> Unit,
     nearbyDevicesMissing: Boolean,
     onAllowNearbyDevices: () -> Unit,
-    filesStorageMissing: Boolean,
-    onAllowFilesStorage: () -> Unit,
     onTurnOff: () -> Unit,
     onRequestAppNotifications: () -> Unit,
     onOpenAppNotificationSettings: () -> Unit,
@@ -740,8 +718,6 @@ private fun BridgeyApp(
                 onAllowBackground = onAllowBackground,
                 nearbyDevicesMissing = nearbyDevicesMissing,
                 onAllowNearbyDevices = onAllowNearbyDevices,
-                filesStorageMissing = filesStorageMissing,
-                onAllowFilesStorage = onAllowFilesStorage,
                 onAppNotifications = {
                     if (appNotificationsEnabled) onOpenAppNotificationSettings()
                     else permissionPrompt = PermissionPrompt.BridgeyNotifications
@@ -1517,8 +1493,6 @@ private fun DeviceScreen(
     onAllowBackground: () -> Unit,
     nearbyDevicesMissing: Boolean,
     onAllowNearbyDevices: () -> Unit,
-    filesStorageMissing: Boolean,
-    onAllowFilesStorage: () -> Unit,
     onAppNotifications: () -> Unit,
     onNotificationForwarding: () -> Unit,
     onTurnOff: () -> Unit,
@@ -1708,8 +1682,7 @@ private fun DeviceScreen(
         // Only what is missing stays on the home screen; the "Manage" states, Forget and Turn off
         // live in Settings (reskin §5.2).
         val notificationForwardingMissing = enabledFeatures[BridgeyFeature.NOTIFICATIONS] != false && !notificationAccessEnabled
-        val filesStorageNeeded = enabledFeatures[BridgeyFeature.FILES] != false && filesStorageMissing
-        if (!appNotificationsEnabled || nearbyDevicesMissing || !backgroundUnrestricted || notificationForwardingMissing || filesStorageNeeded) {
+        if (!appNotificationsEnabled || nearbyDevicesMissing || !backgroundUnrestricted || notificationForwardingMissing) {
             item { SectionTitle("Needs your OK") }
         }
         if (!appNotificationsEnabled) item {
@@ -1729,17 +1702,6 @@ private fun DeviceScreen(
                     detail = "Allow Nearby devices so this phone stays connected to your Mac over Bluetooth when Wi-Fi is not available",
                     action = "Allow",
                     onClick = onAllowNearbyDevices,
-                )
-            }
-        }
-        if (filesStorageNeeded) {
-            item {
-                ServiceCard(
-                    enabled = false,
-                    title = "Receiving files",
-                    detail = "Allow storage so files from your Mac are saved to Download/${ProductName.DISPLAY}",
-                    action = "Allow",
-                    onClick = onAllowFilesStorage,
                 )
             }
         }

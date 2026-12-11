@@ -84,7 +84,7 @@ access after every rebuild. If the certificate shows as not valid, import Apple'
 intermediate [AppleWWDRCAG3.cer](https://www.apple.com/certificateauthority/AppleWWDRCAG3.cer).
 Set `BRIDGEY_ADHOC_SIGNING=1` to force ad-hoc signing.
 
-### Android (8.0+)
+### Android (12+)
 
 Requires Android Studio's bundled JDK and Android SDK 36.
 

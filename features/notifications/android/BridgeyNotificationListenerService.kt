@@ -103,7 +103,7 @@ class BridgeyNotificationListenerService : NotificationListenerService() {
 
     /** CALLS MVP A: a carrier call (phone process or dialer), not a VoIP app's call. */
     private fun isTelephonyCall(sbn: StatusBarNotification): Boolean =
-        callsController.isTelephonyCall(sbn.packageName, if (android.os.Build.VERSION.SDK_INT >= 29) sbn.uid else null)
+        callsController.isTelephonyCall(sbn.packageName, sbn.uid)
 
     private fun eligibleNotificationId(input: NotificationEligibilityInput): String? {
         val bridgey = application as BridgeyApplication
@@ -345,8 +345,8 @@ class BridgeyNotificationListenerService : NotificationListenerService() {
         runCatching {
             val n = sbn.notification
             val extras = n.extras
-            val shortcutId = if (android.os.Build.VERSION.SDK_INT >= 26) n.shortcutId else null
-            val channelId = if (android.os.Build.VERSION.SDK_INT >= 26) n.channelId else null
+            val shortcutId = n.shortcutId
+            val channelId = n.channelId
             val isGroupSummary = n.flags and Notification.FLAG_GROUP_SUMMARY != 0
             @Suppress("DEPRECATION")
             val messageCount = extras.getParcelableArray(Notification.EXTRA_MESSAGES)?.size ?: 0

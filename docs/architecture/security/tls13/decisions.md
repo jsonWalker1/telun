@@ -112,3 +112,11 @@ Labels as in [phase-c-plan.md](phase-c-plan.md) section 0 (PROVISIONAL = an appr
 | OQ-R3, OQ-R4, OQ-R5 | **OPEN** | restore of the declared support after restart; acknowledgement of the announcement; restoring an old store |
 | OQ-R6, OQ-R7 | **OPEN** (OQ-R7 BLOCKING for C7) | acknowledgement of `ok` (wire change); first-TLS-attempt trigger and the undefined `V1_ONLY` + `tls.auth` success. Both are open questions, not decisions |
 | D-C6 | **clarified** | in the second update above "never moves the ratchet" means: an announcement never leads to `TLS_REQUIRED` and never restricts anything; it may set the informational `TLS_ANNOUNCED` (R1). The earlier wording is kept as history |
+
+### Update 2026-12-11 (platform floor)
+
+| ID | Status | Change |
+|---|---|---|
+| D-P1 | **APPROVED** | the official release supports Android 12+ (API 31+) only; Android 8-11 are not supported; no fallback, compatibility mode or alternative transport. Concerns the official release, not historical experimental builds. Unchanged: macOS app target 13, macOS TLS transport 15+ (D-B1) |
+| D-C1 | **superseded by D-P1** | variant A (app `minSdk` 26 with a runtime gate and a manifest override) is replaced by a common `minSdk` 31; the original row stays as history |
+| OQ-C2 | **partly MOOT** | Android API 26-30 verification is no longer needed; macOS 13/14 verification remains UNVERIFIED |

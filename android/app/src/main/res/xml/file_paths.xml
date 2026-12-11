@@ -7,8 +7,4 @@
     <cache-path
         name="mms"
         path="mms/" />
-    <!-- PROD-30 (A): files received on Android 8-9 (Download/Telun, LegacyDownloads). -->
-    <external-path
-        name="downloads"
-        path="Download/Telun/" />
 </paths>

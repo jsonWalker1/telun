@@ -41,7 +41,7 @@ android {
 
     defaultConfig {
         applicationId = "dev.bridgey.android"
-        minSdk = 26
+        minSdk = 31
         targetSdk = 36
         versionCode = telunVersion.getProperty("VERSION_CODE").toInt()
         versionName = telunVersion.getProperty("VERSION_NAME")
@@ -99,6 +99,8 @@ kotlin {
 
 dependencies {
     implementation(project(":core:discovery"))
+    // TLS transport (phase-c-plan.md). Nothing calls it yet. The release floor is Android 12 (API 31) for the app and every module.
+    implementation(project(":core:tls-transport"))
     implementation("androidx.activity:activity-compose:1.13.0")
     implementation("androidx.compose.material3:material3:1.3.1")
     implementation("androidx.lifecycle:lifecycle-runtime-compose:2.8.7")

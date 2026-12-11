@@ -286,9 +286,9 @@ internal class PhoneAppsData(private val context: Context) {
 
     /** The SMS manager of [subId] (an active SIM), else the phone's default one. */
     private fun smsManager(subId: Int?): SmsManager? {
-        val base = if (Build.VERSION.SDK_INT >= 31) context.getSystemService(SmsManager::class.java) else @Suppress("DEPRECATION") SmsManager.getDefault()
+        val base = context.getSystemService(SmsManager::class.java)
         if (subId == null) return base
-        return if (Build.VERSION.SDK_INT >= 31) base?.createForSubscriptionId(subId) else @Suppress("DEPRECATION") SmsManager.getSmsManagerForSubscriptionId(subId)
+        return base?.createForSubscriptionId(subId)
     }
 
     /** Telecom's account for [subId], to place a call from that SIM. */
@@ -308,7 +308,7 @@ internal class PhoneAppsData(private val context: Context) {
 
     /** The carrier's MMS size limit (300 KB when it does not say). */
     fun maxMmsBytes(): Int = runCatching {
-        val manager = if (Build.VERSION.SDK_INT >= 31) context.getSystemService(SmsManager::class.java) else @Suppress("DEPRECATION") SmsManager.getDefault()
+        val manager = context.getSystemService(SmsManager::class.java)
         @Suppress("DEPRECATION") manager?.carrierConfigValues?.getInt(SmsManager.MMS_CONFIG_MAX_MESSAGE_SIZE)
     }.getOrNull()?.takeIf { it > 0 } ?: 300 * 1024
 
