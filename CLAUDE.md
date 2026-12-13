@@ -20,12 +20,26 @@ Available specialist agents (project-local, `.claude/agents/`):
   permissions/input capture, privacy of exports/logs)
 - **marketing-specialist** — go-to-market for Telun (positioning, launch
   plan, landing/store copy, pricing, demo-video scripts)
+- **brand-designer** — visual brand and web pages for Telun (landing,
+  brand/press pages, store graphics as HTML/SVG); the only agent that writes
+  files, and only under `design/telun-brand*/` and `website/`
+- **release-engineer** — release readiness (versions, `build.sh` manifest,
+  signing/notarization, release notes, branch state); GO/NO-GO checklist
+- **store-compliance** — Google Play / Apple policy for permissions,
+  foreground services, Data safety, privacy policy, usage strings
+- **support-triage** — beta reports and logs → TLN-xxxx match, likely cause,
+  proposed buglog entry and reply draft
+- **tech-writer** — user docs, FAQ, pairing/permission guides; writes only
+  under `website/docs/` and `docs/user/`
+- **perf-battery-analyst** — energy and performance (wakelocks, BLE scans,
+  timers, reconnect loops, Samsung background limits, macOS wakeups)
 
-All six are read-only: they analyze and advise, they do not implement or
-modify files. code-reviewer, qa-engineer and security-reviewer also have a
+All others are read-only: they analyze and advise, they do not implement or
+modify files. code-reviewer, qa-engineer, security-reviewer,
+release-engineer, support-triage and perf-battery-analyst also have a
 read-only Bash (git log/show/diff/blame/grep, rg, find, sed -n …), enforced by
-`.claude/hooks/readonly-bash.py`; the marketing-specialist also has
-WebSearch/WebFetch. Shared rules: `agent-knowledge/shared/AGENT_NETWORK.md`.
+`.claude/hooks/readonly-bash.py`; marketing-specialist and store-compliance
+also have WebSearch/WebFetch. Shared rules: `agent-knowledge/shared/AGENT_NETWORK.md`.
 
 ### When to use them
 
@@ -88,12 +102,16 @@ For "add Call Continuity"-scale feature work, a reasonable breakdown:
 
 For a trivial fix, skip straight to implementation.
 
-This is a small, useful engineering team — not an autonomous swarm. Do
-not add agents beyond these six without deliberate reconsideration of
-this document. (security-reviewer was added deliberately on 2026-10-23,
+This is a small, useful engineering team — not an autonomous swarm. There
+is no fixed number of agents (the six-agent cap was lifted on 2026-12-13 at
+the user's request): add one when the user asks for it, give it a narrow role
+in `.claude/agents/` and list it here. (security-reviewer was added deliberately on 2026-10-23,
 at the user's request, because of Bridgey's custom crypto, BLE transport
 and input-capture surface; marketing-specialist on 2026-11-22, at the
-user's request, for Telun's launch and promotion.)
+user's request, for Telun's launch and promotion; brand-designer on
+2026-12-13, at the user's request, for brand and landing pages;
+release-engineer, store-compliance, support-triage, tech-writer and
+perf-battery-analyst on 2026-12-13, at the user's request, ahead of the beta.)
 
 ## Engineering procedure (every task)
 
@@ -236,6 +254,6 @@ matters (security, core logic, concurrency).
   SECURITY-TOUCH flag means read the whole diff and decide on security-reviewer.
 - One Claude session per batch: start from `.lai/HANDOFF.md` (git-excluded),
   not from the previous conversation; end the batch by updating it.
-- No additional specialist agents beyond the six listed above.
+- New specialist agents only at the user's request, listed in "AI Development Team".
 - No autonomous multi-agent orchestration framework — keep delegation
   explicit and judgment-driven.

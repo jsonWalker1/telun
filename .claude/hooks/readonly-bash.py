@@ -12,7 +12,8 @@ import re
 import shlex
 import sys
 
-READ_ONLY_AGENTS = {"code-reviewer", "qa-engineer", "security-reviewer"}
+READ_ONLY_AGENTS = {"code-reviewer", "qa-engineer", "security-reviewer", "release-engineer", "support-triage",
+                    "perf-battery-analyst"}
 GIT_READ = {"status", "log", "show", "diff", "blame", "grep", "ls-files", "ls-tree", "rev-parse", "rev-list",
             "merge-base", "for-each-ref", "describe", "cat-file", "shortlog", "name-rev"}
 PLAIN = {"rg", "grep", "egrep", "head", "tail", "wc", "cut", "uniq", "ls", "cat", "nl", "tr", "pwd", "echo",
