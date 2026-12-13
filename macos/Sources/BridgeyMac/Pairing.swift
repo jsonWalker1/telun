@@ -4008,8 +4008,7 @@ final class PairingCoordinator: ObservableObject {
 
     /// The payload alone, for the callers that accept the message id themselves (clipboard retransmission, file chunks).
     private func decryptPayload(_ message: PairingMessage, in current: Session) -> Data? {
-        guard let key = current.pairingKey, let nonce = message.nonce, let ciphertext = message.ciphertext else { return nil }
-        return try? decrypt(nonce: nonce, ciphertext: ciphertext, key: key)
+        openFeaturePayload(message, key: current.pairingKey)
     }
 
     /// The one place an outgoing feature payload becomes a message (V1: sealed with the session key). Nil without a session
@@ -6205,6 +6204,13 @@ struct PairingMessage: Codable {
 }
 
 enum PairingError: Error { case invalidMessage, cancelled }
+
+/// TLS STEP 2: the payload of a received feature message, opened with the V1 session key; nil without a key, without an
+/// envelope (nonce and ciphertext) or when it does not open. The one opening step of the coordinator's handlers.
+func openFeaturePayload(_ message: PairingMessage, key: Data?) -> Data? {
+    guard let key, let nonce = message.nonce, let ciphertext = message.ciphertext else { return nil }
+    return try? decrypt(nonce: nonce, ciphertext: ciphertext, key: key)
+}
 
 /// TLS STEP 2: an outgoing feature payload as a message, sealed with the V1 session key. The one sealing step of every
 /// sender, also off the main actor (file chunks); nil when sealing fails.

@@ -3365,18 +3365,13 @@ class PairingCoordinator(
     // id checks stay with the caller, in the order they had. FeatureRouter opens its kinds through the decrypt it is given.
 
     /** The payload of [message] on [current]; null without a session key, without an envelope or when it does not open. */
-    private fun openPayload(current: Session, message: Message): ByteArray? {
-        val key = current.pairingKey ?: return null
-        return Crypto.decrypt(key, message.nonce ?: return null, message.ciphertext ?: return null)
-    }
+    private fun openPayload(current: Session, message: Message): ByteArray? = openFeaturePayload(message, current.pairingKey)
 
     /** The one place an outgoing feature payload becomes a message (V1: sealed with the session key); null without a key. */
     private fun sealedMessage(session: Session, kind: String, payload: ByteArray, messageId: String = UUID.randomUUID().toString(),
                               transferId: String? = null, sequence: Long? = null): Message? {
         val key = session.pairingKey ?: return null
-        val sealed = Crypto.encrypt(key, payload)
-        return Message(kind = kind, sessionId = session.id, messageId = messageId, nonce = sealed.nonce, ciphertext = sealed.ciphertext,
-                       transferId = transferId, sequence = sequence)
+        return sealFeatureMessage(kind, payload, session.id, key, messageId, transferId, sequence)
     }
 
     private fun receive(current: Session, message: Message) {
@@ -5430,6 +5425,23 @@ private class IncomingFileTransfer(
             .take(255)
         return leaf.ifBlank { "file" }
     }
+}
+
+/**
+ * TLS STEP 2: the payload of a received feature message, opened with the V1 session key; null without a key, without an
+ * envelope (nonce and ciphertext) or when it does not open. The one opening step of the coordinator's handlers.
+ */
+internal fun openFeaturePayload(message: Message, key: ByteArray?): ByteArray? {
+    if (key == null) return null
+    return Crypto.decrypt(key, message.nonce ?: return null, message.ciphertext ?: return null)
+}
+
+/** TLS STEP 2: an outgoing feature payload as a message, sealed with the V1 session key. The one sealing step of every sender. */
+internal fun sealFeatureMessage(kind: String, payload: ByteArray, sessionId: String, key: ByteArray, messageId: String = UUID.randomUUID().toString(),
+                                transferId: String? = null, sequence: Long? = null): Message {
+    val sealed = Crypto.encrypt(key, payload)
+    return Message(kind = kind, sessionId = sessionId, messageId = messageId, nonce = sealed.nonce, ciphertext = sealed.ciphertext,
+                   transferId = transferId, sequence = sequence)
 }
 
 internal data class Message(
