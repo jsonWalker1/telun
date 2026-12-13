@@ -4016,9 +4016,8 @@ final class PairingCoordinator: ObservableObject {
     /// key or when sealing fails.
     private func sealedMessage(_ kind: String, payload: Data, in session: Session, messageID: String = UUID().uuidString.lowercased(),
                                transferID: String? = nil) -> PairingMessage? {
-        guard let key = session.pairingKey, let sealed = try? encrypt(payload, key: key) else { return nil }
-        return PairingMessage(kind: kind, sessionId: session.id, messageId: messageID, nonce: sealed.nonce, ciphertext: sealed.ciphertext,
-                              transferId: transferID)
+        guard let key = session.pairingKey else { return nil }
+        return sealFeatureMessage(kind, payload: payload, sessionID: session.id, key: key, messageID: messageID, transferID: transferID)
     }
 
     private func receive(_ message: PairingMessage, in current: Session) {
@@ -6207,6 +6206,15 @@ struct PairingMessage: Codable {
 
 enum PairingError: Error { case invalidMessage, cancelled }
 
+/// TLS STEP 2: an outgoing feature payload as a message, sealed with the V1 session key. The one sealing step of every
+/// sender, also off the main actor (file chunks); nil when sealing fails.
+func sealFeatureMessage(_ kind: String, payload: Data, sessionID: String, key: Data, messageID: String = UUID().uuidString.lowercased(),
+                        transferID: String? = nil, sequence: Int64? = nil) -> PairingMessage? {
+    guard let sealed = try? encrypt(payload, key: key) else { return nil }
+    return PairingMessage(kind: kind, sessionId: sessionID, messageId: messageID, nonce: sealed.nonce, ciphertext: sealed.ciphertext,
+                          transferId: transferID, sequence: sequence)
+}
+
 private final class FileCancellationToken: @unchecked Sendable {
     private let lock = NSLock()
     private var value = false
@@ -6324,21 +6332,14 @@ private final class OutgoingFileTransfer {
                 let progress = MacTransferProgress(totalBytes: self.offer.size)
                 while let chunk = try handle.read(upToCount: Self.chunkSize), !chunk.isEmpty {
                     guard !self.isCancelled else { throw PairingError.cancelled }
-                    let sealed = try Self.encrypt(chunk, key: key)
+                    guard let message = sealFeatureMessage("files.chunk", payload: chunk, sessionID: session.id, key: key,
+                                                           transferID: self.transferID, sequence: sequence) else { throw PairingError.invalidMessage }
                     // Recorded before sending: the receiver's ack can be handled on the main queue
                     // before sendAndWait returns, and must not be discarded as "ahead of the data".
                     self.acknowledgement.lock()
                     self.highestSentSequence = sequence
                     self.acknowledgement.unlock()
-                    guard session.sendAndWait(PairingMessage(
-                        kind: "files.chunk",
-                        sessionId: session.id,
-                        messageId: UUID().uuidString.lowercased(),
-                        nonce: sealed.nonce,
-                        ciphertext: sealed.ciphertext,
-                        transferId: self.transferID,
-                        sequence: sequence
-                    )) else { throw PairingError.invalidMessage }
+                    guard session.sendAndWait(message) else { throw PairingError.invalidMessage }
                     if sequence >= Self.acknowledgementWindow - 1 {
                         try self.waitForAcknowledgement(sequence: sequence - (Self.acknowledgementWindow - 1))
                     }
@@ -6354,14 +6355,9 @@ private final class OutgoingFileTransfer {
                     transferId: self.transferID,
                     sha256: self.offer.sha256
                 ))
-                let sealed = try Self.encrypt(completionData, key: key)
-                let message = PairingMessage(
-                    kind: "files.complete",
-                    sessionId: session.id,
-                    messageId: UUID().uuidString.lowercased(),
-                    nonce: sealed.nonce,
-                    ciphertext: sealed.ciphertext
-                )
+                guard let message = sealFeatureMessage("files.complete", payload: completionData, sessionID: session.id, key: key) else {
+                    throw PairingError.invalidMessage
+                }
                 guard !self.isCancelled else { throw PairingError.cancelled }
                 DispatchQueue.main.async { status(FileTransferText.verifying(self.displayName, on: peerName)) }
                 DispatchQueue.main.async { completion(.success(message)) }
@@ -6369,11 +6365,6 @@ private final class OutgoingFileTransfer {
                 DispatchQueue.main.async { completion(.failure(error)) }
             }
         }
-    }
-
-    private static func encrypt(_ plaintext: Data, key: Data) throws -> (nonce: String, ciphertext: String) {
-        let sealed = try AES.GCM.seal(plaintext, using: SymmetricKey(data: key))
-        return (Data(sealed.nonce).base64EncodedString(), (sealed.ciphertext + sealed.tag).base64EncodedString())
     }
 }
 

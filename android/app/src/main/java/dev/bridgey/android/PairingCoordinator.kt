@@ -2686,21 +2686,13 @@ class PairingCoordinator(
             // unlike the chunk-send/completion encrypts further below (already inside a runCatching
             // that turns a failure into a clean "transfer failed" outcome), this one was unguarded and
             // could crash the whole process exactly like sendBattery did.
-            val pairingKey = connectedSession.pairingKey ?: run {
+            val offer = sealedMessage(connectedSession, "files.offer", offerPayload, transferId = transferId) ?: run {
                 updateFileTransfer(key, metadata.first, "Connection lost — file was not sent", false, outgoing = true)
                 return@launch
             }
-            val offer = Crypto.encrypt(pairingKey, offerPayload)
             val accepted = CompletableDeferred<Boolean>()
             pendingFileAccepts.put(key, accepted)
-            if (!connectedSession.send(Message(
-                    kind = "files.offer",
-                    sessionId = connectedSession.id,
-                    messageId = UUID.randomUUID().toString(),
-                    transferId = transferId,
-                    nonce = offer.nonce,
-                    ciphertext = offer.ciphertext,
-                ))) {
+            if (!connectedSession.send(offer)) {
                 pendingFileAccepts.remove(key)
                 mutableFileTransferStatus.value = "Connection lost — file was not sent"
                 updateFileTransfer(key, metadata.first, mutableFileTransferStatus.value!!, false, outgoing = true)
@@ -2726,16 +2718,8 @@ class PairingCoordinator(
                         coroutineContext.ensureActive()
                         val count = input.read(buffer)
                         if (count < 0) break
-                        val encrypted = Crypto.encrypt(connectedSession.pairingKey!!, buffer.copyOf(count))
-                        check(connectedSession.send(Message(
-                            kind = "files.chunk",
-                            sessionId = connectedSession.id,
-                            messageId = UUID.randomUUID().toString(),
-                            transferId = transferId,
-                            sequence = sequence++,
-                            nonce = encrypted.nonce,
-                            ciphertext = encrypted.ciphertext,
-                        )))
+                        val chunk = checkNotNull(sealedMessage(connectedSession, "files.chunk", buffer.copyOf(count), transferId = transferId, sequence = sequence++))
+                        check(connectedSession.send(chunk))
                         total += count
                         progress.status(total)?.let {
                             updateFileTransfer(key, metadata.first, FileTransferText.sending(metadata.first, peerName, it), true, outgoing = true)
@@ -2743,17 +2727,9 @@ class PairingCoordinator(
                     }
                     updateFileTransfer(key, metadata.first, FileTransferText.verifying(metadata.first, peerName), true, outgoing = true)
                 } ?: error("File unavailable")
-                val completionPayload = Crypto.encrypt(
-                    connectedSession.pairingKey!!,
-                    JSONObject().put("transferId", transferId).put("sha256", hash).toString().toByteArray(),
-                )
-                check(connectedSession.send(Message(
-                    kind = "files.complete",
-                    sessionId = connectedSession.id,
-                    messageId = UUID.randomUUID().toString(),
-                    nonce = completionPayload.nonce,
-                    ciphertext = completionPayload.ciphertext,
-                )))
+                val completion = checkNotNull(sealedMessage(connectedSession, "files.complete",
+                    JSONObject().put("transferId", transferId).put("sha256", hash).toString().toByteArray()))
+                check(connectedSession.send(completion))
             }.isSuccess
             if (!sent) {
                 pendingFileCompletions.remove(key)
