@@ -118,6 +118,8 @@ final class QrPairingResponder {
         let mode: QrPairingMode
         let pid: Data
         let early: Q.EarlySecret
+        /// `ps` itself, for pair-v1 over TLS (its keys come from HKDF over ps, pairing-tls.md §3). Memory only, gone with the offer.
+        let secret: Data
         let macFingerprint: Data
         let macID: Data
         let createdAt: TimeInterval
@@ -213,7 +215,7 @@ final class QrPairingResponder {
         let fingerprint = Data(SHA256.hash(data: key))
         let payload = Q.Payload(pid: pid, secret: secret, macID: macID, macFingerprint: fingerprint)
         let created = now()
-        offer = Offer(mode: mode, pid: pid, early: Q.EarlySecret(pairingSecret: secret), macFingerprint: fingerprint,
+        offer = Offer(mode: mode, pid: pid, early: Q.EarlySecret(pairingSecret: secret), secret: secret, macFingerprint: fingerprint,
                       macID: macID, createdAt: created)
         phase = .showing(uri: payload.uri, expiresAt: created + Self.offerLifetime)
         return payload.uri
@@ -263,7 +265,7 @@ final class QrPairingResponder {
         // Step 4: pid in constant time, before any LOCKED check (N3).
         guard Q.pidEquals(pid, current.pid) else { return .close(.expiredOrUnknown) }
         // Step 5.
-        guard handshake == nil, case .showing = phase else { return .close(.busy) }
+        guard handshake == nil, tlsHandshake == nil, case .showing = phase else { return .close(.busy) }
         // Step 6: point validation before the binder.
         guard Q.ephemeralKey(phoneKey) != nil else { return .close(.failed) }
         // Step 7: binder in constant time; five wrong ones invalidate the offer.
@@ -332,28 +334,8 @@ final class QrPairingResponder {
             // §6.4 step 1: not this Mac's own id (by UUID value). Lowercase and "android" are parser rules.
             guard !Self.sameUUID(auth.deviceID, localDeviceID) else { return failLocked(token) }
             let keyText = auth.identityKey.base64EncodedString()
-            let existing = pinnedDevice(auth.deviceID)
-            let decision: (expected: PinExpectation, kind: Prompt.Kind, name: String, writeID: String)
-            switch offer.mode {
-            case .new:
-                if let existing {
-                    // Step 2: one device, one pin (another spelling of the same UUID fails closed).
-                    // Step 3 (R3): mode `new` never replaces.
-                    guard existing.deviceID == auth.deviceID, existing.identityKey == keyText else {
-                        end(.alreadyPaired(name: existing.name, repairable: isRepairable(existing.deviceID)))
-                        return .close(.failed)
-                    }
-                    decision = (.key(existing.identityKey), .refreshExisting, existing.name, existing.deviceID)
-                } else {
-                    decision = (.absent, .newPairing, QrPairingNames.display(auth.name), auth.deviceID)
-                }
-            case let .repair(target, storedName, pinnedKey):
-                // R4: only the target (by UUID value) can complete; D7: never a new pairing either.
-                guard Self.sameUUID(auth.deviceID, target) else {
-                    end(.otherPhone(targetName: storedName))
-                    return .close(.failed)
-                }
-                decision = (.key(pinnedKey), keyText == pinnedKey ? .refreshRepair : .replace, storedName, target)
+            guard let decision = trustDecision(mode: offer.mode, deviceID: auth.deviceID, keyText: keyText, name: auth.name) else {
+                return .close(.failed)
             }
             current.t4 = plaintext
             current.th4 = Q.transcriptHash(current.context, current.t1, current.t2, current.t3, plaintext)
@@ -375,6 +357,34 @@ final class QrPairingResponder {
         default:
             // QR_AWAIT_USER accepts nothing; any other message, duplicate or out of order fails.
             return failLocked(token)
+        }
+    }
+
+    private typealias TrustDecision = (expected: PinExpectation, kind: Prompt.Kind, name: String, writeID: String)
+
+    /// QR §6.4 steps 2-3 and R4/D7: what a verified phone identity may become under this offer. Nil: the attempt ends (the phase
+    /// already says why).
+    private func trustDecision(mode: QrPairingMode, deviceID: String, keyText: String, name: String) -> TrustDecision? {
+        let existing = pinnedDevice(deviceID)
+        switch mode {
+        case .new:
+            if let existing {
+                // Step 2: one device, one pin (another spelling of the same UUID fails closed).
+                // Step 3 (R3): mode `new` never replaces.
+                guard existing.deviceID == deviceID, existing.identityKey == keyText else {
+                    end(.alreadyPaired(name: existing.name, repairable: isRepairable(existing.deviceID)))
+                    return nil
+                }
+                return (.key(existing.identityKey), .refreshExisting, existing.name, existing.deviceID)
+            }
+            return (.absent, .newPairing, QrPairingNames.display(name), deviceID)
+        case let .repair(target, storedName, pinnedKey):
+            // R4: only the target (by UUID value) can complete; D7: never a new pairing either.
+            guard Self.sameUUID(deviceID, target) else {
+                end(.otherPhone(targetName: storedName))
+                return nil
+            }
+            return (.key(pinnedKey), keyText == pinnedKey ? .refreshRepair : .replace, storedName, target)
         }
     }
 
@@ -433,6 +443,172 @@ final class QrPairingResponder {
         return nil
     }
 
+    // MARK: - pair-v1: the same offer over TLS (docs/architecture/security/tls13/pairing-tls.md)
+
+    /// One locked pairing over TLS. Unlike QR v1 the Mac writes the pin at the user's Accept, before `pair.accept` (no tentative pin):
+    /// `pinWrittenID` is set from then on, and a missing or invalid `pair.done` makes the coordinator remove that pin again.
+    private struct TlsHandshake {
+        enum State { case awaitScanner, awaitUser, awaitPinWrite, awaitDone }
+        let token: ObjectIdentifier
+        var state: State
+        var deadline: TimeInterval
+        let inputs: PairTls.Inputs
+        let transcript: Data
+        let doneKey: Data
+        var write: QrPinWrite?
+        var pinWrittenID: String?
+    }
+
+    /// What the coordinator does with the TLS pairing connection.
+    enum TlsReply: Equatable {
+        case send(PairTls.Message)
+        /// `pair.reject` with the reason (if any), then close.
+        case close(String?)
+        /// Nothing to send (a step that waits for the user).
+        case wait
+    }
+
+    private var tlsHandshake: TlsHandshake?
+    static let tlsDoneTimeout: TimeInterval = 30
+
+    /// The TLS connection that locked the offer, if any.
+    var lockedTlsSession: ObjectIdentifier? { tlsHandshake?.token }
+
+    /// `pair.bind` (§4 row 1) on a TLS pairing connection. pid and binder are checked before anything is disclosed; a wrong one closes
+    /// only this connection and the offer survives (owner decision; per-source limits are a later step).
+    func receiveTlsBind(pid: Data, nonce: Data, scannerID: String, scannerKey: Data, scannerName: String, binder: Data,
+                        exporter: Data, offererLeaf: Data, scannerLeaf: Data, from token: ObjectIdentifier) -> TlsReply {
+        guard let current = offer, now() - current.createdAt <= Self.offerLifetime else {
+            if offer != nil, handshake == nil, tlsHandshake == nil { end(.expired) }
+            return .close("expired")
+        }
+        guard PairTls.equal(pid, current.pid), let ownKey = identityKey() else { return .close(nil) }
+        let inputs = PairTls.Inputs(ps: current.secret, pid: pid, nonce: nonce, exporter: exporter, offererID: localDeviceID, scannerID: scannerID,
+                                    offererIdentityKey: ownKey, scannerIdentityKey: scannerKey, offererLeaf: offererLeaf, scannerLeaf: scannerLeaf)
+        let expected = PairTls.binder(inputs)
+        guard PairTls.equal(expected, binder) else { return .close(nil) }
+        guard handshake == nil, tlsHandshake == nil, case .showing = phase else { return .close("busy") }
+        // R3-6: the identity that signs must still be the one the QR names.
+        guard Data(SHA256.hash(data: ownKey)) == current.macFingerprint else {
+            end(.identityChanged)
+            return .close("failed")
+        }
+        guard PairTls.isValidPoint(scannerKey), UUID(uuidString: scannerID) != nil, !Self.sameUUID(scannerID, localDeviceID) else { return .close("failed") }
+        let transcript = PairTls.transcript(inputs, binder: binder)
+        guard let signature = sign(PairTls.context(.offerer, transcript: transcript)) else {
+            end(.identityChanged)
+            return .close("failed")
+        }
+        tlsHandshake = TlsHandshake(token: token, state: .awaitScanner, deadline: now() + Self.stepTimeout, inputs: inputs, transcript: transcript,
+                                    doneKey: PairTls.doneKey(ps: current.secret, exporter: exporter), write: nil, pinWrittenID: nil)
+        pendingScannerName = scannerName
+        phase = .connecting
+        let name = Self.utf8Prefix(localName(), maxBytes: 64)
+        return .send(.offerer(offererID: localDeviceID, offererKey: ownKey, offererName: name.isEmpty ? "Mac" : name, signature: signature))
+    }
+
+    /// The scanner's name from `pair.bind`, used once its signature is verified.
+    private var pendingScannerName = ""
+
+    /// `pair.scanner` (§4 row 3): the phone's signature, then the trust rules of QR §6.4; the Mac shows Accept with the check code.
+    func receiveTlsScanner(signature: Data, from token: ObjectIdentifier) -> TlsReply {
+        guard var current = tlsHandshake, current.token == token, current.state == .awaitScanner, let offer else { return failTls(token) }
+        guard PairTls.verify(publicKey: current.inputs.scannerIdentityKey, message: PairTls.context(.scanner, transcript: current.transcript),
+                             signature: signature) else { return failTls(token) }
+        let keyText = current.inputs.scannerIdentityKey.base64EncodedString()
+        guard let decision = trustDecision(mode: offer.mode, deviceID: current.inputs.scannerID, keyText: keyText, name: pendingScannerName) else {
+            return .close("failed")
+        }
+        current.write = QrPinWrite(deviceID: decision.writeID, expected: decision.expected, identityKey: keyText, name: decision.name,
+                                   verifiedPlatform: "android", sessionID: "", sessionKey: Data())
+        current.state = .awaitUser
+        current.deadline = now() + Self.userTimeout
+        tlsHandshake = current
+        let code = UInt32(PairTls.code(doneKey: current.doneKey, transcript: current.transcript)) ?? 0
+        phase = .confirm(Prompt(kind: decision.kind, name: decision.name, checkCode: code))
+        return .wait
+    }
+
+    /// Accept in the check prompt: the coordinator writes the pin now (compare-and-set) and then calls `tlsPinWritten(_:)`.
+    func acceptTls() -> (token: ObjectIdentifier, write: QrPinWrite)? {
+        guard var current = tlsHandshake, current.state == .awaitUser, case .confirm = phase, let write = current.write else { return nil }
+        current.state = .awaitPinWrite
+        tlsHandshake = current
+        phase = .finishing
+        return (current.token, write)
+    }
+
+    /// Decline in the check prompt.
+    func declineTls() -> (token: ObjectIdentifier, reply: TlsReply)? {
+        guard let current = tlsHandshake, current.state == .awaitUser else { return nil }
+        end(.declined)
+        return (current.token, .close("declined"))
+    }
+
+    /// The pin write of `acceptTls()`: on success `pair.accept` goes out and the Mac waits for `pair.done`.
+    func tlsPinWritten(_ result: PinWriteResult) -> TlsReply {
+        guard var current = tlsHandshake, current.state == .awaitPinWrite else { return .close("failed") }
+        switch result {
+        case .failed:
+            end(.saveFailed)
+            return .close("failed")
+        case let .created(id), let .refreshed(id), let .replaced(id):
+            current.pinWrittenID = id
+            current.state = .awaitDone
+            current.deadline = now() + Self.tlsDoneTimeout
+            tlsHandshake = current
+            return .send(.accept(mac: PairTls.offererMac(doneKey: current.doneKey, transcript: current.transcript)))
+        }
+    }
+
+    /// `pair.done` (§4 row 5): the phone wrote the Mac's pin. Nil `rollback`: complete. A device id: the pin written at Accept must be
+    /// removed again (the phone never confirmed).
+    func receiveTlsDone(mac: Data, from token: ObjectIdentifier) -> (reply: TlsReply, rollback: String?) {
+        guard let current = tlsHandshake, current.token == token, current.state == .awaitDone else {
+            let rollback = takeRollback(token)
+            return (failTls(token), rollback)
+        }
+        guard PairTls.equal(PairTls.scannerMac(doneKey: current.doneKey, transcript: current.transcript), mac) else {
+            let id = current.pinWrittenID
+            end(.failed)
+            return (.close("failed"), id)
+        }
+        let name = current.write?.name ?? ""
+        offer = nil
+        tlsHandshake = nil
+        phase = .paired(name: name)
+        return (.close(nil), nil)
+    }
+
+    /// The TLS pairing connection closed. A device id: the pin written at Accept must be removed again.
+    func tlsSessionEnded(_ token: ObjectIdentifier) -> String? {
+        guard tlsHandshake?.token == token else { return nil }
+        let rollback = takeRollback(token)
+        switch phase {
+        case .paired, .ended: break
+        default: end(.failed)
+        }
+        return rollback
+    }
+
+    /// Step timeouts of the TLS pairing. `rollback`: the pin written at Accept, to remove again.
+    func tlsTick() -> (token: ObjectIdentifier, reply: TlsReply, rollback: String?)? {
+        guard let current = tlsHandshake, now() >= current.deadline, current.state != .awaitPinWrite else { return nil }
+        let rollback = current.pinWrittenID
+        end(.timedOut)
+        return (current.token, .close("failed"), rollback)
+    }
+
+    private func takeRollback(_ token: ObjectIdentifier) -> String? {
+        guard let current = tlsHandshake, current.token == token, current.state == .awaitDone else { return nil }
+        return current.pinWrittenID
+    }
+
+    private func failTls(_ token: ObjectIdentifier) -> TlsReply {
+        if tlsHandshake?.token == token, tlsHandshake?.state != .awaitDone { end(.failed) }
+        return .close("failed")
+    }
+
     // MARK: - Helpers
 
     private func failLocked(_ token: ObjectIdentifier) -> Reply {
@@ -443,6 +619,7 @@ final class QrPairingResponder {
     private func end(_ outcome: Outcome) {
         offer = nil
         handshake = nil
+        tlsHandshake = nil
         phase = .ended(outcome)
     }
 
