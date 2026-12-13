@@ -1539,10 +1539,7 @@ final class PairingCoordinator: ObservableObject {
         guard peers.connectedDeviceID(of: current) != nil,
               message.sessionId == current.id,
               let messageID = message.messageId,
-              current.acceptMessageID(messageID),
-              let nonce = message.nonce,
-              let ciphertext = message.ciphertext,
-              let plaintext = try? decrypt(nonce: nonce, ciphertext: ciphertext, key: current.pairingKey!),
+              let plaintext = openPayload(message, id: messageID, in: current),
               let payload = try? JSONDecoder().decode(PingPayload.self, from: plaintext),
               payload.version == 1 else { throw PairingError.invalidMessage }
         NSSound(named: NSSound.Name("Glass"))?.play()
@@ -1605,18 +1602,16 @@ final class PairingCoordinator: ObservableObject {
     /// plain JSON payload to VideoChannelController, which owns all negotiation/establishment logic.
     private func receiveVideoChannelMessage(_ message: PairingMessage, current: Session) {
         guard case .connected = state, message.sessionId == current.id,
-              let key = current.pairingKey, let id = message.messageId, current.acceptMessageID(id),
-              let nonce = message.nonce, let ciphertext = message.ciphertext,
-              let data = try? decrypt(nonce: nonce, ciphertext: ciphertext, key: key), data.count <= 8192,
+              let id = message.messageId,
+              let data = openPayload(message, id: id, in: current), data.count <= 8192,
               let payload = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] else { return }
         videoChannel.receive(kind: message.kind, payload: payload)
     }
 
     private func receiveQuickPayload(_ message: PairingMessage, current: Session) {
         guard let senderID = peers.connectedDeviceID(of: current), message.sessionId == current.id,
-              let key = current.pairingKey, let id = message.messageId, current.acceptMessageID(id),
-              let nonce = message.nonce, let ciphertext = message.ciphertext,
-              let data = try? decrypt(nonce: nonce, ciphertext: ciphertext, key: key), data.count <= 8192,
+              let id = message.messageId,
+              let data = openPayload(message, id: id, in: current), data.count <= 8192,
               let payload = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],
               payload["version"] as? Int == 1,
               // MD-7: "links" from any connected peer, "media" only from the routed one.
@@ -1889,10 +1884,7 @@ final class PairingCoordinator: ObservableObject {
         guard let sender = peers.connectedDeviceID(of: current),
               message.sessionId == current.id,
               let messageID = message.messageId,
-              current.acceptMessageID(messageID),
-              let nonce = message.nonce,
-              let ciphertext = message.ciphertext,
-              let plaintext = try? decrypt(nonce: nonce, ciphertext: ciphertext, key: current.pairingKey!),
+              let plaintext = openPayload(message, id: messageID, in: current),
               let payload = try? JSONDecoder().decode(FindDevicePayload.self, from: plaintext),
               payload.alertId == "active" else { throw PairingError.invalidMessage }
         handleFindCommand(from: sender, start: start)
@@ -1922,10 +1914,7 @@ final class PairingCoordinator: ObservableObject {
         guard let sender = peers.connectedDeviceID(of: current),
               message.sessionId == current.id,
               let messageID = message.messageId,
-              current.acceptMessageID(messageID),
-              let nonce = message.nonce,
-              let ciphertext = message.ciphertext,
-              let plaintext = try? decrypt(nonce: nonce, ciphertext: ciphertext, key: current.pairingKey!),
+              let plaintext = openPayload(message, id: messageID, in: current),
               let payload = try? JSONDecoder().decode(FindDevicePayload.self, from: plaintext),
               payload.alertId == "active" else { throw PairingError.invalidMessage }
         find.remoteReported(sender, ringing: started)
@@ -2652,9 +2641,8 @@ final class PairingCoordinator: ObservableObject {
                                peer: deviceID, data: ["kind": message.kind])
             return
         }
-        guard let key = current.pairingKey, let id = message.messageId, current.acceptMessageID(id),
-              let nonce = message.nonce, let ciphertext = message.ciphertext,
-              let data = try? decrypt(nonce: nonce, ciphertext: ciphertext, key: key), data.count <= 60_000 else {
+        guard let id = message.messageId,
+              let data = openPayload(message, id: id, in: current), data.count <= 60_000 else {
             diagnostics.record(category: "phone_apps", event: "answer_ignored", outcome: "invalid", peer: deviceID, data: ["kind": message.kind])
             return
         }
@@ -2702,9 +2690,8 @@ final class PairingCoordinator: ObservableObject {
     private func receiveWebcamState(_ message: PairingMessage, current: Session) {
         guard case .connected = state, activeSession?.id == current.id, message.sessionId == current.id,
               let deviceID = peers.connectedDeviceID(of: current),
-              let key = current.pairingKey, let id = message.messageId, current.acceptMessageID(id),
-              let nonce = message.nonce, let ciphertext = message.ciphertext,
-              let data = try? decrypt(nonce: nonce, ciphertext: ciphertext, key: key), data.count <= 4096,
+              let id = message.messageId,
+              let data = openPayload(message, id: id, in: current), data.count <= 4096,
               let payload = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],
               let status = WebcamStatus(payload: payload, deviceID: deviceID) else { return }
         // "off" from the phone while nothing was asked or running is just the phone's routine report.
@@ -4045,6 +4032,23 @@ final class PairingCoordinator: ObservableObject {
         "media.remote.state", "media.remote.action.ack",
     ]
 
+    // TLS STEP 2 (plan/tls-clean-roadmap.md): the one place a received feature payload is opened. Today it is the V1
+    // AES-GCM payload under the session key; with TLS it becomes the plain payload and no handler changes. Session and
+    // state checks stay with the caller, in the order they had.
+
+    /// Accepts the message id once (replay) and returns the payload; nil without a session key, for a replayed id or for
+    /// a payload that does not open.
+    private func openPayload(_ message: PairingMessage, id: String, in current: Session) -> Data? {
+        guard current.pairingKey != nil, current.acceptMessageID(id) else { return nil }
+        return decryptPayload(message, in: current)
+    }
+
+    /// The payload alone, for the callers that accept the message id themselves (clipboard retransmission, file chunks).
+    private func decryptPayload(_ message: PairingMessage, in current: Session) -> Data? {
+        guard let key = current.pairingKey, let nonce = message.nonce, let ciphertext = message.ciphertext else { return nil }
+        return try? decrypt(nonce: nonce, ciphertext: ciphertext, key: key)
+    }
+
     private func receive(_ message: PairingMessage, in current: Session) {
         // QR Pairing v1 §7.1, checked before HandshakeGate and routing: a session in mode `qr` accepts
         // only qrpair.* messages, and a qrpair.* line the strict decoder refused is never handled.
@@ -4200,10 +4204,7 @@ final class PairingCoordinator: ObservableObject {
                 guard peers.phase(of: current) == .connected || current.completion.holding,
                       message.sessionId == current.id,
                       let messageID = message.messageId,
-                      current.acceptMessageID(messageID),
-                      let nonce = message.nonce,
-                      let ciphertext = message.ciphertext,
-                      let plaintext = try? decrypt(nonce: nonce, ciphertext: ciphertext, key: current.pairingKey!),
+                      let plaintext = openPayload(message, id: messageID, in: current),
                       let payload = try? JSONDecoder().decode(FeatureStatePayload.self, from: plaintext),
                       payload.version == 1,
                       BridgeyFeature.allCases.filter(featureEnabledByLegacyPeer).allSatisfy({ payload.features[$0.rawValue] != nil }) else {
@@ -4296,9 +4297,7 @@ final class PairingCoordinator: ObservableObject {
                     current.send(PairingMessage(kind: "clipboard.ack", sessionId: current.id, messageId: messageID))
                     return
                 }
-                guard let nonce = message.nonce,
-                      let ciphertext = message.ciphertext,
-                      let plaintext = try? decrypt(nonce: nonce, ciphertext: ciphertext, key: current.pairingKey!) else {
+                guard let plaintext = decryptPayload(message, in: current) else {
                     throw PairingError.invalidMessage
                 }
                 let text: String
@@ -4347,10 +4346,7 @@ final class PairingCoordinator: ObservableObject {
                 guard let sender = peers.connectedDeviceID(of: current),
                       message.sessionId == current.id,
                       let messageID = message.messageId,
-                      current.acceptMessageID(messageID),
-                      let nonce = message.nonce,
-                      let ciphertext = message.ciphertext,
-                      let plaintext = try? decrypt(nonce: nonce, ciphertext: ciphertext, key: current.pairingKey!),
+                      let plaintext = openPayload(message, id: messageID, in: current),
                       let payload = try? JSONDecoder().decode(BatteryPayload.self, from: plaintext),
                       (0...100).contains(payload.level) else {
                     throw PairingError.invalidMessage
@@ -4363,10 +4359,7 @@ final class PairingCoordinator: ObservableObject {
                 guard let sender = peers.connectedDeviceID(of: current),
                       message.sessionId == current.id,
                       let messageID = message.messageId,
-                      current.acceptMessageID(messageID),
-                      let nonce = message.nonce,
-                      let ciphertext = message.ciphertext,
-                      let plaintext = try? decrypt(nonce: nonce, ciphertext: ciphertext, key: current.pairingKey!),
+                      let plaintext = openPayload(message, id: messageID, in: current),
                       let payload = try? JSONDecoder().decode(TelemetryPayload.self, from: plaintext) else {
                     throw PairingError.invalidMessage
                 }
@@ -4383,10 +4376,7 @@ final class PairingCoordinator: ObservableObject {
                 guard let sender = notificationSender(current) else { return }
                 guard message.sessionId == current.id,
                       let messageID = message.messageId,
-                      current.acceptMessageID(messageID),
-                      let nonce = message.nonce,
-                      let ciphertext = message.ciphertext,
-                      let plaintext = try? decrypt(nonce: nonce, ciphertext: ciphertext, key: current.pairingKey!),
+                      let plaintext = openPayload(message, id: messageID, in: current),
                       let payload = RemoteNotificationPayload.parse(plaintext) else {
                     throw PairingError.invalidMessage
                 }
@@ -4399,10 +4389,7 @@ final class PairingCoordinator: ObservableObject {
                 guard let sender = notificationSender(current) else { return }
                 guard message.sessionId == current.id,
                       let messageID = message.messageId,
-                      current.acceptMessageID(messageID),
-                      let nonce = message.nonce,
-                      let ciphertext = message.ciphertext,
-                      let plaintext = try? decrypt(nonce: nonce, ciphertext: ciphertext, key: current.pairingKey!),
+                      let plaintext = openPayload(message, id: messageID, in: current),
                       let payload = try? JSONDecoder().decode(NotificationSyncPayload.self, from: plaintext),
                       isValidNotificationSyncPayload(payload) else {
                     throw PairingError.invalidMessage
@@ -4422,10 +4409,7 @@ final class PairingCoordinator: ObservableObject {
                 guard case .connected = state,
                       message.sessionId == current.id,
                       let messageID = message.messageId,
-                      current.acceptMessageID(messageID),
-                      let nonce = message.nonce,
-                      let ciphertext = message.ciphertext,
-                      let plaintext = try? decrypt(nonce: nonce, ciphertext: ciphertext, key: current.pairingKey!),
+                      let plaintext = openPayload(message, id: messageID, in: current),
                       let payload = try? JSONDecoder().decode(CallStatePayload.self, from: plaintext),
                       payload.version == 1,
                       UUID(uuidString: payload.callId) != nil,
@@ -4439,10 +4423,7 @@ final class PairingCoordinator: ObservableObject {
                 guard case .connected = state,
                       message.sessionId == current.id,
                       let messageID = message.messageId,
-                      current.acceptMessageID(messageID),
-                      let nonce = message.nonce,
-                      let ciphertext = message.ciphertext,
-                      let plaintext = try? decrypt(nonce: nonce, ciphertext: ciphertext, key: current.pairingKey!),
+                      let plaintext = openPayload(message, id: messageID, in: current),
                       let payload = try? JSONDecoder().decode(CallActionAckPayload.self, from: plaintext),
                       payload.version == 1 else {
                     throw PairingError.invalidMessage
@@ -4456,10 +4437,7 @@ final class PairingCoordinator: ObservableObject {
                 guard let sender = mediaRemoteSender(current) else { return }
                 guard message.sessionId == current.id,
                       let messageID = message.messageId,
-                      current.acceptMessageID(messageID),
-                      let nonce = message.nonce,
-                      let ciphertext = message.ciphertext,
-                      let plaintext = try? decrypt(nonce: nonce, ciphertext: ciphertext, key: current.pairingKey!),
+                      let plaintext = openPayload(message, id: messageID, in: current),
                       let payload = MediaRemoteStatePayload.parse(plaintext) else {
                     throw PairingError.invalidMessage
                 }
@@ -4473,10 +4451,7 @@ final class PairingCoordinator: ObservableObject {
                 guard let sender = mediaRemoteSender(current), sender == mediaRemote.deviceID else { return }
                 guard message.sessionId == current.id,
                       let messageID = message.messageId,
-                      current.acceptMessageID(messageID),
-                      let nonce = message.nonce,
-                      let ciphertext = message.ciphertext,
-                      let plaintext = try? decrypt(nonce: nonce, ciphertext: ciphertext, key: current.pairingKey!),
+                      let plaintext = openPayload(message, id: messageID, in: current),
                       let payload = MediaRemoteActionAckPayload.parse(plaintext) else {
                     throw PairingError.invalidMessage
                 }
@@ -4491,10 +4466,7 @@ final class PairingCoordinator: ObservableObject {
                 guard let senderID = peers.connectedDeviceID(of: current),
                       message.sessionId == current.id,
                       let messageID = message.messageId,
-                      current.acceptMessageID(messageID),
-                      let nonce = message.nonce,
-                      let ciphertext = message.ciphertext,
-                      let plaintext = try? decrypt(nonce: nonce, ciphertext: ciphertext, key: current.pairingKey!),
+                      let plaintext = openPayload(message, id: messageID, in: current),
                       let offer = try? JSONDecoder().decode(FileOfferPayload.self, from: plaintext),
                       UUID(uuidString: offer.transferId) != nil,
                       !offer.name.isEmpty,
@@ -4558,9 +4530,7 @@ final class PairingCoordinator: ObservableObject {
                       let transferID = message.transferId,
                       let sequence = message.sequence,
                       let transfer = incomingFiles[FileTransferKey(deviceID: senderID, transferID: transferID)],
-                      let nonce = message.nonce,
-                      let ciphertext = message.ciphertext,
-                      let chunk = try? decrypt(nonce: nonce, ciphertext: ciphertext, key: current.pairingKey!) else {
+                      let chunk = decryptPayload(message, in: current) else {
                     throw PairingError.invalidMessage
                 }
                 try transfer.append(chunk, sequence: sequence)
@@ -4582,10 +4552,7 @@ final class PairingCoordinator: ObservableObject {
                 guard let senderID = peers.connectedDeviceID(of: current),
                       message.sessionId == current.id,
                       let messageID = message.messageId,
-                      current.acceptMessageID(messageID),
-                      let nonce = message.nonce,
-                      let ciphertext = message.ciphertext,
-                      let plaintext = try? decrypt(nonce: nonce, ciphertext: ciphertext, key: current.pairingKey!),
+                      let plaintext = openPayload(message, id: messageID, in: current),
                       let completion = try? JSONDecoder().decode(FileCompletePayload.self, from: plaintext) else {
                     throw PairingError.invalidMessage
                 }
@@ -6012,10 +5979,7 @@ final class PairingCoordinator: ObservableObject {
     private func receiveNotificationReference(_ message: PairingMessage, in current: Session) throws -> NotificationReferencePayload? {
         guard message.sessionId == current.id,
               let messageID = message.messageId,
-              current.acceptMessageID(messageID),
-              let nonce = message.nonce,
-              let ciphertext = message.ciphertext,
-              let plaintext = try? decrypt(nonce: nonce, ciphertext: ciphertext, key: current.pairingKey!),
+              let plaintext = openPayload(message, id: messageID, in: current),
               let payload = NotificationReferencePayload.parse(plaintext) else {
             throw PairingError.invalidMessage
         }
