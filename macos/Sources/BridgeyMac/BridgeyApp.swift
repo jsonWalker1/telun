@@ -207,7 +207,6 @@ private struct BridgeyPanel: View {
                         stillPairedCard(deviceID: device.deviceID, name: device.name)
                     }
                     switch state.pairingFlow {
-                    case let .verification(name, code): verificationCard(name: name, code: code)
                     case let .connecting(name): statusCard(title: "Connecting to \(name)", detail: "Establishing a secure session…", progress: true)
                     case let .failed(message): failureCard(message)
                     case .idle: EmptyView()
@@ -792,27 +791,6 @@ private struct BridgeyPanel: View {
         }
     }
 
-    /// "482913" → "482 913": easier to compare across two screens.
-    private func groupedCode(_ code: String) -> String {
-        code.count == 6 ? "\(code.prefix(3)) \(code.suffix(3))" : code
-    }
-
-    private func verificationCard(name: String, code: String) -> some View {
-        VStack(alignment: .leading, spacing: 10) {
-            Text("Check the Code").font(.headline).accessibilityAddTraits(.isHeader)
-            Text("Make sure \(name) shows the same code:").font(.caption)
-            Text(groupedCode(code)).font(.system(size: 32, weight: .semibold, design: .monospaced))
-                .accessibilityLabel("Code \(code.map(String.init).joined(separator: " "))")
-            Text("This makes sure you're pairing with your own device.").font(.caption).foregroundStyle(.secondary)
-            HStack {
-                Button("Codes Match") { actions.confirmPairing() }.buttonStyle(.borderedProminent).controlSize(.small)
-                Button("They're Different") { actions.cancelPairing() }.buttonStyle(.bordered).controlSize(.small).keyboardShortcut(.cancelAction)
-            }
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(.vertical, 6)
-    }
-
     private func failureCard(_ message: String) -> some View {
         VStack(alignment: .leading, spacing: 8) {
             Label("Couldn’t connect", systemImage: "exclamationmark.triangle.fill").foregroundStyle(.red)
@@ -823,7 +801,7 @@ private struct BridgeyPanel: View {
                         NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_LocalNetwork")!)
                     }
                 }
-                Button("Dismiss") { actions.cancelPairing() }
+                Button("Dismiss") { actions.dismissFailure() }
             }
             .buttonStyle(.bordered).controlSize(.small)
         }

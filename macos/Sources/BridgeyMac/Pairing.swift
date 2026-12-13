@@ -11,7 +11,6 @@ import UniformTypeIdentifiers
 enum PairingState: Equatable {
     case idle
     case connecting(String)
-    case verification(peerName: String, code: String)
     case connected(deviceID: String, peerName: String)
     case failed(String)
 }
@@ -398,7 +397,6 @@ final class PairingCoordinator: ObservableObject {
     // PeerSession per device. Nothing below the routing seam is limited to a single peer.
     private let registry: DeviceRegistry
     private let peers: PeerSessionManager<Session>
-    private var listener: NWListener?
     /// COMPATIBILITY SEAM. Today's features are single-peer, so they use `activeSession`: the session
     /// of the routed device (`DeviceRouting.activePeer`). This is routing only - inactive sessions
     /// stay connected and authenticated and keep their own capabilities. Migrating a feature to
@@ -691,8 +689,7 @@ final class PairingCoordinator: ObservableObject {
         #if DEBUG
         startBlePocTrigger()
         #endif
-        startListener()
-        startTlsControlIfEnabled()
+        startTlsControl()
         // F-B4: a Forget that a restart could not finish is shown again, derived from the revocation ledger.
         trustLifecycle.deriveWarningsFromLedger()
         // MD-7: handoff cards and links are per peer (applicability per deviceId, addressed sends).
@@ -957,96 +954,17 @@ final class PairingCoordinator: ObservableObject {
             return
         }
         reconnectWork.removeValue(forKey: expectedDeviceID)?.cancel()
-        if let tlsControl {
-            // TLS STEP 3: with the switch on, a paired device is dialled over TLS only (never V1 for it).
-            lastEndpoints[expectedDeviceID] = (host, port, peerName)
-            NSLog("CONNECT tls attempting %@ peer=%@", host, peerName)
-            tlsControl.dial(host: host, deviceID: expectedDeviceID)
-            return
-        }
-        let trusted = true
-        let endpoints = registry.endpoints(for: expectedDeviceID)
-        let index = endpoints.firstIndex { $0.host == host && $0.port == port }
-        let shadowAttempt: Int? = retryShadow.attemptStarted(expectedDeviceID, trigger: trigger, endpointKind: classifyEndpoint(host),
-                                                             endpointIndex: index, endpointCount: index.map { _ in endpoints.count })
-        diagnostics.record(category: "connect", event: "attempt_started", outcome: trigger.rawValue, peer: expectedDeviceID,
-                           attempt: shadowAttempt, data: ["endpointKind": classifyEndpoint(host), "trusted": trusted])
-        guard let endpointPort = NWEndpoint.Port(rawValue: UInt16(port)) else {
-            failureMessage = "Invalid peer port"
-            refreshState()
-            return
-        }
+        guard let tlsControl else { return }
         lastEndpoints[expectedDeviceID] = (host, port, peerName)
-        NSLog("CONNECT attempting %@:%d peer=%@", host, port, peerName)
-        let connection = NWConnection(host: NWEndpoint.Host(host), port: endpointPort, using: .tcp)
-        let current = Session(connection: connection, peerName: peerName)
-        current.remoteHost = host
-        current.initiatedLocally = true
-        current.expectedDeviceID = expectedDeviceID
-        current.shadowAttempt = shadowAttempt
-        current.id = UUID().uuidString.lowercased()
-        current.privateKey = P256.KeyAgreement.PrivateKey()
-        current.localEphemeralKey = current.privateKey!.publicKey.x963Representation.base64EncodedString()
-        peers.addPending(current, initiatedLocally: true, expectedDeviceID: expectedDeviceID)
-        scheduleConnectionTimeout(for: current)
-        refreshState()
-        configure(current) { [weak self, weak current] in
-            guard let self, let current, current.privateKey != nil else { return }
-            current.send(PairingMessage(
-                kind: "pairing.offer",
-                sessionId: current.id,
-                deviceId: self.deviceID,
-                deviceName: self.deviceName,
-                publicKey: current.localEphemeralKey,
-                paired: current.expectedDeviceID.map { self.registry.identityKey(for: $0) != nil } ?? false
-            ))
-        }
+        diagnostics.record(category: "connect", event: "attempt_started", outcome: trigger.rawValue, peer: expectedDeviceID,
+                           data: ["endpointKind": classifyEndpoint(host)])
+        NSLog("CONNECT tls attempting %@ peer=%@", host, peerName)
+        tlsControl.dial(host: host, deviceID: expectedDeviceID)
     }
 
-    func confirm() {
-        guard let current = peers.verifyingSession else { return }
-        confirm(current)
-    }
-
-    private func confirm(_ current: Session) {
-        guard !current.localConfirmed else { return }
-        // R1: without a readable identity nothing is presented - never a substitute key.
-        guard identity.reloadIfUnavailable(), let identityKey = identity.publicKey,
-              let signature = identity.sign(authTranscript(current)) else {
-            NSLog("IDENTITY unavailable; closing session instead of presenting an identity")
-            identityRecovery = identity.recoveryReason
-            // A lost or unusable key is shown as a recovery card; only a Keychain error is temporary.
-            if identityRecovery == nil {
-                failureMessage = "This Mac's identity is temporarily unavailable (Keychain). Try again after unlocking."
-            }
-            endSession(current, scheduleReconnect: identityRecovery == nil)
-            return
-        }
-        current.localConfirmed = true
-        current.send(PairingMessage(
-            kind: "pairing.confirm",
-            sessionId: current.id,
-            deviceId: deviceID,
-            identityKey: identityKey,
-            proof: confirmationProof(
-                key: current.pairingKey!,
-                sessionID: current.id,
-                deviceID: deviceID,
-                identityKey: identityKey
-            ),
-            signature: signature
-        ))
-        completeIfConfirmed(current)
-    }
-
-    /// Cancels the pairing being verified and clears a shown failure. Connected devices are not
-    /// affected.
-    func cancel() {
+    /// Clears a shown failure. Connected devices are not affected.
+    func dismissFailure() {
         failureMessage = nil
-        if let verifying = peers.verifyingSession {
-            verifying.send(PairingMessage(kind: "pairing.cancel", sessionId: verifying.id))
-            endSession(verifying, scheduleReconnect: false)
-        }
         refreshState()
     }
 
@@ -2040,7 +1958,6 @@ final class PairingCoordinator: ObservableObject {
         switch state {
         case .idle: stateName = "idle"
         case .connecting: stateName = "connecting"
-        case .verification: stateName = "verification"
         case .connected: stateName = "connected"
         case .failed: stateName = "failed"
         }
@@ -3003,19 +2920,6 @@ final class PairingCoordinator: ObservableObject {
         ) { [weak self] _ in self?.qrInvalidate(.screenLocked) })
     }
 
-    /// §7.3 (N4): at most 16 unidentified incoming sessions in mode `none`, 4 per remote address. A new
-    /// one evicts the oldest such session of the address holding the most (never a `qr` or legacy one).
-    private func admitIncoming(from host: String?) {
-        let idle = peers.pendingSessions.filter { !$0.initiatedLocally && $0.remoteDeviceID.isEmpty && $0.pairingKey == nil }
-        let index = QrSessionRules.evictionIndex(idleHosts: idle.map(\.remoteHost), newHost: host,
-                                                 maxTotal: Self.maxIncomingUnidentified, maxPerAddress: Self.maxIncomingPerAddress)
-        if let index {
-            let victim = idle[index]
-            diagnostics.record(category: "connect", event: "incoming_evicted")
-            endSession(victim, scheduleReconnect: false)
-        }
-    }
-
     static let maxIncomingUnidentified = 16
     static let maxIncomingPerAddress = 4
 
@@ -3552,8 +3456,9 @@ final class PairingCoordinator: ObservableObject {
 
     // MARK: TLS STEP 3: the control connection over TLS
 
-    private func startTlsControlIfEnabled() {
-        guard tlsControl == nil, UserDefaults.standard.bool(forKey: TlsControlTransport.switchKey) else { return }
+    /// The only transport to a phone since TLS step 5 (no V1 listener, no V1 dial).
+    private func startTlsControl() {
+        guard tlsControl == nil else { return }
         let control = TlsControlTransport(localDeviceID: deviceID, trust: registry.trustStore, identity: tlsIdentity, macIdentity: identity)
         control.record = { [weak self] event, outcome, peer in
             self?.diagnostics.record(category: "tls", event: event, outcome: outcome, peer: peer)
@@ -3575,7 +3480,7 @@ final class PairingCoordinator: ObservableObject {
         tlsControl = control
         tlsSessions = control.registry
         control.start()
-        NSLog("TLS control connection on (developer switch), port %d", Int(TlsControlTransport.port))
+        NSLog("TLS control connection on, port %d", Int(TlsControlTransport.port))
     }
 
     /// An authenticated TLS session becomes the device's connected session: no V1 handshake, the identity was proved by tls.auth and
@@ -3590,8 +3495,6 @@ final class PairingCoordinator: ObservableObject {
         current.remoteHost = Self.remoteHostString(adopted.connection)
         current.remoteDeviceID = id
         current.remoteIdentityKey = device.identityKey
-        current.localConfirmed = true
-        current.remoteConfirmed = true
         current.transportReady = true
         peers.addPending(current, initiatedLocally: adopted.initiatedLocally, expectedDeviceID: adopted.initiatedLocally ? id : nil)
         guard identify(current, as: id) else { return }
@@ -3711,32 +3614,6 @@ final class PairingCoordinator: ObservableObject {
         trustedDeviceIDs = registry.trustedDeviceIDs
     }
 
-    private func startListener() {
-        diagnostics.record(category: "transport", event: "listener_started")
-        do {
-            let listener = try NWListener(using: .tcp, on: 42_458)
-            listener.newConnectionHandler = { [weak self] connection in
-                DispatchQueue.main.async { self?.accept(connection) }
-            }
-            listener.stateUpdateHandler = { [weak self] newState in
-                if case let .failed(error) = newState {
-                    NSLog("PAIRING listener failed error=%@", String(describing: error))
-                    DispatchQueue.main.async {
-                        self?.diagnostics.record(category: "link", event: "listener_down", outcome: LinkReason.localError.token)
-                        self?.retryShadow.localFault()
-                    }
-                }
-            }
-            listener.start(queue: .main)
-            self.listener = listener
-        } catch {
-            diagnostics.record(category: "link", event: "listener_down", outcome: LinkReason.localError.token)
-            retryShadow.localFault()
-            failureMessage = "Could not start pairing listener"
-            refreshState()
-        }
-    }
-
     /// Extracts the peer's dotted-quad/host string from an accepted incoming connection, for
     /// VideoChannelController to dial the dedicated video/input socket back to the same peer.
     private static func remoteHostString(_ connection: NWConnection) -> String? {
@@ -3747,25 +3624,6 @@ final class PairingCoordinator: ObservableObject {
         case .name(let name, _): return name
         @unknown default: return nil
         }
-    }
-
-    private func accept(_ connection: NWConnection) {
-        // A new socket is pending until it says which device it is (pairing.offer). Duplicate
-        // protection is then applied per deviceId, so it can never displace another device's session.
-        NSLog("CONNECT accepting incoming connection")
-        diagnostics.record(category: "connect", event: "incoming_accepted")
-        let current = Session(connection: connection, peerName: "\(ProductName.display) device")
-        current.remoteHost = Self.remoteHostString(connection)
-        current.initiatedLocally = false
-        admitIncoming(from: current.remoteHost)
-        peers.addPending(current, initiatedLocally: false, expectedDeviceID: nil)
-        scheduleConnectionTimeout(for: current)
-        configure(current, onReady: {})
-    }
-
-    private func configure(_ current: Session, onReady: @escaping () -> Void) {
-        wireHandlers(current)
-        configureConnection(current, onReady: onReady)
     }
 
     /// The message and failure handlers of a session, whichever transport carries it.
@@ -3792,74 +3650,6 @@ final class PairingCoordinator: ObservableObject {
             self.diagnostics.record(category: "transport", event: "disconnected", outcome: "reconnecting")
             self.endSession(current, scheduleReconnect: true)
         }
-    }
-
-    /// The V1 socket's state machine (a TLS session arrives authenticated and has none).
-    private func configureConnection(_ current: Session, onReady: @escaping () -> Void) {
-        current.connection.stateUpdateHandler = { [weak self, weak current] newState in
-            DispatchQueue.main.async {
-                guard let self, let current else { return }
-                current.lastTransportState = transportStateToken(newState)
-                switch newState {
-                case .ready:
-                    NSLog("TRANSPORT connected")
-                    current.transportReady = true
-                    if current.initiatedLocally {
-                        self.diagnostics.record(category: "connect", event: "tcp_connected", peer: current.expectedDeviceID,
-                                                attempt: current.shadowAttempt,
-                                                data: ["route": attemptRoute(current.connection.currentPath, evidence: "connected_path").type])
-                    }
-                    if let peer = current.expectedDeviceID, let attempt = current.shadowAttempt {
-                        self.retryShadow.attemptTransport(peer, attempt: attempt)
-                        self.retryShadow.attemptRoute(peer, attempt: attempt, route: attemptRoute(current.connection.currentPath, evidence: "connected_path"))
-                    }
-                    current.receive()
-                    onReady()
-                case let .failed(error):
-                    NSLog("TRANSPORT connection failed error=%@", String(describing: error))
-                    current.lastError = error
-                    // A failed TCP connect is not a protocol error and not the loss of a session.
-                    // Only our own dial that never connected is a TCP connect failure; an accepted
-                    // (incoming) connection or an established one failing is a transport failure.
-                    let connectFailure = current.initiatedLocally && !current.transportReady
-                    self.diagnostics.record(category: connectFailure ? "connect" : "transport",
-                                            event: connectFailure ? "tcp_failed" : (current.initiatedLocally ? "failed" : "incoming_failed"),
-                                            outcome: classifyConnectFailure(error).token, peer: current.expectedDeviceID,
-                                            attempt: current.shadowAttempt, data: ["error": nwErrorToken(error)])
-                    if let peer = current.expectedDeviceID, let attempt = current.shadowAttempt, !current.transportReady {
-                        self.retryShadow.attemptRoute(peer, attempt: attempt, route: attemptRoute(current.connection.currentPath, evidence: "attempt_path"))
-                    }
-                    current.onFailure?()
-                case .cancelled:
-                    NSLog("TRANSPORT connection cancelled")
-                    current.onFailure?()
-                case let .waiting(error) where localNetworkPermissionDenied(error):
-                    guard self.peers.contains(current) else { return }
-                    self.failureMessage = "Local Network access is off. Enable \(ProductName.display) in System Settings → Privacy & Security → Local Network."
-                    self.endSession(current, scheduleReconnect: false)
-                    self.diagnostics.record(category: "transport", event: "local_network_denied", outcome: "permission_required")
-                case let .waiting(error):
-                    // CONNECTIVITY DIAGNOSTICS V1: keep why the connect is waiting (e.g. host
-                    // unreachable) so a later connection timeout reports the real cause.
-                    if current.lastError.map(nwErrorToken) != nwErrorToken(error) {
-                        self.diagnostics.record(category: "connect", event: "waiting", outcome: classifyConnectFailure(error).token,
-                                                peer: current.expectedDeviceID, attempt: current.shadowAttempt,
-                                                data: ["error": nwErrorToken(error)])
-                    }
-                    current.lastError = error
-                    if let peer = current.expectedDeviceID, let attempt = current.shadowAttempt, !current.transportReady {
-                        self.retryShadow.attemptRoute(peer, attempt: attempt, route: attemptRoute(current.connection.currentPath, evidence: "attempt_path"))
-                    }
-                    NSLog("TRANSPORT connection state=%@", String(describing: newState))
-                default:
-                    // DIAGNOSTIC (temporary, logging only): otherwise-unlogged NWConnection state
-                    // transitions (.setup, .preparing, other .waiting cases), to see whether the
-                    // connection lingers in an intermediate state around a phone screen lock.
-                    NSLog("TRANSPORT connection state=%@", String(describing: newState))
-                }
-            }
-        }
-        current.connection.start(queue: .main)
     }
 
     /// Ends exactly one session. Other devices' sessions are untouched; single-peer feature state
@@ -4020,9 +3810,7 @@ final class PairingCoordinator: ObservableObject {
     /// `.connected` means the routed (active) device is connected.
     private func refreshState() {
         let next: PairingState
-        if let verifying = peers.verifyingSession, let code = verifying.code {
-            next = .verification(peerName: verifying.peerName, code: code)
-        } else if let current = activeSession, peers.phase(of: current) == .connected {
+        if let current = activeSession, peers.phase(of: current) == .connected {
             next = .connected(deviceID: current.remoteDeviceID, peerName: current.peerName)
         } else if let failureMessage {
             next = .failed(failureMessage)
@@ -4034,17 +3822,8 @@ final class PairingCoordinator: ObservableObject {
         if state != next { state = next }
     }
 
-    /// F15: how long a verification code stays on screen before the pairing attempt is dropped.
-    static let verificationTimeout: TimeInterval = 120
-    /// UX only (CompletionGate): how long a verified device gets to send its feature state.
-    static let featureStateGrace: TimeInterval = 3
-    /// `pairing.cancel` status: the sender lost its own security key (it is in recovery). Only a hint
-    /// for the other device's list; it changes no trust.
-    static let identityLostStatus = "identity_lost"
-
     /// Protocol messages owned by the Core; everything else belongs to a feature.
     private static let coreMessageKinds: Set<String> = [
-        "pairing.offer", "pairing.answer", "pairing.confirm", "pairing.cancel",
         "heartbeat.ping", "heartbeat.pong", "features.update",
     ]
 
@@ -4123,124 +3902,8 @@ final class PairingCoordinator: ObservableObject {
             case "heartbeat.pong":
                 guard message.sessionId == current.id, peers.phase(of: current) == .connected else { return }
                 current.heartbeatSupported = true
-            case "pairing.offer":
-                // F12: never on a session that is already identified (no re-keying after authentication).
-                guard handshakeVerdict(message, in: current) == .accept,
-                      HandshakeGate.hasRequiredFields(kind: message.kind, deviceId: message.deviceId, publicKey: message.publicKey),
-                      let publicKey = message.publicKey,
-                      let remoteDeviceID = message.deviceId else { throw PairingError.invalidMessage }
-                // QR §8.2 item 1: a legacy offer is only the reconnect of a pinned device. A new pairing
-                // exists only over QR: refused here, before identify, a key or an answer, whatever
-                // platform the peer claims (item 3).
-                guard registry.identityKey(for: remoteDeviceID) != nil else {
-                    NSLog("PAIRING legacy offer from an unpaired device refused (pair over QR)")
-                    current.closeReason = .authError
-                    endSession(current, scheduleReconnect: false)
-                    return
-                }
-                // Without its own key this Mac presents nothing; it only says why, so the device can tell
-                // its user instead of retrying in silence.
-                if identity.recoveryReason != nil {
-                    current.send(PairingMessage(kind: "pairing.cancel", sessionId: message.sessionId, status: Self.identityLostStatus))
-                    endSession(current, scheduleReconnect: false)
-                    return
-                }
-                current.id = message.sessionId
-                current.peerName = message.deviceName ?? "\(ProductName.display) device"
-                guard identify(current, as: remoteDeviceID) else { return }
-                current.remoteDeviceID = remoteDeviceID
-                current.remoteEphemeralKey = publicKey
-                current.peerSaysPaired = message.paired
-                let key = P256.KeyAgreement.PrivateKey()
-                current.privateKey = key
-                current.localEphemeralKey = key.publicKey.x963Representation.base64EncodedString()
-                let material = try pairingMaterial(privateKey: key, remoteKey: publicKey, sessionID: current.id)
-                current.code = material.code
-                current.pairingKey = material.key
-                current.send(PairingMessage(
-                    kind: "pairing.answer",
-                    sessionId: current.id,
-                    deviceId: deviceID,
-                    deviceName: deviceName,
-                    publicKey: current.localEphemeralKey,
-                    paired: registry.identityKey(for: remoteDeviceID) != nil
-                ))
-                authenticateOrPrompt(current)
-            case "pairing.answer":
-                guard handshakeVerdict(message, in: current) == .accept,
-                      HandshakeGate.hasRequiredFields(kind: message.kind, deviceId: message.deviceId, publicKey: message.publicKey),
-                      let key = current.privateKey,
-                      let publicKey = message.publicKey,
-                      let remoteDeviceID = message.deviceId else { throw PairingError.invalidMessage }
-                // QR §8.2 / L10: the answer comes from exactly the pinned device this Mac dialled.
-                guard registry.identityKey(for: remoteDeviceID) != nil, current.expectedDeviceID == remoteDeviceID else {
-                    NSLog("PAIRING legacy answer from another or an unpaired device refused")
-                    current.closeReason = .authError
-                    endSession(current, scheduleReconnect: false)
-                    return
-                }
-                guard identify(current, as: remoteDeviceID) else { return }
-                current.peerName = message.deviceName ?? current.peerName
-                current.remoteDeviceID = remoteDeviceID
-                current.remoteEphemeralKey = publicKey
-                current.peerSaysPaired = message.paired
-                let material = try pairingMaterial(privateKey: key, remoteKey: publicKey, sessionID: current.id)
-                current.code = material.code
-                current.pairingKey = material.key
-                authenticateOrPrompt(current)
-            case "pairing.confirm":
-                switch handshakeVerdict(message, in: current) {
-                case .accept: break
-                case .ignore: return
-                case .reject: throw PairingError.invalidMessage
-                }
-                guard let pairingKey = current.pairingKey,
-                      let remoteID = message.deviceId,
-                      let identityKey = message.identityKey,
-                      let proof = message.proof,
-                      let signature = message.signature else {
-                    current.closeReason = .authError
-                    throw PairingError.invalidMessage
-                }
-                let authenticated = verifyConfirmationProof(proof, key: pairingKey, sessionID: current.id,
-                                                            deviceID: remoteID, identityKey: identityKey)
-                    && verifySignature(signature, identityKey: identityKey, data: authTranscript(current))
-                switch ConfirmGate.decide(sessionDeviceID: current.remoteDeviceID, confirmDeviceID: remoteID,
-                                          evaluation: registry.evaluate(deviceID: remoteID, identityKey: identityKey),
-                                          authenticated: authenticated) {
-                case .accept:
-                    break
-                case .reject:
-                    current.closeReason = .authError
-                    throw PairingError.invalidMessage
-                case .blocked:
-                    // A pin never changes over the network: the device stays blocked until the user
-                    // forgets it here. Nothing it sends can lead to a prompt or a replacement.
-                    current.closeReason = .authError
-                    current.shadowIdentityMismatch = true // R3a: a proven pinned-key mismatch
-                    NSLog("IDENTITY peer=%@ proved a key other than its pin; blocked", String(remoteID.prefix(8)))
-                    if blockedDeviceIDs.insert(remoteID).inserted { refreshState() }
-                    throw PairingError.invalidMessage
-                }
-                current.remoteIdentityKey = identityKey
-                current.remoteConfirmed = true
-                completeIfConfirmed(current)
-            case "pairing.cancel":
-                // The paired device this Mac dialled lost its own key: a hint for the list, no trust change.
-                if message.status == Self.identityLostStatus, current.initiatedLocally, message.sessionId == current.id,
-                   let peer = current.expectedDeviceID, registry.identityKey(for: peer) != nil, peers.phase(of: current) != .connected {
-                    NSLog("PAIRING peer=%@ says it lost its security key", String(peer.prefix(8)))
-                    if peerIdentityLostDeviceIDs.insert(peer).inserted { refreshState() }
-                    endSession(current, scheduleReconnect: true)
-                    return
-                }
-                // F14: a cancel ends only a handshake in progress, never a connected session.
-                guard handshakeVerdict(message, in: current) == .accept else { return }
-                endSession(current, scheduleReconnect: false)
-                refreshState()
             case "features.update":
-                // Before .connected only while waiting for exactly this (CompletionGate).
-                guard peers.phase(of: current) == .connected || current.completion.holding,
+                guard peers.phase(of: current) == .connected,
                       message.sessionId == current.id,
                       let messageID = message.messageId,
                       let plaintext = openPayload(message, id: messageID, in: current),
@@ -4249,7 +3912,6 @@ final class PairingCoordinator: ObservableObject {
                       BridgeyFeature.allCases.filter(featureEnabledByLegacyPeer).allSatisfy({ payload.features[$0.rawValue] != nil }) else {
                     throw PairingError.invalidMessage
                 }
-                if current.completion.peerFeatureState() { completeIfConfirmed(current) }
                 // Core: every session keeps its own real negotiated capabilities.
                 let capabilities = Dictionary(uniqueKeysWithValues: BridgeyFeature.allCases.map {
                     ($0.rawValue, payload.features[$0.rawValue] ?? false)
@@ -4748,42 +4410,6 @@ final class PairingCoordinator: ObservableObject {
         flushPendingCallIfPossible()
     }
 
-    private func completeIfConfirmed(_ current: Session) {
-        if current.localConfirmed && current.remoteConfirmed {
-            let id = current.remoteDeviceID
-            guard peers.deviceID(of: current) == id else { return }
-            switch current.completion.bothConfirmed() {
-            case .none:
-                return
-            case .hold:
-                // Not shown as connected until the device accepts this Mac too (its feature state).
-                current.privateKey = nil
-                sendFeatureState(to: current)
-                scheduleFeatureStateGrace(for: current)
-                return
-            case .complete:
-                break
-            }
-            clearStatusMarks(of: id)
-            current.timeoutWork?.cancel()
-            // F12: the ephemeral private key is not needed once the session key exists.
-            current.privateKey = nil
-            // R3-7: a legacy completion whose trust write failed is never connected.
-            if !saveTrust(current),
-               registry.evaluate(deviceID: id, identityKey: current.remoteIdentityKey ?? "") != .trusted {
-                // (Also the pin was forgotten meanwhile: evaluate is no longer trusted, so it never connects.)
-                NSLog("PAIRING could not store trust for peer=%@; not connecting", String(id.prefix(8)))
-                failureMessage = "Couldn't save the pairing. Nothing was changed on this Mac."
-                current.closeReason = .localError
-                endSession(current, scheduleReconnect: false)
-                refreshState()
-                return
-            }
-            peers.markConnected(current)
-            sessionConnected(current, id: id)
-        }
-    }
-
     /// A device's status marks, also a left-over "still paired there" card (R5 / Q-4): it authenticated again.
     private func clearStatusMarks(of id: String) {
         blockedDeviceIDs.remove(id)
@@ -4983,7 +4609,7 @@ final class PairingCoordinator: ObservableObject {
     }
 
     private func sendFeatureState(to current: Session) {
-        guard peers.phase(of: current) == .connected || current.completion.holding else { return }
+        guard peers.phase(of: current) == .connected else { return }
         let features = PeerFeatureState.payload(for: current.remoteDeviceID) { [settings] in settings.isEnabled($0, for: $1) }
         guard let payload = try? JSONEncoder().encode(FeatureStatePayload(version: 1, features: features)),
               let message = sealedMessage("features.update", payload: payload, in: current) else { return }
@@ -5039,64 +4665,6 @@ final class PairingCoordinator: ObservableObject {
             .sorted { $0.startedAt > $1.startedAt }
             .prefix(maximumTransferHistory)
         fileTransfers = Dictionary(uniqueKeysWithValues: (active + Array(history)).map { ($0.id, $0) })
-    }
-
-    private func handshakeVerdict(_ message: PairingMessage, in current: Session) -> HandshakeGate.Verdict {
-        HandshakeGate.verdict(
-            kind: message.kind,
-            phase: peers.phase(of: current),
-            initiatedLocally: current.initiatedLocally,
-            hasPairingKey: current.pairingKey != nil,
-            remoteConfirmed: current.remoteConfirmed,
-            sessionMatches: message.sessionId == current.id
-        )
-    }
-
-    private func authenticateOrPrompt(_ current: Session) {
-        let id = current.remoteDeviceID
-        switch PairingAgreement.decide(pinnedHere: registry.identityKey(for: id) != nil, peerSaysPaired: current.peerSaysPaired) {
-        case .forgottenThere:
-            // Confirming automatically would show the device a code with nothing here to compare.
-            NSLog("PAIRING peer=%@ no longer has this pairing; not confirming", String(id.prefix(8)))
-            peerIdentityLostDeviceIDs.remove(id)
-            if forgottenThereDeviceIDs.insert(id).inserted { refreshState() }
-            current.closeReason = .authError
-            endSession(current, scheduleReconnect: false)
-            return
-        case .stillPairedThere:
-            // The device would confirm without a code: a code here would have nothing to compare with.
-            NSLog("PAIRING peer=%@ still has an old pairing with this Mac; no code shown", String(id.prefix(8)))
-            stillPairedThere[id] = current.peerName
-            current.closeReason = .authError
-            endSession(current, scheduleReconnect: false)
-            refreshState()
-            return
-        case .reconnect:
-            stillPairedThere[id] = nil
-            current.confirmedAsPaired = true
-            confirm(current)
-            return
-        case .newPairing:
-            // QR §8.2: no legacy new pairing and no code prompt. Unreachable (unpinned offers and
-            // answers are refused before identify); kept fail-closed.
-            current.closeReason = .authError
-            endSession(current, scheduleReconnect: false)
-        }
-    }
-
-    private func authTranscript(_ current: Session) -> Data {
-        let fields = current.initiatedLocally
-            ? [deviceID, current.remoteDeviceID, current.localEphemeralKey, current.remoteEphemeralKey]
-            : [current.remoteDeviceID, deviceID, current.remoteEphemeralKey, current.localEphemeralKey]
-        return Data((["bridgey-auth-v1", current.id] + fields).joined(separator: "\0").utf8)
-    }
-
-    private func verifySignature(_ value: String, identityKey: String, data: Data) -> Bool {
-        guard let publicData = Data(base64Encoded: identityKey),
-              let signatureData = Data(base64Encoded: value),
-              let publicKey = try? P256.Signing.PublicKey(x963Representation: publicData),
-              let signature = try? P256.Signing.ECDSASignature(derRepresentation: signatureData) else { return false }
-        return publicKey.isValidSignature(signature, for: data)
     }
 
     /// Dials every trusted, discovered device that has no session yet (lower deviceId dials).
@@ -5237,68 +4805,6 @@ final class PairingCoordinator: ObservableObject {
         }
         reconnectWork[deviceID] = work
         DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: work)
-    }
-
-    /// Times out a session that has not finished its handshake (verification waits for the user).
-    private func scheduleConnectionTimeout(for current: Session) {
-        current.timeoutWork?.cancel()
-        let timeout = DispatchWorkItem { [weak self, weak current] in
-            guard let self, let current, self.peers.contains(current) else { return }
-            let phase = self.peers.phase(of: current)
-            guard phase == nil || phase == .connecting else { return }
-            NSLog("TRANSPORT connection timed out")
-            self.diagnostics.record(category: "connect", event: current.transportReady ? "handshake_timeout" : "timeout",
-                                    peer: current.expectedDeviceID ?? self.peers.deviceID(of: current), attempt: current.shadowAttempt,
-                                    data: ["nwState": current.lastTransportState])
-            // R3a attempt journal: a connect can time out without passing .waiting/.failed - read the
-            // path it was using now, before the session (and its connection) is closed.
-            if let peer = current.expectedDeviceID, let attempt = current.shadowAttempt, !current.transportReady {
-                self.retryShadow.attemptRoute(peer, attempt: attempt, route: attemptRoute(current.connection.currentPath, evidence: "attempt_path"))
-            }
-            if current.closeReason == nil {
-                if current.transportReady {
-                    current.closeReason = .handshakeTimeout
-                } else {
-                    // A known waiting error (host or network unreachable, refused) beats a bare timeout.
-                    let known = classifyConnectFailure(current.lastError)
-                    current.closeReason = known == .unknown ? .connectTimeout : known
-                }
-            }
-            self.endSession(current, scheduleReconnect: true)
-        }
-        current.timeoutWork = timeout
-        DispatchQueue.main.asyncAfter(deadline: .now() + 8, execute: timeout)
-    }
-
-    /// The device sends its feature state right after its own confirm. One that sends none but stays
-    /// connected (an older build) is connected after a short grace; one that refused this Mac closes.
-    private func scheduleFeatureStateGrace(for current: Session) {
-        current.timeoutWork?.cancel()
-        let grace = DispatchWorkItem { [weak self, weak current] in
-            guard let self, let current, self.peers.contains(current), current.completion.graceExpired() else { return }
-            NSLog("PAIRING peer=%@ sent no feature state; connected without it", String(current.remoteDeviceID.prefix(8)))
-            self.completeIfConfirmed(current)
-        }
-        current.timeoutWork = grace
-        DispatchQueue.main.asyncAfter(deadline: .now() + Self.featureStateGrace, execute: grace)
-    }
-
-    /// F15: a verification code left on screen expires (docs/protocol.md: two minutes), so a stray or
-    /// hostile offer cannot hold the single verification slot forever.
-    private func scheduleVerificationTimeout(for current: Session) {
-        current.timeoutWork?.cancel()
-        let timeout = DispatchWorkItem { [weak self, weak current] in
-            guard let self, let current, self.peers.contains(current),
-                  self.peers.phase(of: current) == .verifying else { return }
-            NSLog("PAIRING verification timed out peer=%@", String(current.remoteDeviceID.prefix(8)))
-            if current.closeReason == nil { current.closeReason = .handshakeTimeout }
-            current.send(PairingMessage(kind: "pairing.cancel", sessionId: current.id))
-            self.endSession(current, scheduleReconnect: false)
-            self.failureMessage = "Verification code expired. Try pairing again."
-            self.refreshState()
-        }
-        current.timeoutWork = timeout
-        DispatchQueue.main.asyncAfter(deadline: .now() + Self.verificationTimeout, execute: timeout)
     }
 
     // MARK: - NOTIFICATION CLICK ACTIONS (see NotificationActionRouting.swift)
@@ -6088,17 +5594,6 @@ final class PairingCoordinator: ObservableObject {
 
     // clearRemoteCall / callOverlayIdentity are defined in Calls.swift.
 
-    /// Legacy completion's trust write; false when nothing could be stored (R3-7).
-    private func saveTrust(_ current: Session) -> Bool {
-        // N1 / §8.2: the legacy completion only refreshes a pin that still exists, never creates one.
-        guard let identityKey = current.remoteIdentityKey,
-              registry.evaluate(deviceID: current.remoteDeviceID, identityKey: identityKey) == .trusted,
-              registry.remember(deviceID: current.remoteDeviceID, name: current.peerName, identityKey: identityKey) else { return false }
-        trustedDeviceIDs = registry.trustedDeviceIDs
-        bleCentral?.peersChanged()
-        return true
-    }
-
 }
 
 private final class Session {
@@ -6110,14 +5605,8 @@ private final class Session {
     var remoteDeviceID = ""
     var remoteIdentityKey: String?
     var initiatedLocally = false
-    var localEphemeralKey = ""
-    var remoteEphemeralKey = ""
     var id = ""
-    var privateKey: P256.KeyAgreement.PrivateKey?
-    var code: String?
     var pairingKey: Data?
-    var localConfirmed = false
-    var remoteConfirmed = false
     var lastReceivedAt = Date()
     var heartbeatSupported = false
     /// CONNECTIVITY DIAGNOSTICS V1: why this session ended (set where the cause is known), the
@@ -6128,11 +5617,6 @@ private final class Session {
     /// R3a shadow policy: the first post-authentication message was seen / the pinned key differed.
     var shadowActiveReported = false
     var shadowIdentityMismatch = false
-    var completion = CompletionGate()
-    /// What the device declared in its offer or answer (PairingAgreement); nil from older builds.
-    var peerSaysPaired: Bool?
-    /// Confirmed without a code because the device was paired: it can never create a pin (ConfirmGate).
-    var confirmedAsPaired = false
     /// R3a attempt journal: the outgoing attempt that opened this session (nil for inbound).
     var shadowAttempt: Int?
     /// PERSISTENT DIAGNOSTICS V1: session age and the features already verified as resynced.

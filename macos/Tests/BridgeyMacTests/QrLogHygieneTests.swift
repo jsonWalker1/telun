@@ -103,7 +103,7 @@ final class QrLogHygieneTests: XCTestCase {
         let coordinator = try region(of: "Pairing.swift", from: "func showQrPairingWindow", to: "// MARK: - BLE TRANSPORT")
         all += statements(coordinator).map { ("the coordinator's QR region", $0) }
         // Since TLS step 5 the pairing itself runs in the pair-v1 region.
-        let pairV1 = try region(of: "Pairing.swift", from: "// MARK: TLS STEP 4", to: "private func startListener")
+        let pairV1 = try region(of: "Pairing.swift", from: "// MARK: TLS STEP 4", to: "private static func remoteHostString")
         all += statements(pairV1).map { ("the coordinator's QR region", $0) }
         for url in try qrFiles() {
             let text = try String(contentsOf: url, encoding: .utf8)

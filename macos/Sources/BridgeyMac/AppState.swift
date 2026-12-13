@@ -66,7 +66,6 @@ struct AppSummary: Equatable {
 enum PairingFlow: Equatable {
     case idle
     case connecting(peerName: String)
-    case verification(peerName: String, code: String)
     case failed(String)
 }
 
@@ -270,7 +269,6 @@ enum AppStateProjector {
         state.pairingFlow = switch core.pairingState {
         case .idle, .connected: .idle
         case let .connecting(name): .connecting(peerName: name)
-        case let .verification(name, code): .verification(peerName: name, code: code)
         case let .failed(message): .failed(message)
         }
         state.devices = devices
@@ -472,8 +470,7 @@ protocol AppActions {
     func stopLocalRinging()
     func showFileTransfers()
     func pair(_ peer: DiscoveredPeer)
-    func confirmPairing()
-    func cancelPairing()
+    func dismissFailure()
     func dismissTrustWarning(_ id: String)
     func showQrPairing(repair deviceID: String?)
     func dismissPairAgain()
@@ -547,8 +544,7 @@ struct PairingActions: AppActions {
         pairing.pair(host: host, port: port, peerName: peer.deviceNameHint, deviceID: peer.deviceIDHint)
     }
 
-    func confirmPairing() { pairing.confirm() }
-    func cancelPairing() { pairing.cancel() }
+    func dismissFailure() { pairing.dismissFailure() }
     func dismissTrustWarning(_ id: String) { pairing.dismissTrustWarning(id) }
     func showQrPairing(repair deviceID: String?) { pairing.showQrPairingWindow(repair: deviceID) }
     func dismissPairAgain() { pairing.dismissDevicesToPairAgain() }

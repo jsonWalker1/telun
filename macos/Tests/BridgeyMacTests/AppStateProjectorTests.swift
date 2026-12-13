@@ -117,11 +117,11 @@ final class AppStateProjectorTests: XCTestCase {
 
     func testPairingFlowAndAttentionLists() {
         var core = CoreSnapshot()
-        core.pairingState = .verification(peerName: "S23", code: "123456")
+        core.pairingState = .connecting("S23")
         core.devicesToPairAgain = ["S23"]
         core.stillPairedThere = [tablet: "Tab", phone: "S23"]
         let state = AppStateProjector.project(core)
-        XCTAssertEqual(state.pairingFlow, .verification(peerName: "S23", code: "123456"))
+        XCTAssertEqual(state.pairingFlow, .connecting(peerName: "S23"))
         XCTAssertEqual(state.devicesToPairAgain, ["S23"])
         XCTAssertEqual(state.stillPairedThere.map(\.deviceID), [phone, tablet], "sorted by deviceID")
     }

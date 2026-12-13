@@ -14,7 +14,6 @@ import TelunTlsTransport
 final class TlsControlTransport {
     static let port: UInt16 = 42_459
     static let alpn = "telun/1"
-    static let switchKey = "settings.transport.tls.enabled"
 
     /// An authenticated session, with the TLS connection underneath (path diagnostics only) and the side that dialled.
     struct Adopted {
