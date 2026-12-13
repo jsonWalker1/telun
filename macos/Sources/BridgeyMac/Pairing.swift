@@ -1186,23 +1186,17 @@ final class PairingCoordinator: ObservableObject {
             setTransientCallStatus("Clipboard does not contain a valid phone number")
             return
         }
+        let messageID = UUID().uuidString.lowercased()
         guard let current = activeSession, case .connected = state,
               let plaintext = try? JSONEncoder().encode(CallRequestPayload(number: number, subId: subID)),
-              let encrypted = try? encrypt(plaintext, key: current.pairingKey!) else {
+              let message = sealedMessage("calls.request", payload: plaintext, in: current, messageID: messageID) else {
             setTransientCallStatus("Android is not connected")
             return
         }
-        let messageID = UUID().uuidString.lowercased()
         callRequestID = messageID
         callRequestPhone = current.remoteDeviceID
         callStatus = "Sending call request…"
-        current.send(PairingMessage(
-            kind: "calls.request",
-            sessionId: current.id,
-            messageId: messageID,
-            nonce: encrypted.nonce,
-            ciphertext: encrypted.ciphertext
-        ))
+        current.send(message)
         waitForCallAnswer(messageID)
     }
 
@@ -1270,14 +1264,8 @@ final class PairingCoordinator: ObservableObject {
               let plaintext = try? JSONEncoder().encode(
                 CallActionPayload(version: 1, callId: callID, action: action, route: route)
               ),
-              let encrypted = try? encrypt(plaintext, key: current.pairingKey!) else { return }
-        current.send(PairingMessage(
-            kind: "calls.action",
-            sessionId: current.id,
-            messageId: UUID().uuidString.lowercased(),
-            nonce: encrypted.nonce,
-            ciphertext: encrypted.ciphertext
-        ))
+              let message = sealedMessage("calls.action", payload: plaintext, in: current) else { return }
+        current.send(message)
         diagnostics.record(category: "calls", event: "action_sent", outcome: action)
     }
 
@@ -1569,11 +1557,10 @@ final class PairingCoordinator: ObservableObject {
     /// MD-7: one quick-action message on exactly `deviceID`'s session (handoff links), never the
     /// routed peer's.
     private func sendQuickPayload(kind: String, payload: [String: Any], to deviceID: String) -> Bool {
-        guard let current = peers.connectedSession(for: deviceID), let key = current.pairingKey,
+        guard let current = peers.connectedSession(for: deviceID),
               let data = try? JSONSerialization.data(withJSONObject: payload), data.count <= 32768,
-              let encrypted = try? encrypt(data, key: key) else { return false }
-        current.send(PairingMessage(kind: kind, sessionId: current.id,
-            messageId: UUID().uuidString.lowercased(), nonce: encrypted.nonce, ciphertext: encrypted.ciphertext))
+              let message = sealedMessage(kind, payload: data, in: current) else { return false }
+        current.send(message)
         return true
     }
 
@@ -1589,11 +1576,10 @@ final class PairingCoordinator: ObservableObject {
 
     /// Media and other routed-peer payloads (not migrated).
     private func sendQuickPayload(kind: String, payload: [String: Any]) -> Bool {
-        guard let current = activeSession, case .connected = state, let key = current.pairingKey,
+        guard let current = activeSession, case .connected = state,
               let data = try? JSONSerialization.data(withJSONObject: payload), data.count <= 32768,
-              let encrypted = try? encrypt(data, key: key) else { return false }
-        current.send(PairingMessage(kind: kind, sessionId: current.id,
-            messageId: UUID().uuidString.lowercased(), nonce: encrypted.nonce, ciphertext: encrypted.ciphertext))
+              let message = sealedMessage(kind, payload: data, in: current) else { return false }
+        current.send(message)
         return true
     }
 
@@ -2304,7 +2290,7 @@ final class PairingCoordinator: ObservableObject {
                 DispatchQueue.main.async {
                     guard let self, self.filePreparations.removeValue(forKey: preparationID) != nil else { return }
                     // The target was fixed when the user chose it; it is never replaced by another peer.
-                    guard let current = self.peers.connectedSession(for: deviceID), let pairingKey = current.pairingKey else {
+                    guard let current = self.peers.connectedSession(for: deviceID), current.pairingKey != nil else {
                         self.fileSendFailed(FileTransferText.notConnected(peerName), to: deviceID)
                         self.refreshFileTransferActive()
                         return
@@ -2312,19 +2298,14 @@ final class PairingCoordinator: ObservableObject {
                     let key = FileTransferKey(deviceID: deviceID, transferID: transfer.transferID)
                     do {
                         let payload = try JSONEncoder().encode(transfer.offer)
-                        let encrypted = try encrypt(payload, key: pairingKey)
+                        guard let message = self.sealedMessage("files.offer", payload: payload, in: current, transferID: transfer.transferID) else {
+                            throw PairingError.invalidMessage
+                        }
                         self.outgoingFiles.insert(transfer, for: key)
                         self.outgoingFileSources[key] = url
                         let status = FileTransferText.waiting(for: peerName)
                         self.updateFileTransfer(key, name: transfer.displayName, status: status, active: true, outgoing: true)
-                        current.send(PairingMessage(
-                            kind: "files.offer",
-                            sessionId: current.id,
-                            messageId: UUID().uuidString.lowercased(),
-                            nonce: encrypted.nonce,
-                            ciphertext: encrypted.ciphertext,
-                            transferId: transfer.transferID
-                        ))
+                        current.send(message)
                         self.fileTransferStatus = status
                     } catch {
                         self.fileSendFailed("Could not prepare \(url.lastPathComponent) for \(peerName)", to: deviceID)
@@ -2814,28 +2795,16 @@ final class PairingCoordinator: ObservableObject {
     private func sendRemoteScreenShareStart() {
         guard let current = activeSession, case .connected = state, isFeatureAvailable(.remoteScreenShare) else { return }
         guard let plaintext = try? JSONEncoder().encode(RemoteScreenSharePayload(version: 1)),
-              let encrypted = try? encrypt(plaintext, key: current.pairingKey!) else { return }
-        current.send(PairingMessage(
-            kind: "screenshare.remoteStart",
-            sessionId: current.id,
-            messageId: UUID().uuidString.lowercased(),
-            nonce: encrypted.nonce,
-            ciphertext: encrypted.ciphertext
-        ))
+              let message = sealedMessage("screenshare.remoteStart", payload: plaintext, in: current) else { return }
+        current.send(message)
         NSLog("REMOTE_START request sent to Android")
     }
 
     private func sendRemoteScreenShareStop() {
         guard let current = activeSession, case .connected = state, isFeatureAvailable(.remoteScreenShare) else { return }
         guard let plaintext = try? JSONEncoder().encode(RemoteScreenSharePayload(version: 1)),
-              let encrypted = try? encrypt(plaintext, key: current.pairingKey!) else { return }
-        current.send(PairingMessage(
-            kind: "screenshare.remoteStop",
-            sessionId: current.id,
-            messageId: UUID().uuidString.lowercased(),
-            nonce: encrypted.nonce,
-            ciphertext: encrypted.ciphertext
-        ))
+              let message = sealedMessage("screenshare.remoteStop", payload: plaintext, in: current) else { return }
+        current.send(message)
         NSLog("REMOTE_STOP request sent to Android")
     }
 
@@ -2847,14 +2816,8 @@ final class PairingCoordinator: ObservableObject {
     private func sendSwitchKeyboard() {
         guard let current = activeSession, case .connected = state else { return }
         guard let plaintext = try? JSONEncoder().encode(SwitchKeyboardPayload(version: 1)),
-              let encrypted = try? encrypt(plaintext, key: current.pairingKey!) else { return }
-        current.send(PairingMessage(
-            kind: "kvm.switchKeyboard",
-            sessionId: current.id,
-            messageId: UUID().uuidString.lowercased(),
-            nonce: encrypted.nonce,
-            ciphertext: encrypted.ciphertext
-        ))
+              let message = sealedMessage("kvm.switchKeyboard", payload: plaintext, in: current) else { return }
+        current.send(message)
         NSLog("KVM switchKeyboard request sent to Android")
     }
 
@@ -4049,6 +4012,15 @@ final class PairingCoordinator: ObservableObject {
         return try? decrypt(nonce: nonce, ciphertext: ciphertext, key: key)
     }
 
+    /// The one place an outgoing feature payload becomes a message (V1: sealed with the session key). Nil without a session
+    /// key or when sealing fails.
+    private func sealedMessage(_ kind: String, payload: Data, in session: Session, messageID: String = UUID().uuidString.lowercased(),
+                               transferID: String? = nil) -> PairingMessage? {
+        guard let key = session.pairingKey, let sealed = try? encrypt(payload, key: key) else { return nil }
+        return PairingMessage(kind: kind, sessionId: session.id, messageId: messageID, nonce: sealed.nonce, ciphertext: sealed.ciphertext,
+                              transferId: transferID)
+    }
+
     private func receive(_ message: PairingMessage, in current: Session) {
         // QR Pairing v1 §7.1, checked before HandshakeGate and routing: a session in mode `qr` accepts
         // only qrpair.* messages, and a qrpair.* line the strict decoder refused is never handled.
@@ -4866,14 +4838,8 @@ final class PairingCoordinator: ObservableObject {
                 return self?.bleCentral?.sendMessage(to: deviceID, kind: kind, plaintext: plaintext) ?? false
             }
         ) { session in
-            guard let key = session.pairingKey, let encrypted = try? encrypt(payload, key: key) else { return false }
-            session.send(PairingMessage(
-                kind: kind,
-                sessionId: session.id,
-                messageId: messageID,
-                nonce: encrypted.nonce,
-                ciphertext: encrypted.ciphertext
-            ))
+            guard let message = sealedMessage(kind, payload: payload, in: session, messageID: messageID) else { return false }
+            session.send(message)
             return true
         }
     }
@@ -4943,17 +4909,11 @@ final class PairingCoordinator: ObservableObject {
     }
 
     private func sendFeatureState(to current: Session) {
-        guard peers.phase(of: current) == .connected || current.completion.holding, let key = current.pairingKey else { return }
+        guard peers.phase(of: current) == .connected || current.completion.holding else { return }
         let features = PeerFeatureState.payload(for: current.remoteDeviceID) { [settings] in settings.isEnabled($0, for: $1) }
         guard let payload = try? JSONEncoder().encode(FeatureStatePayload(version: 1, features: features)),
-              let encrypted = try? encrypt(payload, key: key) else { return }
-        current.send(PairingMessage(
-            kind: "features.update",
-            sessionId: current.id,
-            messageId: UUID().uuidString.lowercased(),
-            nonce: encrypted.nonce,
-            ciphertext: encrypted.ciphertext
-        ))
+              let message = sealedMessage("features.update", payload: payload, in: current) else { return }
+        current.send(message)
     }
 
     private func markTransferCancelled(_ key: FileTransferKey) {
@@ -5965,14 +5925,8 @@ final class PairingCoordinator: ObservableObject {
                 replyText: replyText,
                 route: route
               )),
-              let encrypted = try? encrypt(plaintext, key: current.pairingKey!) else { return }
-        current.send(PairingMessage(
-            kind: "notifications.action",
-            sessionId: current.id,
-            messageId: UUID().uuidString.lowercased(),
-            nonce: encrypted.nonce,
-            ciphertext: encrypted.ciphertext
-        ))
+              let message = sealedMessage("notifications.action", payload: plaintext, in: current) else { return }
+        current.send(message)
         diagnostics.record(category: "notification", event: replyText == nil ? "action_sent" : "reply_sent")
     }
 
