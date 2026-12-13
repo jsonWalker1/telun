@@ -90,7 +90,7 @@ enum TlsAuthCodec {
     }
 }
 
-/// wire.md section 5. The bytes are identical to docs/architecture/security/tls13/vectors/tls-auth-v2.json.
+/// wire.md section 5. The bytes are identical to docs/architecture/security/tls13/vectors/tls-auth-v3.json.
 enum TlsAuthContext {
     private static func L(_ d: Data) -> Data {
         let n = UInt32(d.count)
@@ -98,10 +98,12 @@ enum TlsAuthContext {
     }
     private static func H(_ d: Data) -> Data { Data(SHA256.hash(data: d)) }
 
-    static func bytes(role: Role, version: UInt8, dialerID: String, acceptorID: String, dialerLeaf: Data, acceptorLeaf: Data,
+    static func bytes(role: Role, version: UInt8, purpose: UInt8, dialerID: String, acceptorID: String, dialerLeaf: Data, acceptorLeaf: Data,
                       dialerIdentity: Data, acceptorIdentity: Data, exporter: Data) -> Data {
-        L(Data("telun-tls-auth-v1".utf8)) + L(Data([version])) + L(Data(role.rawValue.utf8)) + L(Data(dialerID.utf8)) + L(Data(acceptorID.utf8))
-            + L(H(dialerLeaf)) + L(H(acceptorLeaf)) + L(H(dialerIdentity)) + L(H(acceptorIdentity)) + L(exporter)
+        let head: Data = L(Data("telun-tls-auth-v1".utf8)) + L(Data([version])) + L(Data([purpose])) + L(Data(role.rawValue.utf8))
+            + L(Data(dialerID.utf8)) + L(Data(acceptorID.utf8))
+        let keys: Data = L(H(dialerLeaf)) + L(H(acceptorLeaf)) + L(H(dialerIdentity)) + L(H(acceptorIdentity))
+        return head + keys + L(exporter)
     }
 }
 

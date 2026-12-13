@@ -219,7 +219,7 @@ final class AuthenticatorTests: XCTestCase {
             oldBytes?(Data("late-1".utf8)); oldBytes?(Data("late-2".utf8)); oldClosed?()          // the reader delivers while the draining thread is still inside the completion
         }
         oldBytes = dStream.onBytes; oldClosed = dStream.onClosed
-        let ctx = TlsAuthContext.bytes(role: .acceptor, version: 1, dialerID: p.dialerID, acceptorID: p.acceptorID, dialerLeaf: p.dialerLeaf, acceptorLeaf: p.acceptorLeaf,
+        let ctx = TlsAuthContext.bytes(role: .acceptor, version: 1, purpose: TlsAuthLimits.purposeControl, dialerID: p.dialerID, acceptorID: p.acceptorID, dialerLeaf: p.dialerLeaf, acceptorLeaf: p.acceptorLeaf,
                                        dialerIdentity: p.dialerSigner.publicKey, acceptorIdentity: p.acceptorSigner.publicKey, exporter: p.exporter)
         aStream.write(TlsAuthCodec.encode(.authAcceptor(signature: try p.acceptorSigner.key.signature(for: ctx).derRepresentation)))
         aStream.write(TlsAuthCodec.encode(.ok) + Data("early".utf8))
@@ -247,7 +247,7 @@ final class AuthenticatorTests: XCTestCase {
         dialer.authenticateAsDialer(stream: dStream, facts: p.dialerFacts(), intendedAcceptorID: p.acceptorID) { outcome = $0 }
         // A scripted acceptor: answer the hello, then deliver ok together with application bytes.
         XCTAssertFalse(dStream.written.isEmpty, "the dialer has sent its hello")
-        let ctx = TlsAuthContext.bytes(role: .acceptor, version: 1, dialerID: p.dialerID, acceptorID: p.acceptorID, dialerLeaf: p.dialerLeaf, acceptorLeaf: p.acceptorLeaf,
+        let ctx = TlsAuthContext.bytes(role: .acceptor, version: 1, purpose: TlsAuthLimits.purposeControl, dialerID: p.dialerID, acceptorID: p.acceptorID, dialerLeaf: p.dialerLeaf, acceptorLeaf: p.acceptorLeaf,
                                        dialerIdentity: p.dialerSigner.publicKey, acceptorIdentity: p.acceptorSigner.publicKey, exporter: p.exporter)
         aStream.write(TlsAuthCodec.encode(.authAcceptor(signature: try p.acceptorSigner.key.signature(for: ctx).derRepresentation)))
         aStream.write(TlsAuthCodec.encode(.ok) + Data("early".utf8))

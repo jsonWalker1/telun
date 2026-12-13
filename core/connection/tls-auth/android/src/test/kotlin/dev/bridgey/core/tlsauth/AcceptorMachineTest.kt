@@ -9,7 +9,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class AcceptorMachineTest {
-    private fun context(p: Pair2, role: Role, exporter: ByteArray? = null, dialerId: String? = null) = TlsAuthContext.bytes(role, 1, dialerId ?: p.dialerId, p.acceptorId,
+    private fun context(p: Pair2, role: Role, exporter: ByteArray? = null, dialerId: String? = null) = TlsAuthContext.bytes(role, 1, TlsAuthLimits.PURPOSE_CONTROL, dialerId ?: p.dialerId, p.acceptorId,
         p.dialerLeaf, p.acceptorLeaf, p.dialerSigner.publicKey, p.acceptorSigner.publicKey, exporter ?: p.exporter)
     private fun start(p: Pair2): AcceptorMachine = AcceptorMachine(p.acceptorEnvironment).also { it.handle(MachineEvent.TlsReady(p.acceptorFacts())) }
     private fun isSilentClose(a: List<MachineAction>) = a.size == 1 && a[0] is MachineAction.CloseSilently

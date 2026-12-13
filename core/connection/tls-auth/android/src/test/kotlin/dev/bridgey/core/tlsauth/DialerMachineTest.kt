@@ -9,7 +9,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class DialerMachineTest {
-    private fun context(p: Pair2, role: Role, exporter: ByteArray? = null) = TlsAuthContext.bytes(role, 1, p.dialerId, p.acceptorId, p.dialerLeaf, p.acceptorLeaf,
+    private fun context(p: Pair2, role: Role, exporter: ByteArray? = null) = TlsAuthContext.bytes(role, 1, TlsAuthLimits.PURPOSE_CONTROL, p.dialerId, p.acceptorId, p.dialerLeaf, p.acceptorLeaf,
         p.dialerSigner.publicKey, p.acceptorSigner.publicKey, exporter ?: p.exporter)
     private fun start(p: Pair2): Pair<DialerMachine, List<MachineAction>> { val m = DialerMachine(p.dialerEnvironment, p.acceptorId); return m to m.handle(MachineEvent.TlsReady(p.dialerFacts())) }
     private fun acceptorFrame(p: Pair2, key: TestKey? = null, exporter: ByteArray? = null) =

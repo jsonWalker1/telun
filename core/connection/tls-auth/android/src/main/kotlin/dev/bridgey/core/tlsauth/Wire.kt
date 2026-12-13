@@ -81,14 +81,14 @@ internal object TlsAuthCodec {
     }
 }
 
-/** wire.md section 5. The bytes are identical to docs/architecture/security/tls13/vectors/tls-auth-v2.json. */
+/** wire.md section 5. The bytes are identical to docs/architecture/security/tls13/vectors/tls-auth-v3.json. */
 internal object TlsAuthContext {
     private fun l(d: ByteArray) = byteArrayOf((d.size shr 24).toByte(), (d.size shr 16).toByte(), (d.size shr 8).toByte(), d.size.toByte()) + d
     private fun h(d: ByteArray) = MessageDigest.getInstance("SHA-256").digest(d)
 
-    fun bytes(role: Role, version: Int, dialerId: String, acceptorId: String, dialerLeaf: ByteArray, acceptorLeaf: ByteArray,
+    fun bytes(role: Role, version: Int, purpose: Int, dialerId: String, acceptorId: String, dialerLeaf: ByteArray, acceptorLeaf: ByteArray,
               dialerIdentity: ByteArray, acceptorIdentity: ByteArray, exporter: ByteArray): ByteArray =
-        l("telun-tls-auth-v1".toByteArray()) + l(byteArrayOf(version.toByte())) + l(role.wireName.toByteArray()) + l(dialerId.toByteArray()) + l(acceptorId.toByteArray()) +
+        l("telun-tls-auth-v1".toByteArray()) + l(byteArrayOf(version.toByte())) + l(byteArrayOf(purpose.toByte())) + l(role.wireName.toByteArray()) + l(dialerId.toByteArray()) + l(acceptorId.toByteArray()) +
             l(h(dialerLeaf)) + l(h(acceptorLeaf)) + l(h(dialerIdentity)) + l(h(acceptorIdentity)) + l(exporter)
 }
 

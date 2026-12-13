@@ -27,5 +27,7 @@ class TlsAuthLimits {
     companion object {
         /** The protocol version carried in `hello` and in the signed context. */
         const val PROTOCOL_VERSION = 1
+        /** The purpose byte of the signed context (decisions.md "Účel spojení"): the first release has only the control connection. */
+        const val PURPOSE_CONTROL = 1
     }
 }

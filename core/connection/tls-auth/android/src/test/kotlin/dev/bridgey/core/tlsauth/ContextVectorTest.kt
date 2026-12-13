@@ -5,15 +5,15 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
-/** The shared vectors (docs/architecture/security/tls13/vectors/tls-auth-v2.json) are read from the repository, never copied. */
+/** The shared vectors (docs/architecture/security/tls13/vectors/tls-auth-v3.json) are read from the repository, never copied. */
 class ContextVectorTest {
     @Suppress("UNCHECKED_CAST")
-    private fun document() = Json.parse(repositoryFile("docs/architecture/security/tls13/vectors/tls-auth-v2.json").readText()) as Map<String, Any?>
+    private fun document() = Json.parse(repositoryFile("docs/architecture/security/tls13/vectors/tls-auth-v3.json").readText()) as Map<String, Any?>
 
     @Suppress("UNCHECKED_CAST")
     @Test fun everyVectorRebuildsTheExactContextAndVerifiesAsExpected() {
         val doc = document()
-        assertEquals(2L, doc["version"])
+        assertEquals(3L, doc["version"])
         val inputs = doc["inputs"] as Map<String, String>
         var checked = 0
         for (group in listOf("positive", "negative")) for (c in doc[group] as List<Map<String, Any?>>) {
@@ -22,10 +22,11 @@ class ContextVectorTest {
             val checkedRole = (c["checked_role"] as? String) ?: signer
             val o = ((c["overrides"] as? Map<String, String>) ?: emptyMap()).toMutableMap()
             val version = (o.remove("version") ?: "1").toInt()
+            val purpose = (o.remove("purpose") ?: "1").toInt()
             val dialerId = o.remove("dialer_id") ?: inputs["dialer_id"]!!
             val acceptorId = o.remove("acceptor_id") ?: inputs["acceptor_id"]!!
             fun pick(key: String, input: String) = (o[key] ?: inputs[input]!!).unhex()
-            val ctx = TlsAuthContext.bytes(Role.valueOf(checkedRole.uppercase()), version, dialerId, acceptorId, pick("leaf_d", "leaf_dialer_pub_hex"),
+            val ctx = TlsAuthContext.bytes(Role.valueOf(checkedRole.uppercase()), version, purpose, dialerId, acceptorId, pick("leaf_d", "leaf_dialer_pub_hex"),
                 pick("leaf_a", "leaf_acceptor_pub_hex"), pick("ik_d", "ik_dialer_pub_hex"), pick("ik_a", "ik_acceptor_pub_hex"), pick("exporter", "exporter_hex"))
             assertArrayEquals("context bytes differ for $name", (c["ctx_hex"] as String).unhex(), ctx)
             val signerKey = if (signer == "acceptor") inputs["ik_acceptor_pub_hex"]!! else inputs["ik_dialer_pub_hex"]!!
@@ -33,7 +34,7 @@ class ContextVectorTest {
             assertEquals("signature verdict differs for $name", c["expected_valid"] as Boolean, valid)
             checked++
         }
-        assertEquals("the vector file is expected to hold 2 positive and 18 negative cases", 20, checked)
+        assertEquals("the vector file is expected to hold 2 positive and 20 negative cases", 22, checked)
     }
 
     @Suppress("UNCHECKED_CAST")

@@ -1,4 +1,4 @@
-// Independent check of tls-auth-v2.json with Swift/CryptoKit. Run: swift check.swift [tls-auth-v2.json]
+// Independent check of tls-auth-v3.json with Swift/CryptoKit. Run: swift check.swift [tls-auth-v3.json]
 // For every case: rebuild the context from the components (with the case's overrides), compare it byte for byte with ctx_hex,
 // then verify the stored signature with the signer's identity public key and compare with expected_valid.
 import CryptoKit
@@ -13,7 +13,7 @@ func L(_ d: Data) -> Data { var n = UInt32(d.count).bigEndian; return Data(bytes
 func H(_ d: Data) -> Data { Data(SHA256.hash(data: d)) }
 func str(_ s: String) -> Data { Data(s.utf8) }
 
-let path = CommandLine.arguments.count > 1 ? CommandLine.arguments[1] : URL(fileURLWithPath: #filePath).deletingLastPathComponent().appendingPathComponent("tls-auth-v2.json").path
+let path = CommandLine.arguments.count > 1 ? CommandLine.arguments[1] : URL(fileURLWithPath: #filePath).deletingLastPathComponent().appendingPathComponent("tls-auth-v3.json").path
 let doc = try! JSONSerialization.jsonObject(with: Data(contentsOf: URL(fileURLWithPath: path))) as! [String: Any]
 let inputs = doc["inputs"] as! [String: String]
 let base: [String: Data] = [
@@ -23,11 +23,13 @@ let base: [String: Data] = [
 
 func context(role: String, overrides: [String: String]) -> Data {
     var v = base
-    for (k, val) in overrides where k != "dialer_id" && k != "acceptor_id" && k != "version" { v[k] = fromHex(val) }
+    for (k, val) in overrides where k != "dialer_id" && k != "acceptor_id" && k != "version" && k != "purpose" { v[k] = fromHex(val) }
     let version = UInt8(overrides["version"] ?? "1")!
+    let purpose = UInt8(overrides["purpose"] ?? "1")!
     let dialerID = overrides["dialer_id"] ?? inputs["dialer_id"]!, acceptorID = overrides["acceptor_id"] ?? inputs["acceptor_id"]!
-    return L(str("telun-tls-auth-v1")) + L(Data([version])) + L(str(role)) + L(str(dialerID)) + L(str(acceptorID))
-        + L(H(v["leaf_d"]!)) + L(H(v["leaf_a"]!)) + L(H(v["ik_d"]!)) + L(H(v["ik_a"]!)) + L(v["exporter"]!)
+    let head: Data = L(str("telun-tls-auth-v1")) + L(Data([version])) + L(Data([purpose])) + L(str(role)) + L(str(dialerID)) + L(str(acceptorID))
+    let keys: Data = L(H(v["leaf_d"]!)) + L(H(v["leaf_a"]!)) + L(H(v["ik_d"]!)) + L(H(v["ik_a"]!))
+    return head + keys + L(v["exporter"]!)
 }
 
 var failures = 0, total = 0

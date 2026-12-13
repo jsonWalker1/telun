@@ -67,7 +67,7 @@ internal class AcceptorMachine(private val env: TlsAuthEnvironment) : TlsAuthMac
         return listOf(MachineAction.CloseSilently(reason, env.limits.silentCloseDeadlineSeconds))
     }
 
-    private fun context(role: Role, pin: PinnedPeer, f: TlsFacts) = TlsAuthContext.bytes(role, version, dialerId, env.ownDeviceId, dialerLeaf = f.peerLeafPublicKey,
+    private fun context(role: Role, pin: PinnedPeer, f: TlsFacts) = TlsAuthContext.bytes(role, version, TlsAuthLimits.PURPOSE_CONTROL, dialerId, env.ownDeviceId, dialerLeaf = f.peerLeafPublicKey,
         acceptorLeaf = f.ownLeafPublicKey, dialerIdentity = pin.identityKey, acceptorIdentity = env.ownIdentityKey, exporter = f.exporter)
 
     /**
@@ -180,7 +180,7 @@ internal class DialerMachine(private val env: TlsAuthEnvironment, private val in
     private fun fail(failure: TlsAuthFailure): List<MachineAction> { state = State.FINISHED; return listOf(MachineAction.Close(failure)) }
     private fun refused(): TlsAuthFailure = TlsAuthFailure.EndpointRefused(facts?.remote ?: Endpoint(RemoteAddress.of(ByteArray(4)), 0))
 
-    private fun context(role: Role, pin: PinnedPeer, f: TlsFacts) = TlsAuthContext.bytes(role, TlsAuthLimits.PROTOCOL_VERSION, env.ownDeviceId, intended,
+    private fun context(role: Role, pin: PinnedPeer, f: TlsFacts) = TlsAuthContext.bytes(role, TlsAuthLimits.PROTOCOL_VERSION, TlsAuthLimits.PURPOSE_CONTROL, env.ownDeviceId, intended,
         f.ownLeafPublicKey, f.peerLeafPublicKey, env.ownIdentityKey, pin.identityKey, f.exporter)
 
     /**

@@ -47,6 +47,7 @@ dates of the work. Evidence labels as in the README ([OBS] = observed in a spike
 | 2026-12-11 | **C2.6**: threads (mailbox, main-thread hop), identity read model and cache, mandatory lifecycle, failure classes for the existing planner, publish-after-verify, exception safety, effects outside the trust lock | `phase-c-plan.md` section 17.4 |
 | 2026-12-11 | **C2.7**: K9 unknown-ledger recovery, K10 Keychain revocation marker, K11 delivery pump, K12 claim() boundary, K13 connection-id arbitration, K14 canonical ids, K15 rotation marker states + signing proof, K16 lock order, macOS bounded main-thread reads. Swift 1301 / Kotlin 1246 tests green; release mode and hardware not run. |
 | 2026-12-11 | **C2.8**: F1 transient marker read = UNAVAILABLE, F6 signing proof repeated after a restart, F5 Kotlin pump closes on a throwing receiver, F4 canonical ids and the local-timing suspect rule removed (cannot converge), F3 recovery = Forget of every device on both platforms. F7 investigated, F2 deferred. |
+| 2026-12-13 | Clean cut (V1 removed, no migration) and A′: **wire draft 3** adds a signed purpose byte to `ctx` (`01` = control, the only value of the first release); vectors v3 (22 cases) replace v2; server-side ALPN spike decides a shared port for pairing (`telun-pair/1`) with a mandatory ALPN check after the handshake | Owner decisions in plan notes ("Účel spojení", "Pairing port", "Pin lifecycle": no tentative pin). Vectors checked by `check.swift`, OpenSSL and both platforms' unit tests; the S23 spike app still runs v2 |
 
 ## Decisions and why
 

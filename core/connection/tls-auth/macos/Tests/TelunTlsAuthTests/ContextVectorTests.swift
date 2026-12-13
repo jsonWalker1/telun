@@ -2,7 +2,7 @@ import CryptoKit
 import XCTest
 @testable import TelunTlsAuth
 
-/// The shared vectors (docs/architecture/security/tls13/vectors/tls-auth-v2.json) are read from the repository, never copied.
+/// The shared vectors (docs/architecture/security/tls13/vectors/tls-auth-v3.json) are read from the repository, never copied.
 final class ContextVectorTests: XCTestCase {
     private func hex(_ s: String) -> Data {
         var d = Data(); var i = s.startIndex
@@ -11,13 +11,13 @@ final class ContextVectorTests: XCTestCase {
     }
 
     private func document() throws -> [String: Any] {
-        let url = repositoryFile("docs/architecture/security/tls13/vectors/tls-auth-v2.json")
+        let url = repositoryFile("docs/architecture/security/tls13/vectors/tls-auth-v3.json")
         return try JSONSerialization.jsonObject(with: Data(contentsOf: url)) as! [String: Any]
     }
 
     func testEveryVectorRebuildsTheExactContextAndVerifiesAsExpected() throws {
         let doc = try document()
-        XCTAssertEqual(doc["version"] as? Int, 2)
+        XCTAssertEqual(doc["version"] as? Int, 3)
         let inputs = doc["inputs"] as! [String: String]
         var checked = 0
         for group in ["positive", "negative"] {
@@ -27,10 +27,11 @@ final class ContextVectorTests: XCTestCase {
                 let checkedRole = (c["checked_role"] as? String) ?? signer
                 var o = (c["overrides"] as? [String: String]) ?? [:]
                 let version = UInt8(o.removeValue(forKey: "version") ?? "1")!
+                let purpose = UInt8(o.removeValue(forKey: "purpose") ?? "1")!
                 let dialerID = o.removeValue(forKey: "dialer_id") ?? inputs["dialer_id"]!
                 let acceptorID = o.removeValue(forKey: "acceptor_id") ?? inputs["acceptor_id"]!
                 func pick(_ key: String, _ input: String) -> Data { hex(o[key] ?? inputs[input]!) }
-                let ctx = TlsAuthContext.bytes(role: Role(rawValue: checkedRole)!, version: version, dialerID: dialerID, acceptorID: acceptorID,
+                let ctx = TlsAuthContext.bytes(role: Role(rawValue: checkedRole)!, version: version, purpose: purpose, dialerID: dialerID, acceptorID: acceptorID,
                                                dialerLeaf: pick("leaf_d", "leaf_dialer_pub_hex"), acceptorLeaf: pick("leaf_a", "leaf_acceptor_pub_hex"),
                                                dialerIdentity: pick("ik_d", "ik_dialer_pub_hex"), acceptorIdentity: pick("ik_a", "ik_acceptor_pub_hex"),
                                                exporter: pick("exporter", "exporter_hex"))
@@ -41,7 +42,7 @@ final class ContextVectorTests: XCTestCase {
                 checked += 1
             }
         }
-        XCTAssertEqual(checked, 20, "the vector file is expected to hold 2 positive and 18 negative cases")
+        XCTAssertEqual(checked, 22, "the vector file is expected to hold 2 positive and 20 negative cases")
     }
 
     func testVectorFramesDecodeToTheDocumentedMessages() throws {

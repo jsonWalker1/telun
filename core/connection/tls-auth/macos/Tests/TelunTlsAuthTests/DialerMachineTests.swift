@@ -4,7 +4,7 @@ import XCTest
 
 final class DialerMachineTests: XCTestCase {
     private func context(_ p: Pair, role: Role, exporter: Data? = nil) -> Data {
-        TlsAuthContext.bytes(role: role, version: 1, dialerID: p.dialerID, acceptorID: p.acceptorID, dialerLeaf: p.dialerLeaf, acceptorLeaf: p.acceptorLeaf,
+        TlsAuthContext.bytes(role: role, version: 1, purpose: TlsAuthLimits.purposeControl, dialerID: p.dialerID, acceptorID: p.acceptorID, dialerLeaf: p.dialerLeaf, acceptorLeaf: p.acceptorLeaf,
                              dialerIdentity: p.dialerSigner.publicKey, acceptorIdentity: p.acceptorSigner.publicKey, exporter: exporter ?? p.exporter)
     }
     private func start(_ p: Pair) -> (DialerMachine, [MachineAction]) {

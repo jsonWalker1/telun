@@ -45,7 +45,7 @@ class AuthenticatorTest {
         val p = Pair2(); val timers = FakeTimers(p.clock); val (a, d) = FakeStream.pair(); var outcome: AuthOutcome? = null
         TlsAuthenticator(p.dialerEnvironment, p.dialerSigner, timers).authenticateAsDialer(d, p.dialerFacts(), p.acceptorId) { outcome = it }
         assertFalse(d.written.isEmpty())
-        val ctx = TlsAuthContext.bytes(Role.ACCEPTOR, 1, p.dialerId, p.acceptorId, p.dialerLeaf, p.acceptorLeaf, p.dialerSigner.publicKey, p.acceptorSigner.publicKey, p.exporter)
+        val ctx = TlsAuthContext.bytes(Role.ACCEPTOR, 1, TlsAuthLimits.PURPOSE_CONTROL, p.dialerId, p.acceptorId, p.dialerLeaf, p.acceptorLeaf, p.dialerSigner.publicKey, p.acceptorSigner.publicKey, p.exporter)
         a.write(TlsAuthCodec.encode(TlsAuthFrame.AuthAcceptor(p.acceptorSigner.key.sign(ctx))))
         a.write(TlsAuthCodec.encode(TlsAuthFrame.Ok) + "early".toByteArray())
         val channel = (outcome as? AuthOutcome.Authenticated)?.channel ?: return fail("$outcome")
@@ -62,7 +62,7 @@ class AuthenticatorTest {
             oldBytes!!("late-1".toByteArray()); oldBytes!!("late-2".toByteArray()); oldClosed!!()     // the reader delivers while the draining thread is still inside the completion
         }
         oldBytes = d.onBytes; oldClosed = d.onClosed
-        val ctx = TlsAuthContext.bytes(Role.ACCEPTOR, 1, p.dialerId, p.acceptorId, p.dialerLeaf, p.acceptorLeaf, p.dialerSigner.publicKey, p.acceptorSigner.publicKey, p.exporter)
+        val ctx = TlsAuthContext.bytes(Role.ACCEPTOR, 1, TlsAuthLimits.PURPOSE_CONTROL, p.dialerId, p.acceptorId, p.dialerLeaf, p.acceptorLeaf, p.dialerSigner.publicKey, p.acceptorSigner.publicKey, p.exporter)
         a.write(TlsAuthCodec.encode(TlsAuthFrame.AuthAcceptor(p.acceptorSigner.key.sign(ctx))))
         a.write(TlsAuthCodec.encode(TlsAuthFrame.Ok) + "early".toByteArray())
         val channel = (outcome as? AuthOutcome.Authenticated)?.channel ?: return fail("$outcome")

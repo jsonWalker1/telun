@@ -5,6 +5,8 @@ import Foundation
 public struct TlsAuthLimits: Equatable {
     /// The protocol version carried in `hello` and in the signed context.
     public static let protocolVersion: UInt8 = 1
+    /// The purpose byte of the signed context (decisions.md "Účel spojení"): the first release has only the control connection.
+    public static let purposeControl: UInt8 = 1
 
     public var knownPerSource = 10, unknownPerSource = 5
     public var window: TimeInterval = 10

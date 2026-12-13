@@ -1,6 +1,6 @@
-# `tls.auth` wire specification (M1, draft 2)
+# `tls.auth` wire specification (M1, draft 3)
 
-Status: **PROPOSAL**, draft 2 (2026-12-10) = draft 1 plus the security-reviewer findings F1–F10 (section 16, verdict: approve with conditions). Items marked **DEFERRED** are risks the owner accepted for now, each with a revisit trigger; **OWNER** would mark an open decision (none remain). Draft for the human cryptographic review (M12). Nothing here is
+Status: **PROPOSAL**, draft 3 (2026-12-13) = draft 2 plus the purpose byte in the signed context (owner decision "Účel spojení: podepsaný kontext", A′); draft 2 (2026-12-10) = draft 1 plus the security-reviewer findings F1–F10 (section 16, verdict: approve with conditions). Items marked **DEFERRED** are risks the owner accepted for now, each with a revisit trigger; **OWNER** would mark an open decision (none remain). Draft for the human cryptographic review (M12). Nothing here is
 implemented. Requirement keywords MUST / MUST NOT / MAY are used normatively. Tags: **[OBS]** shown by a spike
 (`experiments/tls-exporter-spike/RESULTS.md`), **[P]** proposed, **[U]** unknown, **[Pn]** a number to be taken from
 the performance test P9 (not estimated here). Origin of the rules: owner decisions of 2026-12-10 and findings A1–A3,
@@ -70,7 +70,7 @@ A platform "connection ready" callback does not enable sending of application da
 ## 5. Signed context
 
 ```
-ctx(role) = L("telun-tls-auth-v1") ‖ L(version) ‖ L(role) ‖ L(dialerId) ‖ L(acceptorId)
+ctx(role) = L("telun-tls-auth-v1") ‖ L(version) ‖ L(purpose) ‖ L(role) ‖ L(dialerId) ‖ L(acceptorId)
           ‖ L(H(leaf_dialer)) ‖ L(H(leaf_acceptor))
           ‖ L(H(IK_dialer)) ‖ L(H(IK_acceptor))
           ‖ L(exp)
@@ -82,6 +82,10 @@ X9.63 point (`04 ‖ X ‖ Y`) [OBS]; `IK_*` = the identity public key of each s
 both `IK` values from **its own pin store** (its own key and the pinned key of the peer), never from the wire (A3).
 A peer that offers a version below the implementation's **minimum version** is closed without a reply; versions are
 never negotiated downward silently.
+`purpose` (draft 3) = one byte naming what the connection is for, signed so that a connection authenticated for one purpose
+cannot be registered as another: `01` = control, the only value of the first release. Both ends put the purpose of the
+connection they opened or accepted; a different value makes the signature fail. (A′: separate authenticated connections per
+purpose; registering by `(peer, purpose)` comes with the second purpose.)
 
 **Identifiers (F8).** deviceIds are compared **byte for byte** (no case folding, no Unicode normalisation). `ctx`
 uses the identifier **stored in the pin**, not the wire bytes. A `hello` with `dialerId == acceptorId`, or whose peer
@@ -202,7 +206,7 @@ reports or diagnostic exports. Identifiers may be logged as short hashes.
 
 ## 14. Test vectors and open items
 
-- Shared vectors: [vectors/](vectors/README.md), **version 2** (the `version` field is part of the context since draft 2). Still missing: negative **frame** vectors (oversize, truncated, out of order, pipelined bytes).
+- Shared vectors: [vectors/](vectors/README.md), **version 3** (the `version` field is part of the context since draft 2, the `purpose` byte since draft 3). Still missing: negative **frame** vectors (oversize, truncated, out of order, pipelined bytes).
 - Open: [Pn] limits, delay and timeouts; pre-auth frame cap; the id length cap and character set; strict DER and low-S;
   the minimum supported version; behaviour when the dialer's pin store is empty.
 - **DEFERRED (accepted risk):** (a) pair-secret proof in `hello` (§6, §16 F2/F3; backlog TLS-13).

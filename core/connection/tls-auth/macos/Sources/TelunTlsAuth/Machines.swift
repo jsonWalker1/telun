@@ -91,7 +91,7 @@ struct AcceptorMachine: TlsAuthMachine {
     }
 
     private func context(role: Role, pin: PinnedPeer, facts: TlsFacts) -> Data {
-        TlsAuthContext.bytes(role: role, version: version, dialerID: dialerID, acceptorID: env.ownDeviceID, dialerLeaf: facts.peerLeafPublicKey,
+        TlsAuthContext.bytes(role: role, version: version, purpose: TlsAuthLimits.purposeControl, dialerID: dialerID, acceptorID: env.ownDeviceID, dialerLeaf: facts.peerLeafPublicKey,
                              acceptorLeaf: facts.ownLeafPublicKey, dialerIdentity: pin.identityKey, acceptorIdentity: env.ownIdentityKey, exporter: facts.exporter)
     }
 
@@ -213,7 +213,7 @@ struct DialerMachine: TlsAuthMachine {
     private func refused() -> TlsAuthFailure { .endpointRefused(facts?.remote ?? Endpoint(address: .ipv4([0, 0, 0, 0]), port: 0)) }
 
     private func context(role: Role, pin: PinnedPeer, facts: TlsFacts) -> Data {
-        TlsAuthContext.bytes(role: role, version: TlsAuthLimits.protocolVersion, dialerID: env.ownDeviceID, acceptorID: intended, dialerLeaf: facts.ownLeafPublicKey,
+        TlsAuthContext.bytes(role: role, version: TlsAuthLimits.protocolVersion, purpose: TlsAuthLimits.purposeControl, dialerID: env.ownDeviceID, acceptorID: intended, dialerLeaf: facts.ownLeafPublicKey,
                              acceptorLeaf: facts.peerLeafPublicKey, dialerIdentity: env.ownIdentityKey, acceptorIdentity: pin.identityKey, exporter: facts.exporter)
     }
 
