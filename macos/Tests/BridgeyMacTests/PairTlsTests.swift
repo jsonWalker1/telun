@@ -77,6 +77,35 @@ final class PairTlsTests: XCTestCase {
         XCTAssertTrue(limit.allows("192.168.0.50"), "a new offer starts clean")
     }
 
+    /// PV1-3: idle pair-v1 connections are bounded in time, in number and per source, and do not outlive the offer.
+    func testIdlePairingConnectionsAreBoundedAndExpire() {
+        typealias Idle = PairTls.IdleChannels<NSObject>
+        var idle = Idle()
+        let a = (0..<Idle.maxPerSource).map { _ in NSObject() }
+        for channel in a { XCTAssertNil(idle.admit(channel, source: "10.0.0.5", now: 0)) }
+        let fifth = NSObject()
+        XCTAssertTrue(idle.admit(fifth, source: "10.0.0.5", now: 1) === a[0], "the source's oldest makes room")
+        XCTAssertEqual(idle.entries.count, Idle.maxPerSource)
+
+        var others: [NSObject] = []
+        while idle.entries.count < Idle.maxTotal {
+            let channel = NSObject()
+            others.append(channel)
+            XCTAssertNil(idle.admit(channel, source: "10.0.1.\(others.count)", now: 2))
+        }
+        XCTAssertTrue(idle.admit(NSObject(), source: "10.0.2.1", now: 3) === a[1], "full: the oldest of the busiest source goes")
+        XCTAssertEqual(idle.entries.count, Idle.maxTotal)
+
+        XCTAssertTrue(idle.remove(others[0]), "pair.bind arrived")
+        XCTAssertFalse(idle.remove(others[0]), "only once")
+        XCTAssertTrue(idle.expired(now: Idle.bindTimeout - 0.1).isEmpty)
+        let expired = idle.expired(now: Idle.bindTimeout + 1)
+        XCTAssertEqual(expired.count, 3, "the three still from t=0..1 of 10.0.0.5")
+        XCTAssertTrue(expired.contains { $0 === fifth })
+        XCTAssertEqual(idle.removeAll().count, Idle.maxTotal - 1 - 3, "the offer ended: every other idle connection")
+        XCTAssertTrue(idle.entries.isEmpty)
+    }
+
     func testTheCodecRoundTripsAndRefusesMalformedLines() {
         let bind = PairTls.Message.bind(pid: Data(repeating: 1, count: 16), nonce: Data(repeating: 2, count: 32), scannerID: "id",
                                         scannerKey: Data(repeating: 4, count: 65), scannerName: "Phone", platform: "android", binder: Data(repeating: 3, count: 32))

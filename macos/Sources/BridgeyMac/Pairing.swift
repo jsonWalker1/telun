@@ -3046,6 +3046,8 @@ final class PairingCoordinator: ObservableObject {
     }
 
     private func qrPublish() {
+        // PV1-3: no offer, no pair-v1 connection waiting to bind to one.
+        if qrResponder.mode == nil { for idle in idlePairChannels.removeAll() { idle.close() } }
         if qrPhase != qrResponder.phase {
             switch (qrPhase, qrResponder.phase) {
             case (.connecting, .ended), (.confirm, .ended), (.finishing, .ended): qrCompareCode = true
@@ -3721,11 +3723,23 @@ final class PairingCoordinator: ObservableObject {
     private var pairChannel: PairTlsChannel?
     /// Bad binders per source for the current offer (reset with every new offer).
     private var pairSourceLimit = PairTls.SourceLimit()
+    /// pair-v1 connections still waiting for their `pair.bind` (PV1-3).
+    private var idlePairChannels = PairTls.IdleChannels<PairTlsChannel>()
 
     private func adoptPairChannel(_ channel: PairTlsChannel) {
         let token = ObjectIdentifier(channel)
+        if let evicted = idlePairChannels.admit(channel, source: channel.source, now: QrPairingResponder.continuousNow()) {
+            diagnostics.record(category: "qr", event: "tls_idle_evicted")
+            evicted.close()
+        }
+        DispatchQueue.main.asyncAfter(deadline: .now() + PairTls.IdleChannels<PairTlsChannel>.bindTimeout + 0.05) { [weak self] in
+            guard let self else { return }
+            for expired in idlePairChannels.expired(now: QrPairingResponder.continuousNow()) { expired.close() }
+        }
         channel.onMessage = { [weak self, weak channel] message in
             guard let self, let channel else { return }
+            // Only the first message may be pair.bind; after it the connection is either locked or closed by the reply.
+            idlePairChannels.remove(channel)
             switch message {
             case let .bind(pid, nonce, scannerID, scannerKey, scannerName, _, binder):
                 let reply = qrResponder.receiveTlsBind(pid: pid, nonce: nonce, scannerID: scannerID, scannerKey: scannerKey, scannerName: scannerName,
@@ -3754,6 +3768,7 @@ final class PairingCoordinator: ObservableObject {
         }
         channel.onClosed = { [weak self] in
             guard let self else { return }
+            idlePairChannels.remove(channel)
             if pairChannel === channel { pairChannel = nil }
             if let rollback = qrResponder.tlsSessionEnded(token) { rollbackTlsPairingPin(rollback) }
             qrPublish()

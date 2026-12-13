@@ -88,6 +88,46 @@ enum PairTls {
         func allows(_ source: String?) -> Bool { bad[source ?? "?", default: 0] < Self.maxBadBinders }
     }
 
+    /// pair-v1 connections that have not sent `pair.bind` yet (PV1-3): each has `bindTimeout` to send it, at most `maxTotal` exist and
+    /// `maxPerSource` per remote host (a new one evicts the oldest of its source, else of the busiest one, as QR v1 §7.3), and all go when
+    /// the offer ends. The connection that locked the offer is not one of them. Oldest first.
+    struct IdleChannels<Channel: AnyObject> {
+        static var bindTimeout: TimeInterval { 15 }
+        static var maxTotal: Int { 16 }
+        static var maxPerSource: Int { 4 }
+        private(set) var entries: [(channel: Channel, source: String?, deadline: TimeInterval)] = []
+
+        /// Admits `channel`; returns the one to close to make room, if any.
+        mutating func admit(_ channel: Channel, source: String?, now: TimeInterval) -> Channel? {
+            let index = QrSessionRules.evictionIndex(idleHosts: entries.map(\.source), newHost: source, maxTotal: Self.maxTotal,
+                                                     maxPerAddress: Self.maxPerSource)
+            let evicted = index.map { entries.remove(at: $0).channel }
+            entries.append((channel, source, now + Self.bindTimeout))
+            return evicted
+        }
+
+        /// `pair.bind` arrived or the connection closed: no longer idle. False when it was not idle.
+        @discardableResult
+        mutating func remove(_ channel: Channel) -> Bool {
+            guard let index = entries.firstIndex(where: { $0.channel === channel }) else { return false }
+            entries.remove(at: index)
+            return true
+        }
+
+        /// The connections whose time to bind is over, to close.
+        mutating func expired(now: TimeInterval) -> [Channel] {
+            let gone = entries.filter { now >= $0.deadline }.map(\.channel)
+            entries.removeAll { now >= $0.deadline }
+            return gone
+        }
+
+        /// The offer ended: every idle connection, to close.
+        mutating func removeAll() -> [Channel] {
+            defer { entries = [] }
+            return entries.map(\.channel)
+        }
+    }
+
     // MARK: messages (one JSON object per line)
 
     enum Message: Equatable {
