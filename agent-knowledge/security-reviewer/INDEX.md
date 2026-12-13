@@ -11,6 +11,11 @@
 | `security-knowledge/index.md` | any cryptographic or protocol claim; then card → primary sections |
 | `../shared/TRUST_AND_SECURITY_MODEL.md` | pairing, trust, forget, privacy, permissions |
 | `../shared/ARCHITECTURE_FACTS.md` §5 | any new transport or message kind outside the TCP session |
+| `~/.claude/plugins/marketplaces/trailofbits/plugins/sharp-edges/skills/sharp-edges/references/crypto-apis.md`, `lang-kotlin.md`, `lang-swift.md` (Trail of Bits) | misuse-prone crypto/platform APIs in the diff (external checklist, see note below) |
+| `~/.claude/plugins/marketplaces/trailofbits/plugins/insecure-defaults/references/weak-crypto.md`, `fail-open-security.md`, `debug-features.md`, `permissive-access.md` (Trail of Bits) | fallbacks, defaults, debug paths or gates that fail open |
+| Semgrep / CodeQL results (SARIF summary) from the primary session | when the brief includes them: triage each hit against the repo; never run scanners yourself |
+
+External references (local to the maintainer's Mac, installed 2026-12-13; skip if the path is missing). Read only the section that matches the code, never the whole file. They are checklists, not authority: a finding still needs the repo trace and, for crypto, the `security-knowledge` primary source.
 
 Construct → card → primary sections (from `security-knowledge/index.md` topic map):
 

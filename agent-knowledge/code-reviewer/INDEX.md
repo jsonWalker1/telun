@@ -13,6 +13,8 @@
 | `../shared/TRUST_AND_SECURITY_MODEL.md` | anything near pairing, trust, forget, sessions (then route to security-reviewer) |
 | `docs/SECURITY_STATUS.md` (repo) | any change to pairing/handshake/session/BLE code: mark findings known/new/regression |
 | `docs/protocol.md` (repo) | any change to message kinds, payloads, framing |
+| `~/.claude/plugins/marketplaces/trailofbits/plugins/sharp-edges/skills/sharp-edges/references/lang-kotlin.md` / `lang-swift.md` (Trail of Bits, external) | a language footgun is suspected in the changed Kotlin/Swift code; read the matching section only |
+| Semgrep results (SARIF summary) from the primary session | when the brief includes them: confirm or dismiss each hit in the changed code |
 
 **Proportional reading (decision D12, 2026-11-01; tightened by D19).** For a small, self-contained diff you
 may skip files that cannot apply. Always read `QUALITY_STANDARD.md`, this INDEX and `TEST_GAPS.md`, and every

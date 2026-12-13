@@ -63,6 +63,13 @@ small budget.
   user chose.
 - `docs/reskin.md` for what the notch, sharing and Android surfaces look like and do.
 - `docs/SECURITY_STATUS.md`, only to check a privacy or security claim before using it in copy.
+- External playbooks (local to the maintainer's Mac, MIT, `coreyhaines31/marketingskills`; skip if
+  missing): `~/.claude/plugins/marketplaces/marketingskills/skills/<name>/SKILL.md`. Read only the one
+  the task needs: `launch`, `product-marketing`, `copywriting`, `aso` (store listings), `pricing`,
+  `competitors`, `site-architecture` (landing/brand pages), `social`, `video`, `community-marketing`,
+  `customer-research`. They are generic SaaS advice: `PLAYBOOK.md` and the maintainer's decisions win.
+- Brand and landing pages: `~/.claude/skills/platform-design-web/SKILL.md` (layout, WCAG 2.2) for
+  structure; the visual direction stays `design/telun-brand-study/` v3.
 
 ## Reading and research scope (token discipline)
 - Start from the brief. Read only the files above that the question needs. Never map the repository.

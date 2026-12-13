@@ -15,6 +15,9 @@
 | `../shared/ARCHITECTURE_FACTS.md` §4 | multi-device UI (selection vs preferred vs routing) |
 | `ui/README.md` (repo) | shell UI rules |
 | `SOURCE_REGISTER.md` | before citing an Apple or Android guideline |
+| `~/.claude/skills/platform-design-macos/SKILL.md` (external, MIT, ehmo/platform-design-skills) | a Mac HIG rule our guidelines do not cover; Grep the rule, read that section only; our design system wins on conflict |
+| `~/.claude/skills/platform-design-android/SKILL.md` (external) | a Material 3 / Android rule our guidelines do not cover; same rules as above |
+| `~/.claude/skills/platform-design-web/SKILL.md` (external) | web or brand pages (landing, store, docs): layout, WCAG 2.2, responsive |
 
 Topic lookup:
 | Topic | File · section |
