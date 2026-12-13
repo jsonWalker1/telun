@@ -40,7 +40,7 @@ class ProtocolCryptoIntegrationTest {
     }
 
     @Test
-    fun androidMatchesSharedProofAndAesGcmVector() {
+    fun androidMatchesSharedProofVector() {
         val key = Base64.getDecoder().decode(vector.required("expectedKey"))
         val proof = Crypto.confirmationProof(
             key,
@@ -63,17 +63,6 @@ class ProtocolCryptoIntegrationTest {
             vector.required("identityKey"),
             proof,
         ))
-
-        val plaintext = Crypto.decrypt(
-            key,
-            vector.required("aesNonce"),
-            vector.required("aesCiphertext"),
-        )
-        assertEquals(vector.required("aesPlaintext"), plaintext?.toString(Charsets.UTF_8))
-        val tampered = Base64.getDecoder().decode(vector.required("aesCiphertext")).also {
-            it[it.lastIndex] = (it.last().toInt() xor 1).toByte()
-        }
-        assertNull(Crypto.decrypt(key, vector.required("aesNonce"), Base64.getEncoder().encodeToString(tampered)))
     }
 
     private fun keyPair(privateKey: String, publicKey: String): KeyPair {

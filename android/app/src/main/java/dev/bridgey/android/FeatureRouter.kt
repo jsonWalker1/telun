@@ -9,20 +9,16 @@ import org.json.JSONObject
  * fault. Here a feature registers its kinds once and gets only a checked [Inbound]; a broken
  * message is dropped unless the kind keeps the old behaviour ([Invalid.END_SESSION]).
  *
- * Handshake kinds (pairing.*, qrpair.*) never come here: they stay with the session code.
- * Crypto is unchanged: [decrypt] is the existing session decrypt, passed in so the router is
- * tested without a network or keys.
+ * Handshake kinds (pairing.*, qrpair.*) never come here. The payload arrives as is in `payload`: the TLS session
+ * protects it (the V1 per-message AES-GCM is gone since TLS step 5).
  */
-internal class FeatureRouter(private val decrypt: (key: ByteArray, nonce: String, ciphertext: String) -> ByteArray?) {
+internal class FeatureRouter {
     /** What a broken message does: dropped (the new default), or the session ends (upstream behaviour). */
     enum class Invalid { DROP, END_SESSION }
 
     /** What the router needs to know about the session a message came on. */
     interface SessionView {
         val id: String
-        val pairingKey: ByteArray?
-        /** TLS STEP 3: an authenticated TLS session carries the payload as is (`payload`), never a V1 envelope. */
-        val isTls: Boolean get() = false
         val connected: Boolean
         val routed: Boolean
         /** The authenticated sender, null before identify. */
@@ -30,7 +26,7 @@ internal class FeatureRouter(private val decrypt: (key: ByteArray, nonce: String
         fun acceptMessageId(id: String): Boolean
     }
 
-    /** A checked message: decrypted, bounded, version 1, from a sender allowed for its kind. */
+    /** A checked message: decoded, bounded, version 1, from a sender allowed for its kind. */
     data class Inbound(val kind: String, val sender: String, val messageId: String, val payload: JSONObject,
                        /** The checked session itself (R1: handlers never re-read the routed one). */
                        val session: SessionView? = null)
@@ -65,24 +61,17 @@ internal class FeatureRouter(private val decrypt: (key: ByteArray, nonce: String
         }
     }
 
-    fun dispatch(session: SessionView, kind: String, sessionId: String?, messageId: String?, nonce: String?, ciphertext: String?,
-                 payload: String? = null): Outcome {
+    fun dispatch(session: SessionView, kind: String, sessionId: String?, messageId: String?, payload: String?): Outcome {
         val route = routes[kind] ?: return Outcome.NotMine
         // Not for this session (yet), or a repeat: ignored silently, as before.
         if (!session.connected || sessionId != session.id) return Outcome.Dropped("not this session")
         if (!route.anyPeer && !session.routed) return Outcome.Dropped("not the routed peer")
         val sender = session.senderDeviceId ?: return Outcome.Dropped("sender not identified")
-        val key = if (session.isTls) null else session.pairingKey ?: return Outcome.Dropped("no session key")
         // As before: a message without a usable id is ignored, never a reason to end the session.
         if (messageId.isNullOrEmpty() || messageId.length > 64) return Outcome.Dropped("bad message id")
         if (!session.acceptMessageId(messageId)) return Outcome.Dropped("replayed")
-        val plaintext = if (key == null) {
-            val plain = payload ?: return invalid(route, "no payload")
-            runCatching { java.util.Base64.getDecoder().decode(plain) }.getOrNull() ?: return invalid(route, "bad payload")
-        } else {
-            if (nonce == null || ciphertext == null) return invalid(route, "no envelope")
-            decrypt(key, nonce, ciphertext) ?: return invalid(route, "does not decrypt")
-        }
+        val plain = payload ?: return invalid(route, "no payload")
+        val plaintext = runCatching { java.util.Base64.getDecoder().decode(plain) }.getOrNull() ?: return invalid(route, "bad payload")
         if (plaintext.size > route.maxBytes) return invalid(route, "too large")
         val payload = runCatching { JSONObject(plaintext.toString(Charsets.UTF_8)) }.getOrNull()
             ?: return invalid(route, "not JSON")

@@ -16,7 +16,7 @@ import org.json.JSONObject
 internal class VideoChannelManager(
     private val available: () -> Boolean,
     private val send: (String, JSONObject) -> Boolean,
-    private val pairingKeyProvider: () -> ByteArray?,
+    private val channelKeyProvider: () -> ByteArray?,
     private val sessionIdProvider: () -> String?,
     private val remoteHostProvider: () -> String?,
 ) {
@@ -102,10 +102,10 @@ internal class VideoChannelManager(
             send("$purpose.reject", JSONObject().put("version", 1).put("channelId", channelId).put("reason", if (!currentlyIdle) "busy" else "unavailable"))
             return
         }
-        val pairingKey = pairingKeyProvider() ?: return
+        val channelSecret = channelKeyProvider() ?: return
         val sessionId = sessionIdProvider() ?: return
         val direction = payload.optString("direction")
-        val channelKey = ChannelSecurity.deriveChannelKey(pairingKey, sessionId, purpose, direction)
+        val channelKey = ChannelSecurity.deriveChannelKey(channelSecret, sessionId, purpose, direction)
         val security = ChannelSecurityContext(channelKey, sessionId, purpose)
 
         val server = try { ServerSocket(0) } catch (t: Throwable) { return }
@@ -166,13 +166,13 @@ internal class VideoChannelManager(
         val port = payload.optInt("port", -1)
         if (port !in 1..65535) return
         val host = remoteHostProvider() ?: return
-        val pairingKey = pairingKeyProvider() ?: return
+        val channelSecret = channelKeyProvider() ?: return
         val sessionId = sessionIdProvider() ?: return
         val purpose = if (isVideo) "video" else "input"
         // Direction was decided locally when we sent the offer - not re-read from the wire, since
         // the acceptor derives the identical channelKey from the same value we already hold.
         val direction = (if (isVideo) videoDirection else inputDirection) ?: return
-        val channelKey = ChannelSecurity.deriveChannelKey(pairingKey, sessionId, purpose, direction)
+        val channelKey = ChannelSecurity.deriveChannelKey(channelSecret, sessionId, purpose, direction)
         val security = ChannelSecurityContext(channelKey, sessionId, purpose)
 
         if (isVideo) {

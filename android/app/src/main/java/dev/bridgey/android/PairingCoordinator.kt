@@ -174,7 +174,9 @@ class PairingCoordinator(
     internal val videoChannel = VideoChannelManager(
         available = { mutableState.value is PairingState.Connected },
         send = ::sendQuickPayload,
-        pairingKeyProvider = { activeSession?.pairingKey },
+        // Video, KVM and screen streaming are off for the first release (owner 2026-12-13): their sockets were keyed by the V1
+        // session key, which is gone (TLS step 5). A key from the TLS session (exporter) is a later step; until then no channel opens.
+        channelKeyProvider = { null },
         sessionIdProvider = { activeSession?.id },
         remoteHostProvider = { activeSession?.remoteHost },
     )
@@ -190,15 +192,13 @@ class PairingCoordinator(
     private val mutableWebcamRequest = MutableStateFlow<WebcamRequest?>(null)
     val webcamRequest: StateFlow<WebcamRequest?> = mutableWebcamRequest.asStateFlow()
     /** UP-3 POC: feature messages checked in one place (see FeatureRouter). Registered in init. */
-    private val features = FeatureRouter(Crypto::decrypt)
+    private val features = FeatureRouter()
     /** Labs: this phone's Phone and Messages apps on the routed Mac (PhoneAppsProtocol). */
     private val phoneApps = PhoneAppsData(appContext)
 
     /** The router's view of one session; Phone & Messages handlers get the session back from it (R1). */
     private inner class RouterSession(val current: Session) : FeatureRouter.SessionView {
         override val id get() = current.id
-        override val pairingKey get() = current.pairingKey
-        override val isTls get() = current.isTls
         override val connected get() = mutableState.value is PairingState.Connected
         override val routed get() = current === activeSession
         override val senderDeviceId get() = peers.connectedDeviceId(current)
@@ -503,7 +503,6 @@ class PairingCoordinator(
                 fun stillThere() = peers.connectedDeviceId(current) == origin.deviceId &&
                     (payload.has("error") || phoneAppsServes(origin.deviceId))
                 if (!stillThere()) return
-                if (!current.canSeal) return
                 current.outbox.enqueue {
                     if (!stillThere()) return@enqueue
                     sealedMessage(current, kind, bytes)?.let(current::send)
@@ -1843,14 +1842,9 @@ class PairingCoordinator(
         peers.connectedDeviceId(current)?.let { userActedOn(it, current) } // a Ping is a user action on that Mac
     }
 
-    /** Advanced Screen Continuity - Remote Start (Case A/B). `current` only ever reaches here after
-     *  the full SAS-verified pairing handshake already completed (PairingState.Connected), and -
-     *  like every other actionable command Bridgey supports (ping, find-device, ...) - the request
-     *  must additionally carry an AES-GCM payload that decrypts with the session's pairingKey.
-     *  `kind`/`sessionId`/`messageId` travel as plain JSON alongside the ciphertext and are NOT
-     *  cryptographically bound to it, so requiring a successful decrypt (not just a sessionId match)
-     *  is what actually proves the sender holds the shared secret from the real ECDH+SAS-verified
-     *  handshake, rather than a LAN observer who merely saw/replayed those plaintext envelope fields. */
+    /** Advanced Screen Continuity - Remote Start (Case A/B). `current` only ever reaches here on a session whose Mac proved
+     *  its pinned identity in tls.auth (PairingState.Connected); the whole message travels inside that TLS session, so a LAN
+     *  observer can neither read nor replay it. */
     /** UP-3: checked by [features] (session, replay, decrypt, version 1); a broken one ends the session, as before. */
     private fun receiveRemoteScreenShareStart(inbound: FeatureRouter.Inbound) {
         val current = activeSession ?: return
@@ -1888,8 +1882,8 @@ class PairingCoordinator(
     /** BRIDGEY KVM KEYBOARD V1 (switch shortcut): the Mac's Command+K asking this phone to toggle its
      *  active keyboard to/from Bridgey's KVM Keyboard (see KvmKeyboardSwitcher.kt for the actual
      *  Settings.Secure write / picker fallback). No feature-negotiation gate (unlike Remote Screen
-     *  Share above) and no reply sent back - fire-and-forget, same decrypt-proves-possession-of-
-     *  pairingKey authentication as every other command. */
+     *  Share above) and no reply sent back - fire-and-forget, authenticated by the TLS session like every
+     *  other command. */
     private fun receiveSwitchKeyboard(current: Session, message: Message) {
         if (mutableState.value !is PairingState.Connected || message.sessionId != current.id) return
         val messageId = message.messageId ?: return
@@ -1928,7 +1922,6 @@ class PairingCoordinator(
     private fun receiveQuickPayload(current: Session, message: Message) {
         val sender = peers.connectedDeviceId(current) ?: return
         if (message.sessionId != current.id) return
-        if (!current.canSeal) return
         val id = message.messageId ?: return
         if (!current.acceptMessageId(id)) return
         val data = openPayload(current, message) ?: return
@@ -2054,7 +2047,6 @@ class PairingCoordinator(
     private fun sendNotificationSyncParts(connectedSession: Session, notificationIds: List<String>) {
         val syncId = UUID.randomUUID().toString()
         val parts = notificationSyncParts(notificationIds)
-        if (!connectedSession.canSeal) return
         parts.forEachIndexed { index, ids ->
             val payload = JSONObject()
                 .put("version", 1)
@@ -2255,7 +2247,6 @@ class PairingCoordinator(
         scope.launch {
             if (activeSession !== connectedSession || mutableState.value !is PairingState.Connected) return@launch
             // BRIDGEY CONNECTIVITY CRASH FIX (2026-09-25): see sendBattery's identical guard for why.
-            if (!connectedSession.canSeal) return@launch
             val payload = JSONObject()
                 .put("version", 1)
                 .put("callId", callId)
@@ -3206,7 +3197,6 @@ class PairingCoordinator(
 
     /** Protocol messages owned by the Core; everything else belongs to a feature. */
     private val coreMessageKinds = setOf(
-        "pairing.offer", "pairing.answer", "pairing.confirm", "pairing.cancel",
         "heartbeat.ping", "heartbeat.pong", "features.update",
     )
 
@@ -3241,27 +3231,17 @@ class PairingCoordinator(
 
     /** The payload of [message] on [current]; null without a session key, without an envelope or when it does not open. */
     private fun openPayload(current: Session, message: Message): ByteArray? =
-        if (current.isTls) openPlainPayload(message) else openFeaturePayload(message, current.pairingKey)
+        openPlainPayload(message)
 
     /** The one place an outgoing feature payload becomes a message (V1: sealed with the session key); null without a key. */
     private fun sealedMessage(session: Session, kind: String, payload: ByteArray, messageId: String = UUID.randomUUID().toString(),
                               transferId: String? = null, sequence: Long? = null): Message? {
-        if (session.isTls) return plainFeatureMessage(kind, payload, session.id, messageId, transferId, sequence)
-        val key = session.pairingKey ?: return null
-        return sealFeatureMessage(kind, payload, session.id, key, messageId, transferId, sequence)
+        return plainFeatureMessage(kind, payload, session.id, messageId, transferId, sequence)
     }
 
     private fun receive(current: Session, message: Message) {
         // Anything over the session shows it reaches the Mac: no longer suspect.
         peers.connectedDeviceId(current)?.let(sessionSuspect::remove)
-        // QR Pairing v1 §7.1: a phone accepts qrpair.* only on its own QR dial (QrPairingInitiator),
-        // never on a session of the v1 protocol.
-        if (message.kind.startsWith("qrpair.")) {
-            android.util.Log.w("Bridgey", "PAIRING qrpair message on a v1 session; closing")
-            current.closeReason = LinkReason.PROTOCOL_ERROR
-            current.close()
-            return
-        }
         // COMPATIBILITY SEAM: features consume only the routed session. An inactive session stays
         // connected; its feature messages are received by the Core but not consumed yet.
         if (message.kind !in coreMessageKinds && message.kind !in deviceAddressedMessageKinds && current !== activeSession) {
@@ -3272,7 +3252,7 @@ class PairingCoordinator(
             return
         }
         // UP-3 POC: kinds moved to the router are checked once there; the rest still goes through the `when`.
-        when (val outcome = features.dispatch(routerView(current), message.kind, message.sessionId, message.messageId, message.nonce, message.ciphertext, message.payload)) {
+        when (val outcome = features.dispatch(routerView(current), message.kind, message.sessionId, message.messageId, message.payload)) {
             FeatureRouter.Outcome.NotMine -> Unit
             FeatureRouter.Outcome.Handled -> return
             is FeatureRouter.Outcome.Dropped -> {
@@ -3809,7 +3789,6 @@ class PairingCoordinator(
             current.send(Message(kind = "clipboard.ack", sessionId = current.id, messageId = messageId))
             return
         }
-        if (message.nonce == null || message.ciphertext == null) return
         val plaintext = openPayload(current, message) ?: return failSession(current, "Invalid encrypted clipboard message")
         val clip = if (rich) {
             val content = RichClipboardContent.decode(plaintext)
@@ -4415,7 +4394,6 @@ class PairingCoordinator(
         transport = transportState(to),
         viaSessionIndependent = { sendOverBle(to, kind, payload, messageId) },
     ) { session ->
-        if (!session.canSeal) return@deliver false
         session.outbox.enqueue { sealedMessage(session, kind, payload, messageId)?.let(session::send) }
         true
     }
@@ -4523,7 +4501,7 @@ class PairingCoordinator(
     }
 
     private fun sendFeatureState(current: Session) {
-        if (peers.phase(current) != PeerSessionPhase.CONNECTED || !current.canSeal) return
+        if (peers.phase(current) != PeerSessionPhase.CONNECTED) return
         val payload = localFeatureStatePayload(current.remoteDeviceId)
         current.send(sealedMessage(current, "features.update", payload) ?: return)
     }
@@ -4532,7 +4510,6 @@ class PairingCoordinator(
         if (peers.phase(current) != PeerSessionPhase.CONNECTED || message.sessionId != current.id) return
         val messageId = message.messageId ?: return
         if (!current.acceptMessageId(messageId)) return
-        if (message.nonce == null || message.ciphertext == null) return
         val plaintext = openPayload(current, message) ?: return failSession(current, "Invalid encrypted feature state")
         val payload = runCatching { JSONObject(plaintext.toString(Charsets.UTF_8)) }.getOrNull()
             ?: return failSession(current, "Invalid feature state")
@@ -4756,30 +4733,25 @@ class PairingCoordinator(
      * and [input] is fed from it, so the read loop, the heartbeat and the teardown are the V1 ones. [socket] is then the TLS socket underneath, kept for the
      * remote address only: nothing is read from or written to it directly.
      */
-    private class Session(private val socket: Socket, val outbox: SessionWriter, val tls: TlsSession? = null) {
+    private class Session(private val socket: Socket, val outbox: SessionWriter, val tls: TlsSession) {
         /** Security review S3: texts this session already sent, by clientId, for its whole life (a
          *  replay hours later on the same key sends nothing); bounded, gone with the session. */
         val sentClientIds = PhoneAppsSentIds(ttlMillis = Long.MAX_VALUE / 4, max = 2_048, now = android.os.SystemClock::elapsedRealtime)
         // Used by VideoChannelManager to dial the dedicated video/input socket to the same peer
         // this control session is already talking to - no separate discovery/addressing needed.
         val remoteHost: String? = socket.inetAddress?.hostAddress
-        val isTls: Boolean get() = tls != null
-        /** A feature payload can be sent: over TLS as is, over V1 with the session key. */
-        val canSeal: Boolean get() = isTls || pairingKey != null
-        private val tlsInput = tls?.let { TlsLineInput(HEARTBEAT_INTERVAL_MILLIS) }
-        val input = BufferedInputStream(tlsInput ?: socket.getInputStream())
-        private val writer by lazy { BufferedWriter(OutputStreamWriter(socket.getOutputStream(), Charsets.UTF_8)) }
+        private val tlsInput = TlsLineInput(HEARTBEAT_INTERVAL_MILLIS)
+        val input = BufferedInputStream(tlsInput)
 
-        init { if (tls != null && tlsInput != null) tls.setReceiver { bytes, _ -> tlsInput.offer(bytes) } }
+        init { tls.setReceiver { bytes, _ -> tlsInput.offer(bytes) } }
 
         /** The registry ended the TLS session: the read loop sees the end of the stream. */
-        fun tlsEnded() { tlsInput?.finish() }
+        fun tlsEnded() { tlsInput.finish() }
         var id = ""
         var peerName = "Device"
         var remoteDeviceId = ""
         var remoteIdentityKey: String? = null
         var initiatedLocally = false
-        var pairingKey: ByteArray? = null
         /** Closed on purpose for a reason the UI shows elsewhere (blocked, not paired there, no identity). */
         @Volatile var closedWithExplanation = false
         @Volatile var lastReceivedAtMillis = SystemClock.elapsedRealtime()
@@ -4799,21 +4771,11 @@ class PairingCoordinator(
 
         fun deviceIdForLog(): String = remoteDeviceId.ifEmpty { expectedDeviceId ?: "unknown" }.take(8)
 
-        @Synchronized fun send(message: Message): Boolean {
-            tls?.let { return it.send((message.encode() + "\n").toByteArray(Charsets.UTF_8)) }
-            val result = runCatching {
-                writer.write(message.encode())
-                writer.newLine()
-                writer.flush()
-            }
-            result.exceptionOrNull()?.let {
-                android.util.Log.e("Bridgey", "TRANSPORT send failed kind=${message.kind}", it)
-            }
-            return result.isSuccess
-        }
+        @Synchronized fun send(message: Message): Boolean = tls.send((message.encode() + "\n").toByteArray(Charsets.UTF_8))
 
         fun close() {
-            if (tls != null) { tls.close(); tlsInput?.finish() } else runCatching { socket.close() }
+            tls.close()
+            tlsInput.finish()
         }
 
         val quickSequence = QuickRequestSequence()
@@ -4957,24 +4919,7 @@ private class IncomingFileTransfer(
     }
 }
 
-/**
- * TLS STEP 2: the payload of a received feature message, opened with the V1 session key; null without a key, without an
- * envelope (nonce and ciphertext) or when it does not open. The one opening step of the coordinator's handlers.
- */
-internal fun openFeaturePayload(message: Message, key: ByteArray?): ByteArray? {
-    if (key == null) return null
-    return Crypto.decrypt(key, message.nonce ?: return null, message.ciphertext ?: return null)
-}
-
-/** TLS STEP 2: an outgoing feature payload as a message, sealed with the V1 session key. The one sealing step of every sender. */
-internal fun sealFeatureMessage(kind: String, payload: ByteArray, sessionId: String, key: ByteArray, messageId: String = UUID.randomUUID().toString(),
-                                transferId: String? = null, sequence: Long? = null): Message {
-    val sealed = Crypto.encrypt(key, payload)
-    return Message(kind = kind, sessionId = sessionId, messageId = messageId, nonce = sealed.nonce, ciphertext = sealed.ciphertext,
-                   transferId = transferId, sequence = sequence)
-}
-
-/** TLS STEP 3: an outgoing feature payload as a message on an authenticated TLS session: carried as is. */
+/** An outgoing feature payload as a message: carried as is (TLS protects it). */
 internal fun plainFeatureMessage(kind: String, payload: ByteArray, sessionId: String, messageId: String = UUID.randomUUID().toString(),
                                  transferId: String? = null, sequence: Long? = null): Message =
     Message(kind = kind, sessionId = sessionId, messageId = messageId, transferId = transferId, sequence = sequence,
@@ -4989,20 +4934,11 @@ internal data class Message(
     val sessionId: String,
     val deviceId: String? = null,
     val deviceName: String? = null,
-    val publicKey: String? = null,
-    val identityKey: String? = null,
-    val proof: String? = null,
-    val signature: String? = null,
     val messageId: String? = null,
-    val nonce: String? = null,
-    val ciphertext: String? = null,
     val transferId: String? = null,
     val sequence: Long? = null,
     val status: String? = null,
-    /**
-     * TLS STEP 3: the feature payload of a message on an authenticated TLS session, base64, in place of `nonce` and `ciphertext` (TLS protects it).
-     * Never read on a V1 session, so a V1 peer cannot send a payload in clear.
-     */
+    /** The feature payload, base64, carried as is: the TLS session protects it (the V1 per-message AES-GCM is gone, TLS step 5). */
     val payload: String? = null,
 ) {
     fun encode(): String = JSONObject().apply {
@@ -5010,13 +4946,7 @@ internal data class Message(
         put("sessionId", sessionId)
         deviceId?.let { put("deviceId", it) }
         deviceName?.let { put("deviceName", it) }
-        publicKey?.let { put("publicKey", it) }
-        identityKey?.let { put("identityKey", it) }
-        proof?.let { put("proof", it) }
-        signature?.let { put("signature", it) }
         messageId?.let { put("messageId", it) }
-        nonce?.let { put("nonce", it) }
-        ciphertext?.let { put("ciphertext", it) }
         transferId?.let { put("transferId", it) }
         sequence?.let { put("sequence", it) }
         status?.let { put("status", it) }
@@ -5030,13 +4960,7 @@ internal data class Message(
                 sessionId = it.getString("sessionId"),
                 deviceId = it.optString("deviceId").takeIf(String::isNotEmpty),
                 deviceName = it.optString("deviceName").takeIf(String::isNotEmpty),
-                publicKey = it.optString("publicKey").takeIf(String::isNotEmpty),
-                identityKey = it.optString("identityKey").takeIf(String::isNotEmpty),
-                proof = it.optString("proof").takeIf(String::isNotEmpty),
-                signature = it.optString("signature").takeIf(String::isNotEmpty),
                 messageId = it.optString("messageId").takeIf(String::isNotEmpty),
-                nonce = it.optString("nonce").takeIf(String::isNotEmpty),
-                ciphertext = it.optString("ciphertext").takeIf(String::isNotEmpty),
                 transferId = it.optString("transferId").takeIf(String::isNotEmpty),
                 sequence = if (it.has("sequence")) it.getLong("sequence") else null,
                 status = it.optString("status").takeIf(String::isNotEmpty),
@@ -5055,7 +4979,6 @@ internal fun resumePendingForgets(trust: TrustTransactions, deviceForget: Device
 
 internal object Crypto {
     data class PairingMaterial(val code: String, val key: ByteArray)
-    data class EncryptedPayload(val nonce: String, val ciphertext: String)
 
     fun generateKeyPair(): KeyPair = KeyPairGenerator.getInstance("EC").apply {
         initialize(ECGenParameterSpec("secp256r1"))
@@ -5103,27 +5026,6 @@ internal object Crypto {
             java.util.Base64.getDecoder().decode(confirmationProof(key, sessionId, deviceId, identityKey)),
         )
     }.getOrDefault(false)
-
-    fun encrypt(key: ByteArray, plaintext: ByteArray): EncryptedPayload {
-        val nonce = ByteArray(12).also(SecureRandom()::nextBytes)
-        val cipher = Cipher.getInstance("AES/GCM/NoPadding").apply {
-            init(Cipher.ENCRYPT_MODE, SecretKeySpec(key, "AES"), GCMParameterSpec(128, nonce))
-        }
-        return EncryptedPayload(
-            java.util.Base64.getEncoder().encodeToString(nonce),
-            java.util.Base64.getEncoder().encodeToString(cipher.doFinal(plaintext)),
-        )
-    }
-
-    fun decrypt(key: ByteArray, nonce: String, ciphertext: String): ByteArray? = runCatching {
-        Cipher.getInstance("AES/GCM/NoPadding").apply {
-            init(
-                Cipher.DECRYPT_MODE,
-                SecretKeySpec(key, "AES"),
-                GCMParameterSpec(128, java.util.Base64.getDecoder().decode(nonce)),
-            )
-        }.doFinal(java.util.Base64.getDecoder().decode(ciphertext))
-    }.getOrNull()
 
     fun verifySignature(identityKey: String, data: ByteArray, signature: String): Boolean = runCatching {
         Signature.getInstance("SHA256withECDSA").apply {

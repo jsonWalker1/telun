@@ -17,7 +17,7 @@ class VideoChannelManagerTest {
         val manager: VideoChannelManager = VideoChannelManager(
             available = { true },
             send = { kind, payload -> peer.manager.receive(kind, payload); true },
-            pairingKeyProvider = { pairingKey },
+            channelKeyProvider = { pairingKey },
             sessionIdProvider = sessionId,
             remoteHostProvider = { "127.0.0.1" },
         )
@@ -114,7 +114,7 @@ class VideoChannelManagerTest {
         val manager = VideoChannelManager(
             available = { true },
             send = { kind, _ -> if (kind == "video.offer") offersSent++; true },
-            pairingKeyProvider = { pairingKey },
+            channelKeyProvider = { pairingKey },
             sessionIdProvider = { java.util.UUID.randomUUID().toString() },
             remoteHostProvider = { "127.0.0.1" },
         )
