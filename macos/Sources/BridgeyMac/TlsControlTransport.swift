@@ -46,6 +46,9 @@ final class TlsControlTransport {
     var onEnded: (TlsSession, TlsEnd) -> Void = { _, _ in }
     var onAttemptEnded: (_ expectedPeer: String?, _ end: TlsAttemptEnd) -> Void = { _, _ in }
     var record: (_ event: String, _ outcome: String, _ peer: String?) -> Void = { _, _, _ in }
+    /// TLS STEP 4: an incoming `telun-pair/1` connection while a QR offer exists (decided by the coordinator); nil closes it.
+    var pairingAllowed: () -> Bool = { false }
+    var onPairing: (PairTlsChannel) -> Void = { _ in }
 
     init(localDeviceID: String, trust: MacTrustRegistry, identity: TlsIdentityLifecycle, macIdentity: MacIdentity) {
         self.localDeviceID = localDeviceID
@@ -66,7 +69,8 @@ final class TlsControlTransport {
     func start() {
         guard listener == nil, let leaf = currentLeaf() else { return }
         do {
-            let listener = try NWListener(using: TlsTransportParameters.make(identity: leaf, queue: queue, alpn: [Self.alpn]),
+            // Shared port (owner decision 2026-12-13): the control connection and, while a QR offer exists, pairing (pair-v1).
+            let listener = try NWListener(using: TlsTransportParameters.make(identity: leaf, queue: queue, alpn: [Self.alpn, PairTls.alpn]),
                                           on: NWEndpoint.Port(rawValue: Self.port)!)
             listener.newConnectionHandler = { [weak self] connection in
                 DispatchQueue.main.async { self?.accept(connection) }
@@ -135,6 +139,13 @@ final class TlsControlTransport {
                 guard let self else { return }
                 switch state {
                 case .ready:
+                    // TLS STEP 4: pairing on the same port, only incoming and only while an offer exists; never through tls.auth.
+                    if !initiatedLocally, NetworkTlsFacts.negotiatedProtocol(of: connection) == PairTls.alpn {
+                        self.connections[id] = nil
+                        self.registry.attemptFailed(id, .localClose)
+                        self.handOverPairing(connection, leaf: leaf)
+                        return
+                    }
                     // ALPN is not enforcement (Conscrypt completes without a protocol): require ours, else close before any byte.
                     guard NetworkTlsFacts.negotiatedProtocol(of: connection) == Self.alpn else {
                         self.record("alpn_refused", NetworkTlsFacts.negotiatedProtocol(of: connection) ?? "none", expectedPeer)
@@ -171,6 +182,16 @@ final class TlsControlTransport {
             }
         }
         connection.start(queue: queue)
+    }
+
+    private func handOverPairing(_ connection: NWConnection, leaf: TlsLeafIdentity) {
+        guard pairingAllowed(),
+              case let .success(facts) = NetworkTlsFacts.extract(from: connection, ownLeafPublicKey: leaf.publicKey, label: PairTls.exporterLabel) else {
+            record("pairing_refused", pairingAllowed() ? "facts" : "no_offer", nil)
+            connection.cancel()
+            return
+        }
+        onPairing(PairTlsChannel(connection: connection, queue: queue, exporter: facts.exporter, ownLeaf: leaf.publicKey, peerLeaf: facts.peerLeafPublicKey))
     }
 
     private func authEnvironment() -> TlsAuthEnvironment? {
@@ -221,5 +242,75 @@ final class TlsControlTransport {
         func attemptEnded(_ id: TlsAttemptID, expectedPeer: String?, end: TlsAttemptEnd) {
             MainActor.assumeIsolated { owner?.attemptEnded(id, expectedPeer: expectedPeer, end: end) }
         }
+    }
+}
+
+/// TLS STEP 4: one pair-v1 connection (pairing-tls.md): line-JSON messages over the TLS connection, nothing else. It is a distinct type
+/// from a TlsSession and can never reach the message router or become a session (pairing.md §3.1: PairingChannel).
+@MainActor
+final class PairTlsChannel {
+    let connection: NWConnection
+    let exporter: Data
+    let ownLeaf: Data
+    let peerLeaf: Data
+    private let queue: DispatchQueue
+    private var buffer = Data()
+    private var closed = false
+    var onMessage: (PairTls.Message) -> Void = { _ in }
+    var onClosed: () -> Void = {}
+
+    init(connection: NWConnection, queue: DispatchQueue, exporter: Data, ownLeaf: Data, peerLeaf: Data) {
+        self.connection = connection; self.queue = queue; self.exporter = exporter; self.ownLeaf = ownLeaf; self.peerLeaf = peerLeaf
+    }
+
+    func start() {
+        connection.stateUpdateHandler = { [weak self] state in
+            switch state {
+            case .failed, .cancelled: DispatchQueue.main.async { self?.finish() }
+            default: break
+            }
+        }
+        read()
+    }
+
+    func send(_ message: PairTls.Message) {
+        guard !closed else { return }
+        connection.send(content: PairTls.encode(message), completion: .contentProcessed { _ in })
+    }
+
+    /// Sends `last` (if any), then closes once it left.
+    func close(after last: PairTls.Message? = nil) {
+        guard !closed else { return }
+        if let last {
+            connection.send(content: PairTls.encode(last), contentContext: .finalMessage, isComplete: true, completion: .contentProcessed { [weak self] _ in
+                DispatchQueue.main.async { self?.connection.cancel() }
+            })
+        } else {
+            connection.cancel()
+        }
+    }
+
+    private func read() {
+        connection.receive(minimumIncompleteLength: 1, maximumLength: PairTls.maxLineBytes) { [weak self] data, _, complete, error in
+            DispatchQueue.main.async {
+                guard let self, !self.closed else { return }
+                if let data { self.buffer.append(data) }
+                while let newline = self.buffer.firstIndex(of: 0x0A) {
+                    let line = Data(self.buffer[..<newline])
+                    self.buffer.removeSubrange(...newline)
+                    guard let message = PairTls.decode(line) else { self.connection.cancel(); return }
+                    self.onMessage(message)
+                    if self.closed { return }
+                }
+                if self.buffer.count > PairTls.maxLineBytes || complete || error != nil { self.connection.cancel(); return }
+                self.read()
+            }
+        }
+    }
+
+    private func finish() {
+        guard !closed else { return }
+        closed = true
+        onClosed()
     }
 }

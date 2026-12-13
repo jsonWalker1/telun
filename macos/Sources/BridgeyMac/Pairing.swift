@@ -2917,12 +2917,17 @@ final class PairingCoordinator: ObservableObject {
     }
 
     func acceptQrPairing() {
+        if let channel = pairChannel, qrResponder.lockedTlsSession == ObjectIdentifier(channel) { return acceptTlsPairing(channel) }
         guard let locked = qrLockedSession, ObjectIdentifier(locked) == qrResponder.lockedSession, peers.contains(locked),
               let (_, reply) = qrResponder.accept() else { return qrPublish() }
         performQr(reply, on: locked, handshakeID: locked.id)
     }
 
     func declineQrPairing() {
+        if let channel = pairChannel, qrResponder.lockedTlsSession == ObjectIdentifier(channel) {
+            if let (_, reply) = qrResponder.declineTls() { performTlsPairing(reply, on: channel) }
+            return qrPublish()
+        }
         guard let locked = qrLockedSession, ObjectIdentifier(locked) == qrResponder.lockedSession,
               let (_, reply) = qrResponder.decline() else { return qrPublish() }
         performQr(reply, on: locked, handshakeID: locked.id)
@@ -3055,6 +3060,10 @@ final class PairingCoordinator: ObservableObject {
             guard let self else { return }
             if let (token, reply) = self.qrResponder.tick(), let locked = self.qrLockedSession, ObjectIdentifier(locked) == token {
                 self.performQr(reply, on: locked, handshakeID: locked.id)
+            } else if let (token, reply, rollback) = self.qrResponder.tlsTick() {
+                if let channel = self.pairChannel, ObjectIdentifier(channel) == token { self.performTlsPairing(reply, on: channel) }
+                if let rollback { self.rollbackTlsPairingPin(rollback) }
+                self.qrPublish()
             } else {
                 self.qrPublish()
             }
@@ -3653,6 +3662,9 @@ final class PairingCoordinator: ObservableObject {
             self?.diagnostics.record(category: "tls", event: event, outcome: outcome, peer: peer)
         }
         control.onAdopted = { [weak self] adopted in self?.adoptTlsSession(adopted) }
+        // TLS STEP 4: pairing over TLS only while a QR offer exists (no offer, no pairing on the shared port).
+        control.pairingAllowed = { [weak self] in self?.qrResponder.mode != nil }
+        control.onPairing = { [weak self] channel in self?.adoptPairChannel(channel) }
         control.onEnded = { [weak self] session, reason in self?.tlsSessionEnded(session, reason: reason) }
         control.onAttemptEnded = { [weak self] expectedPeer, end in
             guard let self, let expectedPeer else { return }
@@ -3697,6 +3709,83 @@ final class PairingCoordinator: ObservableObject {
         NSLog("TLS session ended peer=%@ reason=%@", String(current.remoteDeviceID.prefix(8)), String(describing: reason))
         let transient = TlsAttemptEnd.of(reason).failureClass == .transient
         endSession(current, scheduleReconnect: transient)
+    }
+
+    // MARK: TLS STEP 4: QR pairing over TLS (pair-v1, docs/architecture/security/tls13/pairing-tls.md)
+
+    /// The pair-v1 connection that is talking to the offer now (one at a time; others are refused by the responder as busy).
+    private var pairChannel: PairTlsChannel?
+
+    private func adoptPairChannel(_ channel: PairTlsChannel) {
+        let token = ObjectIdentifier(channel)
+        channel.onMessage = { [weak self, weak channel] message in
+            guard let self, let channel else { return }
+            switch message {
+            case let .bind(pid, nonce, scannerID, scannerKey, scannerName, _, binder):
+                let reply = qrResponder.receiveTlsBind(pid: pid, nonce: nonce, scannerID: scannerID, scannerKey: scannerKey, scannerName: scannerName,
+                                                       binder: binder, exporter: channel.exporter, offererLeaf: channel.ownLeaf,
+                                                       scannerLeaf: channel.peerLeaf, from: token)
+                if qrResponder.lockedTlsSession == token { pairChannel = channel }
+                diagnostics.record(category: "qr", event: "tls_bind", outcome: qrResponder.lockedTlsSession == token ? "locked" : "refused")
+                performTlsPairing(reply, on: channel)
+            case let .scanner(signature):
+                performTlsPairing(qrResponder.receiveTlsScanner(signature: signature, from: token), on: channel)
+            case let .done(mac):
+                let (reply, rollback) = qrResponder.receiveTlsDone(mac: mac, from: token)
+                if rollback == nil, case .paired = qrResponder.phase {
+                    diagnostics.record(category: "qr", event: "paired", outcome: "tls")
+                    // The phone dials the ordinary TLS listener next; this Mac may dial it too.
+                }
+                performTlsPairing(reply, on: channel)
+                if let rollback { rollbackTlsPairingPin(rollback) }
+            case .reject, .offerer, .accept:
+                if let rollback = qrResponder.tlsSessionEnded(token) { rollbackTlsPairingPin(rollback) }
+                channel.close()
+            }
+            qrPublish()
+        }
+        channel.onClosed = { [weak self] in
+            guard let self else { return }
+            if pairChannel === channel { pairChannel = nil }
+            if let rollback = qrResponder.tlsSessionEnded(token) { rollbackTlsPairingPin(rollback) }
+            qrPublish()
+        }
+        channel.start()
+    }
+
+    private func performTlsPairing(_ reply: QrPairingResponder.TlsReply, on channel: PairTlsChannel) {
+        switch reply {
+        case let .send(message): channel.send(message)
+        case .wait: break
+        case let .close(reason): channel.close(after: reason.map { .reject(reason: $0) })
+        }
+    }
+
+    /// Accept over TLS: the pin is written now (compare-and-set, the QR v1 effects), then pair.accept goes out (no tentative pin).
+    private func acceptTlsPairing(_ channel: PairTlsChannel) {
+        guard let (_, write) = qrResponder.acceptTls() else { return qrPublish() }
+        let result = registry.replacePin(deviceID: write.deviceID, expected: write.expected, identityKey: write.identityKey, name: write.name,
+                                         verifiedPlatform: write.verifiedPlatform)
+        switch result {
+        case let .created(id), let .refreshed(id), let .replaced(id):
+            tlsSessions?.abort(peer: id)   // nothing authenticated with an older pin continues
+            if let other = peers.session(for: id) { endSession(other, scheduleReconnect: false) }
+            if case .replaced = result { resetDeviceState(id) } else { reconnectWork.removeValue(forKey: id)?.cancel() }
+            trustedDeviceIDs = registry.trustedDeviceIDs
+            bleCentral?.peersChanged()
+        case .failed:
+            diagnostics.record(category: "qr", event: "failed", outcome: "save_failed")
+        }
+        performTlsPairing(qrResponder.tlsPinWritten(result), on: channel)
+        qrPublish()
+    }
+
+    /// The phone never confirmed a pin this Mac wrote at Accept: it is removed again with an ordinary Forget (decisions.md "Pin lifecycle").
+    private func rollbackTlsPairingPin(_ deviceID: String) {
+        NSLog("QR tls pairing not confirmed by the phone: removing the pin peer=%@", String(deviceID.prefix(8)))
+        diagnostics.record(category: "qr", event: "pin_rolled_back", outcome: "no_done", peer: deviceID)
+        _ = trustLifecycle.forget(deviceID)
+        trustedDeviceIDs = registry.trustedDeviceIDs
     }
 
     private func startListener() {

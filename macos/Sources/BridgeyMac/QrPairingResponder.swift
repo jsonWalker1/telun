@@ -199,6 +199,7 @@ final class QrPairingResponder {
     /// The next moment `tick()` must run (offer expiry or the current step's timeout).
     var deadline: TimeInterval? {
         if let handshake { return handshake.deadline }
+        if let tlsHandshake { return tlsHandshake.deadline }
         if let offer, case .showing = phase { return offer.createdAt + Self.offerLifetime }
         return nil
     }
@@ -553,7 +554,8 @@ final class QrPairingResponder {
             end(.saveFailed)
             return .close("failed")
         case let .created(id), let .refreshed(id), let .replaced(id):
-            current.pinWrittenID = id
+            // Only a pin this pairing created or replaced is removed again when the phone never confirms; a refresh changed nothing.
+            if case .refreshed = result { current.pinWrittenID = nil } else { current.pinWrittenID = id }
             current.state = .awaitDone
             current.deadline = now() + Self.tlsDoneTimeout
             tlsHandshake = current

@@ -33,7 +33,8 @@ public enum NetworkTlsFacts {
         return String(cString: value)
     }
 
-    public static func extract(from connection: NWConnection, ownLeafPublicKey: Data) -> Result<TlsFacts, NetworkTlsFactsError> {
+    /// `label`: the exporter label of the protocol on this connection (tls.auth by default; pair-v1 has its own, pairing-tls.md §2).
+    public static func extract(from connection: NWConnection, ownLeafPublicKey: Data, label exporterLabel: String = exporterLabel) -> Result<TlsFacts, NetworkTlsFactsError> {
         guard let meta = connection.metadata(definition: NWProtocolTLS.definition) as? NWProtocolTLS.Metadata else { return .failure(.noTlsMetadata) }
         let sm = meta.securityProtocolMetadata
         guard sec_protocol_metadata_get_negotiated_tls_protocol_version(sm) == .TLSv13 else { return .failure(.notTls13) }
