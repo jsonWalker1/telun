@@ -4620,7 +4620,8 @@ class PairingCoordinator(
             QrPairingInitiator.Precheck.Ok -> Unit
         }
         if (!qrSetState(generation, QrPhoneState.Connecting(repairName))) return
-        qrJob = scope.launch { runQrHandshake(initiator, repairName, generation) }
+        // TLS STEP 4: with the TLS switch on, the scan pairs over TLS (pair-v1) and never over the V1 port.
+        qrJob = scope.launch { if (tlsControl != null) runTlsQrHandshake(initiator, repairName, generation) else runQrHandshake(initiator, repairName, generation) }
     }
 
     /** CONFIRM_REPLACE: "Codes match · replace". */
@@ -4766,6 +4767,88 @@ class PairingCoordinator(
                 runCatching { socket.close() }
                 if (qrSocket === socket) qrSocket = null
             }
+        }
+    }
+
+    /**
+     * TLS STEP 4: the same scan over TLS (pair-v1, docs/architecture/security/tls13/pairing-tls.md): bind → offerer (check code) → scanner →
+     * accept (verified) → pin write → done. No hand-over: once paired, the ordinary TLS control connection is dialled.
+     */
+    private suspend fun runTlsQrHandshake(initiator: QrPairingInitiator, repairName: String?, generation: Int) {
+        val control = tlsControl ?: return qrFail(QrPhoneOutcome.STOPPED, repairName, generation)
+        val endpoint = resolveQrEndpoint(initiator.macDeviceId) ?: return qrFail(QrPhoneOutcome.CANT_FIND, repairName, generation)
+        val pairing = kotlinx.coroutines.withContext(Dispatchers.IO) { control.dialPairing(endpoint.host) } ?: return qrFail(QrPhoneOutcome.CANT_FIND, repairName, generation)
+        val socket = pairing.socket
+        if (qrGeneration.get() != generation) return run { runCatching { socket.close() }; Unit }
+        qrSocket = socket
+        var macName = repairName
+        try {
+            val input = socket.inputStream
+            val output = socket.outputStream
+            fun send(message: PairTls.Message) {
+                output.write(PairTls.encode(message))
+                output.flush()
+            }
+            send(initiator.tlsBind(pairing.exporter, pairing.ownLeaf, pairing.peerLeaf))
+            var received = false
+            var code = 0
+            var deadline = SystemClock.elapsedRealtime() + QR_STEP_MILLIS
+            while (true) {
+                if (qrGeneration.get() != generation) return
+                val line = readQrLine(socket, input, deadline)
+                    ?: return qrFail(if (received) QrPhoneOutcome.STOPPED else QrPhoneOutcome.NO_REPLY, macName, generation)
+                received = true
+                val message = PairTls.decode(line.toByteArray(Charsets.UTF_8)) ?: return qrFail(QrPhoneOutcome.STOPPED, macName, generation)
+                when (val step = initiator.receiveTls(message)) {
+                    null -> Unit
+                    is QrPairingInitiator.TlsStep.ShowCode -> {
+                        if (!qrSetState(generation, QrPhoneState.CheckCode(step.checkCode, step.macName, repair = repairName != null))) return
+                        send(step.message)
+                        macName = step.macName
+                        code = step.checkCode
+                        deadline = SystemClock.elapsedRealtime() + QR_AWAIT_DONE_MILLIS
+                    }
+                    is QrPairingInitiator.TlsStep.Write -> {
+                        if (step.confirm) {
+                            val decision = CompletableDeferred<Boolean>()
+                            qrReplaceDecision = decision
+                            if (!qrSetState(generation, QrPhoneState.ConfirmReplace(code, step.write.name))) return
+                            val confirmed = withTimeoutOrNull(QR_CONFIRM_MILLIS) { decision.await() } == true
+                            qrReplaceDecision = null
+                            if (!confirmed) return qrFail(QrPhoneOutcome.CANCELLED, macName, generation)
+                        }
+                        if (qrGeneration.get() != generation) return
+                        // The Mac already wrote its pin at Accept; this phone writes only after the verified accept MAC.
+                        if (!writeQrPin(step.write)) return qrFail(QrPhoneOutcome.SAVE_FAILED, macName, generation)
+                        send(initiator.tlsDone())
+                        val pairedMac = step.write.deviceId
+                        diagnostics.record("qr", "paired", "tls", peer = pairedMac)
+                        qrMode = null
+                        mutableQrState.value = QrPhoneState.Paired(step.write.name)
+                        // The pair is used over the ordinary TLS control connection (tls.auth with the new pins).
+                        control.dial(endpoint.host, step.write.deviceId)
+                        return
+                    }
+                    is QrPairingInitiator.TlsStep.Fail -> return qrFail(
+                        when (step.reason) {
+                            QrPairingInitiator.Failure.WRONG_MAC -> QrPhoneOutcome.WRONG_MAC
+                            QrPairingInitiator.Failure.DECLINED -> QrPhoneOutcome.DECLINED
+                            QrPairingInitiator.Failure.EXPIRED -> QrPhoneOutcome.EXPIRED
+                            QrPairingInitiator.Failure.BUSY -> QrPhoneOutcome.BUSY
+                            QrPairingInitiator.Failure.UNSUPPORTED -> QrPhoneOutcome.NO_REPLY
+                            QrPairingInitiator.Failure.REJECTED, QrPairingInitiator.Failure.PROTOCOL -> QrPhoneOutcome.STOPPED
+                        },
+                        macName, generation,
+                    )
+                }
+            }
+        } catch (_: CancellationException) {
+            return
+        } catch (_: Exception) {
+            qrFail(QrPhoneOutcome.STOPPED, macName, generation)
+        } finally {
+            runCatching { socket.close() }
+            if (qrSocket === socket) qrSocket = null
         }
     }
 

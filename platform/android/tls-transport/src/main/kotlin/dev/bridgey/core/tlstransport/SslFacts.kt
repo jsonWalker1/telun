@@ -27,11 +27,12 @@ object SslFacts {
     const val EXPORTER_LABEL = "EXPORTER-telun-auth-v1"   // 32 bytes, no context
     private val p256Order = BigInteger("FFFFFFFF00000000FFFFFFFFFFFFFFFFBCE6FAADA7179E84F3B9CAC2FC632551", 16)
 
-    fun extract(socket: SSLSocket, ownLeafPublicKey: ByteArray, platform: PlatformTls): FactsResult {
+    /** [label]: the exporter label of the protocol on this connection (tls.auth by default; pair-v1 has its own, pairing-tls.md §2). */
+    fun extract(socket: SSLSocket, ownLeafPublicKey: ByteArray, platform: PlatformTls, label: String = EXPORTER_LABEL): FactsResult {
         val session = try { socket.session } catch (e: Exception) { return FactsResult.Failed(SslFactsError.NoSession) }
         if (session.cipherSuite.startsWith("SSL_NULL")) return FactsResult.Failed(SslFactsError.NoSession)
         if (session.protocol != "TLSv1.3") return FactsResult.Failed(SslFactsError.NotTls13)
-        val exporter = platform.exportKeyingMaterial(socket, EXPORTER_LABEL, 32)
+        val exporter = platform.exportKeyingMaterial(socket, label, 32)
         if (exporter == null || exporter.size != 32) return FactsResult.Failed(SslFactsError.ExporterUnavailable)
         val certificates = try { session.peerCertificates } catch (e: Exception) { emptyArray() }
         if (certificates.size != 1) return FactsResult.Failed(SslFactsError.PeerCertificateCount(certificates.size))

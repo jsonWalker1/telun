@@ -189,6 +189,33 @@ internal class TlsControlTransport(
         }
     }
 
+    /** An open pair-v1 connection to a Mac: the TLS socket and what both ends compute from it (pairing-tls.md §2). */
+    class PairingConnection(val socket: SSLSocket, val exporter: ByteArray, val ownLeaf: ByteArray, val peerLeaf: ByteArray)
+
+    /**
+     * TLS STEP 4: dials [host] for QR pairing (ALPN telun-pair/1, required after the handshake), blocking; null when it cannot connect or the
+     * Mac does not speak pair-v1. Never registered: a pairing connection is not a session.
+     */
+    fun dialPairing(host: String): PairingConnection? {
+        val context = sslContext() ?: return null
+        val leaf = leaf ?: return null
+        val socket = runCatching { context.socketFactory.createSocket() as SSLSocket }.getOrNull() ?: return null
+        return runCatching {
+            socket.connect(java.net.InetSocketAddress(host, PORT), CONNECT_TIMEOUT_MILLIS)
+            TlsContextFactory.configure(socket, server = false, platform = AndroidPlatformTls)
+            socket.sslParameters = socket.sslParameters.apply { applicationProtocols = arrayOf(PairTls.ALPN) }
+            socket.soTimeout = HANDSHAKE_TIMEOUT_MILLIS
+            socket.startHandshake()
+            check(socket.applicationProtocol == PairTls.ALPN) { "no pair-v1" }
+            val facts = (SslFacts.extract(socket, leaf.publicKey, AndroidPlatformTls, PairTls.EXPORTER_LABEL) as? FactsResult.Ok)?.facts ?: error("facts")
+            PairingConnection(socket, facts.exporter, leaf.publicKey, facts.peerLeafPublicKey)
+        }.getOrElse {
+            record("pairing_dial_failed", it.javaClass.simpleName, null)
+            socket.closeQuietly()
+            null
+        }
+    }
+
     /** The throw-away leaf of this run and its context (rotation is a later step); null when the platform could not make one. */
     @Synchronized private fun sslContext(): SSLContext? {
         context?.let { return it }
