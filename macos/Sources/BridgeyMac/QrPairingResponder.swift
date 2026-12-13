@@ -222,11 +222,30 @@ final class QrPairingResponder {
         return payload.uri
     }
 
-    /// Cancel, window closed, sleep, screen lock, identity change or Forget of the target (§6.1, R6).
-    /// Returns the reply for a locked session: D4 says it gets `qrpair.reject` before the close.
-    func invalidate(_ reason: Invalidation) -> Reply? {
-        guard offer != nil || handshake != nil else { return nil }
+    /// What an invalidation leaves for the coordinator to do.
+    struct Invalidated: Equatable {
+        /// The reply for a locked QR v1 session: D4 says it gets `qrpair.reject` before the close.
+        let reply: Reply?
+        /// A locked pair-v1 connection: it gets `pair.reject` and closes; `rollback` is the pin written at Accept that the phone never
+        /// confirmed, to remove again (PV1-1). Nil for Forget of the target: that Forget removes the pin itself.
+        let tls: TlsEnded?
+    }
+
+    struct TlsEnded: Equatable {
+        let token: ObjectIdentifier
+        let reply: TlsReply
+        let rollback: String?
+    }
+
+    /// Cancel, window closed, New Code, sleep, screen lock, identity change or Forget of the target (§6.1, R6).
+    /// Nil when there was nothing to end.
+    func invalidate(_ reason: Invalidation) -> Invalidated? {
+        guard offer != nil || handshake != nil || tlsHandshake != nil else { return nil }
         let lockedReply: Reply? = handshake.map { _ in .close(reason == .cancelled ? .declined : .failed) }
+        let tls = tlsHandshake.map {
+            TlsEnded(token: $0.token, reply: .close(reason == .cancelled ? "declined" : "failed"),
+                     rollback: reason == .targetForgotten ? nil : $0.pinWrittenID)
+        }
         let outcome: Outcome
         switch reason {
         case .cancelled: outcome = .cancelled
@@ -236,11 +255,11 @@ final class QrPairingResponder {
         case .targetForgotten: outcome = .targetForgotten
         }
         end(outcome)
-        return lockedReply
+        return Invalidated(reply: lockedReply, tls: tls)
     }
 
     /// Forget of a device (R6): ends a repair offer for exactly that target.
-    func deviceForgotten(_ deviceID: String) -> Reply? {
+    func deviceForgotten(_ deviceID: String) -> Invalidated? {
         guard case let .repair(target, _, _)? = offer?.mode, Self.sameUUID(target, deviceID) else { return nil }
         return invalidate(.targetForgotten)
     }
@@ -249,6 +268,7 @@ final class QrPairingResponder {
     func reset() {
         offer = nil
         handshake = nil
+        tlsHandshake = nil
         phase = .idle
     }
 

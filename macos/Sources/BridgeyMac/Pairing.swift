@@ -429,11 +429,7 @@ final class PairingCoordinator: ObservableObject {
         effects.qrDeviceForgotten = { [weak self] deviceID in
             guard let self else { return }
             // QR R6: Forget of a repair target ends that offer (a locked session gets its reject first).
-            if let reply = qrResponder.deviceForgotten(deviceID), let locked = qrLockedSession {
-                performQr(reply, on: locked, handshakeID: locked.id)
-            } else {
-                qrPublish()
-            }
+            performQrInvalidation(qrResponder.deviceForgotten(deviceID))
         }
         effects.resetDeviceState = { [weak self] in self?.resetDeviceState($0) }
         effects.endSession = { [weak self] deviceID in
@@ -2943,11 +2939,16 @@ final class PairingCoordinator: ObservableObject {
     }
 
     private func qrInvalidate(_ reason: QrPairingResponder.Invalidation) {
-        let locked = qrLockedSession
-        let active = qrResponder.mode != nil || locked != nil
-        let reply = qrResponder.invalidate(reason)
+        let active = qrResponder.mode != nil || qrLockedSession != nil
+        let result = qrResponder.invalidate(reason)
         if active { diagnostics.record(category: "qr", event: "offer_invalid", outcome: String(describing: reason)) }
-        if let reply, let locked { performQr(reply, on: locked, handshakeID: locked.id) } else { qrPublish() }
+        performQrInvalidation(result)
+    }
+
+    /// A locked V1 session gets its reject; a locked pair-v1 connection is closed and a pin written at Accept is rolled back (PV1-1).
+    private func performQrInvalidation(_ result: QrPairingResponder.Invalidated?) {
+        if let tls = result?.tls { endTlsPairing(tls.token, reply: tls.reply, rollback: tls.rollback) }
+        if let reply = result?.reply, let locked = qrLockedSession { performQr(reply, on: locked, handshakeID: locked.id) } else { qrPublish() }
     }
 
     /// A strictly decoded qrpair.* message. §7.1: M1 only on an incoming session in mode `none` that
@@ -3062,8 +3063,7 @@ final class PairingCoordinator: ObservableObject {
             if let (token, reply) = self.qrResponder.tick(), let locked = self.qrLockedSession, ObjectIdentifier(locked) == token {
                 self.performQr(reply, on: locked, handshakeID: locked.id)
             } else if let (token, reply, rollback) = self.qrResponder.tlsTick() {
-                if let channel = self.pairChannel, ObjectIdentifier(channel) == token { self.performTlsPairing(reply, on: channel) }
-                if let rollback { self.rollbackTlsPairingPin(rollback) }
+                self.endTlsPairing(token, reply: reply, rollback: rollback)
                 self.qrPublish()
             } else {
                 self.qrPublish()
@@ -3786,6 +3786,12 @@ final class PairingCoordinator: ObservableObject {
         }
         performTlsPairing(qrResponder.tlsPinWritten(result), on: channel)
         qrPublish()
+    }
+
+    /// The responder ended the pair-v1 pairing of `token` (timeout, Cancel, sleep, …): its connection closes, an unconfirmed pin goes.
+    private func endTlsPairing(_ token: ObjectIdentifier, reply: QrPairingResponder.TlsReply, rollback: String?) {
+        if let channel = pairChannel, ObjectIdentifier(channel) == token { performTlsPairing(reply, on: channel) }
+        if let rollback { rollbackTlsPairingPin(rollback) }
     }
 
     /// The phone never confirmed a pin this Mac wrote at Accept: it is removed again with an ordinary Forget (decisions.md "Pin lifecycle").

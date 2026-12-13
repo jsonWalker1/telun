@@ -168,7 +168,7 @@ final class QrPairingResponderTests: XCTestCase {
         let id = UUID().uuidString.lowercased()
         _ = mac.start(mode: .repair(target: id, storedName: "X", pinnedKey: "a2V5"))
         XCTAssertNil(mac.deviceForgotten(UUID().uuidString.lowercased()), "another device: nothing")
-        XCTAssertNil(mac.deviceForgotten(id.uppercased()), "not locked: no reply, offer gone")
+        XCTAssertNil(mac.deviceForgotten(id.uppercased())?.reply, "not locked: no reply, offer gone")
         XCTAssertEqual(mac.phase, .ended(.targetForgotten))
     }
 
@@ -307,13 +307,13 @@ final class QrPairingResponderTests: XCTestCase {
     func testInvalidationOfALockedSessionRejectsBeforeClose() throws {
         let mac = responder()
         _ = mac.start(mode: .new)
-        XCTAssertNil(mac.invalidate(.sleep), "showing only: no session to reject")
+        XCTAssertNil(mac.invalidate(.sleep)?.reply, "showing only: no session to reject")
         XCTAssertEqual(mac.phase, .ended(.sleep))
 
         _ = sent(mac.receiveInit(Phone(uri: try XCTUnwrap(mac.start(mode: .new))).m1(), from: session))
-        XCTAssertEqual(mac.invalidate(.screenLocked), .close(.failed), "D4")
+        XCTAssertEqual(mac.invalidate(.screenLocked)?.reply, .close(.failed), "D4")
         _ = sent(mac.receiveInit(Phone(uri: try XCTUnwrap(mac.start(mode: .new))).m1(), from: session))
-        XCTAssertEqual(mac.invalidate(.cancelled), .close(.declined))
+        XCTAssertEqual(mac.invalidate(.cancelled)?.reply, .close(.declined))
         XCTAssertEqual(mac.phase, .ended(.cancelled))
     }
 
@@ -434,7 +434,7 @@ final class QrPairingResponderTests: XCTestCase {
         for (reason, outcome) in cases {
             let mac = responder()
             _ = sent(mac.receiveInit(Phone(uri: try XCTUnwrap(mac.start(mode: .new))).m1(), from: session))
-            XCTAssertEqual(mac.invalidate(reason), .close(.failed), "\(reason): D4 reject before close")
+            XCTAssertEqual(mac.invalidate(reason)?.reply, .close(.failed), "\(reason): D4 reject before close")
             XCTAssertEqual(mac.phase, .ended(outcome), "\(reason)")
             XCTAssertNil(mac.accept(), "\(reason)")
         }
@@ -451,7 +451,7 @@ final class QrPairingResponderTests: XCTestCase {
         _ = sent(mac.receiveInit(phone.m1(), from: session))
         XCTAssertNil(mac.deviceForgotten(UUID().uuidString.lowercased()), "another device")
         XCTAssertEqual(mac.phase, .connecting, "the locked handshake is untouched")
-        XCTAssertEqual(mac.deviceForgotten(id.uppercased()), .close(.failed), "the target, by UUID value")
+        XCTAssertEqual(mac.deviceForgotten(id.uppercased())?.reply, .close(.failed), "the target, by UUID value")
         XCTAssertEqual(mac.phase, .ended(.targetForgotten))
     }
 

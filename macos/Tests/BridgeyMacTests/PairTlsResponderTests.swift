@@ -150,4 +150,60 @@ final class PairTlsResponderTests: XCTestCase {
         XCTAssertEqual(mac.receiveTlsScanner(signature: sig, from: connection), .close("failed"))
         guard case .ended(.alreadyPaired(name: "Old", repairable: true)) = mac.phase else { return XCTFail("\(mac.phase)") }
     }
+    /// PV1-1: Cancel, window closed, New Code, sleep or screen lock while the Mac waits for `pair.done` after Accept must close the
+    /// pairing connection and remove the pin written at Accept; before Accept nothing was written, so nothing is rolled back.
+    func testInvalidationAfterAcceptClosesTheConnectionAndRollsThePinBack() throws {
+        let cases: [(QrPairingResponder.Invalidation, String)] = [(.cancelled, "declined"), (.sleep, "failed"), (.screenLocked, "failed"),
+                                                                  (.identityChanged, "failed")]
+        for (reason, rejectReason) in cases {
+            let mac = responder()
+            let qr = try qr(mac)
+            _ = try untilPrompt(mac, qr)
+            _ = try XCTUnwrap(mac.acceptTls())
+            _ = mac.tlsPinWritten(.created(deviceID: phoneID))
+            let result = try XCTUnwrap(mac.invalidate(reason), "\(reason)")
+            XCTAssertNil(result.reply, "\(reason): no V1 session")
+            XCTAssertEqual(result.tls, .init(token: connection, reply: .close(rejectReason), rollback: phoneID), "\(reason)")
+            XCTAssertNil(mac.lockedTlsSession, "\(reason)")
+            XCTAssertNil(mac.tlsSessionEnded(connection), "\(reason): the close that follows rolls back nothing twice")
+            XCTAssertNil(mac.tlsTick(), "\(reason): no later timeout either")
+            XCTAssertEqual(mac.phase, .ended(reason == .cancelled ? .cancelled : reason == .sleep ? .sleep
+                                             : reason == .screenLocked ? .screenLocked : .identityChanged), "\(reason)")
+        }
+    }
+
+    func testInvalidationBeforeAcceptOrAfterARefreshClosesWithoutRollback() throws {
+        let prompt = responder()
+        _ = try untilPrompt(prompt, try qr(prompt))
+        XCTAssertEqual(prompt.invalidate(.cancelled)?.tls, .init(token: connection, reply: .close("declined"), rollback: nil))
+
+        let refreshed = responder()
+        _ = try untilPrompt(refreshed, try qr(refreshed))
+        _ = try XCTUnwrap(refreshed.acceptTls())
+        _ = refreshed.tlsPinWritten(.refreshed(deviceID: phoneID))
+        XCTAssertEqual(refreshed.invalidate(.sleep)?.tls, .init(token: connection, reply: .close("failed"), rollback: nil),
+                       "a refresh changed nothing, so nothing is removed")
+    }
+
+    /// Forget of the repair target while it waits for `pair.done`: the Forget itself removes the pin, so no second Forget is asked for.
+    func testForgettingTheRepairTargetAfterAcceptClosesWithoutASecondForget() throws {
+        let oldKey = P256.Signing.PrivateKey().publicKey.x963Representation.base64EncodedString()
+        pins[phoneID] = QrPinnedDevice(deviceID: phoneID, name: "Pixel", identityKey: oldKey)
+        let mac = responder()
+        let uri = try XCTUnwrap(mac.start(mode: .repair(target: phoneID, storedName: "Pixel", pinnedKey: oldKey)))
+        guard case let .payload(qr) = QrPairingV1.scan(uri) else { return XCTFail("not a pairing code") }
+        _ = try untilPrompt(mac, qr)
+        _ = try XCTUnwrap(mac.acceptTls())
+        _ = mac.tlsPinWritten(.replaced(deviceID: phoneID))
+        XCTAssertEqual(mac.deviceForgotten(phoneID.uppercased())?.tls, .init(token: connection, reply: .close("failed"), rollback: nil))
+        XCTAssertEqual(mac.phase, .ended(.targetForgotten))
+    }
+
+    func testResetAlsoDropsALockedTlsPairing() throws {
+        let mac = responder()
+        _ = try untilPrompt(mac, try qr(mac))
+        mac.reset()
+        XCTAssertNil(mac.lockedTlsSession)
+        XCTAssertNil(mac.deadline)
+    }
 }
