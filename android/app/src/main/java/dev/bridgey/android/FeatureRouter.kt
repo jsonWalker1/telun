@@ -21,6 +21,8 @@ internal class FeatureRouter(private val decrypt: (key: ByteArray, nonce: String
     interface SessionView {
         val id: String
         val pairingKey: ByteArray?
+        /** TLS STEP 3: an authenticated TLS session carries the payload as is (`payload`), never a V1 envelope. */
+        val isTls: Boolean get() = false
         val connected: Boolean
         val routed: Boolean
         /** The authenticated sender, null before identify. */
@@ -63,18 +65,24 @@ internal class FeatureRouter(private val decrypt: (key: ByteArray, nonce: String
         }
     }
 
-    fun dispatch(session: SessionView, kind: String, sessionId: String?, messageId: String?, nonce: String?, ciphertext: String?): Outcome {
+    fun dispatch(session: SessionView, kind: String, sessionId: String?, messageId: String?, nonce: String?, ciphertext: String?,
+                 payload: String? = null): Outcome {
         val route = routes[kind] ?: return Outcome.NotMine
         // Not for this session (yet), or a repeat: ignored silently, as before.
         if (!session.connected || sessionId != session.id) return Outcome.Dropped("not this session")
         if (!route.anyPeer && !session.routed) return Outcome.Dropped("not the routed peer")
         val sender = session.senderDeviceId ?: return Outcome.Dropped("sender not identified")
-        val key = session.pairingKey ?: return Outcome.Dropped("no session key")
+        val key = if (session.isTls) null else session.pairingKey ?: return Outcome.Dropped("no session key")
         // As before: a message without a usable id is ignored, never a reason to end the session.
         if (messageId.isNullOrEmpty() || messageId.length > 64) return Outcome.Dropped("bad message id")
         if (!session.acceptMessageId(messageId)) return Outcome.Dropped("replayed")
-        if (nonce == null || ciphertext == null) return invalid(route, "no envelope")
-        val plaintext = decrypt(key, nonce, ciphertext) ?: return invalid(route, "does not decrypt")
+        val plaintext = if (key == null) {
+            val plain = payload ?: return invalid(route, "no payload")
+            runCatching { java.util.Base64.getDecoder().decode(plain) }.getOrNull() ?: return invalid(route, "bad payload")
+        } else {
+            if (nonce == null || ciphertext == null) return invalid(route, "no envelope")
+            decrypt(key, nonce, ciphertext) ?: return invalid(route, "does not decrypt")
+        }
         if (plaintext.size > route.maxBytes) return invalid(route, "too large")
         val payload = runCatching { JSONObject(plaintext.toString(Charsets.UTF_8)) }.getOrNull()
             ?: return invalid(route, "not JSON")

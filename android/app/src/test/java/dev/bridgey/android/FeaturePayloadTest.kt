@@ -7,6 +7,7 @@ import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertThrows
 import org.junit.Test
 
 /**
@@ -54,6 +55,38 @@ class FeaturePayloadTest {
         assertNull(openFeaturePayload(message.copy(ciphertext = Base64.getEncoder().encodeToString(bytes)), key))
         assertNull(openFeaturePayload(message, newKey()))
         assertNull(openFeaturePayload(message.copy(ciphertext = "not base64"), key))
+    }
+
+    // TLS step 3: on an authenticated TLS session the payload travels as is, in `payload`.
+
+    @Test fun aPlainMessageCarriesThePayloadAndNoV1Envelope() {
+        val message = plainFeatureMessage("files.chunk", payload, "tls1", messageId = "m1", transferId = "t1", sequence = 3)
+        assertNull(message.nonce)
+        assertNull(message.ciphertext)
+        assertArrayEquals(payload, openPlainPayload(message))
+        assertArrayEquals("the field survives the wire codec", payload, openPlainPayload(Message.decode(message.encode())))
+    }
+
+    @Test fun thePlainAndTheV1PathsNeverOpenEachOther() {
+        assertNull(openFeaturePayload(plainFeatureMessage("clipboard.update", payload, "s1"), key))
+        assertNull(openPlainPayload(sealFeatureMessage("clipboard.update", payload, "s1", key)))
+        assertNull(openPlainPayload(Message(kind = "clipboard.update", sessionId = "s1", payload = "not base64!")))
+    }
+
+    @Test fun theTlsInputFeedsTheReadLoopTimesOutAndEnds() {
+        val input = TlsLineInput(timeoutMillis = 50)
+        input.offer("hel".toByteArray())
+        input.offer("lo\n".toByteArray())
+        val buffer = ByteArray(16)
+        assertEquals(3, input.read(buffer, 0, 16))
+        assertEquals(3, input.read(buffer, 0, 16))
+        assertEquals("lo\n", String(buffer, 0, 3))
+        assertThrows(java.net.SocketTimeoutException::class.java) { input.read(buffer, 0, 16) }
+        input.finish()
+        assertEquals(-1, input.read(buffer, 0, 16))
+        assertEquals("ended for good", -1, input.read())
+        input.offer("late".toByteArray())
+        assertEquals("nothing after the end", -1, input.read(buffer, 0, 16))
     }
 
     /**

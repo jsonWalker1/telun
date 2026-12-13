@@ -222,6 +222,8 @@ internal class TlsSession internal constructor(
     private val registry: TlsConnectionRegistry,
 ) {
     val isUsable: Boolean get() = registry.validateForUse(id)
+    /** SHA-256 of this connection's TLS exporter: both ends compute the same value (the session id of the control connection). */
+    val connectionId: ByteArray get() = channel.connectionId
 
     /** False (nothing sent) when the session is no longer valid. A send that passed the gate completes even if a Forget starts right after. */
     fun send(payload: ByteArray): Boolean {

@@ -201,6 +201,7 @@ class PairingCoordinator(
     private inner class RouterSession(val current: Session) : FeatureRouter.SessionView {
         override val id get() = current.id
         override val pairingKey get() = current.pairingKey
+        override val isTls get() = current.isTls
         override val connected get() = mutableState.value is PairingState.Connected
         override val routed get() = current === activeSession
         override val senderDeviceId get() = peers.connectedDeviceId(current)
@@ -505,7 +506,7 @@ class PairingCoordinator(
                 fun stillThere() = peers.connectedDeviceId(current) == origin.deviceId &&
                     (payload.has("error") || phoneAppsServes(origin.deviceId))
                 if (!stillThere()) return
-                if (current.pairingKey == null) return
+                if (!current.canSeal) return
                 current.outbox.enqueue {
                     if (!stillThere()) return@enqueue
                     sealedMessage(current, kind, bytes)?.let(current::send)
@@ -583,7 +584,9 @@ class PairingCoordinator(
     private val trustPrefs = context.applicationContext.getSharedPreferences("bridgey.trust", Context.MODE_PRIVATE)
     // The marker that proves the ledger file was not lost lives in the trust file, another file (RevocationLedger, C2.3 L4).
     private val revocations = RevocationLedger(context.applicationContext.getSharedPreferences("bridgey.revoked", Context.MODE_PRIVATE), markerStore = trustPrefs)
-    private val registry = DeviceRegistry(AndroidTrustRegistry(trustPrefs, revocations))
+    /** The trust registry itself, also for the TLS adapters (pins, trust generation). */
+    private val trustStore = AndroidTrustRegistry(trustPrefs, revocations)
+    private val registry = DeviceRegistry(trustStore)
     /** The TLS connection registry, once something creates one (null today: no TLS listener or dialer exists yet). Forget and Reset identity end its sessions. */
     @Volatile internal var tlsSessions: TlsSessionTerminating? = null
     /** The pin transactions under one lock (QR pin write, Forget, completion guard); see TrustTransactions. */
@@ -1108,6 +1111,7 @@ class PairingCoordinator(
         server = listener
         running = true
         applyBleTransport(settings.state.value.bleTransportEnabled)
+        startTlsControlIfEnabled()
         acceptJob = scope.launch {
             // Every accepted socket gets its own coroutine: one peer's session never blocks another.
             acceptConnections(listener, this, onFailure = {
@@ -1178,12 +1182,74 @@ class PairingCoordinator(
     }
 
     /** Opens one outgoing session. Never touches any other device's session. */
+    // region TLS STEP 3: the control connection over TLS (developer switch, beside V1 until it is removed)
+
+    @Volatile private var tlsControl: TlsControlTransport? = null
+
+    private fun startTlsControlIfEnabled() {
+        if (tlsControl != null) return
+        if (!appContext.getSharedPreferences("bridgey.settings", Context.MODE_PRIVATE).getBoolean(TLS_SWITCH_KEY, false)) return
+        val control = TlsControlTransport(localDeviceId, trustStore, revocations, tlsIdentity, { identity }, trust)
+        control.record = { event, outcome, peer -> diagnostics.record("tls", event, outcome, peer = peer) }
+        control.onAdopted = { adopted -> adoptTlsSession(adopted) }
+        control.onEnded = { session, reason -> tlsSessionEnded(session, reason) }
+        control.onAttemptEnded = { expectedPeer, end ->
+            if (expectedPeer != null) {
+                diagnostics.record("tls", "attempt_ended", end.end.name, peer = expectedPeer)
+                // Transient: try again with the usual backoff. Permanent (no pin, revoked, pin changed): never a retry loop.
+                if (end.failureClass == TlsFailureClass.TRANSIENT && peers.connectedSession(expectedPeer) == null) scheduleReconnect(expectedPeer)
+            }
+        }
+        tlsControl = control
+        tlsSessions = control.registry
+        control.start()
+        android.util.Log.i("Bridgey", "TLS control connection on (developer switch), port ${TlsControlTransport.PORT}")
+    }
+
+    /**
+     * An authenticated TLS session becomes the Mac's connected session: no V1 handshake, the identity was proved by tls.auth and the registry checked
+     * pin, revocation and trust generation. It then runs the usual read loop on its own thread (its input is fed by the registry).
+     */
+    private fun adoptTlsSession(adopted: TlsControlTransport.Adopted) {
+        val tls = adopted.session
+        val id = tls.peerDeviceId
+        val device = registry.device(id) ?: return tls.close()
+        val current = Session(adopted.socket, SessionWriter(scope), tls)
+        current.id = tls.connectionId.joinToString("") { "%02x".format(it) }
+        current.peerName = device.name
+        current.initiatedLocally = adopted.initiatedLocally
+        current.remoteDeviceId = id
+        current.remoteIdentityKey = device.identityKey
+        synchronized(current) { current.localConfirmed = true; current.remoteConfirmed = true }
+        peers.addPending(current, adopted.initiatedLocally, if (adopted.initiatedLocally) id else null)
+        if (!identify(current, id)) return
+        sessionConnected(current, id)
+        sendFeatureState(current)
+        refreshState()
+        scope.launch(Dispatchers.IO) { readLoop(current, null) }
+    }
+
+    private fun tlsSessionEnded(tls: TlsSession, reason: TlsEnd) {
+        val current = peers.identifiedSessions().firstOrNull { it.tls === tls } ?: return
+        android.util.Log.i("Bridgey", "TLS session ended peer=${current.deviceIdForLog()} reason=$reason")
+        // The read loop sees the end of its input and runs the usual teardown (reconnect with backoff).
+        current.tlsEnded()
+    }
+
+    // endregion
+
     private fun dial(host: String, port: Int, peerName: String, expectedDeviceId: String?, trigger: RetryTrigger) {
         // Without its own key this phone cannot connect to anyone (the recovery card explains).
         if (identity == null) return
         // QR §8.2 item 2: only pinned Macs are dialled (reconnect).
         if (expectedDeviceId == null || registry.identityKey(expectedDeviceId) == null) return
         expectedDeviceId?.let { reconnectJobs.remove(it)?.cancel() }
+        tlsControl?.let {
+            // TLS STEP 3: with the switch on, a paired Mac is dialled over TLS only (never V1 for it).
+            android.util.Log.i("Bridgey", "CONNECT tls attempting $host peer=$peerName")
+            it.dial(host, expectedDeviceId)
+            return
+        }
         val dialKey = expectedDeviceId ?: "$host:$port"
         if (outgoingDials.putIfAbsent(dialKey, peerName) != null) return
         val shadowPeer = expectedDeviceId?.takeIf { it in registry.trustedDeviceIds() }
@@ -1957,7 +2023,7 @@ class PairingCoordinator(
     private fun receiveQuickPayload(current: Session, message: Message) {
         val sender = peers.connectedDeviceId(current) ?: return
         if (message.sessionId != current.id) return
-        if (current.pairingKey == null) return
+        if (!current.canSeal) return
         val id = message.messageId ?: return
         if (!current.acceptMessageId(id)) return
         val data = openPayload(current, message) ?: return
@@ -2083,7 +2149,7 @@ class PairingCoordinator(
     private fun sendNotificationSyncParts(connectedSession: Session, notificationIds: List<String>) {
         val syncId = UUID.randomUUID().toString()
         val parts = notificationSyncParts(notificationIds)
-        if (connectedSession.pairingKey == null) return
+        if (!connectedSession.canSeal) return
         parts.forEachIndexed { index, ids ->
             val payload = JSONObject()
                 .put("version", 1)
@@ -2284,7 +2350,7 @@ class PairingCoordinator(
         scope.launch {
             if (activeSession !== connectedSession || mutableState.value !is PairingState.Connected) return@launch
             // BRIDGEY CONNECTIVITY CRASH FIX (2026-09-25): see sendBattery's identical guard for why.
-            if (connectedSession.pairingKey == null) return@launch
+            if (!connectedSession.canSeal) return@launch
             val payload = JSONObject()
                 .put("version", 1)
                 .put("callId", callId)
@@ -2987,6 +3053,11 @@ class PairingCoordinator(
                 ),
             )
         }
+        readLoop(current, deadlineWatchdog)
+    }
+
+    /** The session's read loop, heartbeat and teardown: V1 socket or TLS session alike (a TLS session's input is fed by the registry). */
+    private fun readLoop(current: Session, deadlineWatchdog: Job?) {
         val result = runCatching {
             while (true) {
                 try {
@@ -3047,7 +3118,7 @@ class PairingCoordinator(
                 }
             }
         }
-        deadlineWatchdog.cancel()
+        deadlineWatchdog?.cancel()
         result.exceptionOrNull()?.let {
             android.util.Log.w("Bridgey", "CONNECTION read loop ended with exception: ${it.javaClass.simpleName}: ${it.message}")
         }
@@ -3365,11 +3436,13 @@ class PairingCoordinator(
     // id checks stay with the caller, in the order they had. FeatureRouter opens its kinds through the decrypt it is given.
 
     /** The payload of [message] on [current]; null without a session key, without an envelope or when it does not open. */
-    private fun openPayload(current: Session, message: Message): ByteArray? = openFeaturePayload(message, current.pairingKey)
+    private fun openPayload(current: Session, message: Message): ByteArray? =
+        if (current.isTls) openPlainPayload(message) else openFeaturePayload(message, current.pairingKey)
 
     /** The one place an outgoing feature payload becomes a message (V1: sealed with the session key); null without a key. */
     private fun sealedMessage(session: Session, kind: String, payload: ByteArray, messageId: String = UUID.randomUUID().toString(),
                               transferId: String? = null, sequence: Long? = null): Message? {
+        if (session.isTls) return plainFeatureMessage(kind, payload, session.id, messageId, transferId, sequence)
         val key = session.pairingKey ?: return null
         return sealFeatureMessage(kind, payload, session.id, key, messageId, transferId, sequence)
     }
@@ -3395,7 +3468,7 @@ class PairingCoordinator(
             return
         }
         // UP-3 POC: kinds moved to the router are checked once there; the rest still goes through the `when`.
-        when (val outcome = features.dispatch(routerView(current), message.kind, message.sessionId, message.messageId, message.nonce, message.ciphertext)) {
+        when (val outcome = features.dispatch(routerView(current), message.kind, message.sessionId, message.messageId, message.nonce, message.ciphertext, message.payload)) {
             FeatureRouter.Outcome.NotMine -> Unit
             FeatureRouter.Outcome.Handled -> return
             is FeatureRouter.Outcome.Dropped -> {
@@ -4433,40 +4506,48 @@ class PairingCoordinator(
                 current.close()
                 return
             }
-            mutableBlockedDeviceIds.update { it - id }
-            mutableForgottenThere.update { it - id }
-            mutablePeerIdentityLost.update { it - id }
-            // R5 / Q-4: a completed connection clears every status mark of this device, also the
-            // "still paired there" card (left over when this device was forgotten and paired again).
-            mutableStillPairedThere.update { it - id }
-            // A-5: a device that is paired again leaves the list, by id (two devices may share a name).
-            pairAgain.pairedAgain(id)
-            mutableDevicesToPairAgain.value = pairAgain.names()
             // F12: the ephemeral private key is not needed once the session key exists.
             current.keyPair = null
-            peers.markConnected(current)
-            registry.recordConnection(id, current.peerName, System.currentTimeMillis())
-            reconnectJobs.remove(id)?.cancel()
-            reconnectAttempts.remove(id)
-            failureMessage = null
-            diagnostics.record(
-                "session", "authenticated", peer = id, attempt = current.shadowAttempt, session = sessionPseudonym(current.id),
-                data = mapOf("direction" to if (current.initiatedLocally) "outgoing" else "incoming"),
-            )
-            recordLink(linkOutages.connected(id))
-            retryShadow.attemptAuthenticated(id, current.shadowAttempt, sessionPseudonym(current.id))
-            // The feature state was already sent while waiting for the device's.
-            // Direct calls (AS_SET) keep their pre-attention rule until their own permission exists:
-            // the first Mac to connect, never moved by attention or a reconnect (CallRequestGate.kt).
-            if (settings.state.value.directCallDeviceId == null) settings.setDirectCallDevice(id)
-            recomputeActivePeer()
-            peerLifecycle.sessionStarted(id, current) { peers.connectedSession(id) === current }
+            sessionConnected(current, id)
             if (current.qrPaired) {
                 sendFeatureState(current)
                 mutableQrState.update { if (it is QrPhoneState.Finishing) QrPhoneState.Paired(current.peerName) else it }
             }
             android.util.Log.i("Bridgey", "PAIRING verified peer=${current.peerName}")
         }
+    }
+
+    /**
+     * Everything that follows a session becoming the device's connected one, whichever transport authenticated it (V1 completion after the trust
+     * write, TLS registration): status marks cleared, connected, the usual bookkeeping.
+     */
+    private fun sessionConnected(current: Session, id: String) {
+        mutableBlockedDeviceIds.update { it - id }
+        mutableForgottenThere.update { it - id }
+        mutablePeerIdentityLost.update { it - id }
+        // R5 / Q-4: a completed connection clears every status mark of this device, also the
+        // "still paired there" card (left over when this device was forgotten and paired again).
+        mutableStillPairedThere.update { it - id }
+        // A-5: a device that is paired again leaves the list, by id (two devices may share a name).
+        pairAgain.pairedAgain(id)
+        mutableDevicesToPairAgain.value = pairAgain.names()
+        peers.markConnected(current)
+        registry.recordConnection(id, current.peerName, System.currentTimeMillis())
+        reconnectJobs.remove(id)?.cancel()
+        reconnectAttempts.remove(id)
+        failureMessage = null
+        diagnostics.record(
+            "session", "authenticated", peer = id, attempt = current.shadowAttempt, session = sessionPseudonym(current.id),
+            data = mapOf("direction" to if (current.initiatedLocally) "outgoing" else "incoming"),
+        )
+        recordLink(linkOutages.connected(id))
+        retryShadow.attemptAuthenticated(id, current.shadowAttempt, sessionPseudonym(current.id))
+        // The feature state was already sent while waiting for the device's.
+        // Direct calls (AS_SET) keep their pre-attention rule until their own permission exists:
+        // the first Mac to connect, never moved by attention or a reconnect (CallRequestGate.kt).
+        if (settings.state.value.directCallDeviceId == null) settings.setDirectCallDevice(id)
+        recomputeActivePeer()
+        peerLifecycle.sessionStarted(id, current) { peers.connectedSession(id) === current }
     }
 
     // region QR PAIRING V1 PHASE 2 (docs/QR_PAIRING_V1.md §6.0, §6.4, §6.5; QrPairingInitiator.kt)
@@ -4869,7 +4950,7 @@ class PairingCoordinator(
         transport = transportState(to),
         viaSessionIndependent = { sendOverBle(to, kind, payload, messageId) },
     ) { session ->
-        if (session.pairingKey == null) return@deliver false
+        if (!session.canSeal) return@deliver false
         session.outbox.enqueue { sealedMessage(session, kind, payload, messageId)?.let(session::send) }
         true
     }
@@ -4977,7 +5058,7 @@ class PairingCoordinator(
     }
 
     private fun sendFeatureState(current: Session) {
-        if ((peers.phase(current) != PeerSessionPhase.CONNECTED && !current.completion.isHolding()) || current.pairingKey == null) return
+        if ((peers.phase(current) != PeerSessionPhase.CONNECTED && !current.completion.isHolding()) || !current.canSeal) return
         val payload = localFeatureStatePayload(current.remoteDeviceId)
         current.send(sealedMessage(current, "features.update", payload) ?: return)
     }
@@ -5193,6 +5274,8 @@ class PairingCoordinator(
         const val MAX_FILE_SIZE = 10L * 1024 * 1024 * 1024
         const val MAX_NOTIFICATION_ICON_BASE64_LENGTH = 28 * 1024
         const val HEARTBEAT_INTERVAL_MILLIS = 10_000L
+        /** TLS STEP 3: developer switch in bridgey.settings, default off; removed with V1. */
+        const val TLS_SWITCH_KEY = "transport.tls.enabled"
         const val HANDSHAKE_TIMEOUT_MILLIS = 30_000L
         // QR Pairing v1 timers (§6.5), on socket timeouts and coroutine delays.
         const val QR_STEP_MILLIS = 15_000
@@ -5222,15 +5305,29 @@ class PairingCoordinator(
         const val MEMORY_CHANGE_THRESHOLD_BYTES = 100L * 1024 * 1024
     }
 
-    private class Session(private val socket: Socket, val outbox: SessionWriter) {
+    /**
+     * TLS STEP 3: with [tls] the session's lines travel over an authenticated TLS session (the registry's use gate sits in `tls.send` and in the receiver),
+     * and [input] is fed from it, so the read loop, the heartbeat and the teardown are the V1 ones. [socket] is then the TLS socket underneath, kept for the
+     * remote address only: nothing is read from or written to it directly.
+     */
+    private class Session(private val socket: Socket, val outbox: SessionWriter, val tls: TlsSession? = null) {
         /** Security review S3: texts this session already sent, by clientId, for its whole life (a
          *  replay hours later on the same key sends nothing); bounded, gone with the session. */
         val sentClientIds = PhoneAppsSentIds(ttlMillis = Long.MAX_VALUE / 4, max = 2_048, now = android.os.SystemClock::elapsedRealtime)
         // Used by VideoChannelManager to dial the dedicated video/input socket to the same peer
         // this control session is already talking to - no separate discovery/addressing needed.
         val remoteHost: String? = socket.inetAddress?.hostAddress
-        val input = BufferedInputStream(socket.getInputStream())
-        private val writer = BufferedWriter(OutputStreamWriter(socket.getOutputStream(), Charsets.UTF_8))
+        val isTls: Boolean get() = tls != null
+        /** A feature payload can be sent: over TLS as is, over V1 with the session key. */
+        val canSeal: Boolean get() = isTls || pairingKey != null
+        private val tlsInput = tls?.let { TlsLineInput(HEARTBEAT_INTERVAL_MILLIS) }
+        val input = BufferedInputStream(tlsInput ?: socket.getInputStream())
+        private val writer by lazy { BufferedWriter(OutputStreamWriter(socket.getOutputStream(), Charsets.UTF_8)) }
+
+        init { if (tls != null && tlsInput != null) tls.setReceiver { bytes, _ -> tlsInput.offer(bytes) } }
+
+        /** The registry ended the TLS session: the read loop sees the end of the stream. */
+        fun tlsEnded() { tlsInput?.finish() }
         var id = ""
         var peerName = "Device"
         var remoteDeviceId = ""
@@ -5273,6 +5370,7 @@ class PairingCoordinator(
         fun deviceIdForLog(): String = remoteDeviceId.ifEmpty { expectedDeviceId ?: "unknown" }.take(8)
 
         @Synchronized fun send(message: Message): Boolean {
+            tls?.let { return it.send((message.encode() + "\n").toByteArray(Charsets.UTF_8)) }
             val result = runCatching {
                 writer.write(message.encode())
                 writer.newLine()
@@ -5284,7 +5382,9 @@ class PairingCoordinator(
             return result.isSuccess
         }
 
-        fun close() = runCatching { socket.close() }.let { Unit }
+        fun close() {
+            if (tls != null) { tls.close(); tlsInput?.finish() } else runCatching { socket.close() }
+        }
 
         val quickSequence = QuickRequestSequence()
 
@@ -5444,6 +5544,16 @@ internal fun sealFeatureMessage(kind: String, payload: ByteArray, sessionId: Str
                    transferId = transferId, sequence = sequence)
 }
 
+/** TLS STEP 3: an outgoing feature payload as a message on an authenticated TLS session: carried as is. */
+internal fun plainFeatureMessage(kind: String, payload: ByteArray, sessionId: String, messageId: String = UUID.randomUUID().toString(),
+                                 transferId: String? = null, sequence: Long? = null): Message =
+    Message(kind = kind, sessionId = sessionId, messageId = messageId, transferId = transferId, sequence = sequence,
+            payload = java.util.Base64.getEncoder().encodeToString(payload))
+
+/** TLS STEP 3: the payload of a message received on an authenticated TLS session; null without a valid `payload`. */
+internal fun openPlainPayload(message: Message): ByteArray? =
+    message.payload?.let { runCatching { java.util.Base64.getDecoder().decode(it) }.getOrNull() }
+
 internal data class Message(
     val kind: String,
     val sessionId: String,
@@ -5461,6 +5571,11 @@ internal data class Message(
     val status: String? = null,
     /** `pairing.offer`/`pairing.answer`: whether the sender holds a pin for the receiver (PairingAgreement). */
     val paired: Boolean? = null,
+    /**
+     * TLS STEP 3: the feature payload of a message on an authenticated TLS session, base64, in place of `nonce` and `ciphertext` (TLS protects it).
+     * Never read on a V1 session, so a V1 peer cannot send a payload in clear.
+     */
+    val payload: String? = null,
 ) {
     fun encode(): String = JSONObject().apply {
         put("kind", kind)
@@ -5478,6 +5593,7 @@ internal data class Message(
         sequence?.let { put("sequence", it) }
         status?.let { put("status", it) }
         paired?.let { put("paired", it) }
+        payload?.let { put("payload", it) }
     }.toString()
 
     companion object {
@@ -5498,6 +5614,7 @@ internal data class Message(
                 sequence = if (it.has("sequence")) it.getLong("sequence") else null,
                 status = it.optString("status").takeIf(String::isNotEmpty),
                 paired = if (it.has("paired")) it.optBoolean("paired") else null,
+                payload = it.optString("payload").takeIf(String::isNotEmpty),
             )
         }
     }

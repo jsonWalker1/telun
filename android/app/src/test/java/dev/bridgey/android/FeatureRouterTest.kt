@@ -12,6 +12,7 @@ class FeatureRouterTest {
         override val connected: Boolean = true,
         override val routed: Boolean = true,
         override val senderDeviceId: String? = "mac-1",
+        override val isTls: Boolean = false,
     ) : FeatureRouter.SessionView {
         val seen = mutableSetOf<String>()
         override fun acceptMessageId(id: String) = seen.add(id)
@@ -23,6 +24,19 @@ class FeatureRouterTest {
 
     private fun send(session: FakeSession, kind: String, body: String, id: String = "m${received.size}-${body.hashCode()}", nonce: String = "ok") =
         router.dispatch(session, kind, session.id, id, nonce, body)
+
+    // TLS step 3: a TLS session carries the payload as is and never a V1 envelope; a V1 session never reads a payload in clear.
+    @Test
+    fun aTlsSessionTakesThePlainPayloadAndNothingElse() {
+        router.register("webcam.request") { received += it }
+        val tls = FakeSession(pairingKey = null, isTls = true)
+        val plain = java.util.Base64.getEncoder().encodeToString("""{"version":1,"lens":"1×"}""".toByteArray())
+        assertEquals(FeatureRouter.Outcome.Handled, router.dispatch(tls, "webcam.request", "s1", "t1", null, null, plain))
+        assertTrue(router.dispatch(tls, "webcam.request", "s1", "t2", "ok", """{"version":1}""") is FeatureRouter.Outcome.Dropped)
+        assertTrue(router.dispatch(tls, "webcam.request", "s1", "t3", null, null, "not base64!") is FeatureRouter.Outcome.Dropped)
+        assertTrue(router.dispatch(FakeSession(), "webcam.request", "s1", "v1", null, null, plain) is FeatureRouter.Outcome.Dropped)
+        assertEquals(1, received.size)
+    }
 
     @Test
     fun aCheckedMessageReachesItsHandlerWithTheSender() {
