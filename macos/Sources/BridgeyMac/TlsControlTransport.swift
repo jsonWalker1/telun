@@ -119,10 +119,12 @@ final class TlsControlTransport {
         }
         var stream: NWByteStream?
         var attempt: TlsAttemptID?
+        /// Set when the connection became a pairing channel: ending its tls.auth attempt must not close it (hardware 2026-12-13).
+        var handedOverToPairing = false
         // nil: end the handshake; a device id: that device was revoked while the handshake runs.
         guard let id = registry.beginAttempt(initiatedLocally: initiatedLocally, expectedPeer: expectedPeer, authEnvironment: environment, cancel: { [weak self] revoked in
             MainThreadConfinement.perform {
-                guard let self else { return }
+                guard let self, !handedOverToPairing else { return }
                 if let revoked, let handle = attempt.flatMap({ self.handles[$0] }) { handle.revocationChanged(deviceID: revoked); return }
                 stream?.close()
                 connection.cancel()
@@ -141,6 +143,7 @@ final class TlsControlTransport {
                 case .ready:
                     // TLS STEP 4: pairing on the same port, only incoming and only while an offer exists; never through tls.auth.
                     if !initiatedLocally, NetworkTlsFacts.negotiatedProtocol(of: connection) == PairTls.alpn {
+                        handedOverToPairing = true
                         self.connections[id] = nil
                         self.registry.attemptFailed(id, .localClose)
                         self.handOverPairing(connection, leaf: leaf)
