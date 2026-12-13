@@ -68,8 +68,8 @@ final class AdapterContractTests: XCTestCase {
                 guard case .authenticated(let a)? = acceptorOutcome, case .authenticated(let d)? = dialerOutcome else { return XCTFail("\(String(describing: acceptorOutcome)) \(String(describing: dialerOutcome))") }
                 XCTAssertEqual(a.peerDeviceID, "phone-0001"); XCTAssertEqual(d.peerDeviceID, "mac-0001")
                 let got = XCTestExpectation(description: "application bytes"); var bytes = Data()
-                a.setReceiver { bytes.append($0); got.fulfill() }
-                d.send(Data("after tls.auth".utf8))
+                a.claim()!.setReceiver { bytes.append($0); got.fulfill() }       // an authenticated channel is used through its one-shot claim
+                d.claim()!.send(Data("after tls.auth".utf8))
                 lock.unlock(); wait(for: [got], timeout: 5); lock.lock()
                 XCTAssertEqual(bytes, Data("after tls.auth".utf8))
             } else {

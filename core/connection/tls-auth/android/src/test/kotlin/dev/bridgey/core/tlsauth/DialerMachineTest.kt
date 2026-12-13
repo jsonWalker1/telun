@@ -103,6 +103,65 @@ class DialerMachineTest {
         assertEquals(TlsAuthFailure.Permanent(PermanentReason.REVOCATION_PENDING), failure(r)); assertTrue(noSend(r))
     }
 
+    // TA-2: the last look before Authenticated.
+    @Test fun aRevocationAppearingBetweenTheSignatureAndOkNeverAuthenticates() {
+        val p = Pair2(); val m = signedState(p); p.dialerRevocations.pending.add(p.acceptorId)
+        val r = m.handle(bytes(TlsAuthCodec.encode(TlsAuthFrame.Ok)))
+        assertEquals(TlsAuthFailure.Permanent(PermanentReason.REVOCATION_PENDING), failure(r)); assertTrue(r.none { it is MachineAction.Authenticated })
+    }
+
+    @Test fun aPinRemovedOrReplacedBetweenTheSignatureAndOkNeverAuthenticates() {
+        val removed = Pair2(); val m1 = signedState(removed); removed.dialerPins.peers.remove(removed.acceptorId)
+        val r1 = m1.handle(bytes(TlsAuthCodec.encode(TlsAuthFrame.Ok)))
+        assertEquals(TlsAuthFailure.Permanent(PermanentReason.NO_PIN), failure(r1)); assertTrue(r1.none { it is MachineAction.Authenticated })
+        val replaced = Pair2(); val m2 = signedState(replaced); replaced.dialerPins.peers[replaced.acceptorId] = PinnedPeer(replaced.acceptorId, TestKey().publicKey)
+        val r2 = m2.handle(bytes(TlsAuthCodec.encode(TlsAuthFrame.Ok)))
+        assertEquals(TlsAuthFailure.Permanent(PermanentReason.NO_PIN), failure(r2)); assertTrue(r2.none { it is MachineAction.Authenticated })
+    }
+
+    // CR-2: an unavailable store fails CLOSED (nothing is sent, signed or authenticated) but is TRANSIENT; only Absent and Pending are permanent.
+    private val storeUnavailable = TlsAuthFailure.Transient(TransientReason.STORE_UNAVAILABLE)
+    private fun assertFailedClosed(name: String, expected: TlsAuthFailure, r: List<MachineAction>) {
+        assertEquals(name, expected, failure(r))
+        assertTrue("$name: nothing is sent, signed or authenticated", r.none { it is MachineAction.Send || it is MachineAction.RequestSignature || it is MachineAction.Authenticated })
+    }
+
+    @Test fun anUnavailableStoreFailsClosedAsTransientAtEveryDecisionPoint() {
+        // (1) before dialing: the revocation record
+        run { val p = Pair2(); p.dialerRevocations.unavailable = true
+            assertFailedClosed("tls ready", storeUnavailable, DialerMachine(p.dialerEnvironment, p.acceptorId).handle(MachineEvent.TlsReady(p.dialerFacts()))) }
+        // (2) on auth_acceptor: the pin, then the revocation record
+        run { val p = Pair2(); val (m, _) = start(p); p.dialerPins.unavailable = true
+            assertFailedClosed("acceptor, pin", storeUnavailable, m.handle(bytes(acceptorFrame(p)))) }
+        run { val p = Pair2(); val (m, _) = start(p); p.dialerRevocations.unavailable = true
+            assertFailedClosed("acceptor, revocation", storeUnavailable, m.handle(bytes(acceptorFrame(p)))) }
+        // (3) after the signature: the revocation record, then the pin
+        for (which in listOf("revocation", "pin")) {
+            val p = Pair2(); val (m, _) = start(p); val ctx = requested(m.handle(bytes(acceptorFrame(p))))!!.context
+            if (which == "pin") p.dialerPins.unavailable = true else p.dialerRevocations.unavailable = true
+            assertFailedClosed("signature, $which", storeUnavailable, m.handle(MachineEvent.Signature(SignOutcome.Signed(p.dialerSigner.key.sign(ctx)))))
+        }
+        // (4) at ok (TA-2): the last look before Authenticated
+        for (which in listOf("revocation", "pin")) {
+            val p = Pair2(); val m = signedState(p)
+            if (which == "pin") p.dialerPins.unavailable = true else p.dialerRevocations.unavailable = true
+            assertFailedClosed("ok, $which", storeUnavailable, m.handle(bytes(TlsAuthCodec.encode(TlsAuthFrame.Ok))))
+        }
+    }
+
+    @Test fun anAbsentPinAndAPendingRevocationRemainPermanentAtEveryDecisionPoint() {
+        val noPin = TlsAuthFailure.Permanent(PermanentReason.NO_PIN); val pending = TlsAuthFailure.Permanent(PermanentReason.REVOCATION_PENDING)
+        run { val p = Pair2(); p.dialerRevocations.pending.add(p.acceptorId)
+            assertFailedClosed("tls ready", pending, DialerMachine(p.dialerEnvironment, p.acceptorId).handle(MachineEvent.TlsReady(p.dialerFacts()))) }
+        run { val p = Pair2(); val (m, _) = start(p); p.dialerPins.peers.remove(p.acceptorId); assertFailedClosed("acceptor, absent", noPin, m.handle(bytes(acceptorFrame(p)))) }
+        run { val p = Pair2(); val (m, _) = start(p); p.dialerRevocations.pending.add(p.acceptorId); assertFailedClosed("acceptor, pending", pending, m.handle(bytes(acceptorFrame(p)))) }
+        run { val p = Pair2(); val (m, _) = start(p); val ctx = requested(m.handle(bytes(acceptorFrame(p))))!!.context
+            p.dialerPins.peers.remove(p.acceptorId)
+            assertFailedClosed("signature, absent", noPin, m.handle(MachineEvent.Signature(SignOutcome.Signed(p.dialerSigner.key.sign(ctx))))) }
+        run { val p = Pair2(); val m = signedState(p); p.dialerPins.peers.remove(p.acceptorId); assertFailedClosed("ok, absent", noPin, m.handle(bytes(TlsAuthCodec.encode(TlsAuthFrame.Ok)))) }
+        run { val p = Pair2(); val m = signedState(p); p.dialerRevocations.pending.add(p.acceptorId); assertFailedClosed("ok, pending", pending, m.handle(bytes(TlsAuthCodec.encode(TlsAuthFrame.Ok)))) }
+    }
+
     @Test fun revocationChangedEventClosesTheHandshake() {
         val p = Pair2(); assertEquals(TlsAuthFailure.Permanent(PermanentReason.REVOCATION_PENDING), failure(start(p).first.handle(MachineEvent.RevocationChanged(p.acceptorId))))
     }

@@ -100,6 +100,7 @@ kotlin {
 dependencies {
     implementation(project(":core:discovery"))
     // TLS transport (phase-c-plan.md). Nothing calls it yet. The release floor is Android 12 (API 31) for the app and every module.
+    implementation(project(":core:tls-auth")) // C2.1: the TLS auth ports implemented by TlsAdapters.kt
     implementation(project(":core:tls-transport"))
     implementation("androidx.activity:activity-compose:1.13.0")
     implementation("androidx.compose.material3:material3:1.3.1")
@@ -125,6 +126,12 @@ dependencies {
     // Real org.json implementation for local JVM unit tests - the bundled android.jar stub throws
     // "not mocked" for JSONObject.put/opt* outside instrumented/Robolectric tests.
     testImplementation("org.json:json:20231013")
+}
+
+// C2.7 (K12): the test-only TLS entry points are annotated @TestOnlyTlsApi (a RequiresOptIn at ERROR level). Only the UNIT-TEST compilations opt in, so a production source that
+// calls one does not compile.
+tasks.withType<org.jetbrains.kotlin.gradle.tasks.KotlinCompile>().configureEach {
+    if (name.contains("UnitTest", ignoreCase = true)) compilerOptions.optIn.add("dev.bridgey.android.TestOnlyTlsApi")
 }
 
 tasks.withType<org.gradle.api.tasks.testing.Test>().configureEach {

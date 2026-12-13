@@ -299,6 +299,35 @@ class BridgeySettings internal constructor(private val preferences: SharedPrefer
         return committed && !hasDeviceState(deviceId)
     }
 
+    /** Ids of every device this file holds ANYTHING for, with or without a pin (a pin may be gone while its grants remain). Recovery only. */
+    internal fun allDeviceIds(): Set<String> {
+        val ids = mutableSetOf<String>()
+        preferences.all.keys.forEach { key ->
+            when {
+                key.startsWith("device.") -> ids += key.removePrefix("device.").substringBefore('.')
+                key.startsWith(KEY_LINK_CAPABILITIES_PREFIX) && key.endsWith(KEY_LINK_CAPABILITIES_SUFFIX) -> ids += key.removePrefix(KEY_LINK_CAPABILITIES_PREFIX).removeSuffix(KEY_LINK_CAPABILITIES_SUFFIX)
+            }
+        }
+        ids += preferences.getStringSet(KEY_PHONE_APPS_MACS, null).orEmpty()
+        referenceKeys.forEach { key -> preferences.getString(key, null)?.let { ids += it } }
+        return ids
+    }
+
+    /**
+     * Recovery of the revocation ledger (C2.8, F3): removes EVERY per-device grant, record and routing reference, whether or not a pin still exists for its id, so a device that is
+     * paired again later (under the same id) inherits nothing. One commit; the in-memory state is cleared whatever it returned. True only when a re-read finds nothing left.
+     */
+    @Synchronized
+    internal fun removeAllDeviceState(): Boolean {
+        val editor = preferences.edit()
+        preferences.all.keys.filter { it.startsWith("device.") || (it.startsWith(KEY_LINK_CAPABILITIES_PREFIX) && it.endsWith(KEY_LINK_CAPABILITIES_SUFFIX)) }.forEach { editor.remove(it) }
+        editor.remove(KEY_PHONE_APPS_MACS)
+        referenceKeys.forEach { editor.remove(it) }
+        val committed = editor.commit()
+        mutableState.value = mutableState.value.copy(deviceFeatures = emptyMap(), phoneAppsMacs = emptySet(), legacyFeaturesDeviceId = null, directCallDeviceId = null)
+        return committed && allDeviceIds().isEmpty()
+    }
+
     /** True when the file still holds a grant, record or reference for [deviceId] (verification after [removeDevice]). */
     fun hasDeviceState(deviceId: String): Boolean =
         preferences.all.keys.any { ownsKey(it, deviceId) } ||

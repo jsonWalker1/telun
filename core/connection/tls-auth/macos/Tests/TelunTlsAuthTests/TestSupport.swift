@@ -70,12 +70,17 @@ final class TestSigner: IdentitySigner {
 
 final class TestPins: PinDirectory {
     var peers: [String: PinnedPeer] = [:]
+    /// The store cannot answer now (CR-2): `lookup` says unavailable, as a production adapter does.
+    var unavailable = false
     func pinnedPeer(deviceID: String) -> PinnedPeer? { peers[deviceID] }
+    func lookup(deviceID: String) -> PinLookup { unavailable ? .unavailable : (peers[deviceID].map(PinLookup.pinned) ?? .absent) }
 }
 
 final class TestRevocations: RevocationView {
     var pending: Set<String> = []
+    var unavailable = false
     func isRevocationPending(_ deviceID: String) -> Bool { pending.contains(deviceID) }
+    func status(_ deviceID: String) -> RevocationStatus { unavailable ? .unavailable : (pending.contains(deviceID) ? .pending : .clear) }
 }
 
 /// A scenario: one acceptor device and one dialer device that have pinned each other.

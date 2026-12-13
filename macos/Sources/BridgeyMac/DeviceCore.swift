@@ -130,6 +130,10 @@ final class DeviceRegistry {
     /// Reads the trust state again; true when it is established (e.g. the Keychain became readable).
     @discardableResult
     func retryTrustLoad() -> Bool { trust.retryLoad() }
+
+    /// RECOVERY ONLY (see MacTrustRegistry.recoverLostRevocations): Forget of every device, after a fresh read proved the revocation record lost.
+    @discardableResult
+    func recoverLostRevocations() -> MacTrustRegistry.Recovery { trust.recoverLostRevocations() }
     var devices: [MacTrustedDevice] { trust.devices }
     var presentDeviceIDs: [String] { Array(presence.keys) }
 
@@ -350,11 +354,11 @@ final class PeerSessionManager<Session: AnyObject> {
         let candidate = pending[index]
         var displaced: Session?
         if let existing = entries[deviceID] {
-            let preferredInitiator = min(localDeviceID, deviceID)
-            func initiator(_ initiatedLocally: Bool) -> String { initiatedLocally ? localDeviceID : deviceID }
-            guard existing.phase != .connected,
-                  initiator(candidate.initiatedLocally) == preferredInitiator,
-                  initiator(existing.initiatedLocally) != preferredInitiator else {
+            // The rule is shared with the TLS registry (ConnectionArbitration); for V1 the candidate is never established yet.
+            guard ConnectionArbitration.candidateReplaces(
+                localDeviceID: localDeviceID, remoteDeviceID: deviceID,
+                existing: .init(initiatedLocally: existing.initiatedLocally, established: existing.phase == .connected),
+                candidate: .init(initiatedLocally: candidate.initiatedLocally, established: false)) else {
                 return (.rejectedDuplicate, nil)
             }
             displaced = existing.session

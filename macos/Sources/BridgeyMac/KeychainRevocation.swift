@@ -85,24 +85,41 @@ protocol RevocationStoring: AnyObject {
 }
 
 /// The production store: a second Keychain item next to the trust blob.
+///
+/// FAIL CLOSED (C2.7, K10). "Not found" is ambiguous: a fresh install has no record, but so does an installation whose record was lost (a partial restore, a deleted item). The
+/// store therefore proves it initialized once: a MARKER item (`revocation-expected-v1`) lives in ANOTHER service (the trust blob's), and the record is `unreadable` when the marker
+/// exists but the record does not (and when either cannot be read or the record does not decode). First installation and the upgrade from a build without a marker are the ONE
+/// explicit initialization: the empty (or the legacy) record is adopted, the record is written first and the marker second, so a crash between them heals on the next read
+/// (record present, marker missing: the marker is written). A record that was already lost before this version cannot be detected; every later loss can. Writes are trusted only
+/// when the Keychain reports them stored. The way out of `unreadable` caused by a lost record is `recoverAfterLoss()`, which is never automatic: the lost entries cannot be
+/// reconstructed, so every pin must be removed first (the user pairs again).
 final class KeychainRevocationStore: RevocationStoring {
     private let keychain: KeychainItemAccess
     private let service: String
+    private let markerService: String
     private let account = "revoked-devices-v1"
+    private let markerAccount = "revocation-expected-v1"
 
-    init(service: String, keychain: KeychainItemAccess = SystemKeychainItem()) {
+    init(service: String, markerService: String? = nil, keychain: KeychainItemAccess = SystemKeychainItem()) {
         self.service = service
+        self.markerService = markerService ?? service + ".marker"
         self.keychain = keychain
     }
 
     func read() -> RevocationState {
         switch keychain.read(service: service, account: account) {
-        case .notFound:
-            return .empty
         case .failure:
             return .unreadable
+        case .notFound:
+            switch keychain.read(service: markerService, account: markerAccount) {
+            case .found, .failure: return .unreadable                         // initialized before: the record was lost (or the marker cannot be read)
+            case .notFound:
+                guard store([]), writeMarker() else { return .unreadable }   // first installation or upgrade: the explicit initialization
+                return .empty
+            }
         case let .found(data):
             guard let ids = try? JSONDecoder().decode([String].self, from: data) else { return .unreadable }
+            if case .notFound = keychain.read(service: markerService, account: markerAccount) { _ = writeMarker() }   // a crash left the marker unwritten: heal (best effort)
             return ids.isEmpty ? .empty : .ids(Set(ids))
         }
     }
@@ -124,6 +141,29 @@ final class KeychainRevocationStore: RevocationStoring {
             return remaining.count == ids.count ? true : store(remaining)
         }
     }
+
+    /// What a FRESH read of the two items says (C2.8, F3). Recovery deletes every pin, so it may run only on evidence that the record is genuinely gone: `lost` (the marker says
+    /// it existed and the record is missing, or the record is present but is not a record). A failure to read either item is `transient`: nothing may be destroyed because of it.
+    enum Evidence: Equatable { case lost, transient, readable }
+
+    func evidence() -> Evidence {
+        switch keychain.read(service: service, account: account) {
+        case .failure: return .transient
+        case .notFound:
+            switch keychain.read(service: markerService, account: markerAccount) {
+            case .found: return .lost
+            case .failure: return .transient
+            case .notFound: return .readable                                  // never initialized: an ordinary read initializes it
+            }
+        case let .found(data):
+            return (try? JSONDecoder().decode([String].self, from: data)) == nil ? .lost : .readable
+        }
+    }
+
+    /// The explicit way out of a lost or corrupt record: re-initialize as empty. The CALLER must have removed every pin first (entries that were lost cannot be reconstructed).
+    func recoverAfterLoss() -> Bool { store([]) && writeMarker() }
+
+    private func writeMarker() -> Bool { keychain.write(service: markerService, account: markerAccount, data: Data("1".utf8)) }
 
     private func store(_ ids: Set<String>) -> Bool {
         guard let data = try? JSONEncoder().encode(ids.sorted()) else { return false }

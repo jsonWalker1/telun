@@ -111,6 +111,8 @@ final class TrustLifecycle {
         /// Ends the device's session, if it has one, without a reconnect.
         var endSession: (String) -> Void = { _ in }
         var invalidateQrOffers: () -> Void = {}
+        /// Ends EVERY TLS handshake and session (recovery of the revocation record removes every pin).
+        var endAllTlsSessions: () -> Void = {}
         /// Replaces this Mac's lost key. False when it could not.
         var rotateIdentity: () -> Bool = { true }
         var identityRotationFailed: () -> Void = {}
@@ -200,6 +202,32 @@ final class TrustLifecycle {
             warnings.raise(TrustWarning(kind: .forgetNotStarted(deviceID: deviceID),
                                         message: outcome.message(deviceName: name, productName: productName) ?? ""))
         }
+        reconcileWarnings()
+        effects.refresh()
+        return outcome
+    }
+
+    // MARK: Recovery from a lost revocation record
+
+    /// The explicit recovery (C2.8, F3), with Forget's effects for EVERY device it removed: the QR offer ends, per-device state resets, the V1 and TLS sessions end, and every TLS
+    /// handshake ends. The registry has already moved every trust generation, so the use gate refuses an old session before these effects run. The effects run when pins were
+    /// (or may have been) destroyed, `.completed` or `.failed`; a recovery that destroyed nothing (`.notRecovered`) changes nothing. Not wired to a UI (a product decision).
+    @discardableResult
+    func recoverLostRevocations() -> MacTrustRegistry.Recovery {
+        let outcome = registry.recoverLostRevocations()
+        let removed: Set<String>
+        switch outcome {
+        case .notRecovered: return outcome
+        case let .failed(ids), let .completed(ids): removed = ids
+        }
+        effects.endAllTlsSessions()
+        for id in removed.sorted() {
+            effects.qrDeviceForgotten(id)
+            effects.resetDeviceState(id)
+            effects.endSession(id)
+        }
+        effects.trustedSetChanged()
+        if case .completed = outcome { effects.trustReadable(); effects.runDeferredConsumers() }
         reconcileWarnings()
         effects.refresh()
         return outcome

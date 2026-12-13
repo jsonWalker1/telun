@@ -3,7 +3,11 @@ import Foundation
 // interfaces.md section 5: failure classes and the reconnect decision. A bad signature never creates a permanent state;
 // a permanent state follows only from facts the device itself holds.
 
-public enum TransientReason: Equatable { case network, acceptorClosedSilently, acceptorBudget, keyTemporarilyUnavailable }
+public enum TransientReason: Equatable {
+    case network, acceptorClosedSilently, acceptorBudget, keyTemporarilyUnavailable
+    /// The pin or revocation store could not answer now (CR-2). Fail closed, but retry later: it is not a fact about the peer. Never counts as a key failure.
+    case storeUnavailable
+}
 public enum PermanentReason: Equatable { case noPin, forgotten, revocationPending }
 
 public enum TlsAuthFailure: Equatable {

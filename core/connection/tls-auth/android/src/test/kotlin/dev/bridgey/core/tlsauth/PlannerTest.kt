@@ -37,6 +37,24 @@ class PlannerTest {
         assertEquals(ReconnectDecision.WaitForKeyStateChange, planner.next(TlsAuthFailure.KeyNeedsUserInteraction, 9))
     }
 
+    // CR-2: an unavailable store is retried with the existing backoff, forever, and is never a key failure.
+    @Test fun storeUnavailableIsRetriedWithBackoffAndNeverStops() {
+        val f = TlsAuthFailure.Transient(TransientReason.STORE_UNAVAILABLE)
+        for ((attempt, base) in listOf(0 to 1.0, 1 to 2.0, 2 to 4.0, 5 to 30.0, 40 to 30.0)) {
+            jitter.value = 0.0
+            val d = planner.next(f, attempt) as? ReconnectDecision.Retry ?: return fail("attempt $attempt")
+            assertEquals(base, d.afterSeconds, 1e-9)
+        }
+        repeat(200) { assertTrue("failure ${it + 1} is still retried", planner.next(f, it) is ReconnectDecision.Retry) }
+    }
+
+    @Test fun storeUnavailableDoesNotCountAsAKeyFailure() {
+        val store = TlsAuthFailure.Transient(TransientReason.STORE_UNAVAILABLE); val key = TlsAuthFailure.Transient(TransientReason.KEY_TEMPORARILY_UNAVAILABLE)
+        repeat(20) { planner.next(store, it) }
+        repeat(4) { assertTrue("key failure ${it + 1} is still retried: the store failures did not count", planner.next(key, it) is ReconnectDecision.Retry) }
+        assertEquals(ReconnectDecision.Stop, planner.next(key, 4))
+    }
+
     @Test fun consecutiveKeyFailuresStopTheRetriesUntilTheKeyStateChanges() {
         val f = TlsAuthFailure.Transient(TransientReason.KEY_TEMPORARILY_UNAVAILABLE)
         repeat(4) { assertTrue("failure ${it + 1} is still retried", planner.next(f, it) is ReconnectDecision.Retry) }

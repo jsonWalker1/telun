@@ -24,6 +24,31 @@ class AcceptorMachineTest {
     }
     private fun bytes(d: ByteArray) = MachineEvent.Bytes(d)
 
+    // CR-2: the acceptor stays fail-closed; an unavailable store is refused silently with its own (transient) reason, never as UNPINNED_DIALER or REVOKED.
+    private fun silentReason(a: List<MachineAction>) = (a.single() as MachineAction.CloseSilently).reason
+
+    @Test fun anUnavailableStoreIsRefusedSilentlyBeforeAnythingIsSigned() {
+        for (which in listOf("pin", "revocation")) {
+            val p = Pair2(); val m = start(p)
+            if (which == "pin") p.acceptorPins.unavailable = true else p.acceptorRevocations.unavailable = true
+            val r = m.handle(bytes(hello(dialer = p.dialerId, acceptor = p.acceptorId)))
+            assertTrue(which, isSilentClose(r)); assertEquals(which, LocalReason.STORE_UNAVAILABLE, silentReason(r)); assertEquals("nothing was signed", 0, p.acceptorSigner.calls)
+        }
+        val absent = Pair2(); absent.acceptorPins.peers.remove(absent.dialerId)
+        assertEquals(LocalReason.UNPINNED_DIALER, silentReason(start(absent).handle(bytes(hello(dialer = absent.dialerId, acceptor = absent.acceptorId)))))
+        val pending = Pair2(); pending.acceptorRevocations.pending.add(pending.dialerId)
+        assertEquals(LocalReason.REVOKED, silentReason(start(pending).handle(bytes(hello(dialer = pending.dialerId, acceptor = pending.acceptorId)))))
+    }
+
+    @Test fun anUnavailableStoreBeforeOkNeverSendsOkOrAuthenticates() {
+        for (which in listOf("pin", "revocation")) {
+            val p = Pair2(); val (m, _) = signed(p)
+            if (which == "pin") p.acceptorPins.unavailable = true else p.acceptorRevocations.unavailable = true
+            val r = m.handle(bytes(dialerFrame(p)))
+            assertTrue(which, isSilentClose(r)); assertEquals(which, LocalReason.STORE_UNAVAILABLE, silentReason(r)); assertTrue(noSend(r))
+        }
+    }
+
     @Test fun happyPathSendsExactlyTheExpectedFramesAndAuthenticates() {
         val p = Pair2(); val m = start(p)
         val r1 = m.handle(bytes(hello(dialer = p.dialerId, acceptor = p.acceptorId)))

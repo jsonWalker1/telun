@@ -3,7 +3,9 @@ package dev.bridgey.core.tlsauth
 // interfaces.md section 5: failure classes and the reconnect decision. A bad signature never creates a permanent state;
 // a permanent state follows only from facts the device itself holds.
 
-enum class TransientReason { NETWORK, ACCEPTOR_CLOSED_SILENTLY, ACCEPTOR_BUDGET, KEY_TEMPORARILY_UNAVAILABLE }
+enum class TransientReason { NETWORK, ACCEPTOR_CLOSED_SILENTLY, ACCEPTOR_BUDGET, KEY_TEMPORARILY_UNAVAILABLE,
+    /** The pin or revocation store could not answer now (CR-2). Fail closed, but retry later: it is not a fact about the peer. Never counts as a key failure. */
+    STORE_UNAVAILABLE }
 enum class PermanentReason { NO_PIN, FORGOTTEN, REVOCATION_PENDING }
 
 sealed interface TlsAuthFailure {

@@ -418,6 +418,11 @@ final class PairingCoordinator: ObservableObject {
     /// Warnings about unresolved trust operations (TrustLifecycle). Shown next to the connection status, never
     /// instead of it, whatever the connection state is.
     @Published private(set) var trustWarnings: [TrustWarning] = []
+    /// C2.4: this Mac's identity as the TLS layer sees it (ACTIVE / ROTATING / RECOVERY_REQUIRED). Whatever creates a TlsConnectionRegistry takes `tlsIdentity.liveKeyIfActive` as its
+    /// live identity and builds signers with this lifecycle.
+    let tlsIdentity: TlsIdentityLifecycle
+    /// The TLS connection registry, once something creates one (nil today: no TLS listener or dialer exists yet). Forget and Reset Identity end its sessions.
+    var tlsSessions: TlsSessionTerminating?
     /// Forget, Reset Identity and trust recovery, with this coordinator's side effects injected.
     private lazy var trustLifecycle: TrustLifecycle = {
         var effects = TrustLifecycle.Effects()
@@ -432,11 +437,23 @@ final class PairingCoordinator: ObservableObject {
         }
         effects.resetDeviceState = { [weak self] in self?.resetDeviceState($0) }
         effects.endSession = { [weak self] deviceID in
-            guard let self, let current = peers.session(for: deviceID) else { return }
+            guard let self else { return }
+            // TLS sessions of a forgotten device end in the same step as its V1 session (TlsConnectionRegistry also refuses them at its use gate).
+            tlsSessions?.abort(peer: deviceID)
+            guard let current = peers.session(for: deviceID) else { return }
             endSession(current, scheduleReconnect: false)
         }
         effects.invalidateQrOffers = { [weak self] in self?.qrInvalidate(.identityChanged) }
-        effects.rotateIdentity = { [weak self] in self?.identity.resetForRecovery() ?? false }
+        effects.endAllTlsSessions = { [weak self] in self?.tlsSessions?.abortAll() }
+        effects.rotateIdentity = { [weak self] in
+            guard let self else { return false }
+            // C2.4: the TLS identity lifecycle goes ROTATING first (nothing new is authorized with the old key), every TLS handshake and session ends, the key is replaced, the
+            // new one is verified, and only then is the identity ACTIVE again. A failure ends in RECOVERY_REQUIRED, never back in ACTIVE.
+            return tlsIdentity.rotate(
+                abortSessions: { self.tlsSessions?.abortAll() },
+                replace: { self.identity.resetForRecovery() ? self.identity.tlsIdentityRead() : .unavailable },
+                prove: { key in IdentityProof.roundTrip(publicKey: key) { self.identity.signNonInteractive($0) } }) == .completed
+        }
         effects.identityRotationFailed = { [weak self] in
             guard let self else { return }
             identityRecovery = identity.recoveryReason
@@ -609,7 +626,13 @@ final class PairingCoordinator: ObservableObject {
             notificationHistory = notificationHistoryStore.load()
         }
         identity = local.identity
-        let registry = DeviceRegistry(trust: MacTrustRegistry())
+        // Eager (C2.7, K15): an interrupted rotation is resolved before anything can read the lifecycle, not at first use.
+        let tlsIdentityOwner = local.identity
+        tlsIdentity = TlsIdentityLifecycle(read: { tlsIdentityOwner.tlsIdentityRead() }, store: KeychainRotationStore(),
+                                          prove: { key in IdentityProof.check(publicKey: key) { tlsIdentityOwner.signNonInteractive($0) } })
+        // S-1: the per-device grants are removed inside Forget's durable sequence (before its revocation entry is cleared), not only by a later effect.
+        let registry = DeviceRegistry(trust: MacTrustRegistry(devicePurge: { id in MainActor.assumeIsolated { settings.removeDevice(id) } },
+                                                                        devicesWithState: { MacTrustRegistry.deviceIDsWithGrants(in: .standard) }))   // BridgeySettings reads and writes `.standard`
         self.registry = registry
         peers = PeerSessionManager(localDeviceID: local.deviceID)
         trustedDeviceIDs = registry.trustedDeviceIDs
@@ -3019,6 +3042,7 @@ final class PairingCoordinator: ObservableObject {
         let effects = QrTrustEffects(
             pinWritten: { [unowned self] in qrLockedSession = nil },
             endOtherSessions: { [unowned self, unowned current] id in
+                tlsSessions?.abort(peer: id)   // a pin written or replaced by QR ends the device's TLS sessions too (the trust generation also invalidates them)
                 for other in peers.pendingSessions where other !== current
                     && other.expectedDeviceID.map({ QrPairingResponder.sameUUID($0, id) }) == true {
                     endSession(other, scheduleReconnect: false)

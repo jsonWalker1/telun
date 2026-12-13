@@ -582,15 +582,26 @@ class PairingCoordinator(
     // MULTI-DEVICE CORE (DeviceCore.kt): trust + presence per deviceId and one independent
     // PeerSession per device. Nothing below the routing seam is limited to a single peer.
     // N4: a Forget that has begun and is not verified complete keeps the device untrusted (RevocationLedger).
-    private val revocations = RevocationLedger(context.applicationContext.getSharedPreferences("bridgey.revoked", Context.MODE_PRIVATE))
-    private val registry = DeviceRegistry(
-        AndroidTrustRegistry(
-            context.applicationContext.getSharedPreferences("bridgey.trust", Context.MODE_PRIVATE),
-            revocations,
-        ),
-    )
+    private val trustPrefs = context.applicationContext.getSharedPreferences("bridgey.trust", Context.MODE_PRIVATE)
+    // The marker that proves the ledger file was not lost lives in the trust file, another file (RevocationLedger, C2.3 L4).
+    private val revocations = RevocationLedger(context.applicationContext.getSharedPreferences("bridgey.revoked", Context.MODE_PRIVATE), markerStore = trustPrefs)
+    private val registry = DeviceRegistry(AndroidTrustRegistry(trustPrefs, revocations))
+    /** The TLS connection registry, once something creates one (null today: no TLS listener or dialer exists yet). Forget and Reset identity end its sessions. */
+    @Volatile internal var tlsSessions: TlsSessionTerminating? = null
     /** The pin transactions under one lock (QR pin write, Forget, completion guard); see TrustTransactions. */
     private val trust = TrustTransactions(registry)
+    /**
+     * C2.4/C2.6: this phone's identity as the TLS layer sees it (ACTIVE / ROTATING / UNAVAILABLE / RECOVERY_REQUIRED). Its transitions run under the same trust lock as TLS
+     * registration and Forget. Whatever creates a TlsConnectionRegistry passes this lifecycle in its Environment (mandatory) and builds signers with it.
+     */
+    internal val tlsIdentity = TlsIdentityLifecycle(
+        read = { IdentityReads.of(identity) },
+        transaction = { body -> trust.underLock { body() } },
+        store = PreferencesRotationStore(identityPrefs),
+        onInternalError = { what, t -> android.util.Log.w("Bridgey", "TLS identity: $what: ${t.javaClass.simpleName}") },
+        // After an interrupted rotation the key that is found must sign a fresh challenge again before it can become ACTIVE (F6).
+        prove = { key -> identity?.let { current -> IdentityProof.check(key) { current.signNonInteractive(it) } } ?: IdentityProof.Outcome.UNAVAILABLE },
+    )
     private val peers = PeerSessionManager<Session>(localDeviceId)
     private val mediaActionIdempotency = MediaActionIdempotency(now = SystemClock::elapsedRealtime)
     private val mediaContinuityBle = MediaContinuityBle()
@@ -1074,7 +1085,8 @@ class PairingCoordinator(
 
     fun start() {
         // N4: a Forget interrupted before it was verified complete is finished before anything connects.
-        val unfinished = deviceForget.resumePending().filter { it.value !is DeviceForget.Result.Completed }
+        // S-2: under the trust lock like every other Forget path, so it cannot complete the ledger entry a user's Forget has just begun.
+        val unfinished = resumePendingForgets(trust, deviceForget).filter { it.value !is DeviceForget.Result.Completed }
         unfinished.forEach { (id, _) -> android.util.Log.w("Bridgey", "PAIRING forget still pending peerId=${id.take(8)}") }
         // F-B4: what a restart could not finish is said, not silent. The devices are blocked either way.
         if (unfinished.isNotEmpty()) {
@@ -1303,16 +1315,27 @@ class PairingCoordinator(
                     forget = ::forgetDevice,
                     // A-1: unfinished removals are retried, and a ledger entry that is still there blocks the rotation.
                     finishPending = {
-                        deviceForget.resumePending().filterValues { it !is DeviceForget.Result.Completed }.keys + revocations.pending()
+                        resumePendingForgets(trust, deviceForget).filterValues { it !is DeviceForget.Result.Completed }.keys + revocations.pending()
                     },
                     // F-1: both read the persisted preferences now, not the cached flow; a failed read is "still stored".
                     stillTrusted = { registry.readTrustedIdsFromStore() },
                     hasStoredState = { id -> runCatching { registry.hasStoredState(id) || settings.hasDeviceState(id) }.getOrDefault(true) },
                     rotate = {
-                        runCatching { AndroidKeystoreIdentityKey.reset() }
-                            .onFailure { android.util.Log.w("Bridgey", "IDENTITY reset failed: ${it.javaClass.simpleName}") }
-                            .onSuccess { newKey = it }
-                            .isSuccess
+                        // C2.4: the TLS identity lifecycle goes ROTATING first (nothing new is authorized with the old key, under the trust lock), every TLS handshake and session
+                        // ends, the key is replaced, the new one is verified, and only then is the identity ACTIVE again. A failure ends in RECOVERY_REQUIRED, never back in ACTIVE.
+                        tlsIdentity.rotate(
+                            abortSessions = { tlsSessions?.abortAll() },
+                            // The new key is created and READ, but NOT published here: `identity` is assigned by `publish`, inside the commit, after the lifecycle verified it.
+                            replace = {
+                                runCatching { AndroidKeystoreIdentityKey.reset() }.fold(
+                                    onSuccess = { created -> newKey = created; IdentityReads.of(created) },
+                                    onFailure = { android.util.Log.w("Bridgey", "IDENTITY reset failed: ${it.javaClass.simpleName}"); IdentityRead.Unavailable(it) },
+                                )
+                            },
+                            // The new key must sign a fresh challenge and the signature must verify under its public key BEFORE anything is published.
+                            prove = { key -> newKey?.let { created -> IdentityProof.roundTrip(key) { created.signNonInteractive(it) } } == true },
+                            publish = { identity = newKey },
+                        ) == TlsIdentityLifecycle.Result.COMPLETED
                     },
                 )
                 // Only pairings VERIFIED as removed are listed as "pair again"; the list accumulates over attempts.
@@ -1350,6 +1373,38 @@ class PairingCoordinator(
         mutableDevicesToPairAgain.value = emptyList()
     }
 
+    /**
+     * RECOVERY from an UNKNOWN revocation ledger (C2.7, K9; C2.8, F3): Forget of every device, see [RevocationRecoveryFlow] for the exact steps, order and failure behaviour. Not
+     * wired to any UI (a product decision: it deletes every pairing). Lock order inside: trust lock -> ledger monitor -> trust registry monitor -> settings monitor; the effects run
+     * after the transaction, outside every lock.
+     */
+    internal fun recoverUnknownRevocations(): RevocationRecoveryFlow.Result = recoveryFlow.run()
+
+    private val recoveryFlow: RevocationRecoveryFlow by lazy {
+        RevocationRecoveryFlow(
+            recover = {
+                trust.underLock {
+                    var ids = emptySet<String>()
+                    var destroyed = false
+                    val completed = revocations.recover {
+                        ids = registry.allStoredIdsForRecovery() + settings.allDeviceIds()
+                        destroyed = true
+                        val pinsGone = registry.removeAllStoredForRecovery()
+                        val stateGone = settings.removeAllDeviceState()
+                        pinsGone && stateGone
+                    }
+                    RevocationRecoveryFlow.Attempt(completed, destroyed, ids)
+                }
+            },
+            effects = RevocationRecoveryFlow.Effects(
+                endAllTlsSessions = { tlsSessions?.abortAll() },
+                cancelQrRepair = forgetEffects.cancelQrRepair,
+                resetDeviceState = ::resetDeviceState,
+                endSession = forgetEffects.endSession,
+            ),
+        )
+    }
+
     fun forget(deviceId: String) { forgetDevice(deviceId) }
 
     /** Forget with its result, for the one caller that must not go on when a pairing could not be removed. */
@@ -1364,20 +1419,24 @@ class PairingCoordinator(
      * the device again), the stores are cleaned and re-read, and the outcome is reported. The device's other state,
      * its QR repair and its session are touched only when the Forget took effect (F-B2, see [ForgetFlow]).
      */
-    private val forgetFlow: ForgetFlow by lazy {
-        ForgetFlow(
-            forget = { id -> trust.underLock { deviceForget.forget(id) } },
-            effects = ForgetFlow.Effects(
-                cancelQrRepair = { id ->
-                    // QR R6: Forget of a repair target ends that scan.
-                    if ((qrMode as? QrScanMode.Repair)?.target?.let { QrPairingInitiator.sameUuid(it, id) } == true) {
-                        cancelQr(QrPhoneState.Failed(QrPhoneOutcome.CANCELLED))
-                    }
-                },
-                resetDeviceState = ::resetDeviceState,
-                endSession = { id -> peers.session(id)?.let { endSession(it, Reconnect.NONE) } },
-                report = ::reportForget,
-            ),
+    private val forgetFlow: ForgetFlow by lazy { ForgetFlow(forget = { id -> trust.underLock { deviceForget.forget(id) } }, effects = forgetEffects) }
+
+    /** The effects of Forget, shared with the recovery of the revocation ledger (which is Forget of every device). */
+    private val forgetEffects: ForgetFlow.Effects by lazy {
+        ForgetFlow.Effects(
+            cancelQrRepair = { id ->
+                // QR R6: Forget of a repair target ends that scan.
+                if ((qrMode as? QrScanMode.Repair)?.target?.let { QrPairingInitiator.sameUuid(it, id) } == true) {
+                    cancelQr(QrPhoneState.Failed(QrPhoneOutcome.CANCELLED))
+                }
+            },
+            resetDeviceState = ::resetDeviceState,
+            endSession = { id ->
+                // TLS sessions of a forgotten device end in the same step as its V1 session (TlsConnectionRegistry also refuses them at its use gate).
+                tlsSessions?.abort(id)
+                peers.session(id)?.let { endSession(it, Reconnect.NONE) }
+            },
+            report = ::reportForget,
         )
     }
 
@@ -4761,6 +4820,7 @@ class PairingCoordinator(
             }
             override fun endSessionsOf(deviceId: String) {
                 // §7.2 in the same step, before M6: no older session of this Mac continues against the new pin.
+                tlsSessions?.abort(deviceId)   // its TLS sessions too (the trust generation also invalidates them)
                 peers.session(deviceId)?.let { endSession(it, Reconnect.NONE) }
                 peers.pendingSessions().filter { it.expectedDeviceId?.let { e -> QrPairingInitiator.sameUuid(e, deviceId) } == true }
                     .forEach { endSession(it, Reconnect.NONE) }
@@ -5555,6 +5615,13 @@ internal data class Message(
         }
     }
 }
+
+/**
+ * S-2: finishing the Forgets that began and were not verified complete runs under the trust lock, like a user's Forget. Without it this could complete (and remove) the ledger entry
+ * a user's Forget has just begun for the same device, and a crash after that would leave the device trusted although Forget was pressed. Extracted so a JVM test can drive it.
+ */
+internal fun resumePendingForgets(trust: TrustTransactions, deviceForget: DeviceForget): Map<String, DeviceForget.Result> =
+    trust.underLock { deviceForget.resumePending() }
 
 internal object Crypto {
     data class PairingMaterial(val code: String, val key: ByteArray)

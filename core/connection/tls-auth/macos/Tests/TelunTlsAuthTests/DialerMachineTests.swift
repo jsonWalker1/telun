@@ -143,6 +143,71 @@ final class DialerMachineTests: XCTestCase {
         XCTAssertEqual(closeFailure(m.handle(.revocationChanged(deviceID: p.acceptorID))), .permanent(.revocationPending))
     }
 
+    // TA-2: the last look before authenticated.
+    func testARevocationAppearingBetweenTheSignatureAndOkNeverAuthenticates() {
+        let p = Pair(); var m = signedState(p); p.dialerRevocations.pending = [p.acceptorID]
+        let r = m.handle(.bytes(TlsAuthCodec.encode(.ok)))
+        XCTAssertTrue(actionsContain(r) { if case .close(.permanent(.revocationPending)) = $0 { return true } else { return false } })
+        XCTAssertFalse(actionsContain(r) { if case .authenticated = $0 { return true } else { return false } })
+    }
+
+    func testAPinRemovedOrReplacedBetweenTheSignatureAndOkNeverAuthenticates() {
+        for replace in [false, true] {
+            let p = Pair(); var m = signedState(p)
+            if replace { p.dialerPins.peers[p.acceptorID] = PinnedPeer(deviceID: p.acceptorID, identityKey: TestSigner().publicKey) } else { p.dialerPins.peers[p.acceptorID] = nil }
+            let r = m.handle(.bytes(TlsAuthCodec.encode(.ok)))
+            XCTAssertTrue(actionsContain(r) { if case .close(.permanent(.noPin)) = $0 { return true } else { return false } }, "replace=\(replace)")
+            XCTAssertFalse(actionsContain(r) { if case .authenticated = $0 { return true } else { return false } })
+        }
+    }
+
+    // CR-2: an unavailable store fails CLOSED (nothing is sent, signed or authenticated) but is TRANSIENT; only absent and pending are permanent.
+    private func assertFailedClosed(_ name: String, _ expected: TlsAuthFailure, _ r: [MachineAction], file: StaticString = #filePath, line: UInt = #line) {
+        XCTAssertEqual(closeFailure(r), expected, name, file: file, line: line)
+        XCTAssertFalse(actionsContain(r) {
+            switch $0 { case .send, .requestSignature, .authenticated: return true; default: return false }
+        }, "\(name): nothing is sent, signed or authenticated", file: file, line: line)
+    }
+
+    func testAnUnavailableStoreFailsClosedAsTransientAtEveryDecisionPoint() {
+        let unavailable = TlsAuthFailure.transient(.storeUnavailable)
+        // (1) before dialing: the revocation record
+        do { let p = Pair(); p.dialerRevocations.unavailable = true
+            var m = DialerMachine(environment: p.dialerEnvironment, intendedAcceptorID: p.acceptorID)
+            assertFailedClosed("tls ready", unavailable, m.handle(.tlsReady(p.dialerFacts()))) }
+        // (2) on auth_acceptor: the pin, then the revocation record
+        do { let p = Pair(); var (m, _) = start(p); p.dialerPins.unavailable = true
+            assertFailedClosed("acceptor, pin", unavailable, m.handle(.bytes(acceptorFrame(p)))) }
+        do { let p = Pair(); var (m, _) = start(p); p.dialerRevocations.unavailable = true
+            assertFailedClosed("acceptor, revocation", unavailable, m.handle(.bytes(acceptorFrame(p)))) }
+        // (3) after the signature: the revocation record, then the pin
+        for which in ["revocation", "pin"] {
+            let p = Pair(); var (m, _) = start(p); let ctx = requested(m.handle(.bytes(acceptorFrame(p))))!.0
+            if which == "pin" { p.dialerPins.unavailable = true } else { p.dialerRevocations.unavailable = true }
+            assertFailedClosed("signature, \(which)", unavailable, m.handle(.signature(.signed(der: try! p.dialerSigner.key.signature(for: ctx).derRepresentation))))
+        }
+        // (4) at ok (TA-2): the last look before authenticated
+        for which in ["revocation", "pin"] {
+            let p = Pair(); var m = signedState(p)
+            if which == "pin" { p.dialerPins.unavailable = true } else { p.dialerRevocations.unavailable = true }
+            assertFailedClosed("ok, \(which)", unavailable, m.handle(.bytes(TlsAuthCodec.encode(.ok))))
+        }
+    }
+
+    func testAnAbsentPinAndAPendingRevocationRemainPermanentAtEveryDecisionPoint() {
+        let noPin = TlsAuthFailure.permanent(.noPin), pending = TlsAuthFailure.permanent(.revocationPending)
+        do { let p = Pair(); p.dialerRevocations.pending = [p.acceptorID]
+            var m = DialerMachine(environment: p.dialerEnvironment, intendedAcceptorID: p.acceptorID)
+            assertFailedClosed("tls ready", pending, m.handle(.tlsReady(p.dialerFacts()))) }
+        do { let p = Pair(); var (m, _) = start(p); p.dialerPins.peers[p.acceptorID] = nil; assertFailedClosed("acceptor, absent", noPin, m.handle(.bytes(acceptorFrame(p)))) }
+        do { let p = Pair(); var (m, _) = start(p); p.dialerRevocations.pending = [p.acceptorID]; assertFailedClosed("acceptor, pending", pending, m.handle(.bytes(acceptorFrame(p)))) }
+        do { let p = Pair(); var (m, _) = start(p); let ctx = requested(m.handle(.bytes(acceptorFrame(p))))!.0
+            p.dialerPins.peers[p.acceptorID] = nil
+            assertFailedClosed("signature, absent", noPin, m.handle(.signature(.signed(der: try! p.dialerSigner.key.signature(for: ctx).derRepresentation)))) }
+        do { let p = Pair(); var m = signedState(p); p.dialerPins.peers[p.acceptorID] = nil; assertFailedClosed("ok, absent", noPin, m.handle(.bytes(TlsAuthCodec.encode(.ok)))) }
+        do { let p = Pair(); var m = signedState(p); p.dialerRevocations.pending = [p.acceptorID]; assertFailedClosed("ok, pending", pending, m.handle(.bytes(TlsAuthCodec.encode(.ok)))) }
+    }
+
     func testBytesInTheSameReadAfterOkAreLeftoverForTheApplication() {
         let p = Pair()
         var m = signedState(p)

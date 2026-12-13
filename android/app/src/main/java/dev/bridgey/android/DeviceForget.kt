@@ -99,6 +99,48 @@ internal class ForgetFlow(
 }
 
 /**
+ * Recovery from an UNKNOWN revocation ledger, with Forget's effects for EVERY device it removed (C2.8, F3). It is never a weaker Forget:
+ *  1. inside the trust transaction (serialized with Forget, registration and Reset Identity): every pin and every per-device grant, record and reference is removed FIRST (the
+ *     lost ledger entries may have named any of them), the trust generation of each affected device moves, and only then is the ledger re-initialized as empty (LINEARIZATION POINT:
+ *     the ledger becomes Known). A failure at any step leaves it UNKNOWN: fail-closed, and the call can be repeated (idempotent);
+ *  2. OUTSIDE every lock: every TLS handshake and session ends, and for each removed device its QR repair ends, its other state resets and its V1 session ends. Each effect is
+ *     isolated, so one that throws cannot skip the others. The effects run whenever pins were (or may have been) destroyed, `Completed` or `Failed`.
+ * Not wired to any UI: offering it is a product decision (it deletes every pairing). `NotNeeded` means the ledger was already known: nothing was changed.
+ */
+internal class RevocationRecoveryFlow(
+    private val recover: () -> Attempt,
+    private val effects: Effects,
+) {
+    /** What the transaction did: `destroyed` is true when a destructive step ran; `completed` when the ledger is known again. */
+    class Attempt(val completed: Boolean, val destroyed: Boolean, val removedIds: Set<String>)
+
+    class Effects(
+        val endAllTlsSessions: () -> Unit,
+        val cancelQrRepair: (String) -> Unit,
+        val resetDeviceState: (String) -> Unit,
+        val endSession: (String) -> Unit,
+    )
+
+    sealed interface Result {
+        data object NotNeeded : Result
+        data class Completed(val removedIds: Set<String>) : Result
+        data class Failed(val removedIds: Set<String>) : Result
+    }
+
+    fun run(): Result {
+        val attempt = recover()
+        if (!attempt.destroyed) return if (attempt.completed) Result.NotNeeded else Result.Failed(emptySet())
+        runCatching { effects.endAllTlsSessions() }
+        for (id in attempt.removedIds.sorted()) {
+            runCatching { effects.cancelQrRepair(id) }
+            runCatching { effects.resetDeviceState(id) }
+            runCatching { effects.endSession(id) }
+        }
+        return if (attempt.completed) Result.Completed(attempt.removedIds) else Result.Failed(attempt.removedIds)
+    }
+}
+
+/**
  * Reset identity (M1, Android). The identity key is replaced only after EVERY pairing was removed and verified,
  * never before: a pairing that could not be removed stops the whole operation with the key unchanged and no
  * new key presented to anyone. The registry is read first (the ids to remove are a snapshot taken before

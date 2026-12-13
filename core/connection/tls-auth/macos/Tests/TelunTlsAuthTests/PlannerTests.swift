@@ -9,6 +9,23 @@ final class PlannerTests: XCTestCase {
     }
     private let endpointA = Endpoint(address: .ipv4([192, 168, 0, 1]), port: 42900)
 
+    // CR-2: an unavailable store is retried with the existing backoff, forever, and is never a key failure.
+    func testStoreUnavailableIsRetriedWithBackoffAndNeverStops() {
+        let (planner, _, jitter) = make(); jitter.value = 0
+        for (attempt, base) in [(0, 1.0), (1, 2), (2, 4), (5, 30), (40, 30)] as [(Int, Double)] {
+            guard case .retry(let delay) = planner.next(after: .transient(.storeUnavailable), attempt: attempt) else { return XCTFail("attempt \(attempt)") }
+            XCTAssertEqual(delay, base, accuracy: 1e-9)
+        }
+        for attempt in 0..<200 { guard case .retry = planner.next(after: .transient(.storeUnavailable), attempt: attempt) else { return XCTFail("failure \(attempt + 1) stopped") } }
+    }
+
+    func testStoreUnavailableDoesNotCountAsAKeyFailure() {
+        let (planner, _, _) = make()
+        for attempt in 0..<20 { _ = planner.next(after: .transient(.storeUnavailable), attempt: attempt) }
+        for attempt in 0..<4 { guard case .retry = planner.next(after: .transient(.keyTemporarilyUnavailable), attempt: attempt) else { return XCTFail("key failure \(attempt + 1) stopped early") } }
+        XCTAssertEqual(planner.next(after: .transient(.keyTemporarilyUnavailable), attempt: 4), .stop)
+    }
+
     func testTransientFailuresRetryWithTheExistingBackoffAndBoundedJitter() {
         let (planner, _, jitter) = make()
         for (attempt, base) in [(0, 1.0), (1, 2), (2, 4), (3, 8), (4, 16), (5, 30), (12, 30), (40, 30)] as [(Int, Double)] {

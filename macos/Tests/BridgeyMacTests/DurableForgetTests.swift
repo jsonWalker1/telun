@@ -167,4 +167,143 @@ final class DurableForgetTests: XCTestCase {
         keys.forEach { XCTAssertNil(defaults.object(forKey: $0), $0) }
         XCTAssertEqual(defaults.object(forKey: otherKey) as? Bool, true)
     }
+
+    // MARK: - S-1: the per-device grants are part of the durable sequence (the entry stays until they are gone)
+
+    /// A revocation store that can fail, and that is scripted to be unreadable.
+    private final class FailingRevocations: RevocationStoring {
+        private(set) var entries: Set<String> = []
+        var failBegin = false, failComplete = false, unreadable = false
+        func read() -> RevocationState { unreadable ? .unreadable : (entries.isEmpty ? .empty : .ids(entries)) }
+        func begin(_ deviceID: String) -> Bool { if failBegin { return false }; entries.insert(deviceID); return true }
+        func complete(_ deviceID: String) -> Bool {
+            if failComplete { return false }
+            entries = entries.filter { !MacTrustRegistry.sameDevice($0, deviceID) }
+            return true
+        }
+    }
+
+    /// Records each purge with the revocation entries that existed at that moment (the ORDER is what matters).
+    private final class PurgeLog {
+        private(set) var calls: [(id: String, entriesThen: Set<String>)] = []
+        let revocations: FailingRevocations
+        init(_ revocations: FailingRevocations) { self.revocations = revocations }
+        func purge(_ id: String) { calls.append((id, revocations.entries)) }
+        var ids: [String] { calls.map(\.id) }
+    }
+
+    private func registry(_ service: String, _ revocations: FailingRevocations, _ log: PurgeLog?, persist: ((Data) -> Bool)? = nil) -> MacTrustRegistry {
+        MacTrustRegistry(service: service, migrating: [], persist: persist, revocations: revocations, devicePurge: log.map { l in { l.purge($0) } })
+    }
+
+    func testForgetPurgesTheGrantsWhileTheRevocationEntryStillExists() {
+        let service = newService(), revocations = FailingRevocations(), log = PurgeLog(revocations)
+        let id = UUID().uuidString.lowercased()
+        let registry = registry(service, revocations, log)
+        defer { registry.deleteStorageForTesting() }
+        pin(registry, id, keyA, "Pixel")
+
+        XCTAssertEqual(registry.forget(deviceID: id), .completed)
+        XCTAssertEqual(log.ids, [id])
+        XCTAssertEqual(log.calls.first?.entriesThen, [id], "the entry is cleared only AFTER the grants are gone")
+        XCTAssertTrue(revocations.entries.isEmpty)
+    }
+
+    func testCrashAfterTheEntryWasRecordedIsFinishedAtTheNextLaunchGrantsIncluded() {
+        let service = newService(), revocations = FailingRevocations(), log = PurgeLog(revocations)
+        let id = UUID().uuidString.lowercased()
+        let first = registry(service, revocations, nil)
+        defer { first.deleteStorageForTesting() }
+        pin(first, id, keyA, "Pixel")
+        XCTAssertTrue(revocations.begin(id))                                    // the process dies right here: nothing else ran
+
+        let restarted = registry(service, revocations, log)
+        XCTAssertNil(restarted.identityKey(for: id))
+        XCTAssertTrue(restarted.deviceIDs.isEmpty)
+        XCTAssertEqual(log.ids, [id], "the launch finishes the Forget, grants included")
+        XCTAssertTrue(revocations.entries.isEmpty)
+    }
+
+    func testCrashAfterThePinWasRemovedBeforeTheGrantsWereDoesNotLeaveGrantsToTheNextPairing() {
+        let service = newService(), revocations = FailingRevocations(), log = PurgeLog(revocations)
+        let id = UUID().uuidString.lowercased()
+        let first = registry(service, revocations, nil)                        // this process never reaches the purge (it died)
+        defer { first.deleteStorageForTesting() }
+        pin(first, id, keyA, "Pixel")
+        revocations.failComplete = true                                         // from here the entry can no longer be cleared: the same state a crash leaves
+        XCTAssertEqual(first.forget(deviceID: id), .incomplete)
+        XCTAssertEqual(revocations.entries, [id], "the entry survives: it is what finishes the job")
+
+        revocations.failComplete = false
+        let restarted = registry(service, revocations, log)
+        XCTAssertEqual(log.ids, [id], "the grants are removed at the next launch, BEFORE the device can be paired again")
+        XCTAssertTrue(revocations.entries.isEmpty)
+        XCTAssertEqual(restarted.replacePin(deviceID: id, expected: .absent, identityKey: keyA, name: "Pixel", verifiedPlatform: "android", at: Date()),
+                       .created(deviceID: id))
+    }
+
+    func testCrashAfterTheGrantsWereRemovedBeforeTheEntryWasClearedRepeatsTheStepSafely() {
+        let service = newService(), revocations = FailingRevocations(), log = PurgeLog(revocations)
+        let id = UUID().uuidString.lowercased()
+        let first = registry(service, revocations, log)
+        defer { first.deleteStorageForTesting() }
+        pin(first, id, keyA, "Pixel")
+        revocations.failComplete = true
+        XCTAssertEqual(first.forget(deviceID: id), .incomplete)
+        XCTAssertEqual(log.ids, [id], "the grants were already removed when the entry could not be cleared")
+
+        revocations.failComplete = false
+        _ = registry(service, revocations, log)
+        XCTAssertEqual(log.ids, [id, id], "idempotent: the step runs again and the entry is then cleared")
+        XCTAssertTrue(revocations.entries.isEmpty)
+    }
+
+    func testAForgetThatCouldNotBeRecordedChangesAndPurgesNothing() {
+        let service = newService(), revocations = FailingRevocations(), log = PurgeLog(revocations)
+        let id = UUID().uuidString.lowercased()
+        let registry = registry(service, revocations, log)
+        defer { registry.deleteStorageForTesting() }
+        pin(registry, id, keyA, "Pixel")
+        revocations.failBegin = true
+        XCTAssertEqual(registry.forget(deviceID: id), .notStarted)
+        XCTAssertTrue(log.ids.isEmpty, "refused: the device keeps its pin AND its grants")
+        XCTAssertEqual(registry.identityKey(for: id), keyA)
+    }
+
+    func testAFailedKeychainWriteDoesNotPurgeYetTheNextLaunchFinishesEverything() {
+        let service = newService(), revocations = FailingRevocations(), log = PurgeLog(revocations)
+        let id = UUID().uuidString.lowercased()
+        let first = registry(service, revocations, nil)
+        defer { first.deleteStorageForTesting() }
+        pin(first, id, keyA, "Pixel")
+
+        let failing = registry(service, revocations, log, persist: { _ in false })
+        XCTAssertEqual(failing.forget(deviceID: id), .incomplete)
+        XCTAssertTrue(log.ids.isEmpty, "the pin could not be removed: the grants are kept with it, the entry blocks the device")
+        XCTAssertEqual(revocations.entries, [id])
+
+        _ = registry(service, revocations, log)                                // a transient failure is not permanent: the next launch completes
+        XCTAssertEqual(log.ids, [id])
+        XCTAssertTrue(revocations.entries.isEmpty)
+    }
+
+    func testAnUnreadableRevocationRecordPurgesNothingAndNothingIsLostOnceItReadsAgain() {
+        let service = newService(), revocations = FailingRevocations(), log = PurgeLog(revocations)
+        let id = UUID().uuidString.lowercased()
+        let first = registry(service, revocations, nil)
+        defer { first.deleteStorageForTesting() }
+        pin(first, id, keyA, "Pixel")
+        XCTAssertTrue(revocations.begin(id))
+
+        revocations.unreadable = true                                           // a transient read failure at launch
+        let locked = registry(service, revocations, log)
+        XCTAssertEqual(locked.lock, .revocationsUnreadable)
+        XCTAssertNil(locked.identityKey(for: id), "fail closed")
+        XCTAssertTrue(log.ids.isEmpty, "unknown is not 'forgotten': nothing is deleted on a guess")
+
+        revocations.unreadable = false
+        _ = registry(service, revocations, log)
+        XCTAssertEqual(log.ids, [id], "when the record reads again the pending Forget is finished")
+        XCTAssertTrue(revocations.entries.isEmpty)
+    }
 }

@@ -111,13 +111,29 @@ internal class AndroidTrustRegistry(
     /** True while the device's Forget has begun and is not verified complete (N4). */
     fun isRevocationPending(deviceId: String): Boolean = revocations?.isPending(deviceId) == true
 
+    // TRUST GENERATION (C2.2, M2). A per-device counter that moves on EVERY change of what the device is trusted with: a pin created, a pin whose key differs, a Forget
+    // (remove), a replacement by QR. It never moves for a refresh with the same key or for metadata. A TLS session captures the value when it is registered and is valid
+    // only while it is unchanged, so A -> B -> A, or Forget and a new pairing with the same key, cannot make a stale session valid again, whatever hooks ran or did not run.
+    // The counter is bumped AFTER the write (a reader that sees the new pin but the old counter is invalidated by the later bump: fail closed).
+    private val trustClock = java.util.concurrent.atomic.AtomicLong(1)
+    private val trustEpoch = trustClock.get()
+    private val trustChangedAt = java.util.concurrent.ConcurrentHashMap<String, Long>()
+
+    fun trustGeneration(deviceId: String): Long = maxOf(trustEpoch, trustChangedAt[deviceId.lowercase()] ?: 0L)
+
+    private fun noteTrustChange(deviceId: String) {
+        trustChangedAt[deviceId.lowercase()] = trustClock.incrementAndGet()
+    }
+
     @Synchronized
     fun save(deviceId: String, name: String, identityKey: String) {
         if (isRevocationPending(deviceId)) return
+        val keyChanged = preferences.getString("peer.$deviceId.identityKey", null) != identityKey
         preferences.edit()
             .putString("peer.$deviceId.name", name)
             .putString("peer.$deviceId.identityKey", identityKey)
             .apply()
+        if (keyChanged) noteTrustChange(deviceId)
         publish()
     }
 
@@ -146,6 +162,7 @@ internal class AndroidTrustRegistry(
         val editor = preferences.edit()
         preferences.all.keys.filter { ownedBy(it, deviceId) }.forEach { editor.remove(it) }
         val committed = editor.commit()
+        noteTrustChange(deviceId)                       // whatever the commit did: nothing trusted before a Forget stays valid after it
         publish()
         return committed && preferences.all.keys.none { ownedBy(it, deviceId) }
     }
@@ -156,7 +173,26 @@ internal class AndroidTrustRegistry(
      * are excluded (they are hidden and are checked through the ledger); unsupported ids are NOT skipped. Null when
      * the read failed: the caller must fail closed.
      */
-    fun readTrustedIdsFromStore(): Set<String>? = runCatching { loadIds() }.getOrNull()
+    fun readTrustedIdsFromStore(): Set<String>? = if (revocations?.isKnown == false) null else runCatching { loadIds() }.getOrNull()   // an UNKNOWN ledger hides every pin: nothing can be concluded (C2.7, K9)
+
+    /**
+     * RECOVERY ONLY (C2.7, K9; C2.8, F3): removes EVERY stored pin and all its metadata, hidden ones included (ids are read from the raw keys, not from the filtered list), in one
+     * commit, and reports true only when a re-read finds nothing left. The trust generation of every affected device moves WHATEVER the commit returned (like [remove]): a TLS
+     * session captured before is invalid at its next use. The caller runs it inside the trust transaction and only for [RevocationLedger.recover].
+     */
+    @Synchronized
+    fun removeAllStoredForRecovery(): Boolean {
+        val keys = preferences.all.keys.filter { it.startsWith("peer.") }
+        val editor = preferences.edit()
+        keys.forEach { editor.remove(it) }
+        val committed = editor.commit()
+        keys.map { it.removePrefix("peer.").substringBefore('.') }.toSet().forEach { noteTrustChange(it) }
+        publish()
+        return committed && preferences.all.keys.none { it.startsWith("peer.") }
+    }
+
+    /** Ids of every stored pin, including hidden ones (recovery needs them to clear the per-device settings). */
+    fun allStoredIdsForRecovery(): Set<String> = preferences.all.keys.filter { it.startsWith("peer.") }.map { it.removePrefix("peer.").substringBefore('.') }.toSet()
 
     /** True when any `peer.<id>.*` key of the device is still stored (verification after [remove]). */
     fun hasStoredState(deviceId: String): Boolean = preferences.all.keys.any { ownedBy(it, deviceId) }
@@ -218,6 +254,7 @@ internal class AndroidTrustRegistry(
                 }
             }.commit()
         }
+        if (!stored || result !is PinWriteResult.Refreshed) noteTrustChange(id)   // a refresh with the same key keeps sessions valid
         publish()
         return if (stored) result else PinWriteResult.Failed
     }
@@ -294,6 +331,10 @@ internal class DeviceRegistry(private val trust: AndroidTrustRegistry) {
     fun forget(deviceId: String): Boolean = trust.remove(deviceId)
 
     fun hasStoredState(deviceId: String): Boolean = trust.hasStoredState(deviceId)
+
+    /** RECOVERY ONLY (see AndroidTrustRegistry). */
+    fun allStoredIdsForRecovery(): Set<String> = trust.allStoredIdsForRecovery()
+    fun removeAllStoredForRecovery(): Boolean = trust.removeAllStoredForRecovery()
 
     /** The trusted ids read from the persisted store now (not the cache); null if that read failed. */
     fun readTrustedIdsFromStore(): Set<String>? = trust.readTrustedIdsFromStore()
@@ -378,11 +419,12 @@ internal class PeerSessionManager<S : Any>(val localDeviceId: String) {
         val candidate = pending[index]
         var displaced: S? = null
         entries[deviceId]?.let { existing ->
-            val preferredInitiator = minOf(localDeviceId, deviceId)
-            fun initiator(initiatedLocally: Boolean) = if (initiatedLocally) localDeviceId else deviceId
-            if (existing.phase == PeerSessionPhase.CONNECTED ||
-                initiator(candidate.initiatedLocally) != preferredInitiator ||
-                initiator(existing.initiatedLocally) == preferredInitiator
+            // The rule is shared with the TLS registry (ConnectionArbitration); for V1 the candidate is never established yet.
+            if (!ConnectionArbitration.candidateReplaces(
+                    localDeviceId, deviceId,
+                    existing = ConnectionArbitration.Side(existing.initiatedLocally, established = existing.phase == PeerSessionPhase.CONNECTED),
+                    candidate = ConnectionArbitration.Side(candidate.initiatedLocally, established = false),
+                )
             ) {
                 return IdentifyOutcome(PeerIdentifyResult.REJECTED_DUPLICATE, null)
             }

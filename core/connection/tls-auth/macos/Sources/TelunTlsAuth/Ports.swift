@@ -22,10 +22,45 @@ public struct PinnedPeer: Equatable {
     public init(deviceID: String, identityKey: Data) { self.deviceID = deviceID; self.identityKey = identityKey }
 }
 
+/// The answer of a pin lookup. `unavailable` means the store could not answer NOW (a timeout, an unreadable record): it is NOT evidence that the device is not pinned.
+public enum PinLookup: Equatable {
+    case pinned(PinnedPeer)
+    /// The store answered: the device is not pinned (or is blocked, or its stored key is invalid). A fact the device itself holds.
+    case absent
+    case unavailable
+}
+
+/// The answer of a revocation read. `unavailable` is a transient read problem; `pending` is a recorded Forget (or a record known to be lost); `clear` only after a successful read.
+public enum RevocationStatus: Equatable { case clear, pending, unavailable }
+
 /// Byte-exact lookup; nil when the device is not pinned or is blocked.
-public protocol PinDirectory { func pinnedPeer(deviceID: String) -> PinnedPeer? }
+///
+/// COMPATIBILITY (CR-2): `lookup` is what the core calls. Its DEFAULT derives it from `pinnedPeer`, which can only say pinned or absent: it can NEVER report `unavailable`, so a
+/// storage problem would be taken for an absent pin (a permanent failure). The default exists for test doubles only. A PRODUCTION adapter MUST implement `lookup` itself and
+/// return true from `reportsStoreUnavailability`; the adapters' tests assert it. (A protocol extension default cannot be detected at run time, hence the explicit flag.)
+public protocol PinDirectory {
+    func pinnedPeer(deviceID: String) -> PinnedPeer?
+    func lookup(deviceID: String) -> PinLookup
+    var reportsStoreUnavailability: Bool { get }
+}
+public extension PinDirectory {
+    func lookup(deviceID: String) -> PinLookup { pinnedPeer(deviceID: deviceID).map(PinLookup.pinned) ?? .absent }
+    var reportsStoreUnavailability: Bool { false }
+}
+
 /// Durable Forget: read at every decision point, never cached.
-public protocol RevocationView { func isRevocationPending(_ deviceID: String) -> Bool }
+///
+/// COMPATIBILITY (CR-2): `status` is what the core calls. Its DEFAULT derives it from `isRevocationPending` (pending or clear only, never `unavailable`): for test doubles only.
+/// A PRODUCTION adapter MUST implement `status` itself and return true from `reportsStoreUnavailability`.
+public protocol RevocationView {
+    func isRevocationPending(_ deviceID: String) -> Bool
+    func status(_ deviceID: String) -> RevocationStatus
+    var reportsStoreUnavailability: Bool { get }
+}
+public extension RevocationView {
+    func status(_ deviceID: String) -> RevocationStatus { isRevocationPending(deviceID) ? .pending : .clear }
+    var reportsStoreUnavailability: Bool { false }
+}
 
 public enum SignInteraction: Equatable { case forbidden, allowed }
 public enum TemporaryKeyReason: Equatable { case keyStoreLocked, hardwareBusy, notYetAvailable }

@@ -60,6 +60,34 @@ final class AcceptorMachineTests: XCTestCase {
         }
     }
 
+    // CR-2: the acceptor stays fail-closed; an unavailable store is refused silently with its own (transient) reason, never as unpinnedDialer or revoked.
+    private func silentReason(_ actions: [MachineAction]) -> LocalReason? {
+        guard actions.count == 1, case let .closeSilently(reason, _) = actions[0] else { return nil }
+        return reason
+    }
+
+    func testAnUnavailableStoreIsRefusedSilentlyBeforeAnythingIsSigned() {
+        for which in ["pin", "revocation"] {
+            let p = Pair(); var m = start(p)
+            if which == "pin" { p.acceptorPins.unavailable = true } else { p.acceptorRevocations.unavailable = true }
+            let r = m.handle(.bytes(hello(dialer: p.dialerID, acceptor: p.acceptorID)))
+            XCTAssertEqual(silentReason(r), .storeUnavailable, which); XCTAssertEqual(p.acceptorSigner.calls, 0, "nothing was signed")
+        }
+        let absent = Pair(); absent.acceptorPins.peers[absent.dialerID] = nil
+        var m1 = start(absent); XCTAssertEqual(silentReason(m1.handle(.bytes(hello(dialer: absent.dialerID, acceptor: absent.acceptorID)))), .unpinnedDialer)
+        let pending = Pair(); pending.acceptorRevocations.pending = [pending.dialerID]
+        var m2 = start(pending); XCTAssertEqual(silentReason(m2.handle(.bytes(hello(dialer: pending.dialerID, acceptor: pending.acceptorID)))), .revoked)
+    }
+
+    func testAnUnavailableStoreBeforeOkNeverSendsOkOrAuthenticates() {
+        for which in ["pin", "revocation"] {
+            let p = Pair(); var (m, _) = signed(p)
+            if which == "pin" { p.acceptorPins.unavailable = true } else { p.acceptorRevocations.unavailable = true }
+            let r = m.handle(.bytes(dialerFrame(p)))
+            XCTAssertEqual(silentReason(r), .storeUnavailable, which); XCTAssertTrue(noSend(r))
+        }
+    }
+
     // MARK: refusals are silent and identical
 
     func testEveryRefusalBeforeSigningIsASilentCloseWithNoReplyAndNoSignatureRequest() {

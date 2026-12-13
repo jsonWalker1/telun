@@ -25,6 +25,7 @@ final class FakeKeychain: KeychainItemAccess {
     }
     func seed(_ data: Data, service: String, account: String) { items[key(service, account)] = data }
     func raw(service: String, account: String) -> Data? { items[key(service, account)] }
+    func remove(service: String, account: String) { items[key(service, account)] = nil }
 }
 
 /// T-1, part 1: the REAL `KeychainRevocationStore` logic over a fake Keychain boundary.

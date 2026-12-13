@@ -77,12 +77,17 @@ class TestSigner : IdentitySigner {
 
 class TestPins : PinDirectory {
     val peers = mutableMapOf<String, PinnedPeer>()
+    /** The store cannot answer now (CR-2): `lookup` says Unavailable, as a production adapter does. */
+    var unavailable = false
     override fun pinnedPeer(deviceId: String): PinnedPeer? = peers[deviceId]
+    override fun lookup(deviceId: String): PinLookup = if (unavailable) PinLookup.Unavailable else peers[deviceId]?.let { PinLookup.Pinned(it) } ?: PinLookup.Absent
 }
 
 class TestRevocations : RevocationView {
     val pending = mutableSetOf<String>()
+    var unavailable = false
     override fun isRevocationPending(deviceId: String) = deviceId in pending
+    override fun status(deviceId: String): RevocationStatus = if (unavailable) RevocationStatus.Unavailable else if (deviceId in pending) RevocationStatus.Pending else RevocationStatus.Clear
 }
 
 /** A scenario: one acceptor device and one dialer device that have pinned each other. */

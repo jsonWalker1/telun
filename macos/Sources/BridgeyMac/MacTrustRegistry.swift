@@ -81,8 +81,31 @@ final class MacTrustRegistry {
     /// Non-nil while trust cannot be established; see [TrustLock]. Authentication fails closed meanwhile.
     private(set) var lock: TrustLock?
 
+    // TRUST GENERATION (C2.2, M2). A per-device counter that moves on EVERY change of what the device is trusted with: a pin created, a pin whose key differs, a Forget, a
+    // replacement by QR, an import, a reload. It never moves for a refresh with the same key or for metadata. A TLS session captures the value when it is registered and is
+    // valid only while it is unchanged, so A -> B -> A, or Forget and a new pairing with the same key, cannot make a stale session valid again, whatever hooks ran.
+    private var trustClock: UInt64 = 1
+    private var trustEpoch: UInt64 = 1
+    private var trustChangedAt: [String: UInt64] = [:]
+
+    func trustGeneration(of deviceID: String) -> UInt64 { max(trustEpoch, trustChangedAt[deviceID.lowercased()] ?? 0) }
+
+    private func noteTrustChange(_ deviceID: String) {
+        trustClock += 1
+        trustChangedAt[deviceID.lowercased()] = trustClock
+    }
+
     /// Test seam: replaces the Keychain write (true = stored).
     private let persist: ((Data) -> Bool)?
+
+    /// S-1: removes everything this Mac keeps PER DEVICE besides the pin (the grants). It runs BEFORE the revocation entry is cleared, in a Forget, in the finish of an interrupted
+    /// Forget at launch, and in a recovery, so a crash after the pin is gone can no longer leave grants behind with no entry to finish them: the entry stays until they are gone.
+    /// It cannot fail (`UserDefaults` has no failable write); the residual risk of a power loss before the preferences daemon flushes is documented on `BridgeySettings.removeDevice`.
+    private let devicePurge: ((String) -> Void)?
+
+    /// S-1: every device id that has per-device state (grants) stored, pinned or not. A recovery from a lost revocation record purges these too: the lost entries may have named a
+    /// device whose pin is already gone and whose grants are not (a crash before this change), and a later pairing of that id would inherit them.
+    private let devicesWithState: (() -> Set<String>)?
 
     init(
         service: String = "dev.bridgey.mac.trust",
@@ -90,19 +113,102 @@ final class MacTrustRegistry {
         migrating defaultsStores: [UserDefaults] = [.standard],
         persist: ((Data) -> Bool)? = nil,
         revocations: RevocationStoring? = nil,
-        keychain: KeychainItemAccess = SystemKeychainItem()
+        keychain: KeychainItemAccess = SystemKeychainItem(),
+        devicePurge: ((String) -> Void)? = nil,
+        devicesWithState: (() -> Set<String>)? = nil
     ) {
         self.service = service
         self.account = account
         self.persist = persist
+        self.devicePurge = devicePurge
+        self.devicesWithState = devicesWithState
         self.legacyStores = defaultsStores
         self.keychain = keychain
-        self.revocations = revocations ?? KeychainRevocationStore(service: service + ".revoked", keychain: keychain)
+        self.revocations = revocations ?? KeychainRevocationStore(service: service + ".revoked", markerService: service, keychain: keychain)
         load()
     }
 
     /// True while the registry cannot establish trust (see [lock]).
     var isLocked: Bool { lock != nil }
+
+    /// How a recovery ended (C2.8, F3). `removedIDs` are the devices whose pins were (or may have been) destroyed: the caller resets their other state and ends their sessions.
+    enum Recovery: Equatable {
+        /// The registry is not locked by a lost record, or the evidence is not a loss (a transient failure, or the record reads again): NOTHING was destroyed.
+        case notRecovered
+        /// A destructive step ran but a later one failed: no trusted pin is left, the registry stays locked (fail-closed) and the call can be repeated.
+        case failed(removedIDs: Set<String>)
+        case completed(removedIDs: Set<String>)
+    }
+
+    /// The explicit recovery from a LOST or corrupt revocation record. It is Forget of EVERY device and is never weaker than Forget:
+    ///  0. a FRESH read of the record decides (not the cached lock): only evidence of a loss proceeds; a transient failure or a record that reads again destroys nothing;
+    ///  1. the ids of every stored pin are collected (the blob and the legacy copies; the lost entries may have named any of them);
+    ///  2. EVERY legacy UserDefaults copy is removed (otherwise the next load would import a forgotten pin again);
+    ///  3. the trust blob is emptied (LINEARIZATION POINT of the trust: from here no pin exists);
+    ///  4. the revocation record is re-initialized as empty (record first, marker second: a crash between them heals on the next read);
+    ///  5. the registry reloads, which moves every trust generation (a TLS session captured before is invalid at its next use).
+    /// A failure at any step leaves the registry locked and trusting nothing; a crash anywhere is the same, and repeating the call is safe (idempotent). The CALLER ends TLS and V1
+    /// sessions and resets per-device state for `removedIDs`, after this returns and outside any lock. Never called automatically, and not wired to a UI (a product decision).
+    @discardableResult
+    func recoverLostRevocations() -> Recovery {
+        guard lock == .revocationsUnreadable, let store = revocations as? KeychainRevocationStore else { return .notRecovered }
+        switch store.evidence() {
+        case .transient: return .notRecovered
+        case .readable: _ = retryLoad(); return .notRecovered                   // it reads again: nothing is lost
+        case .lost: break
+        }
+        // The ids must be known BEFORE anything is destroyed (their sessions and state are ended afterwards): a blob that cannot be read or decoded now stops the recovery.
+        guard let pinned = storedIDsForRecovery() else { return .notRecovered }
+        let ids = pinned.union(devicesWithState?() ?? [])                       // S-1: also the ids that only have grants left (no pin)
+        guard removeAllLegacyCopies() else { return .failed(removedIDs: ids) }
+        guard let empty = try? JSONEncoder().encode([String: MacTrustedDevice]()), keychain.write(service: service, account: account, data: empty) else { return .failed(removedIDs: ids) }
+        for id in ids { noteTrustChange(id); devicePurge?(id) }                  // S-1: the grants go with the pins, before the record is known again
+        guard store.recoverAfterLoss() else { return .failed(removedIDs: ids) }
+        guard retryLoad() else { return .failed(removedIDs: ids) }
+        return .completed(removedIDs: ids)
+    }
+
+    /// The ids that have `settings.device.<id>.<feature>` grants in `defaults`, whatever the feature (one this version no longer knows included).
+    static func deviceIDsWithGrants(in defaults: UserDefaults) -> Set<String> {
+        let prefix = "settings.device."
+        var ids = Set<String>()
+        for key in defaults.dictionaryRepresentation().keys where key.hasPrefix(prefix) {
+            let id = String(key.dropFirst(prefix.count).prefix { $0 != "." })
+            if !id.isEmpty { ids.insert(id) }
+        }
+        return ids
+    }
+
+    /// Every device id this registry may hold a pin for, from the blob (decoded loosely: only the keys) and from every legacy store.
+    private func storedIDsForRecovery() -> Set<String>? {
+        var ids = Set<String>()
+        switch keychain.read(service: service, account: account) {
+        case .failure: return nil
+        case .notFound: break
+        case let .found(data):
+            guard let raw = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return nil }
+            ids.formUnion(raw.keys.filter { UUID(uuidString: $0) != nil })
+        }
+        for defaults in legacyStores {
+            ids.formUnion((defaults.stringArray(forKey: "trustedDeviceIDs") ?? []).filter { UUID(uuidString: $0) != nil })
+            for key in defaults.dictionaryRepresentation().keys where key.hasPrefix("trusted.") {
+                let id = String(key.dropFirst("trusted.".count).prefix { $0 != "." })
+                if UUID(uuidString: id) != nil { ids.insert(id) }
+            }
+        }
+        return ids
+    }
+
+    /// Removes the pre-Keychain pin copies of EVERY device. True only when a re-read finds none left.
+    private func removeAllLegacyCopies() -> Bool {
+        for defaults in legacyStores {
+            for key in defaults.dictionaryRepresentation().keys where key.hasPrefix("trusted.") { defaults.removeObject(forKey: key) }
+            defaults.removeObject(forKey: "trustedDeviceIDs")
+        }
+        return legacyStores.allSatisfy { defaults in
+            defaults.stringArray(forKey: "trustedDeviceIDs") == nil && !defaults.dictionaryRepresentation().keys.contains { $0.hasPrefix("trusted.") }
+        }
+    }
 
     /// Reads the trust blob and the revocation record again, e.g. after the Keychain became readable. Returns
     /// true when trust is established. Safe to call at any time: nothing is written until both reads succeeded.
@@ -116,6 +222,7 @@ final class MacTrustRegistry {
     /// leaves the registry empty and writes nothing, so the Keychain blob (which may still hold every pin) is
     /// never overwritten with what could not be read.
     private func load() {
+        trustClock += 1; trustEpoch = trustClock; trustChangedAt = [:]      // a reload invalidates every generation
         lock = nil
         devicesByID = [:]
         switch keychain.read(service: service, account: account) {
@@ -193,7 +300,9 @@ final class MacTrustRegistry {
         record.lastSeen = date
         let previous = devicesByID[storedID]
         devicesByID[storedID] = record
-        guard save() else {
+        let saved = save()
+        if !saved || result != .refreshed(deviceID: storedID) { noteTrustChange(storedID) }   // a refresh with the same key keeps sessions valid
+        guard saved else {
             devicesByID[storedID] = previous
             return .failed
         }
@@ -212,6 +321,7 @@ final class MacTrustRegistry {
             devicesByID[deviceID] = existing
         } else {
             devicesByID[deviceID] = MacTrustedDevice(id: deviceID, name: name, identityKey: identityKey)
+            noteTrustChange(deviceID)
         }
         guard save() else {
             devicesByID[deviceID] = previous
@@ -273,8 +383,10 @@ final class MacTrustRegistry {
 
     private func finishRemoval(of deviceID: String) -> Bool {
         for id in devicesByID.keys where Self.sameDevice(id, deviceID) { devicesByID.removeValue(forKey: id) }
+        noteTrustChange(deviceID)                       // whatever the Keychain does next: nothing trusted before a Forget stays valid after it
         removeLegacyCopies(of: deviceID)
         guard save() else { return false } // refused while locked: the blob is never rewritten from an unread state
+        devicePurge?(deviceID)                          // S-1: the grants are gone BEFORE the entry is, so a crash here is finished at the next launch
         return revocations.complete(deviceID)
     }
 
@@ -321,6 +433,7 @@ final class MacTrustRegistry {
                 name: name?.isEmpty == false ? name! : "Unknown device",
                 identityKey: identityKey
             )
+            noteTrustChange(id)
             importedKeys.append(contentsOf: [identityKeyName, nameKey])
             changed = true
         }

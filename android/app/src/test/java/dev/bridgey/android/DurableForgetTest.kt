@@ -258,7 +258,7 @@ class DurableForgetTest {
         }
         assertEquals("no store was touched", before, snapshot(disk))
         assertEquals(key, Process(disk).registry.identityKey(mac))
-        assertTrue(p.revokedPrefs.all.isEmpty())
+        assertTrue("no entry was written (the sentinel is not an entry)", p.revokedPrefs.all.keys.none { it.startsWith("revoked.") })
     }
 
     @Test
@@ -312,7 +312,7 @@ class DurableForgetTest {
         val results = restarted.forget.resumePending()
         assertEquals(DeviceForget.Result.InvalidDeviceId, results["X.y"])
         assertEquals(DeviceForget.Result.InvalidDeviceId, results[""])
-        assertTrue(restarted.revokedPrefs.all.isEmpty())
+        assertTrue("only the sentinel remains", restarted.revokedPrefs.all.keys.all { !it.startsWith("revoked.") })
         assertEquals(key, restarted.registry.identityKey(mac)) // no real device was affected
     }
 
@@ -323,8 +323,9 @@ class DurableForgetTest {
         val (disk, p) = setup()
         p.ledger.begin(mac)
         val entries = DurablePreferences(disk.revoked).all
-        assertEquals(setOf("revoked.$mac"), entries.keys)
-        assertTrue(entries.values.all { it is Long })
+        assertEquals(setOf("revoked.$mac", "ledger.sentinel"), entries.keys)   // the sentinel is a constant marker (C2.3 L4), not a secret
+        assertEquals("v1", entries["ledger.sentinel"])
+        assertTrue(entries.filterKeys { it.startsWith("revoked.") }.values.all { it is Long })
     }
 }
 

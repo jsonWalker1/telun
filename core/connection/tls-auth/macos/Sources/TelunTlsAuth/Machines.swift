@@ -1,3 +1,4 @@
+import CryptoKit
 import Foundation
 
 // interfaces.md section 4.3: the two pure state machines. No I/O: events in, actions out, ports queried synchronously at every decision point.
@@ -33,6 +34,9 @@ public struct TlsAuthEnvironment {
 public struct AuthenticatedPeer: Equatable {
     public let deviceID: String
     public let identityKey: Data
+    /// SHA-256 of the TLS exporter of THIS connection. Both ends of one connection compute the same value, and two connections never do, so it names the connection
+    /// itself: arbitration uses it to break a tie between two connections started by the same side. It is not secret key material (a one-way hash).
+    public let connectionID: Data
 }
 
 enum TimerKind: Hashable { case helloTimeout, handshakeTimeout }
@@ -41,6 +45,8 @@ enum TimerKind: Hashable { case helloTimeout, handshakeTimeout }
 public enum LocalReason: Equatable {
     case notReady, malformed, notHello, wrongAcceptor, unpinnedDialer, revoked, unsupportedVersion, budgetExhausted
     case keyRefused, badDialerSignature, timeout, peerClosed, protocolViolation
+    /// The pin or revocation store could not answer: refused (fail closed) but not a fact about the dialer (CR-2).
+    case storeUnavailable
 }
 
 enum MachineEvent {
@@ -89,10 +95,19 @@ struct AcceptorMachine: TlsAuthMachine {
                              acceptorLeaf: facts.ownLeafPublicKey, dialerIdentity: pin.identityKey, acceptorIdentity: env.ownIdentityKey, exporter: facts.exporter)
     }
 
-    /// Re-read at every decision point (TOCTOU): the pin must be the same and no revocation may be pending.
-    private func stillValid(_ pin: PinnedPeer) -> Bool {
-        guard let current = env.pins.pinnedPeer(deviceID: dialerID), current == pin else { return false }
-        return !env.revocations.isRevocationPending(dialerID)
+    /// Re-read at every decision point (TOCTOU): the pin must be the same and no revocation may be pending. nil = still valid; otherwise the reason to refuse. Fail closed:
+    /// an unavailable store refuses (`storeUnavailable`), it is never read as "valid".
+    private func invalidReason(_ pin: PinnedPeer) -> LocalReason? {
+        switch env.pins.lookup(deviceID: dialerID) {
+        case .pinned(let current): if current != pin { return .revoked }
+        case .absent: return .revoked
+        case .unavailable: return .storeUnavailable
+        }
+        switch env.revocations.status(dialerID) {
+        case .clear: return nil
+        case .pending: return .revoked
+        case .unavailable: return .storeUnavailable
+        }
     }
 
     private var pin: PinnedPeer?
@@ -120,7 +135,7 @@ struct AcceptorMachine: TlsAuthMachine {
         case .signature(let outcome):
             guard state == .awaitSignature, let pin else { return [] }
             guard case .signed(let der) = outcome else { return fail(.keyRefused) }
-            guard stillValid(pin) else { return fail(.revoked) }          // forget or unpin while the signer worked
+            if let reason = invalidReason(pin) { return fail(reason) }     // forget or unpin while the signer worked
             state = .awaitDialer
             return [.send(TlsAuthCodec.encode(.authAcceptor(signature: der)))]
 
@@ -145,8 +160,18 @@ struct AcceptorMachine: TlsAuthMachine {
         guard hello.version >= env.limits.minimumVersion, hello.version <= TlsAuthLimits.protocolVersion else { return fail(.unsupportedVersion) }
         guard hello.acceptorID == env.ownDeviceID else { return fail(.wrongAcceptor) }
         guard hello.dialerID != hello.acceptorID else { return fail(.malformed) }
-        guard let found = env.pins.pinnedPeer(deviceID: hello.dialerID), found.identityKey.count == 65, found.identityKey != env.ownIdentityKey else { return fail(.unpinnedDialer) }
-        guard !env.revocations.isRevocationPending(hello.dialerID) else { return fail(.revoked) }
+        let found: PinnedPeer
+        switch env.pins.lookup(deviceID: hello.dialerID) {
+        case .pinned(let peer): found = peer
+        case .absent: return fail(.unpinnedDialer)
+        case .unavailable: return fail(.storeUnavailable)
+        }
+        guard found.identityKey.count == 65, found.identityKey != env.ownIdentityKey else { return fail(.unpinnedDialer) }
+        switch env.revocations.status(hello.dialerID) {
+        case .clear: break
+        case .pending: return fail(.revoked)
+        case .unavailable: return fail(.storeUnavailable)
+        }
         guard let reserved = env.budget.reserve(facts.remote.address) else { return fail(.budgetExhausted) }
         permit = reserved
         dialerID = hello.dialerID; version = hello.version; pin = found
@@ -161,13 +186,13 @@ struct AcceptorMachine: TlsAuthMachine {
         guard let frame else { return [] }
         guard case .authDialer(let signature) = frame else { return fail(.protocolViolation) }
         if !buffer.isEmpty { return fail(.protocolViolation) }            // bytes behind auth_dialer: the dialer cannot send data before ok
-        guard stillValid(pin) else { return fail(.revoked) }
+        if let reason = invalidReason(pin) { return fail(reason) }
         guard P256Verifier.verify(publicKey: pin.identityKey, message: context(role: .dialer, pin: pin, facts: facts), derSignature: signature) else { return fail(.badDialerSignature) }
-        guard stillValid(pin) else { return fail(.revoked) }              // once more immediately before ok
+        if let reason = invalidReason(pin) { return fail(reason) }         // once more immediately before ok
         permit?.settle(authenticated: true)                              // releases the charge and makes the address known, in memory only
         permit = nil
         state = .finished
-        return [.send(TlsAuthCodec.encode(.ok)), .authenticated(AuthenticatedPeer(deviceID: dialerID, identityKey: pin.identityKey), leftover: Data())]
+        return [.send(TlsAuthCodec.encode(.ok)), .authenticated(AuthenticatedPeer(deviceID: dialerID, identityKey: pin.identityKey, connectionID: Data(SHA256.hash(data: facts.exporter))), leftover: Data())]
     }
 }
 
@@ -192,6 +217,25 @@ struct DialerMachine: TlsAuthMachine {
                              acceptorLeaf: facts.peerLeafPublicKey, dialerIdentity: env.ownIdentityKey, acceptorIdentity: pin.identityKey, exporter: facts.exporter)
     }
 
+    /// CR-2: the dialer's decisions on the revocation record and the pin. `pending` and `absent` are FACTS the device holds (permanent); `unavailable` is a store that could not
+    /// answer now (transient). Every branch FAILS CLOSED: nothing proceeds to a hello, a signature or `authenticated` on `unavailable`.
+    private mutating func revocationBlock() -> [MachineAction]? {
+        switch env.revocations.status(intended) {
+        case .clear: return nil
+        case .pending: return fail(.permanent(.revocationPending))
+        case .unavailable: return fail(.transient(.storeUnavailable))
+        }
+    }
+
+    /// nil when the pin is still exactly `pin`; absent or a different pin is permanent (a fact), unavailable is transient.
+    private mutating func samePinOrFail(_ pin: PinnedPeer) -> [MachineAction]? {
+        switch env.pins.lookup(deviceID: intended) {
+        case .pinned(let current): return current == pin ? nil : fail(.permanent(.noPin))
+        case .absent: return fail(.permanent(.noPin))
+        case .unavailable: return fail(.transient(.storeUnavailable))
+        }
+    }
+
     mutating func handle(_ event: MachineEvent) -> [MachineAction] {
         if state == .finished { return [] }
         switch event {
@@ -199,7 +243,7 @@ struct DialerMachine: TlsAuthMachine {
             guard state == .awaitTls else { return fail(.transient(.network)) }
             guard f.isUsable else { return fail(.transient(.network)) }
             facts = f
-            if env.revocations.isRevocationPending(intended) { return fail(.permanent(.revocationPending)) }   // never dial a revoked peer
+            if let blocked = revocationBlock() { return blocked }            // never dial a revoked peer
             state = .awaitAcceptor
             let hello = TlsAuthCodec.encode(.hello(Hello(version: TlsAuthLimits.protocolVersion, dialerID: env.ownDeviceID, acceptorID: intended)))
             return [.send(hello), .startTimer(.handshakeTimeout, after: env.limits.handshakeTimeout)]
@@ -220,8 +264,8 @@ struct DialerMachine: TlsAuthMachine {
             case .temporarilyUnavailable: return fail(.transient(.keyTemporarilyUnavailable))
             case .permanentFailure(let reason): return fail(.keyFailed(reason))
             case .signed(let der):
-                if env.revocations.isRevocationPending(intended) { return fail(.permanent(.revocationPending)) }   // forget while the signer worked
-                guard env.pins.pinnedPeer(deviceID: intended) == pin else { return fail(.permanent(.noPin)) }
+                if let blocked = revocationBlock() { return blocked }            // forget while the signer worked
+                if let changed = samePinOrFail(pin) { return changed }
                 state = .awaitOk
                 return [.send(TlsAuthCodec.encode(.authDialer(signature: der)))]
             }
@@ -244,8 +288,14 @@ struct DialerMachine: TlsAuthMachine {
         guard let frame else { return [] }
         guard case .authAcceptor(let signature) = frame else { return fail(refused()) }
         if !buffer.isEmpty { return fail(refused()) }                     // pipelined bytes behind auth_acceptor
-        guard let found = env.pins.pinnedPeer(deviceID: intended), found.identityKey.count == 65 else { return fail(.permanent(.noPin)) }
-        if env.revocations.isRevocationPending(intended) { return fail(.permanent(.revocationPending)) }
+        let found: PinnedPeer
+        switch env.pins.lookup(deviceID: intended) {
+        case .pinned(let peer): found = peer
+        case .absent: return fail(.permanent(.noPin))
+        case .unavailable: return fail(.transient(.storeUnavailable))
+        }
+        guard found.identityKey.count == 65 else { return fail(.permanent(.noPin)) }
+        if let blocked = revocationBlock() { return blocked }
         // The acceptor proves itself first; a rogue answer ends here and the dialer never signs.
         guard P256Verifier.verify(publicKey: found.identityKey, message: context(role: .acceptor, pin: found, facts: facts), derSignature: signature) else { return fail(refused()) }
         pin = found
@@ -258,9 +308,12 @@ struct DialerMachine: TlsAuthMachine {
         do { frame = try TlsAuthCodec.decode(&buffer, cap: env.limits.preAuthFrameCap) } catch { return fail(refused()) }
         guard let frame else { return [] }
         guard case .ok = frame, let pin else { return fail(refused()) }
+        // TA-2: the last look before success. A Forget or a pin change since the signature must not end in Authenticated (the acceptor does the same before it sends ok).
+        if let blocked = revocationBlock() { return blocked }
+        if let changed = samePinOrFail(pin) { return changed }
         state = .finished
         let leftover = buffer                                             // bytes behind ok are application data
         buffer = Data()
-        return [.authenticated(AuthenticatedPeer(deviceID: intended, identityKey: pin.identityKey), leftover: leftover)]
+        return [.authenticated(AuthenticatedPeer(deviceID: intended, identityKey: pin.identityKey, connectionID: Data(SHA256.hash(data: facts?.exporter ?? Data()))), leftover: leftover)]
     }
 }
