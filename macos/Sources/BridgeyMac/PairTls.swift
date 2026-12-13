@@ -77,6 +77,17 @@ enum PairTls {
     }
     static func isValidPoint(_ key: Data) -> Bool { key.count == 65 && (try? P256.Signing.PublicKey(x963Representation: key)) != nil }
 
+    /// Bad binders per source address for one offer (pairing-tls.md §4 row 1): a wrong binder closes only its connection and the offer
+    /// survives, but a source that keeps sending wrong ones is refused before TLS work for the rest of that offer. Not a security boundary
+    /// (a LAN attacker can change address): it bounds the work one source can cause. The limit is a working value, **[MĚŘIT]**.
+    struct SourceLimit {
+        static let maxBadBinders = 5
+        private var bad: [String: Int] = [:]
+        mutating func reset() { bad = [:] }
+        mutating func recordBadBinder(from source: String?) { bad[source ?? "?", default: 0] += 1 }
+        func allows(_ source: String?) -> Bool { bad[source ?? "?", default: 0] < Self.maxBadBinders }
+    }
+
     // MARK: messages (one JSON object per line)
 
     enum Message: Equatable {

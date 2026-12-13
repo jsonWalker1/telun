@@ -66,6 +66,17 @@ final class PairTlsTests: XCTestCase {
         }
     }
 
+    func testASourceThatKeepsSendingWrongBindersIsRefusedForTheRestOfTheOffer() {
+        var limit = PairTls.SourceLimit()
+        for _ in 0..<(PairTls.SourceLimit.maxBadBinders - 1) { limit.recordBadBinder(from: "192.168.0.50") }
+        XCTAssertTrue(limit.allows("192.168.0.50"), "below the limit")
+        limit.recordBadBinder(from: "192.168.0.50")
+        XCTAssertFalse(limit.allows("192.168.0.50"))
+        XCTAssertTrue(limit.allows("192.168.0.72"), "another source is not affected")
+        limit.reset()
+        XCTAssertTrue(limit.allows("192.168.0.50"), "a new offer starts clean")
+    }
+
     func testTheCodecRoundTripsAndRefusesMalformedLines() {
         let bind = PairTls.Message.bind(pid: Data(repeating: 1, count: 16), nonce: Data(repeating: 2, count: 32), scannerID: "id",
                                         scannerKey: Data(repeating: 4, count: 65), scannerName: "Phone", platform: "android", binder: Data(repeating: 3, count: 32))

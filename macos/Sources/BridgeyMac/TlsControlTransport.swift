@@ -47,7 +47,7 @@ final class TlsControlTransport {
     var onAttemptEnded: (_ expectedPeer: String?, _ end: TlsAttemptEnd) -> Void = { _, _ in }
     var record: (_ event: String, _ outcome: String, _ peer: String?) -> Void = { _, _, _ in }
     /// TLS STEP 4: an incoming `telun-pair/1` connection while a QR offer exists (decided by the coordinator); nil closes it.
-    var pairingAllowed: () -> Bool = { false }
+    var pairingAllowed: (_ source: String?) -> Bool = { _ in false }
     var onPairing: (PairTlsChannel) -> Void = { _ in }
 
     init(localDeviceID: String, trust: MacTrustRegistry, identity: TlsIdentityLifecycle, macIdentity: MacIdentity) {
@@ -188,13 +188,21 @@ final class TlsControlTransport {
     }
 
     private func handOverPairing(_ connection: NWConnection, leaf: TlsLeafIdentity) {
-        guard pairingAllowed(),
+        let source = Self.sourceHost(connection)
+        guard pairingAllowed(source),
               case let .success(facts) = NetworkTlsFacts.extract(from: connection, ownLeafPublicKey: leaf.publicKey, label: PairTls.exporterLabel) else {
-            record("pairing_refused", pairingAllowed() ? "facts" : "no_offer", nil)
+            record("pairing_refused", pairingAllowed(source) ? "facts" : "not_allowed", nil)
             connection.cancel()
             return
         }
-        onPairing(PairTlsChannel(connection: connection, queue: queue, exporter: facts.exporter, ownLeaf: leaf.publicKey, peerLeaf: facts.peerLeafPublicKey))
+        onPairing(PairTlsChannel(connection: connection, queue: queue, exporter: facts.exporter, ownLeaf: leaf.publicKey,
+                                 peerLeaf: facts.peerLeafPublicKey, source: source))
+    }
+
+    /// The remote host of a connection, as a per-source key (no port).
+    static func sourceHost(_ connection: NWConnection) -> String? {
+        guard case let .hostPort(host, _) = connection.currentPath?.remoteEndpoint ?? connection.endpoint else { return nil }
+        return "\(host)"
     }
 
     private func authEnvironment() -> TlsAuthEnvironment? {
@@ -256,14 +264,16 @@ final class PairTlsChannel {
     let exporter: Data
     let ownLeaf: Data
     let peerLeaf: Data
+    /// The remote host (per-source bad binder limit).
+    let source: String?
     private let queue: DispatchQueue
     private var buffer = Data()
     private var closed = false
     var onMessage: (PairTls.Message) -> Void = { _ in }
     var onClosed: () -> Void = {}
 
-    init(connection: NWConnection, queue: DispatchQueue, exporter: Data, ownLeaf: Data, peerLeaf: Data) {
-        self.connection = connection; self.queue = queue; self.exporter = exporter; self.ownLeaf = ownLeaf; self.peerLeaf = peerLeaf
+    init(connection: NWConnection, queue: DispatchQueue, exporter: Data, ownLeaf: Data, peerLeaf: Data, source: String?) {
+        self.connection = connection; self.queue = queue; self.exporter = exporter; self.ownLeaf = ownLeaf; self.peerLeaf = peerLeaf; self.source = source
     }
 
     func start() {

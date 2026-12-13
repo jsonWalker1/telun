@@ -2911,6 +2911,7 @@ final class PairingCoordinator: ObservableObject {
             qrPublish()
             return false
         }
+        pairSourceLimit.reset()
         diagnostics.record(category: "qr", event: "offer_created", outcome: deviceID == nil ? "new" : "repair")
         qrPublish()
         return true
@@ -3663,7 +3664,10 @@ final class PairingCoordinator: ObservableObject {
         }
         control.onAdopted = { [weak self] adopted in self?.adoptTlsSession(adopted) }
         // TLS STEP 4: pairing over TLS only while a QR offer exists (no offer, no pairing on the shared port).
-        control.pairingAllowed = { [weak self] in self?.qrResponder.mode != nil }
+        control.pairingAllowed = { [weak self] source in
+            guard let self else { return false }
+            return qrResponder.mode != nil && pairSourceLimit.allows(source)
+        }
         control.onPairing = { [weak self] channel in self?.adoptPairChannel(channel) }
         control.onEnded = { [weak self] session, reason in self?.tlsSessionEnded(session, reason: reason) }
         control.onAttemptEnded = { [weak self] expectedPeer, end in
@@ -3715,6 +3719,8 @@ final class PairingCoordinator: ObservableObject {
 
     /// The pair-v1 connection that is talking to the offer now (one at a time; others are refused by the responder as busy).
     private var pairChannel: PairTlsChannel?
+    /// Bad binders per source for the current offer (reset with every new offer).
+    private var pairSourceLimit = PairTls.SourceLimit()
 
     private func adoptPairChannel(_ channel: PairTlsChannel) {
         let token = ObjectIdentifier(channel)
@@ -3726,6 +3732,8 @@ final class PairingCoordinator: ObservableObject {
                                                        binder: binder, exporter: channel.exporter, offererLeaf: channel.ownLeaf,
                                                        scannerLeaf: channel.peerLeaf, from: token)
                 if qrResponder.lockedTlsSession == token { pairChannel = channel }
+                // A wrong pid or binder (close without a reason): counted against the source; the offer survives.
+                if reply == .close(nil) { pairSourceLimit.recordBadBinder(from: channel.source) }
                 diagnostics.record(category: "qr", event: "tls_bind", outcome: qrResponder.lockedTlsSession == token ? "locked" : "refused")
                 performTlsPairing(reply, on: channel)
             case let .scanner(signature):
