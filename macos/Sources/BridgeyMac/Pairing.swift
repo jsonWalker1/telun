@@ -376,7 +376,9 @@ final class PairingCoordinator: ObservableObject {
             return false
         },
         send: { [weak self] kind, payload in self?.sendQuickPayload(kind: kind, payload: payload) == true },
-        pairingKeyProvider: { [weak self] in self?.activeSession?.pairingKey },
+        // Video, KVM and screen streaming are off for the first release (owner 2026-12-13): their sockets were keyed by the V1
+        // session key, which is gone (TLS step 5). A key from the TLS session (exporter) is a later step; until then no channel opens.
+        channelKeyProvider: { nil },
         sessionIdProvider: { [weak self] in self?.activeSession?.id },
         remoteHostProvider: { [weak self] in self?.activeSession?.remoteHost }
     )
@@ -2213,7 +2215,7 @@ final class PairingCoordinator: ObservableObject {
                 DispatchQueue.main.async {
                     guard let self, self.filePreparations.removeValue(forKey: preparationID) != nil else { return }
                     // The target was fixed when the user chose it; it is never replaced by another peer.
-                    guard let current = self.peers.connectedSession(for: deviceID), current.isTls || current.pairingKey != nil else {
+                    guard let current = self.peers.connectedSession(for: deviceID) else {
                         self.fileSendFailed(FileTransferText.notConnected(peerName), to: deviceID)
                         self.refreshFileTransferActive()
                         return
@@ -2710,11 +2712,9 @@ final class PairingCoordinator: ObservableObject {
         sendRemoteScreenShareStart()
     }
 
-    /// Advanced Screen Continuity - Remote Start (Case A/B). Reuses the same authenticated,
-    /// AES-GCM-encrypted session as every other Bridgey command (ping, find-device, ...) - no
-    /// separate pairing/handshake needed, since only a peer that already completed the real
-    /// ECDH+SAS-verified handshake holds the pairingKey this payload must decrypt with. A no-op if
-    /// the phone hasn't opted in (isFeatureAvailable(.remoteScreenShare) false) or nothing is paired.
+    /// Advanced Screen Continuity - Remote Start (Case A/B). Reuses the same authenticated TLS session as every other Bridgey
+    /// command (ping, find-device, ...) - no separate pairing/handshake needed. A no-op if the phone hasn't opted in
+    /// (isFeatureAvailable(.remoteScreenShare) false) or nothing is paired.
     private func sendRemoteScreenShareStart() {
         guard let current = activeSession, case .connected = state, isFeatureAvailable(.remoteScreenShare) else { return }
         guard let plaintext = try? JSONEncoder().encode(RemoteScreenSharePayload(version: 1)),
@@ -3859,22 +3859,20 @@ final class PairingCoordinator: ObservableObject {
     /// Accepts the message id once (replay) and returns the payload; nil without a session key, for a replayed id or for
     /// a payload that does not open.
     private func openPayload(_ message: PairingMessage, id: String, in current: Session) -> Data? {
-        guard current.isTls || current.pairingKey != nil, current.acceptMessageID(id) else { return nil }
+        guard current.acceptMessageID(id) else { return nil }
         return decryptPayload(message, in: current)
     }
 
     /// The payload alone, for the callers that accept the message id themselves (clipboard retransmission, file chunks).
     private func decryptPayload(_ message: PairingMessage, in current: Session) -> Data? {
-        current.isTls ? openPlainPayload(message) : openFeaturePayload(message, key: current.pairingKey)
+        openPlainPayload(message)
     }
 
     /// The one place an outgoing feature payload becomes a message (V1: sealed with the session key). Nil without a session
     /// key or when sealing fails.
     private func sealedMessage(_ kind: String, payload: Data, in session: Session, messageID: String = UUID().uuidString.lowercased(),
                                transferID: String? = nil) -> PairingMessage? {
-        if session.isTls { return plainFeatureMessage(kind, payload: payload, sessionID: session.id, messageID: messageID, transferID: transferID) }
-        guard let key = session.pairingKey else { return nil }
-        return sealFeatureMessage(kind, payload: payload, sessionID: session.id, key: key, messageID: messageID, transferID: transferID)
+        plainFeatureMessage(kind, payload: payload, sessionID: session.id, messageID: messageID, transferID: transferID)
     }
 
     private func receive(_ message: PairingMessage, in current: Session) {
@@ -4312,7 +4310,6 @@ final class PairingCoordinator: ObservableObject {
                 updateFileTransfer(key, name: transfer.displayName, status: FileTransferText.sending(transfer.displayName, to: peerName), active: true, outgoing: true)
                 transfer.send(
                     through: current,
-                    key: current.pairingKey,
                     peerName: peerName,
                     status: { [weak self] value in
                         guard let self, self.outgoingFiles[key] === transfer,
@@ -4442,7 +4439,7 @@ final class PairingCoordinator: ObservableObject {
         sessionNoLongerSuspect(id) // a new session: it reaches the phone again
         if mediaUnreachable == id { mediaReachableAgain() }
         peerLifecycle.sessionStarted(deviceID: id, session: current) { [peers] in peers.connectedSession(for: id) === current }
-        NSLog("PAIRING verified peer=%@ transport=%@", current.peerName, current.isTls ? "tls" : "v1")
+        NSLog("PAIRING verified peer=%@ transport=%@", current.peerName, "tls")
     }
 
     // MARK: MD-1 routing foundation (see core/messaging/README.md)
@@ -5606,7 +5603,6 @@ private final class Session {
     var remoteIdentityKey: String?
     var initiatedLocally = false
     var id = ""
-    var pairingKey: Data?
     var lastReceivedAt = Date()
     var heartbeatSupported = false
     /// CONNECTIVITY DIAGNOSTICS V1: why this session ended (set where the cause is known), the
@@ -5636,13 +5632,12 @@ private final class Session {
     private var seenMessageIDs = Set<String>()
     var quickSequence = QuickRequestSequence()
 
-    /// TLS STEP 3: an authenticated TLS session carries this session's lines instead of the V1 socket. `connection` is then the
-    /// TLS connection underneath, kept for path diagnostics only: nothing is written to it directly (the registry's use gate
-    /// sits in `tls.send`).
-    let tls: TlsSession?
-    var isTls: Bool { tls != nil }
+    /// The authenticated TLS session that carries this session's lines (the only transport since TLS step 5). `connection` is
+    /// the TLS connection underneath, kept for path diagnostics only: nothing is written to it directly (the registry's use
+    /// gate sits in `tls.send`).
+    let tls: TlsSession
 
-    init(connection: NWConnection, peerName: String, tls: TlsSession? = nil) {
+    init(connection: NWConnection, peerName: String, tls: TlsSession) {
         self.connection = connection
         self.peerName = peerName
         self.tls = tls
@@ -5650,45 +5645,21 @@ private final class Session {
 
     func send(_ message: PairingMessage) {
         guard let encoded = try? JSONEncoder().encode(message) else { return }
-        if let tls {
-            if !tls.send(encoded + Data([0x0A])) { NSLog("TRANSPORT tls send refused kind=%@", message.kind) }
-            return
-        }
-        connection.send(content: encoded + Data([0x0A]), completion: .contentProcessed { error in
-            if let error { NSLog("TRANSPORT send failed kind=%@ error=%@", message.kind, String(describing: error)) }
-        })
+        if !tls.send(encoded + Data([0x0A])) { NSLog("TRANSPORT tls send refused kind=%@", message.kind) }
     }
 
     func sendAndWait(_ message: PairingMessage) -> Bool {
         guard let encoded = try? JSONEncoder().encode(message) else { return false }
-        // TLS: the send is accepted (or refused by the use gate) synchronously; flow control stays with the file acks.
-        if let tls { return tls.send(encoded + Data([0x0A])) }
-        let semaphore = DispatchSemaphore(value: 0)
-        var succeeded = false
-        connection.send(content: encoded + Data([0x0A]), completion: .contentProcessed { error in
-            succeeded = error == nil
-            if let error { NSLog("TRANSPORT send failed kind=%@ error=%@", message.kind, String(describing: error)) }
-            semaphore.signal()
-        })
-        return semaphore.wait(timeout: .now() + 15) == .success && succeeded
+        // The send is accepted (or refused by the use gate) synchronously; flow control stays with the file acks.
+        return tls.send(encoded + Data([0x0A]))
     }
 
     func receive() {
-        if let tls {
-            // Pushed by the registry (in order, on the main thread) only while the session passes the use gate.
-            tls.setReceiver { [weak self] data, _ in MainThreadConfinement.perform { self?.ingest(data, complete: false, error: nil) } }
-            return
-        }
-        connection.receive(minimumIncompleteLength: 1, maximumLength: 65_536) { [weak self] data, _, complete, error in
-            DispatchQueue.main.async {
-                guard let self else { return }
-                if self.ingest(data, complete: complete, error: error) { self.receive() }
-            }
-        }
+        // Pushed by the registry (in order, on the main thread) only while the session passes the use gate.
+        tls.setReceiver { [weak self] data, _ in MainThreadConfinement.perform { self?.ingest(data, complete: false, error: nil) } }
     }
 
-    /// One received chunk of either transport: whole lines are decoded and handed on in order. Returns true when the V1 pull
-    /// loop should ask for more.
+    /// One received chunk: whole lines are decoded and handed on in order. False once the session stopped reading.
     @discardableResult
     private func ingest(_ data: Data?, complete: Bool, error: NWError?) -> Bool {
         if let data { self.buffer.append(data) }
@@ -5726,7 +5697,7 @@ private final class Session {
 
     func close() {
         isClosed = true
-        if let tls { tls.close() } else { connection.cancel() }
+        tls.close()
     }
 
     func acceptMessageID(_ id: String) -> Bool {
@@ -5741,60 +5712,32 @@ struct PairingMessage: Codable {
     let sessionId: String
     var deviceId: String? = nil
     var deviceName: String? = nil
-    var publicKey: String? = nil
-    var identityKey: String? = nil
-    var proof: String? = nil
-    var signature: String? = nil
     var messageId: String? = nil
-    var nonce: String? = nil
-    var ciphertext: String? = nil
     var transferId: String? = nil
     var sequence: Int64? = nil
     var status: String? = nil
-    /// `pairing.offer`/`pairing.answer`: whether the sender holds a pin for the receiver
-    /// (PairingAgreement). Older builds neither send nor read it.
-    var paired: Bool? = nil
-    /// TLS STEP 3: the feature payload of a message on an authenticated TLS session, base64, in place of `nonce` and
-    /// `ciphertext` (TLS protects it). Never read on a V1 session, so a V1 peer cannot send a payload in clear.
+    /// The feature payload, base64, carried as is: the TLS session protects it (the V1 per-message AES-GCM is gone, TLS step 5).
     var payload: String? = nil
 }
 
 enum PairingError: Error { case invalidMessage, cancelled }
 
-/// TLS STEP 2: the payload of a received feature message, opened with the V1 session key; nil without a key, without an
-/// envelope (nonce and ciphertext) or when it does not open. The one opening step of the coordinator's handlers.
-func openFeaturePayload(_ message: PairingMessage, key: Data?) -> Data? {
-    guard let key, let nonce = message.nonce, let ciphertext = message.ciphertext else { return nil }
-    return try? decrypt(nonce: nonce, ciphertext: ciphertext, key: key)
-}
-
-/// TLS STEP 3: an outgoing feature payload as a message on an authenticated TLS session: carried as is.
+/// An outgoing feature payload as a message: carried as is (TLS protects it).
 func plainFeatureMessage(_ kind: String, payload: Data, sessionID: String, messageID: String = UUID().uuidString.lowercased(),
                          transferID: String? = nil, sequence: Int64? = nil) -> PairingMessage {
     PairingMessage(kind: kind, sessionId: sessionID, messageId: messageID, transferId: transferID, sequence: sequence,
                    payload: payload.base64EncodedString())
 }
 
-/// TLS STEP 3: the payload of a message received on an authenticated TLS session; nil without a valid `payload`.
+/// The payload of a received message; nil without a valid `payload`.
 func openPlainPayload(_ message: PairingMessage) -> Data? {
     message.payload.flatMap { Data(base64Encoded: $0) }
 }
 
-/// The message for `session`: as is on TLS, sealed with the V1 key otherwise (nil without one). Also off the main actor.
-private func featureMessage(_ kind: String, payload: Data, for session: Session, key: Data?, transferID: String? = nil,
+/// The message for `session`, also off the main actor.
+private func featureMessage(_ kind: String, payload: Data, for session: Session, transferID: String? = nil,
                             sequence: Int64? = nil) -> PairingMessage? {
-    if session.isTls { return plainFeatureMessage(kind, payload: payload, sessionID: session.id, transferID: transferID, sequence: sequence) }
-    guard let key else { return nil }
-    return sealFeatureMessage(kind, payload: payload, sessionID: session.id, key: key, transferID: transferID, sequence: sequence)
-}
-
-/// TLS STEP 2: an outgoing feature payload as a message, sealed with the V1 session key. The one sealing step of every
-/// sender, also off the main actor (file chunks); nil when sealing fails.
-func sealFeatureMessage(_ kind: String, payload: Data, sessionID: String, key: Data, messageID: String = UUID().uuidString.lowercased(),
-                        transferID: String? = nil, sequence: Int64? = nil) -> PairingMessage? {
-    guard let sealed = try? encrypt(payload, key: key) else { return nil }
-    return PairingMessage(kind: kind, sessionId: sessionID, messageId: messageID, nonce: sealed.nonce, ciphertext: sealed.ciphertext,
-                          transferId: transferID, sequence: sequence)
+    plainFeatureMessage(kind, payload: payload, sessionID: session.id, transferID: transferID, sequence: sequence)
 }
 
 private final class FileCancellationToken: @unchecked Sendable {
@@ -5900,7 +5843,6 @@ private final class OutgoingFileTransfer {
 
     func send(
         through session: Session,
-        key: Data?,
         peerName: String,
         status: @escaping @MainActor (String) -> Void,
         completion: @escaping @MainActor (Result<PairingMessage, Error>) -> Void
@@ -5914,7 +5856,7 @@ private final class OutgoingFileTransfer {
                 let progress = MacTransferProgress(totalBytes: self.offer.size)
                 while let chunk = try handle.read(upToCount: Self.chunkSize), !chunk.isEmpty {
                     guard !self.isCancelled else { throw PairingError.cancelled }
-                    guard let message = featureMessage("files.chunk", payload: chunk, for: session, key: key,
+                    guard let message = featureMessage("files.chunk", payload: chunk, for: session,
                                                        transferID: self.transferID, sequence: sequence) else { throw PairingError.invalidMessage }
                     // Recorded before sending: the receiver's ack can be handled on the main queue
                     // before sendAndWait returns, and must not be discarded as "ahead of the data".
@@ -5937,7 +5879,7 @@ private final class OutgoingFileTransfer {
                     transferId: self.transferID,
                     sha256: self.offer.sha256
                 ))
-                guard let message = featureMessage("files.complete", payload: completionData, for: session, key: key) else {
+                guard let message = featureMessage("files.complete", payload: completionData, for: session) else {
                     throw PairingError.invalidMessage
                 }
                 guard !self.isCancelled else { throw PairingError.cancelled }

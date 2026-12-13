@@ -3,6 +3,8 @@ import Foundation
 import XCTest
 @testable import BridgeyMac
 
+/// The V1 pairing material and confirmation proof against protocol/test-vectors/crypto-v1.properties: still used by the BLE link
+/// (BleTransport). The per-message AES-GCM of the V1 TCP session is gone (TLS step 5).
 final class ProtocolCryptoIntegrationTests: XCTestCase {
     private lazy var vector: [String: String] = loadVector()
 
@@ -26,7 +28,7 @@ final class ProtocolCryptoIntegrationTests: XCTestCase {
         XCTAssertEqual(fromA.key, fromB.key)
     }
 
-    func testMacMatchesSharedProofAndAesGCMVector() throws {
+    func testMacMatchesSharedProofVector() throws {
         let key = data("expectedKey")
         let proof = confirmationProof(
             key: key,
@@ -48,20 +50,6 @@ final class ProtocolCryptoIntegrationTests: XCTestCase {
             sessionID: required("sessionId") + "-tampered",
             deviceID: required("deviceId"),
             identityKey: required("identityKey")
-        ))
-
-        let plaintext = try decrypt(
-            nonce: required("aesNonce"),
-            ciphertext: required("aesCiphertext"),
-            key: key
-        )
-        XCTAssertEqual(String(data: plaintext, encoding: .utf8), required("aesPlaintext"))
-        var tampered = data("aesCiphertext")
-        tampered[tampered.index(before: tampered.endIndex)] ^= 1
-        XCTAssertThrowsError(try decrypt(
-            nonce: required("aesNonce"),
-            ciphertext: tampered.base64EncodedString(),
-            key: key
         ))
     }
 

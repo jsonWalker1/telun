@@ -12,7 +12,7 @@ import Network
 final class VideoChannelController {
     private let available: () -> Bool
     private let send: (String, [String: Any]) -> Bool
-    private let pairingKeyProvider: () -> Data?
+    private let channelKeyProvider: () -> Data?
     private let sessionIdProvider: () -> String?
     private let remoteHostProvider: () -> String?
 
@@ -38,13 +38,13 @@ final class VideoChannelController {
     init(
         available: @escaping () -> Bool,
         send: @escaping (String, [String: Any]) -> Bool,
-        pairingKeyProvider: @escaping () -> Data?,
+        channelKeyProvider: @escaping () -> Data?,
         sessionIdProvider: @escaping () -> String?,
         remoteHostProvider: @escaping () -> String?
     ) {
         self.available = available
         self.send = send
-        self.pairingKeyProvider = pairingKeyProvider
+        self.channelKeyProvider = channelKeyProvider
         self.sessionIdProvider = sessionIdProvider
         self.remoteHostProvider = remoteHostProvider
     }
@@ -112,9 +112,9 @@ final class VideoChannelController {
             _ = send("\(purpose).reject", ["version": 1, "channelId": channelId, "reason": currentlyIdle ? "unavailable" : "busy"])
             return
         }
-        guard let pairingKey = pairingKeyProvider(), let sessionId = sessionIdProvider(),
+        guard let channelSecret = channelKeyProvider(), let sessionId = sessionIdProvider(),
               let direction = payload["direction"] as? String else { return }
-        let channelKey = ChannelSecurity.deriveChannelKey(pairingKey: pairingKey, sessionId: sessionId, purpose: purpose, direction: direction)
+        let channelKey = ChannelSecurity.deriveChannelKey(pairingKey: channelSecret, sessionId: sessionId, purpose: purpose, direction: direction)
         let security = ChannelSecurityContext(channelKey: channelKey, sessionId: sessionId, purpose: purpose)
 
         guard let (listener, port) = EphemeralTCPListener.start() else { return }
@@ -172,12 +172,12 @@ final class VideoChannelController {
         let expected = isVideo ? videoChannelId : inputChannelId
         guard channelId == expected else { return }
         guard let port = payload["port"] as? Int, (1...65535).contains(port) else { return }
-        guard let host = remoteHostProvider(), let pairingKey = pairingKeyProvider(), let sessionId = sessionIdProvider() else { return }
+        guard let host = remoteHostProvider(), let channelSecret = channelKeyProvider(), let sessionId = sessionIdProvider() else { return }
         let purpose = isVideo ? "video" : "input"
         // Direction was decided locally when we sent the offer - not re-read from the wire, since
         // the acceptor derives the identical channelKey from the same value we already hold.
         guard let direction = isVideo ? videoDirection : inputDirection else { return }
-        let channelKey = ChannelSecurity.deriveChannelKey(pairingKey: pairingKey, sessionId: sessionId, purpose: purpose, direction: direction)
+        let channelKey = ChannelSecurity.deriveChannelKey(pairingKey: channelSecret, sessionId: sessionId, purpose: purpose, direction: direction)
         let security = ChannelSecurityContext(channelKey: channelKey, sessionId: sessionId, purpose: purpose)
 
         if isVideo {

@@ -85,9 +85,9 @@ final class PeerDeliveryTests: XCTestCase {
     }
 
     func testTheWireFormatOfTheUnifiedMediaCommandIsUnchanged() throws {
-        let message = PairingMessage(kind: "media.remote.action", sessionId: "s", messageId: "m", nonce: "n", ciphertext: "c")
+        let message = PairingMessage(kind: "media.remote.action", sessionId: "s", messageId: "m", payload: "cA==")
         let keys = try XCTUnwrap(JSONSerialization.jsonObject(with: JSONEncoder().encode(message)) as? [String: Any]).keys.sorted()
-        XCTAssertEqual(keys, ["ciphertext", "kind", "messageId", "nonce", "sessionId"])
+        XCTAssertEqual(keys, ["kind", "messageId", "payload", "sessionId"], "TLS step 5: the payload as is, no V1 nonce or ciphertext")
     }
 
     func testAConnectedSessionAlwaysWinsSoThereIsNoDualSend() {

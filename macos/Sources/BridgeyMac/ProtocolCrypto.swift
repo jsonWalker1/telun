@@ -47,23 +47,3 @@ func verifyConfirmationProof(
         using: SymmetricKey(data: key)
     )
 }
-
-func encrypt(_ plaintext: Data, key: Data) throws -> (nonce: String, ciphertext: String) {
-    let sealed = try AES.GCM.seal(plaintext, using: SymmetricKey(data: key))
-    return (
-        Data(sealed.nonce).base64EncodedString(),
-        (sealed.ciphertext + sealed.tag).base64EncodedString()
-    )
-}
-
-func decrypt(nonce: String, ciphertext: String, key: Data) throws -> Data {
-    guard let nonceData = Data(base64Encoded: nonce),
-          let combined = Data(base64Encoded: ciphertext),
-          combined.count >= 16 else { throw ProtocolCryptoError.invalidInput }
-    let sealed = try AES.GCM.SealedBox(
-        nonce: AES.GCM.Nonce(data: nonceData),
-        ciphertext: combined.dropLast(16),
-        tag: combined.suffix(16)
-    )
-    return try AES.GCM.open(sealed, using: SymmetricKey(data: key))
-}

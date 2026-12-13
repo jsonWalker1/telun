@@ -17,7 +17,7 @@ final class VideoChannelControllerTests: XCTestCase {
         lazy var controller: VideoChannelController = VideoChannelController(
             available: { true },
             send: { [weak self] kind, payload in self?.peer?.controller.receive(kind: kind, payload: payload); return true },
-            pairingKeyProvider: { [weak self] in self?.pairingKey },
+            channelKeyProvider: { [weak self] in self?.pairingKey },
             sessionIdProvider: sessionIdProvider,
             remoteHostProvider: { "127.0.0.1" }
         )
@@ -113,7 +113,7 @@ final class VideoChannelControllerTests: XCTestCase {
         let controller = VideoChannelController(
             available: { true },
             send: { kind, _ in if kind == "video.offer" { offersSent += 1 }; return true },
-            pairingKeyProvider: { self.pairingKey },
+            channelKeyProvider: { self.pairingKey },
             sessionIdProvider: { UUID().uuidString.lowercased() },
             remoteHostProvider: { "127.0.0.1" }
         )
