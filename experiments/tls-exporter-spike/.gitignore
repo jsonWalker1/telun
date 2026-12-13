@@ -6,4 +6,4 @@ local.properties
 *.o
 mac/tlsspike
 mac/state/
-android/app/src/main/assets/tls-auth-v2.json
+android/app/src/main/assets/tls-auth-v3.json

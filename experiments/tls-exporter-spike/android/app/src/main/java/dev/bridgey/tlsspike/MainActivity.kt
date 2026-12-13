@@ -136,8 +136,9 @@ class MainActivity : Activity() {
     private fun lp(b: ByteArray) = java.nio.ByteBuffer.allocate(4).putInt(b.size).array() + b
     private fun sha(b: ByteArray) = MessageDigest.getInstance("SHA-256").digest(b)
     private fun unhex(s: String) = ByteArray(s.length / 2) { s.substring(2 * it, 2 * it + 2).toInt(16).toByte() }
-    private fun authContext(role: String, dialerId: String, acceptorId: String, dialerLeaf: ByteArray, acceptorLeaf: ByteArray, ikDialer: ByteArray, ikAcceptor: ByteArray, exporter: ByteArray, version: Int? = null) =
-        lp("telun-tls-auth-v1".toByteArray()) + (version?.let { lp(byteArrayOf(it.toByte())) } ?: ByteArray(0)) + lp(role.toByteArray()) + lp(dialerId.toByteArray()) + lp(acceptorId.toByteArray()) +
+    private fun authContext(role: String, dialerId: String, acceptorId: String, dialerLeaf: ByteArray, acceptorLeaf: ByteArray, ikDialer: ByteArray, ikAcceptor: ByteArray, exporter: ByteArray, version: Int? = null, purpose: Int? = null) =
+        lp("telun-tls-auth-v1".toByteArray()) + (version?.let { lp(byteArrayOf(it.toByte())) } ?: ByteArray(0)) +
+            (purpose?.let { lp(byteArrayOf(it.toByte())) } ?: ByteArray(0)) + lp(role.toByteArray()) + lp(dialerId.toByteArray()) + lp(acceptorId.toByteArray()) +
             lp(sha(dialerLeaf)) + lp(sha(acceptorLeaf)) + lp(sha(ikDialer)) + lp(sha(ikAcceptor)) + lp(exporter)
 
     private fun identityKey(): java.security.KeyStore.PrivateKeyEntry {
@@ -320,18 +321,18 @@ class MainActivity : Activity() {
         }
     }
 
-    // ---- shared test vectors (docs/architecture/security/tls13/vectors/tls-auth-v1.json), run on the device with the platform providers ----
+    // ---- shared test vectors (docs/architecture/security/tls13/vectors/tls-auth-v3.json, wire draft 3 with the purpose byte), run on the device with the platform providers ----
     private fun runVectors() {
-        val doc = org.json.JSONObject(assets.open("tls-auth-v2.json").bufferedReader().readText())
+        val doc = org.json.JSONObject(assets.open("tls-auth-v3.json").bufferedReader().readText())
         val inp = doc.getJSONObject("inputs")
         val base = mutableMapOf("exporter" to unhex(inp.getString("exporter_hex")), "leaf_d" to unhex(inp.getString("leaf_dialer_pub_hex")),
             "leaf_a" to unhex(inp.getString("leaf_acceptor_pub_hex")), "ik_d" to unhex(inp.getString("ik_dialer_pub_hex")), "ik_a" to unhex(inp.getString("ik_acceptor_pub_hex")))
         var total = 0; var failures = 0
         fun check(c: org.json.JSONObject, checkedRole: String) {
             total++
-            val v = base.toMutableMap(); var dId = inp.getString("dialer_id"); var aId = inp.getString("acceptor_id"); var ver = 1
-            c.optJSONObject("overrides")?.let { o -> o.keys().forEach { k -> when (k) { "dialer_id" -> dId = o.getString(k); "acceptor_id" -> aId = o.getString(k); "version" -> ver = o.getString(k).toInt(); else -> v[k] = unhex(o.getString(k)) } } }
-            val ctx = authContext(checkedRole, dId, aId, v["leaf_d"]!!, v["leaf_a"]!!, v["ik_d"]!!, v["ik_a"]!!, v["exporter"]!!, ver)
+            val v = base.toMutableMap(); var dId = inp.getString("dialer_id"); var aId = inp.getString("acceptor_id"); var ver = 1; var purpose = 1
+            c.optJSONObject("overrides")?.let { o -> o.keys().forEach { k -> when (k) { "dialer_id" -> dId = o.getString(k); "acceptor_id" -> aId = o.getString(k); "version" -> ver = o.getString(k).toInt(); "purpose" -> purpose = o.getString(k).toInt(); else -> v[k] = unhex(o.getString(k)) } } }
+            val ctx = authContext(checkedRole, dId, aId, v["leaf_d"]!!, v["leaf_a"]!!, v["ik_d"]!!, v["ik_a"]!!, v["exporter"]!!, ver, purpose)
             val expectedCtx = unhex(c.getString("ctx_hex"))
             val signerPub = if (c.getString("signer_role") == "acceptor") base["ik_a"]!! else base["ik_d"]!!
             val valid = verify(signerPub, expectedCtx, unhex(c.getString("signature_hex")))

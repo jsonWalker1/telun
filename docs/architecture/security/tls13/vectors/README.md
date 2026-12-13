@@ -22,7 +22,7 @@ context is shown to be covered by the signature.
 
 ## Status (2026-12-13, vectors v3)
 
-Version 3 (purpose byte, 22 cases) is checked by `check.swift` (24/24: 22 cases plus the key-pair checks), the Python generator with OpenSSL, and the production unit tests on both platforms (`ContextVectorTests`, `ContextVectorTest`). Not yet re-run on the S23 Ultra spike app (`--es mode vectors` still builds the version 2 context).
+Version 3 (purpose byte, 22 cases) is checked by `check.swift` (24/24: 22 cases plus the key-pair checks), the Python generator with OpenSSL, and the production unit tests on both platforms (`ContextVectorTests`, `ContextVectorTest`). Also on a Samsung S23 Ultra, API 37, provider `AndroidOpenSSL`: 22/22 (spike app, `--es mode vectors`, 2026-12-13).
 
 ## Status of version 2 (2026-12-10, superseded)
 
