@@ -137,6 +137,10 @@ func parameters(identityPath: String) -> NWParameters {
     sec_protocol_options_set_local_identity(sec, sec_identity_create(loadIdentity(identityPath))!)
     sec_protocol_options_set_peer_authentication_required(sec, true) // the acceptor asks for a client certificate
     sec_protocol_options_set_verify_block(sec, { _, _, complete in complete(true) }, queue) // trust is NOT in TLS (I-B): accept any
+    // ALPN spike (2026-12-13): ALPN="a,b" offers/accepts these protocols (server: the accepted set, client: the offered list).
+    if let alpn = ProcessInfo.processInfo.environment["ALPN"], !alpn.isEmpty {
+        for p in alpn.split(separator: ",") { sec_protocol_options_add_tls_application_protocol(sec, String(p)) }
+    }
     return NWParameters(tls: tls, tcp: NWProtocolTCP.Options())
 }
 
@@ -144,6 +148,7 @@ func report(_ conn: NWConnection, role: String) {
     guard let meta = conn.metadata(definition: NWProtocolTLS.definition) as? NWProtocolTLS.Metadata else { out("no TLS metadata"); return }
     let sm = meta.securityProtocolMetadata
     out("\(role): negotiated TLS version raw=\(sec_protocol_metadata_get_negotiated_tls_protocol_version(sm).rawValue) (0x0304 = TLS 1.3), ciphersuite raw=\(sec_protocol_metadata_get_negotiated_tls_ciphersuite(sm).rawValue)")
+    if let np = sec_protocol_metadata_get_negotiated_protocol(sm) { out("\(role): ALPN negotiated = \(String(cString: np))") } else { out("\(role): ALPN negotiated = (none)") }
     var chain = 0
     sec_protocol_metadata_access_peer_certificate_chain(sm) { cert in
         chain += 1

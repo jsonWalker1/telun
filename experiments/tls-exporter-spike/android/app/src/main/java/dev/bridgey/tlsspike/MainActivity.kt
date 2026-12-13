@@ -368,13 +368,22 @@ class MainActivity : Activity() {
         log("BENCH burst result: $ok of $n dials authenticated (gap $gapMs ms)")
     }
 
+    /** ALPN spike (2026-12-13): `--es alpn a,b` sets the offered (dialer) or accepted (acceptor) application protocols. */
+    private fun applyAlpn(socket: SSLSocket) {
+        val alpn = intent.getStringExtra("alpn") ?: return
+        val p = socket.sslParameters
+        p.applicationProtocols = if (alpn.isEmpty()) emptyArray() else alpn.split(",").toTypedArray()
+        socket.sslParameters = p
+    }
+
     private fun dial(mode: String? = null) {
         runCatching {
             val socket = context().socketFactory.createSocket(host.text.toString(), port.text.toString().toInt()) as SSLSocket
             socket.enabledProtocols = arrayOf("TLSv1.3")
             socket.soTimeout = 8000
+            applyAlpn(socket)
             socket.startHandshake()
-            log("phone-dialer: handshake done")
+            log("phone-dialer: handshake done, ALPN negotiated = ${socket.applicationProtocol ?: "(none)"}")
             report("phone-dialer", socket)
             if (mode != null) { authOk = false; authDial(socket, mode); if (authOk && mode == "xfer") xferDial(socket, intent.getIntExtra("mb", 64)); socket.close(); return@runCatching }
             socket.outputStream.apply { write("hello-from-phone\n".toByteArray()); flush() }
@@ -404,8 +413,9 @@ class MainActivity : Activity() {
             server.soTimeout = 60000
             val socket = server.accept() as SSLSocket
             socket.soTimeout = 8000
+            applyAlpn(socket)
             socket.startHandshake()
-            log("phone-acceptor: handshake done from ${socket.remoteSocketAddress}")
+            log("phone-acceptor: handshake done from ${socket.remoteSocketAddress}, ALPN negotiated = ${socket.applicationProtocol ?: "(none)"}")
             report("phone-acceptor", socket)
             if (auth) { authAccept(socket); socket.close(); server.close(); return@runCatching }
             val buf = ByteArray(64); val n = socket.inputStream.read(buf)

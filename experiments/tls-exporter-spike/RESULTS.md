@@ -171,3 +171,24 @@ on macOS 27.0.1; the production code also passes an independent parse (`/usr/bin
 leaf-key cross-matching were reproduced with the production adapter pieces (26 tests). The Android side first ran on a host JVM only; the phone run of the same day passed (see the closure note).
 
 Closure note (2026-12-10): the Android exporter, Conscrypt and Keystore observations of Phase B passed on a real Samsung SM-S918B (Android 17), 8/8. Ticket/resumption/early-data behaviour is configured, not observed. macOS 13/14 behaviour is unobserved; the TLS path requires macOS 15 (interfaces.md D-B1).
+
+## ALPN selection on the server side (2026-12-13; not the BLE "S6" of decisions.md)
+
+Question (decisions.md "Pairing port"): can ONE listener per platform choose the protocol by ALPN, so that pairing and the control connection share a port?
+Setup: Mac (macOS 27.0.1, Network.framework, `sec_protocol_options_add_tls_application_protocol`, env `ALPN=a,b`) ↔ Samsung S23 Ultra (API 37, Conscrypt `SSLParameters.setApplicationProtocols`, intent `--es alpn a,b`). TLS 1.3 only, throw-away in-memory leaf, mutual TLS. Server accepts `telun/1,telun-pair/1`. OBSERVED, one run per row.
+
+| Server | Client offers | Result |
+|---|---|---|
+| Mac (loopback) | `telun-pair/1` | negotiated `telun-pair/1` on both ends |
+| Mac (loopback) | `telun/1` | negotiated `telun/1` on both ends |
+| Mac (loopback) | none | handshake OK, negotiated (none) |
+| Mac (loopback), server accepts only `telun/1` | `telun-pair/1` | **handshake fails** (-9838 client, -9810 server) |
+| Mac (loopback), server without ALPN | `telun/1` | handshake OK, (none) |
+| Mac server ← phone dialer | `telun-pair/1` / `telun/1` | negotiated, phone reports the same |
+| Mac server ← phone dialer | `bogus/9` | **handshake fails** (`SSLHandshakeException`, server -9810) |
+| Mac server ← phone dialer | none | handshake OK, (none) |
+| Phone acceptor ← Mac dialer | `telun-pair/1` / `telun/1` | negotiated, both ends report the same |
+| Phone acceptor ← Mac dialer | `bogus/9` | **handshake OK, negotiated (none)** (no alert) |
+| Phone acceptor ← Mac dialer | none | handshake OK, (none) |
+
+Conclusions: (1) one listener on each platform selects by ALPN and each side can read the negotiated protocol after the handshake, so a shared port is technically possible. (2) **The two stacks differ on a non-matching or missing ALPN:** macOS server fails the handshake, Conscrypt server completes it with no protocol. The application must therefore **require the expected negotiated protocol after the handshake and close otherwise**; ALPN alone is not enforcement on Android. (3) Not tested: ALPN as the only gate against a pairing probe (a client offering no ALPN reaches the acceptor on both platforms), Android below API 31, ALPN with `tls.auth` on the same connection.
