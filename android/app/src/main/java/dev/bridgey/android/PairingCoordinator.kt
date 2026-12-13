@@ -505,12 +505,10 @@ class PairingCoordinator(
                 fun stillThere() = peers.connectedDeviceId(current) == origin.deviceId &&
                     (payload.has("error") || phoneAppsServes(origin.deviceId))
                 if (!stillThere()) return
-                val key = current.pairingKey ?: return
+                if (current.pairingKey == null) return
                 current.outbox.enqueue {
                     if (!stillThere()) return@enqueue
-                    val encrypted = Crypto.encrypt(key, bytes)
-                    current.send(Message(kind = kind, sessionId = current.id, messageId = UUID.randomUUID().toString(),
-                                         nonce = encrypted.nonce, ciphertext = encrypted.ciphertext))
+                    sealedMessage(current, kind, bytes)?.let(current::send)
                 }
             }
         }
@@ -1861,11 +1859,7 @@ class PairingCoordinator(
         if (peers.connectedDeviceId(current) == null || message.sessionId != current.id) return
         val messageId = message.messageId ?: return
         if (!current.acceptMessageId(messageId)) return
-        val plaintext = Crypto.decrypt(
-            current.pairingKey!!,
-            message.nonce ?: return failSession(current, "Invalid encrypted ping"),
-            message.ciphertext ?: return failSession(current, "Invalid encrypted ping"),
-        ) ?: return failSession(current, "Invalid encrypted ping")
+        val plaintext = openPayload(current, message) ?: return failSession(current, "Invalid encrypted ping")
         if (runCatching { JSONObject(plaintext.toString(Charsets.UTF_8)).getInt("version") }.getOrNull() != 1) {
             return failSession(current, "Invalid ping")
         }
@@ -1929,11 +1923,7 @@ class PairingCoordinator(
         if (mutableState.value !is PairingState.Connected || message.sessionId != current.id) return
         val messageId = message.messageId ?: return
         if (!current.acceptMessageId(messageId)) return
-        val plaintext = Crypto.decrypt(
-            current.pairingKey!!,
-            message.nonce ?: return failSession(current, "Invalid encrypted switch-keyboard request"),
-            message.ciphertext ?: return failSession(current, "Invalid encrypted switch-keyboard request"),
-        ) ?: return failSession(current, "Invalid encrypted switch-keyboard request")
+        val plaintext = openPayload(current, message) ?: return failSession(current, "Invalid encrypted switch-keyboard request")
         if (runCatching { JSONObject(plaintext.toString(Charsets.UTF_8)).getInt("version") }.getOrNull() != 1) {
             return failSession(current, "Invalid switch-keyboard request")
         }
@@ -1956,12 +1946,10 @@ class PairingCoordinator(
 
     private fun sendQuickPayload(kind: String, payload: JSONObject): Boolean {
         val current = activeSession ?: return false
-        val key = current.pairingKey ?: return false
         if (mutableState.value !is PairingState.Connected) return false
-        val encrypted = Crypto.encrypt(key, payload.toString().toByteArray(Charsets.UTF_8))
+        val message = sealedMessage(current, kind, payload.toString().toByteArray(Charsets.UTF_8)) ?: return false
         scope.launch {
-            if (activeSession === current) current.send(Message(kind = kind, sessionId = current.id,
-                messageId = UUID.randomUUID().toString(), nonce = encrypted.nonce, ciphertext = encrypted.ciphertext))
+            if (activeSession === current) current.send(message)
         }
         return true
     }
@@ -1969,10 +1957,10 @@ class PairingCoordinator(
     private fun receiveQuickPayload(current: Session, message: Message) {
         val sender = peers.connectedDeviceId(current) ?: return
         if (message.sessionId != current.id) return
-        val key = current.pairingKey ?: return
+        if (current.pairingKey == null) return
         val id = message.messageId ?: return
         if (!current.acceptMessageId(id)) return
-        val data = Crypto.decrypt(key, message.nonce ?: return, message.ciphertext ?: return) ?: return
+        val data = openPayload(current, message) ?: return
         if (data.size > if (message.kind == "media.state") 32768 else 8192) return
         val payload = runCatching { JSONObject(data.toString(Charsets.UTF_8)) }.getOrNull() ?: return
         // MD-7: "links" from any connected peer; media (feature "media", media.state) only from the routed one.
@@ -2095,7 +2083,7 @@ class PairingCoordinator(
     private fun sendNotificationSyncParts(connectedSession: Session, notificationIds: List<String>) {
         val syncId = UUID.randomUUID().toString()
         val parts = notificationSyncParts(notificationIds)
-        val pairingKey = connectedSession.pairingKey ?: return
+        if (connectedSession.pairingKey == null) return
         parts.forEachIndexed { index, ids ->
             val payload = JSONObject()
                 .put("version", 1)
@@ -2105,19 +2093,9 @@ class PairingCoordinator(
                 .put("notificationIds", JSONArray(ids))
                 .toString()
                 .toByteArray()
-            val encrypted = Crypto.encrypt(pairingKey, payload)
+            val message = sealedMessage(connectedSession, "notifications.sync", payload) ?: return@forEachIndexed
             // The session's own outbox, like posts and removes (send()): a sync never overtakes a post.
-            connectedSession.outbox.enqueue {
-                connectedSession.send(
-                    Message(
-                        kind = "notifications.sync",
-                        sessionId = connectedSession.id,
-                        messageId = UUID.randomUUID().toString(),
-                        nonce = encrypted.nonce,
-                        ciphertext = encrypted.ciphertext,
-                    ),
-                )
-            }
+            connectedSession.outbox.enqueue { connectedSession.send(message) }
         }
         android.util.Log.i("Bridgey", "PLUGIN notification sync sent ids=${notificationIds.size} parts=${parts.size}")
     }
@@ -2306,7 +2284,7 @@ class PairingCoordinator(
         scope.launch {
             if (activeSession !== connectedSession || mutableState.value !is PairingState.Connected) return@launch
             // BRIDGEY CONNECTIVITY CRASH FIX (2026-09-25): see sendBattery's identical guard for why.
-            val pairingKey = connectedSession.pairingKey ?: return@launch
+            if (connectedSession.pairingKey == null) return@launch
             val payload = JSONObject()
                 .put("version", 1)
                 .put("callId", callId)
@@ -2315,16 +2293,7 @@ class PairingCoordinator(
                 .put("callerNumber", callerNumber.take(32))
                 .toString()
                 .toByteArray()
-            val encrypted = Crypto.encrypt(pairingKey, payload)
-            connectedSession.send(
-                Message(
-                    kind = "calls.state",
-                    sessionId = connectedSession.id,
-                    messageId = UUID.randomUUID().toString(),
-                    nonce = encrypted.nonce,
-                    ciphertext = encrypted.ciphertext,
-                ),
-            )
+            connectedSession.send(sealedMessage(connectedSession, "calls.state", payload) ?: return@launch)
             diagnostics.record("calls", "state_sent", outcome = state)
         }
     }
@@ -2481,11 +2450,7 @@ class PairingCoordinator(
         if (message.sessionId != current.id) return
         val messageId = message.messageId ?: return
         if (!current.acceptMessageId(messageId)) return
-        val plaintext = Crypto.decrypt(
-            current.pairingKey!!,
-            message.nonce ?: return failSession(current, "Invalid encrypted find-device message"),
-            message.ciphertext ?: return failSession(current, "Invalid encrypted find-device message"),
-        ) ?: return failSession(current, "Invalid encrypted find-device message")
+        val plaintext = openPayload(current, message) ?: return failSession(current, "Invalid encrypted find-device message")
         if (findAlertId(plaintext) == null) return failSession(current, "Invalid find-device message")
         handleFindCommand(sender, plaintext, start, session = current)
     }
@@ -3419,6 +3384,25 @@ class PairingCoordinator(
         "media.remote.action",
     )
 
+    // TLS STEP 2 (plan/tls-clean-roadmap.md): the one place a received feature payload is opened. Today it is the V1 AES-GCM
+    // payload under the session key; with TLS it becomes the plain payload and no handler changes. Session, state and message
+    // id checks stay with the caller, in the order they had. FeatureRouter opens its kinds through the decrypt it is given.
+
+    /** The payload of [message] on [current]; null without a session key, without an envelope or when it does not open. */
+    private fun openPayload(current: Session, message: Message): ByteArray? {
+        val key = current.pairingKey ?: return null
+        return Crypto.decrypt(key, message.nonce ?: return null, message.ciphertext ?: return null)
+    }
+
+    /** The one place an outgoing feature payload becomes a message (V1: sealed with the session key); null without a key. */
+    private fun sealedMessage(session: Session, kind: String, payload: ByteArray, messageId: String = UUID.randomUUID().toString(),
+                              transferId: String? = null, sequence: Long? = null): Message? {
+        val key = session.pairingKey ?: return null
+        val sealed = Crypto.encrypt(key, payload)
+        return Message(kind = kind, sessionId = session.id, messageId = messageId, nonce = sealed.nonce, ciphertext = sealed.ciphertext,
+                       transferId = transferId, sequence = sequence)
+    }
+
     private fun receive(current: Session, message: Message) {
         // Anything over the session shows it reaches the Mac: no longer suspect.
         peers.connectedDeviceId(current)?.let(sessionSuspect::remove)
@@ -3657,11 +3641,7 @@ class PairingCoordinator(
         if (!acceptsNotificationCommandFrom(current) || message.sessionId != current.id) return
         val messageId = message.messageId ?: return
         if (!current.acceptMessageId(messageId)) return
-        val plaintext = Crypto.decrypt(
-            current.pairingKey!!,
-            message.nonce ?: return failSession(current, "Invalid encrypted notification command"),
-            message.ciphertext ?: return failSession(current, "Invalid encrypted notification command"),
-        ) ?: return failSession(current, "Invalid encrypted notification command")
+        val plaintext = openPayload(current, message) ?: return failSession(current, "Invalid encrypted notification command")
         val notificationId = runCatching {
             JSONObject(plaintext.toString(Charsets.UTF_8)).getString("notificationId")
         }.getOrNull()?.takeIf { it.isNotBlank() && it.length <= 512 }
@@ -3685,11 +3665,7 @@ class PairingCoordinator(
         if (!acceptsNotificationCommandFrom(current) || message.sessionId != current.id) return
         val messageId = message.messageId ?: return
         if (!current.acceptMessageId(messageId)) return
-        val plaintext = Crypto.decrypt(
-            current.pairingKey!!,
-            message.nonce ?: return failSession(current, "Invalid encrypted notification command"),
-            message.ciphertext ?: return failSession(current, "Invalid encrypted notification command"),
-        ) ?: return failSession(current, "Invalid encrypted notification command")
+        val plaintext = openPayload(current, message) ?: return failSession(current, "Invalid encrypted notification command")
         val ids = parseNotificationDismissManyPayload(plaintext.toString(Charsets.UTF_8))
             ?: return failSession(current, "Invalid notification command")
         val outcomes = ids.map(BridgeyNotificationListenerService::dismissFromMacClearAll)
@@ -3711,13 +3687,7 @@ class PairingCoordinator(
             sendFeatureState()
             return
         }
-        val nonce = message.nonce ?: return failSession(current, "Invalid encrypted call request")
-        val ciphertext = message.ciphertext ?: return failSession(current, "Invalid encrypted call request")
-        val plaintext = Crypto.decrypt(
-            current.pairingKey!!,
-            nonce,
-            ciphertext,
-        ) ?: return failSession(current, "Invalid encrypted call request")
+        val plaintext = openPayload(current, message) ?: return failSession(current, "Invalid encrypted call request")
         val request = runCatching { JSONObject(plaintext.toString(Charsets.UTF_8)) }.getOrNull()
         val number = request?.optString("number")?.let(::normalizedPhoneNumber)
         // Dual SIM (2026-11-24): an active SIM's account, else the phone chooses as before.
@@ -3764,11 +3734,7 @@ class PairingCoordinator(
             sendFeatureState()
             return
         }
-        val plaintext = Crypto.decrypt(
-            current.pairingKey!!,
-            message.nonce ?: return failSession(current, "Invalid encrypted call action"),
-            message.ciphertext ?: return failSession(current, "Invalid encrypted call action"),
-        ) ?: return failSession(current, "Invalid encrypted call action")
+        val plaintext = openPayload(current, message) ?: return failSession(current, "Invalid encrypted call action")
         val payload = runCatching { JSONObject(plaintext.toString(Charsets.UTF_8)) }.getOrNull()
             ?: return failSession(current, "Invalid call action")
         val callId = payload.optString("callId")
@@ -3791,16 +3757,7 @@ class PairingCoordinator(
             .put("accepted", accepted)
             .toString()
             .toByteArray()
-        val encrypted = Crypto.encrypt(current.pairingKey!!, ackPayload)
-        current.send(
-            Message(
-                kind = "calls.action.ack",
-                sessionId = current.id,
-                messageId = UUID.randomUUID().toString(),
-                nonce = encrypted.nonce,
-                ciphertext = encrypted.ciphertext,
-            ),
-        )
+        current.send(sealedMessage(current, "calls.action.ack", ackPayload) ?: return)
         diagnostics.record("calls", "action_received", outcome = "$action:${if (accepted) "accepted" else "rejected"}")
     }
 
@@ -3818,11 +3775,7 @@ class PairingCoordinator(
             sendFeatureState()
             return
         }
-        val plaintext = Crypto.decrypt(
-            current.pairingKey!!,
-            message.nonce ?: return failSession(current, "Invalid encrypted media action"),
-            message.ciphertext ?: return failSession(current, "Invalid encrypted media action"),
-        ) ?: return failSession(current, "Invalid encrypted media action")
+        val plaintext = openPayload(current, message) ?: return failSession(current, "Invalid encrypted media action")
         if (plaintext.size > MEDIA_REMOTE_ACTION_MAX_BYTES) return failSession(current, "Media action payload too large")
         val (payload, requestId) = parseMediaRemoteAction(plaintext) ?: return failSession(current, "Invalid media action")
         executeMediaRemoteAction(sender, payload, requestId) { ack ->
@@ -4091,11 +4044,7 @@ class PairingCoordinator(
         if (!acceptsNotificationCommandFrom(current) || message.sessionId != current.id) return
         val messageId = message.messageId ?: return
         if (!current.acceptMessageId(messageId)) return
-        val plaintext = Crypto.decrypt(
-            current.pairingKey!!,
-            message.nonce ?: return failSession(current, "Invalid encrypted notification action"),
-            message.ciphertext ?: return failSession(current, "Invalid encrypted notification action"),
-        ) ?: return failSession(current, "Invalid encrypted notification action")
+        val plaintext = openPayload(current, message) ?: return failSession(current, "Invalid encrypted notification action")
         val payload = runCatching { JSONObject(plaintext.toString(Charsets.UTF_8)) }.getOrNull()
             ?: return failSession(current, "Invalid notification action")
         val notificationId = payload.optString("notificationId")
@@ -4128,11 +4077,8 @@ class PairingCoordinator(
             current.send(Message(kind = "clipboard.ack", sessionId = current.id, messageId = messageId))
             return
         }
-        val plaintext = Crypto.decrypt(
-            current.pairingKey!!,
-            message.nonce ?: return,
-            message.ciphertext ?: return,
-        ) ?: return failSession(current, "Invalid encrypted clipboard message")
+        if (message.nonce == null || message.ciphertext == null) return
+        val plaintext = openPayload(current, message) ?: return failSession(current, "Invalid encrypted clipboard message")
         val clip = if (rich) {
             val content = RichClipboardContent.decode(plaintext)
                 ?: return failSession(current, "Invalid rich clipboard message")
@@ -4155,11 +4101,7 @@ class PairingCoordinator(
         if (message.sessionId != current.id) return
         val messageId = message.messageId ?: return
         if (!current.acceptMessageId(messageId)) return
-        val plaintext = Crypto.decrypt(
-            current.pairingKey!!,
-            message.nonce ?: return failSession(current, "Invalid encrypted find-device acknowledgement"),
-            message.ciphertext ?: return failSession(current, "Invalid encrypted find-device acknowledgement"),
-        ) ?: return failSession(current, "Invalid encrypted find-device acknowledgement")
+        val plaintext = openPayload(current, message) ?: return failSession(current, "Invalid encrypted find-device acknowledgement")
         if (runCatching { JSONObject(plaintext.toString(Charsets.UTF_8)).getString("alertId") }.getOrNull() != "active") {
             return failSession(current, "Invalid find-device acknowledgement")
         }
@@ -4181,11 +4123,7 @@ class PairingCoordinator(
         if (message.sessionId != current.id) return
         val messageId = message.messageId ?: return
         if (!current.acceptMessageId(messageId)) return
-        val plaintext = Crypto.decrypt(
-            current.pairingKey!!,
-            message.nonce ?: return failSession(current, "Invalid encrypted file offer"),
-            message.ciphertext ?: return failSession(current, "Invalid encrypted file offer"),
-        ) ?: return failSession(current, "Invalid encrypted file offer")
+        val plaintext = openPayload(current, message) ?: return failSession(current, "Invalid encrypted file offer")
         val payload = runCatching { JSONObject(plaintext.toString(Charsets.UTF_8)) }.getOrNull()
             ?: return failSession(current, "Invalid file offer")
         val transferId = payload.optString("transferId")
@@ -4253,11 +4191,7 @@ class PairingCoordinator(
             if (key in cancelledFileTransfers) return
             return failSession(current, "Unknown file transfer")
         }
-        val chunk = Crypto.decrypt(
-            current.pairingKey!!,
-            message.nonce ?: return failSession(current, "Invalid encrypted file chunk"),
-            message.ciphertext ?: return failSession(current, "Invalid encrypted file chunk"),
-        ) ?: return failSession(current, "Invalid encrypted file chunk")
+        val chunk = openPayload(current, message) ?: return failSession(current, "Invalid encrypted file chunk")
         if (!runCatching { transfer.append(chunk, message.sequence ?: -1) }.isSuccess) {
             incomingFiles.remove(key)?.cancel()
             return failSession(current, "Invalid file data")
@@ -4280,11 +4214,7 @@ class PairingCoordinator(
         if (message.sessionId != current.id) return
         val messageId = message.messageId ?: return
         if (!current.acceptMessageId(messageId)) return
-        val plaintext = Crypto.decrypt(
-            current.pairingKey!!,
-            message.nonce ?: return failSession(current, "Invalid encrypted file completion"),
-            message.ciphertext ?: return failSession(current, "Invalid encrypted file completion"),
-        ) ?: return failSession(current, "Invalid encrypted file completion")
+        val plaintext = openPayload(current, message) ?: return failSession(current, "Invalid encrypted file completion")
         val payload = runCatching { JSONObject(plaintext.toString(Charsets.UTF_8)) }.getOrNull()
             ?: return failSession(current, "Invalid file completion")
         val transferId = payload.optString("transferId")
@@ -4968,19 +4898,8 @@ class PairingCoordinator(
         transport = transportState(to),
         viaSessionIndependent = { sendOverBle(to, kind, payload, messageId) },
     ) { session ->
-        val key = session.pairingKey ?: return@deliver false
-        session.outbox.enqueue {
-            val encrypted = Crypto.encrypt(key, payload)
-            session.send(
-                Message(
-                    kind = kind,
-                    sessionId = session.id,
-                    messageId = messageId,
-                    nonce = encrypted.nonce,
-                    ciphertext = encrypted.ciphertext,
-                ),
-            )
-        }
+        if (session.pairingKey == null) return@deliver false
+        session.outbox.enqueue { sealedMessage(session, kind, payload, messageId)?.let(session::send) }
         true
     }
 
@@ -5089,16 +5008,7 @@ class PairingCoordinator(
     private fun sendFeatureState(current: Session) {
         if ((peers.phase(current) != PeerSessionPhase.CONNECTED && !current.completion.isHolding()) || current.pairingKey == null) return
         val payload = localFeatureStatePayload(current.remoteDeviceId)
-        val encrypted = Crypto.encrypt(current.pairingKey!!, payload)
-        current.send(
-            Message(
-                kind = "features.update",
-                sessionId = current.id,
-                messageId = UUID.randomUUID().toString(),
-                nonce = encrypted.nonce,
-                ciphertext = encrypted.ciphertext,
-            ),
-        )
+        current.send(sealedMessage(current, "features.update", payload) ?: return)
     }
 
     private fun receiveFeatureState(current: Session, message: Message) {
@@ -5108,11 +5018,8 @@ class PairingCoordinator(
         if ((peers.phase(current) != PeerSessionPhase.CONNECTED && !bothConfirmed) || message.sessionId != current.id) return
         val messageId = message.messageId ?: return
         if (!current.acceptMessageId(messageId)) return
-        val plaintext = Crypto.decrypt(
-            current.pairingKey!!,
-            message.nonce ?: return,
-            message.ciphertext ?: return,
-        ) ?: return failSession(current, "Invalid encrypted feature state")
+        if (message.nonce == null || message.ciphertext == null) return
+        val plaintext = openPayload(current, message) ?: return failSession(current, "Invalid encrypted feature state")
         val payload = runCatching { JSONObject(plaintext.toString(Charsets.UTF_8)) }.getOrNull()
             ?: return failSession(current, "Invalid feature state")
         val values = payload.optJSONObject("features") ?: return failSession(current, "Invalid feature state")
@@ -5173,11 +5080,7 @@ class PairingCoordinator(
         if (message.sessionId != current.id) return
         val messageId = message.messageId ?: return
         if (!current.acceptMessageId(messageId)) return
-        val plaintext = Crypto.decrypt(
-            current.pairingKey!!,
-            message.nonce ?: return failSession(current, "Invalid encrypted battery status"),
-            message.ciphertext ?: return failSession(current, "Invalid encrypted battery status"),
-        ) ?: return failSession(current, "Invalid encrypted battery status")
+        val plaintext = openPayload(current, message) ?: return failSession(current, "Invalid encrypted battery status")
         val payload = runCatching { JSONObject(plaintext.toString(Charsets.UTF_8)) }.getOrNull()
             ?: return failSession(current, "Invalid battery status")
         val level = payload.optInt("level", -1)
@@ -5195,11 +5098,7 @@ class PairingCoordinator(
         if (message.sessionId != current.id) return
         val messageId = message.messageId ?: return
         if (!current.acceptMessageId(messageId)) return
-        val plaintext = Crypto.decrypt(
-            current.pairingKey!!,
-            message.nonce ?: return failSession(current, "Invalid encrypted storage status"),
-            message.ciphertext ?: return failSession(current, "Invalid encrypted storage status"),
-        ) ?: return failSession(current, "Invalid encrypted storage status")
+        val plaintext = openPayload(current, message) ?: return failSession(current, "Invalid encrypted storage status")
         if (!applyTelemetryUpdate(sender, plaintext) { featureEnabled(it, current) }) failSession(current, "Invalid telemetry status")
     }
 
