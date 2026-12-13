@@ -77,7 +77,15 @@ pin written at Accept, like a missing `pair.done` (PV1-1).
 `binder`, `T`, both contexts, both signatures (verified with OpenSSL), `K_done`, `code`, `MAC_O`, `MAC_S`, and negative cases (one
 changed field each). Both platforms' unit tests read the file from the repository.
 
-## 6. Not covered yet
+## 6. Known limitations (accepted)
+
+- **The phone's identity is sent before the Mac is authenticated (PV1-4).** `pair.bind` carries `idS`, `ikS` and `nameS` in the
+  clear inside a TLS connection whose server is not yet authenticated. An attacker on the LAN who answers the phone's dial in place of
+  the Mac (e.g. by spoofing discovery) while the user scans learns the phone's deviceId, public identity key and name; it learns no
+  secret and cannot complete the binder without `ps`. QR v1 hid this identity (SIGMA-I); pair-v1 does not. Accepted for now (owner,
+  2026-12-13); sending only a commitment in `pair.bind` is to be reconsidered before a public release.
+
+## 7. Not covered yet
 
 Per-source limits of bad binders (counted, numbers **[MĚŘIT]**); the pairing listener being reachable only while an offer exists is
 enforced by the Mac's ALPN routing (no second port); Mac-to-Mac pairing; human cryptographic review.
