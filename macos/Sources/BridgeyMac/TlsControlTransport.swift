@@ -95,7 +95,7 @@ final class TlsControlTransport {
         guard let leaf = currentLeaf() else { return }
         guard dialing.insert(deviceID).inserted else { record("dial_skipped", "in_flight", deviceID); return }
         let connection = NWConnection(host: NWEndpoint.Host(host), port: NWEndpoint.Port(rawValue: Self.port)!,
-                                      using: TlsTransportParameters.make(identity: leaf, queue: queue, alpn: [Self.alpn]))
+                                      using: TlsTransportParameters.make(identity: leaf, queue: queue, alpn: [Self.alpn], connectTimeoutSeconds: 5))
         run(connection, leaf: leaf, initiatedLocally: true, expectedPeer: deviceID)
     }
 
@@ -159,6 +159,10 @@ final class TlsControlTransport {
                         handle = authenticator.authenticateAsAcceptor(stream: byteStream, facts: facts, completion: completion)
                     }
                     self.handles[id] = handle
+                case .waiting where initiatedLocally:
+                    // No route now: Network.framework would wait silently and hold the per-device dial. Fail it; the owner retries with backoff.
+                    if self.registry.state(of: id)?.isTerminal == false { self.registry.attemptFailed(id, .transportFailed) }
+                    connection.cancel()
                 case .failed, .cancelled:
                     if self.registry.state(of: id)?.isTerminal == false { self.registry.attemptFailed(id, .peerClosed) }
                 default:

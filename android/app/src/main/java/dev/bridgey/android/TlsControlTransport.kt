@@ -119,7 +119,12 @@ internal class TlsControlTransport(
         val context = sslContext() ?: return
         if (!dialing.add(deviceId)) return record("dial_skipped", "in_flight", deviceId)
         Thread({
-            val socket = runCatching { context.socketFactory.createSocket(host, PORT) as SSLSocket }.getOrElse {
+            // Bounded like the V1 dial (hardware 2026-12-13: on mobile data an unbounded connect held the per-device dial for ~40 s).
+            val socket = runCatching {
+                (context.socketFactory.createSocket() as SSLSocket).also { candidate ->
+                    runCatching { candidate.connect(java.net.InetSocketAddress(host, PORT), CONNECT_TIMEOUT_MILLIS) }.onFailure { candidate.closeQuietly(); throw it }
+                }
+            }.getOrElse {
                 record("dial_failed", it.javaClass.simpleName, deviceId)
                 dialing.remove(deviceId)
                 onAttemptEnded(deviceId, TlsAttemptEnd.of(TlsEnd.TRANSPORT_FAILED))

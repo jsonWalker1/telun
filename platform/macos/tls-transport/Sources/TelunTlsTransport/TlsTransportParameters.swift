@@ -10,7 +10,7 @@ import Security
 /// This builds parameters; it does not listen and does not dial.
 @available(macOS 15.0, *)
 public enum TlsTransportParameters {
-    public static func make(identity: TlsLeafIdentity, queue: DispatchQueue, alpn: [String] = []) -> NWParameters {
+    public static func make(identity: TlsLeafIdentity, queue: DispatchQueue, alpn: [String] = [], connectTimeoutSeconds: Int? = nil) -> NWParameters {
         let tls = NWProtocolTLS.Options()
         let options = tls.securityProtocolOptions
         sec_protocol_options_set_min_tls_protocol_version(options, .TLSv13)
@@ -21,6 +21,8 @@ public enum TlsTransportParameters {
         sec_protocol_options_set_peer_authentication_required(options, true)  // the acceptor asks the dialer for its (throw-away) certificate too
         sec_protocol_options_set_verify_block(options, { _, _, complete in complete(true) }, queue)
         for proto in alpn { sec_protocol_options_add_tls_application_protocol(options, proto) }
-        return NWParameters(tls: tls, tcp: NWProtocolTCP.Options())
+        let tcp = NWProtocolTCP.Options()
+        if let connectTimeoutSeconds { tcp.connectionTimeout = connectTimeoutSeconds }   // a dial never hangs on an unreachable route
+        return NWParameters(tls: tls, tcp: tcp)
     }
 }
