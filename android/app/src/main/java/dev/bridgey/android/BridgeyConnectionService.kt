@@ -606,7 +606,6 @@ internal fun connectionStatusText(
     bluetoothMacName: String? = null,
 ): String = when (state) {
     is PairingState.Connected -> "Connected to ${state.peerName}"
-    is PairingState.Verification -> "Pairing confirmation required"
     else -> if (bluetoothMacName != null) bluetoothOnlyStatus(bluetoothMacName)
     else if (!wifiAvailable && hasTrustedMac) NO_WIFI_STATUS else when (state) {
         is PairingState.Connecting -> "Connecting to ${state.peerName}…"

@@ -126,18 +126,6 @@ internal class AndroidTrustRegistry(
     }
 
     @Synchronized
-    fun save(deviceId: String, name: String, identityKey: String) {
-        if (isRevocationPending(deviceId)) return
-        val keyChanged = preferences.getString("peer.$deviceId.identityKey", null) != identityKey
-        preferences.edit()
-            .putString("peer.$deviceId.name", name)
-            .putString("peer.$deviceId.identityKey", identityKey)
-            .apply()
-        if (keyChanged) noteTrustChange(deviceId)
-        publish()
-    }
-
-    @Synchronized
     fun updateMetadata(deviceId: String, name: String, platform: String?, deviceType: String?, protocolVersion: Int?, lastSeenMillis: Long): Boolean {
         if (identityKey(deviceId) == null) return false
         preferences.edit().apply {
@@ -311,14 +299,6 @@ internal class DeviceRegistry(private val trust: AndroidTrustRegistry) {
     fun evaluate(deviceId: String, identityKey: String): TrustEvaluation {
         val pinned = trust.identityKey(deviceId) ?: return TrustEvaluation.UNKNOWN
         return if (pinned == identityKey) TrustEvaluation.TRUSTED else TrustEvaluation.IDENTITY_MISMATCH
-    }
-
-    /** Creates or refreshes a pairwise trust record. Never rebinds a deviceId to another key. */
-    fun remember(deviceId: String, name: String, identityKey: String): Boolean {
-        if (evaluate(deviceId, identityKey) == TrustEvaluation.IDENTITY_MISMATCH) return false
-        if (trust.isRevocationPending(deviceId)) return false // finish the Forget first (N4)
-        trust.save(deviceId, name, identityKey)
-        return true
     }
 
     /** lastSeen plus the discovery hints for this deviceId; hints never change the identity. */
@@ -530,32 +510,6 @@ internal class PeerSessionManager<S : Any>(val localDeviceId: String) {
     private fun containsLocked(session: S) = pending.any { it.session === session } || entryLocked(session) != null
     private fun entryLocked(session: S) = entries.values.firstOrNull { it.session === session }
     private fun deviceIdLocked(session: S) = entries.entries.firstOrNull { it.value.session === session }?.key
-}
-
-/**
- * Accepts every incoming connection on its own coroutine, so one peer's long-lived session never
- * blocks another peer from connecting (the previous loop served one socket at a time).
- */
-internal fun acceptConnections(
-    server: ServerSocket,
-    scope: CoroutineScope,
-    onFailure: (Throwable) -> Unit = {},
-    handle: (Socket) -> Unit,
-) {
-    scope.launch {
-        while (!server.isClosed) {
-            val socket = try {
-                server.accept()
-            } catch (error: java.io.IOException) {
-                if (!server.isClosed) onFailure(error)
-                break
-            }
-            scope.launch {
-                // One peer's socket failing must never take down the process or other sessions.
-                runCatching { handle(socket) }.onFailure { runCatching { socket.close() } }
-            }
-        }
-    }
 }
 
 /**
@@ -824,98 +778,3 @@ internal object PeerFeatureState {
 }
 
 // endregion
-
-/**
- * What a `pairing.confirm` may do to trust. A pin changes only by a local, explicit action: Forget here,
- * or Reset identity on the device whose own key was lost (docs/SECURITY_STATUS.md §C.3). A paired device
- * proving another key is blocked, and nothing else happens: no prompt, no code, no replacement, whatever
- * the peer sends. Mirror of the Mac's ConfirmGate.
- */
-internal enum class ConfirmOutcome {
-    /** The pinned key again (reconnect), or an unknown device (first pairing, pinned on completion). */
-    ACCEPT,
-    /** Not this session's device, or not authenticated: closed, nothing recorded. */
-    REJECT,
-    /** This session's device proved a key other than its pin: closed and listed as blocked. */
-    BLOCKED,
-}
-
-internal object ConfirmGate {
-    /**
-     * [sessionDeviceId] is the device the session identified (bound to the signed transcript);
-     * [authenticated] means the proof and the signature verify with the presented key. A deviceId that
-     * only appears in the confirm is never used to record anything (review N2). QR Pairing v1 §8.2
-     * item 6: an unknown device is rejected in every legacy confirm (a pin forgotten meanwhile included,
-     * QR review 2 N1); new pairings exist only over QR.
-     */
-    fun decide(
-        sessionDeviceId: String,
-        confirmDeviceId: String,
-        evaluation: TrustEvaluation,
-        authenticated: Boolean,
-    ): ConfirmOutcome = when {
-        confirmDeviceId != sessionDeviceId || !authenticated -> ConfirmOutcome.REJECT
-        evaluation == TrustEvaluation.IDENTITY_MISMATCH -> ConfirmOutcome.BLOCKED
-        evaluation == TrustEvaluation.UNKNOWN -> ConfirmOutcome.REJECT
-        else -> ConfirmOutcome.ACCEPT
-    }
-}
-
-/**
- * Whether both devices treat a handshake the same way, from the `paired` each declares in its offer or
- * answer ("I hold a pin for you"). A code is shown only for a pairing that is new on BOTH devices, so it
- * always appears on both screens; a device confirms automatically only a device that still has the
- * pairing too. The declaration is unauthenticated: it can only stop a handshake, never show a code,
- * confirm anything or change trust. Absent (an older build): today's behaviour. Mirror of the Mac's.
- */
-internal enum class PairingAgreement {
-    RECONNECT,
-    NEW_PAIRING,
-    /** Pinned here, but the device no longer has a pairing with this one (it forgot it or reset). */
-    FORGOTTEN_THERE,
-    /** Unknown here, but the device still has an old pairing with this one: it would confirm without a code. */
-    STILL_PAIRED_THERE,
-    ;
-
-    companion object {
-        fun decide(pinnedHere: Boolean, peerSaysPaired: Boolean?): PairingAgreement = when {
-            pinnedHere && peerSaysPaired == false -> FORGOTTEN_THERE
-            !pinnedHere && peerSaysPaired == true -> STILL_PAIRED_THERE
-            pinnedHere -> RECONNECT
-            else -> NEW_PAIRING
-        }
-    }
-}
-
-/**
- * When a session whose confirms are both verified becomes connected: once the device's encrypted feature
- * state arrives (a device that refuses this one's key never sends it, so it never shows up as connected),
- * or after a short grace for a device that sends none. The grace is UX only: it decides nothing about
- * trust, which is settled by the verified confirms before this gate is reached. Every transition takes
- * the gate's lock, so a feature state racing the user's confirm is never lost. Mirror of the Mac's.
- */
-internal class CompletionGate {
-    enum class Step { NONE, HOLD, COMPLETE }
-
-    private var completed = false
-    private var holding = false
-    private var peerAccepted = false
-
-    @Synchronized fun isHolding(): Boolean = holding
-
-    /** Both confirms are verified (called again on every later event). */
-    @Synchronized fun bothConfirmed(): Step = when {
-        completed -> Step.NONE
-        !peerAccepted -> if (holding) Step.NONE else { holding = true; Step.HOLD }
-        else -> { completed = true; Step.COMPLETE }
-    }
-
-    /** The device's feature state arrived. True when a held session is released (complete it now). */
-    @Synchronized fun peerFeatureState(): Boolean {
-        peerAccepted = true
-        return holding.also { holding = false }
-    }
-
-    /** The grace for the feature state passed. True when a held session is released. */
-    @Synchronized fun graceExpired(): Boolean = if (holding) peerFeatureState() else false
-}

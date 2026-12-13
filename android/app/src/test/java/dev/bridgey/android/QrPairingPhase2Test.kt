@@ -179,14 +179,6 @@ class QrPairingPhase2Test {
         assertNull(readQrLine(DripStream("partial", longArrayOf(0), 1), 1_000, { 0 }) {})
     }
 
-    @Test
-    fun incomingAdmissionEvictsTheOldestOfTheBusiestAddress() {
-        assertNull(QrIncomingAdmission.victim(listOf("a", "b"), "c", 16, 4))
-        assertEquals("4 from one address", 1, QrIncomingAdmission.victim(listOf("b", "a", "a", "a", "a"), "a", 16, 4))
-        val full = List(10) { "a" } .let { it.take(3) + List(10) { "b" } + it.take(3) }
-        assertEquals("16 in total: the busiest address loses its oldest", 3, QrIncomingAdmission.victim(full, "c", 16, 4))
-    }
-
     // endregion
 
     // region Copy (§10.3, §10.6)

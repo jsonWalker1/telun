@@ -16,7 +16,6 @@ class ConnectionStatusTextTest {
 
     @Test fun liveSessionAndPairingPromptAreNeverHidden() {
         assertEquals("Connected to Mac", connectionStatusText(PairingState.Connected("id", "Mac"), wifiAvailable = false, hasTrustedMac = true))
-        assertEquals("Pairing confirmation required", connectionStatusText(PairingState.Verification("Mac", "123"), wifiAvailable = false, hasTrustedMac = true))
     }
 
     @Test fun aBluetoothLinkedMacIsConnectedNotNoWifi() {

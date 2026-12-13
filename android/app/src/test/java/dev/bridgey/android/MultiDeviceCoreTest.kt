@@ -508,33 +508,6 @@ class MultiDeviceCoreTest {
 
     // region Android concurrent accept
 
-    @Test fun concurrentAcceptServesSeveralPeersAtOnce() {
-        val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
-        val server = ServerSocket(0, 50, InetAddress.getLoopbackAddress())
-        val allInside = CountDownLatch(3)
-        val clients = mutableListOf<Socket>()
-        try {
-            acceptConnections(server, scope) { socket ->
-                allInside.countDown()
-                // Like a session read loop: blocks until that peer goes away.
-                val input: InputStream = socket.getInputStream()
-                while (input.read() != -1) Unit
-            }
-            repeat(3) { clients += Socket(InetAddress.getLoopbackAddress(), server.localPort) }
-            assertTrue("three peers must be served at the same time", allInside.await(5, TimeUnit.SECONDS))
-
-            // One peer leaving does not affect the others' handlers.
-            clients.removeAt(0).close()
-            val fourth = CountDownLatch(1)
-            clients += Socket(InetAddress.getLoopbackAddress(), server.localPort).also { fourth.countDown() }
-            assertTrue(fourth.await(5, TimeUnit.SECONDS))
-        } finally {
-            clients.forEach { runCatching { it.close() } }
-            server.close()
-            scope.cancel()
-        }
-    }
-
     // endregion
 }
 

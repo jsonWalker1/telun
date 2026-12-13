@@ -33,6 +33,7 @@ class IdentityResetPlanTest {
     private fun world(vararg ids: String): World = World().also { w ->
         ids.forEach { assertTrue(w.registry.remember(it, "Mac $it".take(8), "key-$it")) }
         w.trustPrefs.flush()
+        w.trustPrefs.resetCommitCount()
     }
 
     private fun run(w: World, paired: Set<String> = w.registry.trustedDeviceIds(), rotateOk: Boolean = true,

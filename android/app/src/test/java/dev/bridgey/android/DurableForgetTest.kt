@@ -340,6 +340,9 @@ internal class DurablePreferences(private val disk: Disk) : SharedPreferences {
 
     fun flush() { disk.values.clear(); disk.values.putAll(memory) }
 
+    /** Setup commits (pins written by a test fixture) do not count toward [failCommit]'s n. */
+    fun resetCommitCount() { commits = 0 }
+
     override fun getAll(): MutableMap<String, *> = LinkedHashMap(memory)
     override fun getString(key: String, defValue: String?) = memory[key] as? String ?: defValue
     @Suppress("UNCHECKED_CAST")

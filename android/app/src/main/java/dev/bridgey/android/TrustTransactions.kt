@@ -37,24 +37,6 @@ internal class TrustTransactions(private val registry: DeviceRegistry) {
      */
     fun <T> underLock(block: () -> T): T = synchronized(lock) { block() }
 
-    /**
-     * The check and the write of a completing session are one step under the lock, against a Forget in
-     * between: a session confirmed as paired only refreshes a pin that still exists (QR review 2 N1). A QR
-     * session's pin was written by [commitQrPin] before M6: it only checks that the pin is still there.
-     * The lambdas only read the current state, inside the lock, where the code read it before.
-     */
-    fun confirmSession(
-        ownsDeviceId: () -> Boolean,
-        mustBePinned: () -> Boolean,
-        writesPin: () -> Boolean,
-        deviceId: String,
-        identityKey: String,
-        name: String,
-    ): Boolean = synchronized(lock) {
-        ownsDeviceId() &&
-            (!mustBePinned() || registry.evaluate(deviceId, identityKey) == TrustEvaluation.TRUSTED) &&
-            (!writesPin() || registry.remember(deviceId, name, identityKey))
-    }
 }
 
 /** What the coordinator does around a QR pin write; all of it stays in the coordinator. */

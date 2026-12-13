@@ -97,13 +97,13 @@ class AppStateProjectorTest {
     fun pairingFlowAndAttentionLists() {
         val state = AppStateProjector.project(
             CoreSnapshot(
-                pairingState = PairingState.Verification("Mac", "123456"),
+                pairingState = PairingState.Connecting("Mac"),
                 identityLost = true,
                 devicesToPairAgain = listOf("Mac"),
                 stillPairedThere = mapOf(air to "Air"),
             ),
         )
-        assertEquals(PairingFlow.Verification("Mac", "123456"), state.pairingFlow)
+        assertEquals(PairingFlow.Connecting("Mac"), state.pairingFlow)
         assertTrue(state.identityLost)
         assertEquals(listOf("Mac"), state.devicesToPairAgain)
         assertEquals(listOf(StillPairedDevice(air, "Air")), state.stillPairedThere)

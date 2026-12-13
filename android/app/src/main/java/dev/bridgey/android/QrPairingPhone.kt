@@ -122,15 +122,3 @@ internal fun readQrLineBytes(input: InputStream, deadline: Long, now: () -> Long
         bytes.write(byte)
     }
 }
-
-/** §7.3 (N4) on the phone: which idle incoming session to evict before admitting one more. */
-internal object QrIncomingAdmission {
-    /** Index into [idleHosts] (oldest first) to evict before admitting a session from [host], or null. */
-    fun victim(idleHosts: List<String?>, host: String?, maxTotal: Int, maxPerAddress: Int): Int? {
-        val sameHost = idleHosts.indices.filter { idleHosts[it] == host }
-        if (sameHost.size >= maxPerAddress) return sameHost.first()
-        if (idleHosts.size < maxTotal) return null
-        val busiest = idleHosts.groupingBy { it }.eachCount().maxByOrNull { it.value }?.key
-        return idleHosts.indexOfFirst { it == busiest }
-    }
-}

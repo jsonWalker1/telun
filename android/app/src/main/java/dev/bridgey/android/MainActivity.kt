@@ -760,29 +760,11 @@ private fun BridgeyApp(
         )
     }
     when (val state = appState.pairingFlow) {
-        is PairingFlow.Verification -> AlertDialog(
-            onDismissRequest = actions::cancelPairing,
-            title = { Text("Check the code") },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Text("Make sure ${state.peerName} shows the same code:")
-                    Text(
-                        if (state.code.length == 6) "${state.code.take(3)} ${state.code.takeLast(3)}" else state.code,
-                        style = MaterialTheme.typography.displayMedium,
-                        fontWeight = FontWeight.Bold,
-                        modifier = Modifier.semantics { contentDescription = "Code " + state.code.toList().joinToString(" ") },
-                    )
-                    Text("This makes sure you're pairing with your own Mac.", style = MaterialTheme.typography.bodySmall)
-                }
-            },
-            confirmButton = { Button(onClick = actions::confirmPairing) { Text("Codes match") } },
-            dismissButton = { TextButton(onClick = actions::cancelPairing) { Text("They're different") } },
-        )
         is PairingFlow.Failed -> AlertDialog(
-            onDismissRequest = actions::cancelPairing,
+            onDismissRequest = actions::dismissFailure,
             title = { Text("Couldn’t connect") },
             text = { Text(state.message) },
-            confirmButton = { Button(onClick = actions::cancelPairing) { Text("OK") } },
+            confirmButton = { Button(onClick = actions::dismissFailure) { Text("OK") } },
         )
         else -> Unit
     }

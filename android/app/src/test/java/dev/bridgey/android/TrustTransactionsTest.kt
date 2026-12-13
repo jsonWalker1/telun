@@ -14,7 +14,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /**
- * M2.3c: the real pin transactions of the phone's coordinator (QR pin write, Forget, completion guard)
+ * M2.3c: the real pin transactions of the phone's coordinator (QR pin write, Forget)
  * called without a coordinator: docs/qr-pairing-v2/M2_3B_COORDINATOR_TEST_SEAM_DESIGN.md §5.1.
  */
 class TrustTransactionsTest {
@@ -40,21 +40,6 @@ class TrustTransactionsTest {
     private fun write(expectedKey: String?, key: String = keyA, id: String = mac) =
         QrPhonePinWrite(id, expectedKey, key, "Studio Mac", replaces = expectedKey != null)
 
-    private fun confirm(f: Fixture, owns: Boolean = true, mustBePinned: Boolean = true, writes: Boolean = false, key: String = keyA) =
-        f.tx.confirmSession({ owns }, { mustBePinned }, { writes }, mac, key, "Studio Mac")
-
-    @Test
-    fun theCompletionGuardRefusesAndPinsNothingForADeviceWithAPendingForget() {
-        val ledger = RevocationLedger(FlakyPreferences())
-        val trust = AndroidTrustRegistry(FlakyPreferences(), ledger)
-        val tx = TrustTransactions(DeviceRegistry(trust))
-        trust.save(mac, "Studio Mac", keyA) // a pin that exists before the Forget began (QR path: must be pinned)
-        assertTrue(ledger.begin(mac))
-        assertFalse("QR path: the pin is no longer evaluated as trusted", tx.confirmSession({ true }, { true }, { false }, mac, keyA, "Studio Mac"))
-        assertFalse("legacy path: the write is refused", tx.confirmSession({ true }, { false }, { true }, mac, keyB, "Studio Mac"))
-        assertNull(trust.identityKey(mac))
-    }
-
     @Test
     fun aQrPinWriteForADeviceWithAPendingForgetIsRefusedAndPinsNothing() {
         // Durable Forget (N4) + QR: a Forget that began and is not verified complete blocks a new pin (integration check).
@@ -69,13 +54,12 @@ class TrustTransactionsTest {
     }
 
     @Test
-    fun aSuccessfulPairingWritesOnePinThenEndsOlderSessionsAndTheGuardPasses() {
+    fun aSuccessfulPairingWritesOnePinThenEndsOlderSessions() {
         val f = Fixture()
         val effects = Recorder()
         assertTrue(f.tx.commitQrPin(write(null), 10L, effects))
         assertEquals(listOf("recorded:Created", "end:$mac"), effects.calls)
         assertEquals(keyA, f.trust.identityKey(mac))
-        assertTrue(confirm(f))
     }
 
     @Test
@@ -85,17 +69,14 @@ class TrustTransactionsTest {
         assertFalse(f.tx.commitQrPin(write(null), 10L, effects))
         assertEquals(listOf("recorded:Failed"), effects.calls)
         assertNull("a failed write leaves no pin (O-1)", f.trust.identityKey(mac))
-        assertFalse(confirm(f))
     }
 
     @Test
-    fun forgetDuringFinishingLeavesNoPinAndTheGuardRefuses() {
+    fun forgetAfterThePinWriteLeavesNoPin() {
         val f = Fixture()
         assertTrue(f.tx.commitQrPin(write(null), 10L, Recorder()))
         assertTrue(f.forget(mac))
         assertNull(f.trust.identityKey(mac))
-        assertFalse(confirm(f))
-        assertNull("the guard of a QR session never writes a pin", f.trust.identityKey(mac))
     }
 
     @Test
@@ -106,40 +87,6 @@ class TrustTransactionsTest {
         val effects = Recorder()
         assertFalse(f.tx.commitQrPin(write(keyA), 11L, effects))
         assertEquals(listOf("recorded:Failed"), effects.calls)
-        assertNull(f.trust.identityKey(mac))
-    }
-
-    @Test
-    fun aSessionThatNoLongerOwnsItsDeviceIdIsRefusedAndTheGuardWritesNothing() {
-        val f = Fixture()
-        assertTrue(f.tx.commitQrPin(write(null), 10L, Recorder()))
-        assertFalse(confirm(f, owns = false, writes = true))
-        assertEquals("the pin stays", keyA, f.trust.identityKey(mac))
-    }
-
-    @Test
-    fun theGuardRefusesAKeyOtherThanThePin() {
-        val f = Fixture()
-        assertTrue(f.tx.commitQrPin(write(null), 10L, Recorder()))
-        assertFalse(confirm(f, key = keyB))
-        assertEquals(keyA, f.trust.identityKey(mac))
-    }
-
-    @Test
-    fun aReconnectOfAnUnpinnedDeviceWritesThePinOnlyWhenItIsNotAnIdentityMismatch() {
-        val f = Fixture()
-        assertTrue(confirm(f, mustBePinned = false, writes = true))
-        assertEquals(keyA, f.trust.identityKey(mac))
-        assertFalse(confirm(f, mustBePinned = false, writes = true, key = keyB))
-        assertEquals(keyA, f.trust.identityKey(mac))
-    }
-
-    @Test
-    fun aReconnectCompletingAfterForgetOfAConfirmedPairedSessionCannotPinTheDeviceAgain() {
-        val f = Fixture()
-        f.trust.save(mac, "Studio Mac", keyA)
-        assertTrue(f.forget(mac))
-        assertFalse(confirm(f, mustBePinned = true, writes = true))
         assertNull(f.trust.identityKey(mac))
     }
 
@@ -178,33 +125,6 @@ class TrustTransactionsTest {
             }
             assertTrue(f.tx.commitQrPin(write(null), 10L, effects))
             assertNull("the forget in the effect ran after the write", f.trust.identityKey(mac))
-        } finally {
-            pool.shutdownNow()
-        }
-    }
-
-    @Test
-    fun forgetWaitsForAGuardHoldingTheLockAndThenWins() {
-        val f = Fixture()
-        f.trust.save(mac, "Studio Mac", keyA)
-        val inGuard = CountDownLatch(1)
-        val release = CountDownLatch(1)
-        val forgetDone = CountDownLatch(1)
-        val guardResult = AtomicBoolean()
-        val pool = Executors.newFixedThreadPool(2)
-        try {
-            pool.submit {
-                guardResult.set(f.tx.confirmSession({ inGuard.countDown(); release.await(5, TimeUnit.SECONDS); true }, { true }, { false }, mac, keyA, "Studio Mac"))
-            }
-            assertTrue(inGuard.await(2, TimeUnit.SECONDS))
-            pool.submit { f.forget(mac); forgetDone.countDown() }
-            assertFalse("forget waits while the guard holds the lock", forgetDone.await(300, TimeUnit.MILLISECONDS))
-            assertNotNull("the pin is still there during the guard", f.trust.identityKey(mac))
-            release.countDown()
-            assertTrue(forgetDone.await(2, TimeUnit.SECONDS))
-            assertTrue("the guard that held the lock saw the pin", guardResult.get())
-            assertNull(f.trust.identityKey(mac))
-            assertFalse("a guard after the forget refuses", confirm(f))
         } finally {
             pool.shutdownNow()
         }

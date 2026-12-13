@@ -188,6 +188,5 @@ class ReplacePinRollbackTest {
         assertEquals(listOf("recorded:Failed"), calls)
         assertNull(registry.identityKey(id))
         assertEquals(TrustEvaluation.UNKNOWN, registry.evaluate(id, keyA))
-        assertFalse(tx.confirmSession({ true }, { true }, { false }, id, keyA, "Studio Mac"))
     }
 }

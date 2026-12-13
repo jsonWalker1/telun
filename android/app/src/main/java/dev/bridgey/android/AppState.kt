@@ -61,7 +61,6 @@ internal data class DeviceState(
 internal sealed interface PairingFlow {
     data object Idle : PairingFlow
     data class Connecting(val peerName: String) : PairingFlow
-    data class Verification(val peerName: String, val code: String) : PairingFlow
     data class Failed(val message: String) : PairingFlow
 }
 
@@ -193,7 +192,6 @@ internal object AppStateProjector {
             pairingFlow = when (val state = core.pairingState) {
                 is PairingState.Idle, is PairingState.Connected -> PairingFlow.Idle
                 is PairingState.Connecting -> PairingFlow.Connecting(state.peerName)
-                is PairingState.Verification -> PairingFlow.Verification(state.peerName, state.code)
                 is PairingState.Failed -> PairingFlow.Failed(state.message)
             },
             devices = items.map { device(it, core, isRouted = it.deviceId == routed) },
@@ -326,9 +324,8 @@ internal interface AppActions {
 
     fun dismissWifiRequired()
 
-    fun confirmPairing()
 
-    fun cancelPairing()
+    fun dismissFailure()
 
     /** "Scan pairing code" (null) or "Re-pair" a pinned Mac. */
     fun scanPairingCode(repair: String? = null)
@@ -383,9 +380,8 @@ internal class PairingActions(private val pairing: PairingCoordinator) : AppActi
 
     override fun dismissWifiRequired() = pairing.dismissWifiRequired()
 
-    override fun confirmPairing() = pairing.confirm()
 
-    override fun cancelPairing() = pairing.cancel()
+    override fun dismissFailure() = pairing.dismissFailure()
 
     override fun scanPairingCode(repair: String?) {
         if (repair == null) pairing.startQrScan() else pairing.startQrScan(repair)
