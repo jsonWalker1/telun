@@ -7,12 +7,12 @@ import TelunTlsTransport
 /// in-memory leaf (the platform accepts any certificate), the ALPN protocol `telun/1` required after the handshake, then `tls.auth`
 /// proves the device identity and TlsConnectionRegistry registers the session. Nothing here decides trust.
 ///
-/// Developer switch until V1 is removed (`settings.transport.tls.enabled`, default off) and its own port until then (V1 keeps 42458).
+/// The only transport to a phone since TLS step 5, on 42458 (the port V1 used; the provisional 42459 is gone with V1).
 /// Main actor: the registry, the trust adapters and the coordinator it reports to are main-thread types; Network.framework callbacks
 /// arrive on `queue` and hop to main.
 @MainActor
 final class TlsControlTransport {
-    static let port: UInt16 = 42_459
+    static let port: UInt16 = 42_458
     static let alpn = "telun/1"
 
     /// An authenticated session, with the TLS connection underneath (path diagnostics only) and the side that dialled.

@@ -32,7 +32,7 @@ import javax.net.ssl.SSLSocket
  * the acceptor completes a handshake without a protocol when nothing matches), then `tls.auth` proves the device identity and TlsConnectionRegistry
  * registers the session under the trust lock. Nothing here decides trust.
  *
- * Developer switch until V1 is removed (`transport.tls.enabled` in bridgey.settings, default off) and its own port until then (V1 keeps 42458).
+ * The only transport to a Mac since TLS step 5, on 42458 (the port V1 used; the provisional 42459 is gone with V1).
  * Threading: one accept thread, one thread per handshake (blocking SSLSocket), timers on [timerExecutor]; the registry is thread-safe.
  */
 internal class TlsControlTransport(
@@ -232,7 +232,7 @@ internal class TlsControlTransport(
     // endregion
 
     companion object {
-        const val PORT = 42_459
+        const val PORT = 42_458
         const val ALPN = "telun/1"
         private const val HANDSHAKE_TIMEOUT_MILLIS = 10_000
     }

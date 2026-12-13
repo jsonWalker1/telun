@@ -91,6 +91,7 @@ Labels as in [phase-c-plan.md](phase-c-plan.md) section 0 (PROVISIONAL = an appr
 | ID | Status | Change |
 |---|---|---|
 | D22 | **PROVISIONAL** | 42459 confirmed as the preliminary production TLS endpoint; repository check recorded in phase-c-plan.md section 2 (only the manual BLE POC uses it); other software on user machines not checked |
+| D22 | **DECIDED** (2026-12-13, TLS step 5d) | V1 is removed, so TLS moves to **42458** (the port V1 used); 42459 is no longer used by the app |
 | D-C4 | **APPROVED** | discovery: additive TXT key `tls=<port>` on `_bridgey._tcp.`; no second service type; the key is an unsigned hint, never identity or trust |
 | D-C5 | **APPROVED** | new pairs start in `V1_ONLY` (born-TLS needs D24/D24a, not opened) |
 | D-C6 | **APPROVED as direction, structure PROVISIONAL** | TLS availability announced by an additive top-level field `transports` in the encrypted v1 `features.update`; the announcement never moves the ratchet; compatibility with builds older than 2026-08-15 UNVERIFIED |
