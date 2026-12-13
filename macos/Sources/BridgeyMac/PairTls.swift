@@ -75,6 +75,8 @@ enum PairTls {
               let sig = try? P256.Signing.ECDSASignature(derRepresentation: signature) else { return false }
         return key.isValidSignature(sig, for: message)
     }
+    /// `idO` and `idS` are lowercase UUID text, the form both transcripts use (PV1-5).
+    static func isCanonicalID(_ id: String) -> Bool { UUID(uuidString: id) != nil && id == id.lowercased() }
     static func isValidPoint(_ key: Data) -> Bool { key.count == 65 && (try? P256.Signing.PublicKey(x963Representation: key)) != nil }
 
     /// Bad binders per source address for one offer (pairing-tls.md §4 row 1): a wrong binder closes only its connection and the offer

@@ -291,8 +291,9 @@ internal class QrPairingInitiator(
     }
 
     private fun tlsOfferer(message: PairTls.Message.Offerer): TlsStep {
-        // §4 row 2: idO = mid by UUID value, SHA-256(IK_O) = mfp, a valid point, SIG_O over this connection's transcript.
-        val idOk = QrPairingV1.uuidBytes(message.offererId)?.let { MessageDigest.isEqual(it, payload.macId) } == true
+        // §4 row 2: idO = mid in its canonical form (lowercase UUID text, PV1-5), SHA-256(IK_O) = mfp, a valid point, SIG_O over this
+        // connection's transcript.
+        val idOk = message.offererId == macDeviceId
         if (!idOk || !MessageDigest.isEqual(sha256(message.offererKey), payload.macFingerprint) || !PairTls.isValidPoint(message.offererKey)) {
             return tlsFail(Failure.WRONG_MAC)
         }

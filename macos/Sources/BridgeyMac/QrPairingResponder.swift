@@ -504,7 +504,9 @@ final class QrPairingResponder {
             return .close("expired")
         }
         guard PairTls.equal(pid, current.pid), let ownKey = identityKey() else { return .close(nil) }
-        let inputs = PairTls.Inputs(ps: current.secret, pid: pid, nonce: nonce, exporter: exporter, offererID: localDeviceID, scannerID: scannerID,
+        // PV1-5: both deviceIds enter the transcript in their canonical form, lowercase UUID text (the phone derives idO from `mid`).
+        let offererID = localDeviceID.lowercased()
+        let inputs = PairTls.Inputs(ps: current.secret, pid: pid, nonce: nonce, exporter: exporter, offererID: offererID, scannerID: scannerID,
                                     offererIdentityKey: ownKey, scannerIdentityKey: scannerKey, offererLeaf: offererLeaf, scannerLeaf: scannerLeaf)
         let expected = PairTls.binder(inputs)
         guard PairTls.equal(expected, binder) else { return .close(nil) }
@@ -514,7 +516,7 @@ final class QrPairingResponder {
             end(.identityChanged)
             return .close("failed")
         }
-        guard PairTls.isValidPoint(scannerKey), UUID(uuidString: scannerID) != nil, !Self.sameUUID(scannerID, localDeviceID) else { return .close("failed") }
+        guard PairTls.isValidPoint(scannerKey), PairTls.isCanonicalID(scannerID), !Self.sameUUID(scannerID, localDeviceID) else { return .close("failed") }
         let transcript = PairTls.transcript(inputs, binder: binder)
         guard let signature = sign(PairTls.context(.offerer, transcript: transcript)) else {
             end(.identityChanged)
@@ -526,7 +528,7 @@ final class QrPairingResponder {
         pendingScannerName = scannerName
         phase = .connecting
         let name = Self.utf8Prefix(localName(), maxBytes: 64)
-        return .send(.offerer(offererID: localDeviceID, offererKey: ownKey, offererName: name.isEmpty ? "Mac" : name, signature: signature))
+        return .send(.offerer(offererID: offererID, offererKey: ownKey, offererName: name.isEmpty ? "Mac" : name, signature: signature))
     }
 
     /// The scanner's name from `pair.bind`, used once its signature is verified.

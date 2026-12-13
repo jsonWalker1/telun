@@ -18,9 +18,9 @@ final class PairTlsResponderTests: XCTestCase {
     private let macLeaf = P256.Signing.PrivateKey().publicKey.x963Representation
     private let phoneLeaf = P256.Signing.PrivateKey().publicKey.x963Representation
 
-    private func responder() -> QrPairingResponder {
+    private func responder(localDeviceID: String? = nil) -> QrPairingResponder {
         QrPairingResponder(
-            localDeviceID: macID, localName: { "Test Mac" },
+            localDeviceID: localDeviceID ?? macID, localName: { "Test Mac" },
             identityKey: { [macKey] in macKey.publicKey.x963Representation },
             sign: { [macKey] in try? macKey.signature(for: $0).derRepresentation },
             pinnedDevice: { [unowned self] id in self.pins.values.first { QrPairingResponder.sameUUID($0.deviceID, id) } },
@@ -217,5 +217,26 @@ final class PairTlsResponderTests: XCTestCase {
         let tick = try XCTUnwrap(mac.tlsTick())
         XCTAssertNil(tick.rollback, "nothing was written before Accept")
         guard case .ended(.timedOut) = mac.phase else { return XCTFail("\(mac.phase)") }
+    }
+    /// PV1-5: a Mac whose stored deviceId is uppercase still signs the lowercase idO the phone derives from `mid`; an idS that is not
+    /// lowercase UUID text is refused before anything is signed.
+    func testDeviceIdsEnterTheTranscriptInCanonicalLowercase() throws {
+        let mac = responder(localDeviceID: macID.uppercased())
+        let qr = try qr(mac)
+        _ = try untilPrompt(mac, qr)   // the phone's own transcript (lowercase idO) verifies the Mac's signature
+        guard case .confirm = mac.phase else { return XCTFail("\(mac.phase)") }
+
+        let strict = responder()
+        let qr2 = try self.qr(strict)
+        let nonce = Data(repeating: 7, count: 32)
+        var input = inputs(qr2, nonce: nonce)
+        input = PairTls.Inputs(ps: input.ps, pid: input.pid, nonce: nonce, exporter: exporter, offererID: macID, scannerID: phoneID.uppercased(),
+                               offererIdentityKey: input.offererIdentityKey, scannerIdentityKey: input.scannerIdentityKey,
+                               offererLeaf: macLeaf, scannerLeaf: phoneLeaf)
+        let reply = strict.receiveTlsBind(pid: qr2.pid, nonce: nonce, scannerID: phoneID.uppercased(), scannerKey: phoneKey.publicKey.x963Representation,
+                                          scannerName: "Pixel", binder: PairTls.binder(input), exporter: exporter, offererLeaf: macLeaf,
+                                          scannerLeaf: phoneLeaf, from: connection)
+        XCTAssertEqual(reply, .close("failed"))
+        XCTAssertNil(strict.lockedTlsSession)
     }
 }

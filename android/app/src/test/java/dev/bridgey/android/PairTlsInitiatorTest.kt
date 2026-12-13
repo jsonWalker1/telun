@@ -73,11 +73,16 @@ class PairTlsInitiatorTest {
     }
 
     @Test fun anotherMacOrAForgedSignatureIsNotTheMacYouScanned() {
-        for (fault in listOf("signer", "id")) {
+        // "upper": the same UUID, not in its canonical lowercase form (PV1-5).
+        for (fault in listOf("signer", "id", "upper")) {
             val phone = initiator()
             phone.precheck()
             val bind = phone.tlsBind(exporter, phoneLeaf, macLeaf)
-            val (offerer, _) = if (fault == "signer") offerer(bind, signer = keyPair()) else offerer(bind, id = "11111111-1111-4111-8111-111111111111")
+            val (offerer, _) = when (fault) {
+                "signer" -> offerer(bind, signer = keyPair())
+                "id" -> offerer(bind, id = "11111111-1111-4111-8111-111111111111")
+                else -> offerer(bind, id = macId.uppercase())
+            }
             assertEquals(fault, QrPairingInitiator.TlsStep.Fail(QrPairingInitiator.Failure.WRONG_MAC), phone.receiveTls(offerer))
         }
     }

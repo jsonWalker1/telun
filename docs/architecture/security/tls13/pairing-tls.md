@@ -25,7 +25,8 @@ Per connection both ends compute:
 
 ## 3. Keys and transcript
 
-`L(x)` = u32 big-endian length ‖ x. `H` = SHA-256. `HKDF` = HKDF-SHA-256 (RFC 5869). `HMAC` = HMAC-SHA-256.
+`idO` and `idS` are deviceIds as lowercase UUID text (canonical form; the phone derives `idO` from `mid`, the Mac lowercases its
+stored id and refuses an `idS` in another form, PV1-5). `L(x)` = u32 big-endian length ‖ x. `H` = SHA-256. `HKDF` = HKDF-SHA-256 (RFC 5869). `HMAC` = HMAC-SHA-256.
 
 ```
 K_bind = HKDF(ikm = ps, salt = pid, info = "telun-pair-v1 binder", 32)
@@ -51,7 +52,7 @@ TLS connections has a different `exp` and different leaves on each leg, so binde
 | # | Direction | `kind` | Fields | Receiver checks, in order |
 |---|---|---|---|---|
 | 1 | S → O | `pair.bind` | `v`=1, `pid`, `nonce` (32 B), `idS`, `ikS` (X9.63), `nameS` (1–64 B UTF-8), `platform` (`android`), `binder` | an active offer; `pid` equal in constant time; `binder` equal in constant time. **Failure: close, nothing sent, the offer survives** (counted per source). Then `ikS` a valid P-256 point, `idS` a UUID and not `idO`. Then the offer is LOCKED to this connection (a second `pair.bind` gets `pair.reject busy`). |
-| 2 | O → S | `pair.offerer` | `v`, `idO`, `ikO`, `nameO`, `sig` = SIG_O | `H(ikO) == mfp`, `idO == mid`, `ikO` a valid point, `sig` valid. Failure: "This is not the Mac you scanned", close. |
+| 2 | O → S | `pair.offerer` | `v`, `idO`, `ikO`, `nameO`, `sig` = SIG_O | `H(ikO) == mfp`, `idO` is `mid` as lowercase UUID text, `ikO` a valid point, `sig` valid. Failure: "This is not the Mac you scanned", close. |
 | 3 | S → O | `pair.scanner` | `v`, `sig` = SIG_S | `sig` valid over `ctx("scanner")` with `ikS` from 1. Then the trust rules of QR §6.4 for `idS`/`ikS` (new pin, repair of this phone, or refuse). The Mac shows Accept with `code`; the phone shows "Click Accept on <Mac>" and the same code. |
 | 4 | O → S | `pair.accept` | `v`, `mac` = MAC_O | sent only after the user's Accept **and** the Mac's pin write (`replacePin`, compare-and-set) succeeded. The phone checks `mac` in constant time, then writes the Mac's pin. |
 | 5 | S → O | `pair.done` | `v`, `mac` = MAC_S | sent only after the phone's pin write succeeded. The Mac checks `mac`; the pair is complete; the connection closes. |
