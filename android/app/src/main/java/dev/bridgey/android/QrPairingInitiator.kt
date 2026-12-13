@@ -235,6 +235,104 @@ internal class QrPairingInitiator(
         return Step.Fail(reason)
     }
 
+    // region pair-v1: the same scan over TLS (docs/architecture/security/tls13/pairing-tls.md)
+
+    sealed interface TlsStep {
+        /** pair.offerer verified: send [message] (pair.scanner) and show the check code. */
+        data class ShowCode(val message: PairTls.Message, val checkCode: Int, val macName: String) : TlsStep
+        /** pair.accept verified: write [write] (`confirm` = ask the user first, R3-3), then send [tlsDone]. */
+        data class Write(val write: QrPhonePinWrite, val confirm: Boolean) : TlsStep
+        data class Fail(val reason: Failure) : TlsStep
+    }
+
+    private enum class TlsState { NEW, AWAIT_OFFERER, AWAIT_ACCEPT, DONE, FAILED }
+    private var tlsState = TlsState.NEW
+    private var tlsExporter = ByteArray(0)
+    private var tlsScannerLeaf = ByteArray(0)
+    private var tlsOffererLeaf = ByteArray(0)
+    private var tlsBinder = ByteArray(0)
+    private var tlsTranscript = ByteArray(0)
+    private var tlsDoneKey = ByteArray(0)
+    private var tlsOfferer: PairTls.Message.Offerer? = null
+
+    private fun tlsInputs(offererKey: ByteArray) = PairTls.Inputs(
+        ps = payload.secret, pid = payload.pid, nonce = nonce, exporter = tlsExporter, offererId = macDeviceId, scannerId = localDeviceId.lowercase(),
+        offererIdentityKey = offererKey, scannerIdentityKey = identityKey, offererLeaf = tlsOffererLeaf, scannerLeaf = tlsScannerLeaf,
+    )
+
+    /** pair.bind (§4 row 1), on a TLS connection whose exporter and leaves are known. The binder does not cover the Mac's identity. */
+    fun tlsBind(exporter: ByteArray, scannerLeaf: ByteArray, offererLeaf: ByteArray): PairTls.Message.Bind {
+        check(tlsState == TlsState.NEW)
+        tlsExporter = exporter; tlsScannerLeaf = scannerLeaf; tlsOffererLeaf = offererLeaf
+        tlsBinder = PairTls.binder(tlsInputs(offererKey = ByteArray(0)))
+        tlsState = TlsState.AWAIT_OFFERER
+        return PairTls.Message.Bind(payload.pid, nonce, localDeviceId.lowercase(), identityKey, shortName(), "android", tlsBinder)
+    }
+
+    /** Every pair-v1 message from the Mac, in order. Anything unexpected fails. */
+    fun receiveTls(message: PairTls.Message): TlsStep? {
+        if (message is PairTls.Message.Reject) {
+            return tlsFail(when (message.reason) { "declined" -> Failure.DECLINED; "expired" -> Failure.EXPIRED; "busy" -> Failure.BUSY; else -> Failure.REJECTED })
+        }
+        return when {
+            tlsState == TlsState.AWAIT_OFFERER && message is PairTls.Message.Offerer -> tlsOfferer(message)
+            tlsState == TlsState.AWAIT_ACCEPT && message is PairTls.Message.Accept -> tlsAccept(message)
+            else -> tlsFail(Failure.PROTOCOL)
+        }
+    }
+
+    /** pair.done, sent only after the pin write succeeded. */
+    fun tlsDone(): PairTls.Message.Done {
+        check(tlsState == TlsState.DONE)
+        return PairTls.Message.Done(PairTls.scannerMac(tlsDoneKey, tlsTranscript))
+    }
+
+    private fun tlsOfferer(message: PairTls.Message.Offerer): TlsStep {
+        // §4 row 2: idO = mid by UUID value, SHA-256(IK_O) = mfp, a valid point, SIG_O over this connection's transcript.
+        val idOk = QrPairingV1.uuidBytes(message.offererId)?.let { MessageDigest.isEqual(it, payload.macId) } == true
+        if (!idOk || !MessageDigest.isEqual(sha256(message.offererKey), payload.macFingerprint) || !PairTls.isValidPoint(message.offererKey)) {
+            return tlsFail(Failure.WRONG_MAC)
+        }
+        tlsTranscript = PairTls.transcript(tlsInputs(message.offererKey), tlsBinder)
+        if (!PairTls.verify(message.offererKey, PairTls.context(PairTls.Role.OFFERER, tlsTranscript), message.signature)) return tlsFail(Failure.WRONG_MAC)
+        val signature = sign(PairTls.context(PairTls.Role.SCANNER, tlsTranscript)) ?: return tlsFail(Failure.PROTOCOL)
+        tlsDoneKey = PairTls.doneKey(payload.secret, tlsExporter)
+        tlsOfferer = message
+        tlsState = TlsState.AWAIT_ACCEPT
+        val shownName = expected?.name ?: QrPairingNames.display(message.offererName)
+        return TlsStep.ShowCode(PairTls.Message.Scanner(signature), PairTls.code(tlsDoneKey, tlsTranscript).toInt(), shownName)
+    }
+
+    private fun tlsAccept(message: PairTls.Message.Accept): TlsStep {
+        val offerer = tlsOfferer ?: return tlsFail(Failure.PROTOCOL)
+        if (!PairTls.equal(PairTls.offererMac(tlsDoneKey, tlsTranscript), message.mac)) return tlsFail(Failure.WRONG_MAC)
+        val newKey = java.util.Base64.getEncoder().encodeToString(offerer.offererKey)
+        val pin = expected
+        val result = when (mode) {
+            is QrScanMode.New ->
+                QrPhonePinWrite(pin?.deviceId ?: macDeviceId, pin?.identityKey, newKey, pin?.name ?: QrPairingNames.display(offerer.offererName), replaces = false)
+            is QrScanMode.Repair ->
+                QrPhonePinWrite(mode.target, mode.pinnedKey, newKey, mode.storedName, replaces = newKey != mode.pinnedKey)
+        }
+        write = result
+        tlsState = TlsState.DONE
+        return TlsStep.Write(result, confirm = result.replaces)
+    }
+
+    private fun tlsFail(reason: Failure): TlsStep {
+        tlsState = TlsState.FAILED
+        return TlsStep.Fail(reason)
+    }
+
+    /** 1..64 bytes of valid UTF-8 of the local name. */
+    private fun shortName(): String {
+        var text = localName.take(64).ifEmpty { "Android" }
+        while (text.toByteArray(Charsets.UTF_8).size > 64) text = text.dropLast(1)
+        return text
+    }
+
+    // endregion
+
     private fun ephemeralPublic(): ByteArray {
         val point = (ephemeral.public as ECPublicKey).w
         return byteArrayOf(4) + fixed(point.affineX) + fixed(point.affineY)
