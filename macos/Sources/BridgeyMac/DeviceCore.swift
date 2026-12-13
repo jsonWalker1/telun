@@ -109,6 +109,8 @@ final class DeviceRegistry {
     }
 
     var trustedDeviceIDs: Set<String> { trust.deviceIDs }
+    /// TLS STEP 3: the trust registry itself, for the TLS adapters (pins, revocations, trust generation).
+    var trustStore: MacTrustRegistry { trust }
 
     /// N4: non-nil while the trust state or the revocation record cannot be read. No device is trusted then.
     var trustLock: TrustLock? { trust.lock }

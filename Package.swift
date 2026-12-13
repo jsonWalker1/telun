@@ -66,7 +66,7 @@ let package = Package(
     targets: [
         .executableTarget(
             name: "BridgeyMac",
-            dependencies: ["TelunTlsAuth"],   // C2.1: the TLS auth ports (macos/Sources/BridgeyMac/TlsAdapters.swift); the pure core only, not the transport
+            dependencies: ["TelunTlsAuth", "TelunTlsTransport"],   // C2.1 adapters (TlsAdapters.swift); TLS step 3: the control connection (TlsControlTransport.swift)
             path: ".",
             exclude: everythingExcept(appSources),
             sources: appSources
@@ -74,8 +74,8 @@ let package = Package(
         // TLS authentication core (docs/architecture/security/tls13/interfaces.md): a separate target so that the public
         // surface is the only way in. Only the TLS adapters of the app (TlsAdapters.swift) depend on it; core/ is excluded from the app targets by everythingExcept.
         .target(name: "TelunTlsAuth", path: "core/connection/tls-auth/macos/Sources/TelunTlsAuth"),
-        // TLS adapters and throw-away leaf identities (interfaces.md section 15): a separate target outside the app's platformSources, so no new
-        // code enters the shipping binary. Nothing depends on it yet.
+        // TLS adapters and throw-away leaf identities (interfaces.md section 15): a separate target outside the app's platformSources. The app
+        // uses it for the TLS control connection (TLS step 3, behind a developer switch until V1 is removed).
         .target(name: "TelunTlsTransport", dependencies: ["TelunTlsAuth"], path: "platform/macos/tls-transport/Sources/TelunTlsTransport"),
         .testTarget(
             name: "TelunTlsTransportTests",

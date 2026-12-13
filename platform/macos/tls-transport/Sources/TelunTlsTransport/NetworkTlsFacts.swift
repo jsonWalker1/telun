@@ -25,6 +25,14 @@ public enum NetworkTlsFacts {
         return sec_protocol_metadata_get_negotiated_tls_protocol_version(meta.securityProtocolMetadata).rawValue
     }
 
+    /// The ALPN protocol both ends agreed on, nil when none was negotiated. The caller requires the one it expects (decisions: shared port,
+    /// mandatory ALPN check after the handshake).
+    public static func negotiatedProtocol(of connection: NWConnection) -> String? {
+        guard let meta = connection.metadata(definition: NWProtocolTLS.definition) as? NWProtocolTLS.Metadata,
+              let value = sec_protocol_metadata_get_negotiated_protocol(meta.securityProtocolMetadata) else { return nil }
+        return String(cString: value)
+    }
+
     public static func extract(from connection: NWConnection, ownLeafPublicKey: Data) -> Result<TlsFacts, NetworkTlsFactsError> {
         guard let meta = connection.metadata(definition: NWProtocolTLS.definition) as? NWProtocolTLS.Metadata else { return .failure(.noTlsMetadata) }
         let sm = meta.securityProtocolMetadata

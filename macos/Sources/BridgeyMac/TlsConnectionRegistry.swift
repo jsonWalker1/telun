@@ -187,6 +187,8 @@ final class TlsSession {
     }
 
     var isUsable: Bool { registry?.validateForUse(id) ?? false }
+    /// SHA-256 of this connection's TLS exporter: both ends compute the same value (the session id of the control connection).
+    var connectionID: Data { channel.connectionID }
 
     /// False (nothing sent) when the session is no longer valid. A send that passed the gate completes even if a Forget starts right after.
     @discardableResult

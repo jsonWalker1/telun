@@ -487,6 +487,8 @@ final class PairingCoordinator: ObservableObject {
     private var routingCancellable: AnyCancellable?
     private var notificationIntentTimer: Timer?
     private var reconnectWork: [String: DispatchWorkItem] = [:]
+    /// TLS STEP 3: the TLS control connection, only while the developer switch is on (V1 keeps running beside it until it is removed).
+    private var tlsControl: TlsControlTransport?
     private var reconnectAttempts: [String: Int] = [:]
     private var lastEndpoints: [String: (host: String, port: Int, name: String)] = [:]
     private var callRequestID: String?
@@ -694,6 +696,7 @@ final class PairingCoordinator: ObservableObject {
         startBlePocTrigger()
         #endif
         startListener()
+        startTlsControlIfEnabled()
         // F-B4: a Forget that a restart could not finish is shown again, derived from the revocation ledger.
         trustLifecycle.deriveWarningsFromLedger()
         // MD-7: handoff cards and links are per peer (applicability per deviceId, addressed sends).
@@ -958,6 +961,13 @@ final class PairingCoordinator: ObservableObject {
             return
         }
         reconnectWork.removeValue(forKey: expectedDeviceID)?.cancel()
+        if let tlsControl {
+            // TLS STEP 3: with the switch on, a paired device is dialled over TLS only (never V1 for it).
+            lastEndpoints[expectedDeviceID] = (host, port, peerName)
+            NSLog("CONNECT tls attempting %@ peer=%@", host, peerName)
+            tlsControl.dial(host: host, deviceID: expectedDeviceID)
+            return
+        }
         let trusted = true
         let endpoints = registry.endpoints(for: expectedDeviceID)
         let index = endpoints.firstIndex { $0.host == host && $0.port == port }
@@ -3634,6 +3644,61 @@ final class PairingCoordinator: ObservableObject {
         })
     }
 
+    // MARK: TLS STEP 3: the control connection over TLS
+
+    private func startTlsControlIfEnabled() {
+        guard tlsControl == nil, UserDefaults.standard.bool(forKey: TlsControlTransport.switchKey) else { return }
+        let control = TlsControlTransport(localDeviceID: deviceID, trust: registry.trustStore, identity: tlsIdentity, macIdentity: identity)
+        control.record = { [weak self] event, outcome, peer in
+            self?.diagnostics.record(category: "tls", event: event, outcome: outcome, peer: peer)
+        }
+        control.onAdopted = { [weak self] adopted in self?.adoptTlsSession(adopted) }
+        control.onEnded = { [weak self] session, reason in self?.tlsSessionEnded(session, reason: reason) }
+        control.onAttemptEnded = { [weak self] expectedPeer, end in
+            guard let self, let expectedPeer else { return }
+            diagnostics.record(category: "tls", event: "attempt_ended", outcome: String(describing: end.end), peer: expectedPeer)
+            // Transient: try again with the usual backoff. Permanent (no pin, revoked, pin changed): never a retry loop.
+            if end.failureClass == .transient, peers.connectedSession(for: expectedPeer) == nil { scheduleReconnect(expectedPeer) }
+        }
+        tlsControl = control
+        tlsSessions = control.registry
+        control.start()
+        NSLog("TLS control connection on (developer switch), port %d", Int(TlsControlTransport.port))
+    }
+
+    /// An authenticated TLS session becomes the device's connected session: no V1 handshake, the identity was proved by tls.auth and
+    /// the registry checked pin, revocation and trust generation.
+    private func adoptTlsSession(_ adopted: TlsControlTransport.Adopted) {
+        let tls = adopted.session
+        let id = tls.peerDeviceID
+        guard let device = registry.device(id) else { tls.close(); return }
+        let current = Session(connection: adopted.connection, peerName: device.name, tls: tls)
+        current.id = tls.connectionID.map { String(format: "%02x", $0) }.joined()
+        current.initiatedLocally = adopted.initiatedLocally
+        current.remoteHost = Self.remoteHostString(adopted.connection)
+        current.remoteDeviceID = id
+        current.remoteIdentityKey = device.identityKey
+        current.localConfirmed = true
+        current.remoteConfirmed = true
+        current.transportReady = true
+        peers.addPending(current, initiatedLocally: adopted.initiatedLocally, expectedDeviceID: adopted.initiatedLocally ? id : nil)
+        guard identify(current, as: id) else { return }
+        wireHandlers(current)
+        clearStatusMarks(of: id)
+        peers.markConnected(current)
+        sendFeatureState(to: current)
+        sessionConnected(current, id: id)
+        current.receive()
+        refreshState()
+    }
+
+    private func tlsSessionEnded(_ tls: TlsSession, reason: TlsEnd) {
+        guard let current = peers.identifiedSessions.first(where: { $0.tls === tls }) else { return }
+        NSLog("TLS session ended peer=%@ reason=%@", String(current.remoteDeviceID.prefix(8)), String(describing: reason))
+        let transient = TlsAttemptEnd.of(reason).failureClass == .transient
+        endSession(current, scheduleReconnect: transient)
+    }
+
     private func startListener() {
         diagnostics.record(category: "transport", event: "listener_started")
         do {
@@ -3687,6 +3752,12 @@ final class PairingCoordinator: ObservableObject {
     }
 
     private func configure(_ current: Session, onReady: @escaping () -> Void) {
+        wireHandlers(current)
+        configureConnection(current, onReady: onReady)
+    }
+
+    /// The message and failure handlers of a session, whichever transport carries it.
+    private func wireHandlers(_ current: Session) {
         current.onQrMessage = { [weak self, weak current] message in
             guard let self, let current else { return }
             self.receiveQr(message, in: current)
@@ -3713,6 +3784,10 @@ final class PairingCoordinator: ObservableObject {
             self.diagnostics.record(category: "transport", event: "disconnected", outcome: "reconnecting")
             self.endSession(current, scheduleReconnect: true)
         }
+    }
+
+    /// The V1 socket's state machine (a TLS session arrives authenticated and has none).
+    private func configureConnection(_ current: Session, onReady: @escaping () -> Void) {
         current.connection.stateUpdateHandler = { [weak self, weak current] newState in
             DispatchQueue.main.async {
                 guard let self, let current else { return }

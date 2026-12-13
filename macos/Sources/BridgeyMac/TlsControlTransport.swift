@@ -1,0 +1,214 @@
+import Foundation
+import Network
+import TelunTlsAuth
+import TelunTlsTransport
+
+/// TLS STEP 3 (plan/tls-clean-roadmap.md): the control connection over TLS 1.3. One listener and the dialer: TLS with a throw-away
+/// in-memory leaf (the platform accepts any certificate), the ALPN protocol `telun/1` required after the handshake, then `tls.auth`
+/// proves the device identity and TlsConnectionRegistry registers the session. Nothing here decides trust.
+///
+/// Developer switch until V1 is removed (`settings.transport.tls.enabled`, default off) and its own port until then (V1 keeps 42458).
+/// Main actor: the registry, the trust adapters and the coordinator it reports to are main-thread types; Network.framework callbacks
+/// arrive on `queue` and hop to main.
+@MainActor
+final class TlsControlTransport {
+    static let port: UInt16 = 42_459
+    static let alpn = "telun/1"
+    static let switchKey = "settings.transport.tls.enabled"
+
+    /// An authenticated session, with the TLS connection underneath (path diagnostics only) and the side that dialled.
+    struct Adopted {
+        let session: TlsSession
+        let connection: NWConnection
+        let initiatedLocally: Bool
+    }
+
+    let registry: TlsConnectionRegistry
+    private let localDeviceID: String
+    private let trust: MacTrustRegistry
+    private let identity: TlsIdentityLifecycle
+    private let macIdentity: MacIdentity
+    private let queue = DispatchQueue(label: "dev.bridgey.tls.control")
+    private let clock = SystemMonotonicClock()
+    private let limits = TlsAuthLimits()
+    private let known: KnownSources
+    private let budget: SigningBudget
+    private var leaf: TlsLeafIdentity?
+    private var listener: NWListener?
+    /// The TLS connection of every attempt still running or registered, by attempt.
+    private var connections: [TlsAttemptID: (connection: NWConnection, initiatedLocally: Bool)] = [:]
+    private var handles: [TlsAttemptID: HandshakeHandle] = [:]
+    private let sinkAdapter = SinkAdapter()
+
+    var onAdopted: (Adopted) -> Void = { _ in }
+    var onEnded: (TlsSession, TlsEnd) -> Void = { _, _ in }
+    var onAttemptEnded: (_ expectedPeer: String?, _ end: TlsAttemptEnd) -> Void = { _, _ in }
+    var record: (_ event: String, _ outcome: String, _ peer: String?) -> Void = { _, _, _ in }
+
+    init(localDeviceID: String, trust: MacTrustRegistry, identity: TlsIdentityLifecycle, macIdentity: MacIdentity) {
+        self.localDeviceID = localDeviceID
+        self.trust = trust
+        self.identity = identity
+        self.macIdentity = macIdentity
+        known = KnownSources(limits: limits, clock: clock)
+        budget = SigningBudget(limits: limits, clock: clock, known: known)
+        registry = TlsConnectionRegistry(environment: .init(
+            localDeviceID: localDeviceID, pins: TlsPinDirectory(trust: trust), revocations: TlsRevocationView(trust: trust),
+            identity: identity, trustGeneration: { [trust] in trust.trustGeneration(of: $0) }))
+        sinkAdapter.owner = self
+        registry.sink = sinkAdapter
+    }
+
+    // MARK: lifecycle
+
+    func start() {
+        guard listener == nil, let leaf = currentLeaf() else { return }
+        do {
+            let listener = try NWListener(using: TlsTransportParameters.make(identity: leaf, queue: queue, alpn: [Self.alpn]),
+                                          on: NWEndpoint.Port(rawValue: Self.port)!)
+            listener.newConnectionHandler = { [weak self] connection in
+                DispatchQueue.main.async { self?.accept(connection) }
+            }
+            listener.stateUpdateHandler = { [weak self] state in
+                if case let .failed(error) = state {
+                    DispatchQueue.main.async { self?.record("listener_down", String(describing: error), nil) }
+                }
+            }
+            listener.start(queue: queue)
+            self.listener = listener
+            record("listener_started", "ok", nil)
+        } catch {
+            record("listener_down", String(describing: error), nil)
+        }
+    }
+
+    func stop() {
+        listener?.cancel()
+        listener = nil
+        registry.abortAll()
+    }
+
+    /// One dial to `deviceID` at `host`. Results arrive through `onAdopted` or `onAttemptEnded`.
+    func dial(host: String, deviceID: String) {
+        guard let leaf = currentLeaf() else { return }
+        let connection = NWConnection(host: NWEndpoint.Host(host), port: NWEndpoint.Port(rawValue: Self.port)!,
+                                      using: TlsTransportParameters.make(identity: leaf, queue: queue, alpn: [Self.alpn]))
+        run(connection, leaf: leaf, initiatedLocally: true, expectedPeer: deviceID)
+    }
+
+    private func accept(_ connection: NWConnection) {
+        guard let leaf = currentLeaf() else { connection.cancel(); return }
+        run(connection, leaf: leaf, initiatedLocally: false, expectedPeer: nil)
+    }
+
+    // MARK: one connection: TLS, ALPN check, tls.auth, registration
+
+    private func run(_ connection: NWConnection, leaf: TlsLeafIdentity, initiatedLocally: Bool, expectedPeer: String?) {
+        guard let environment = authEnvironment(), let signer = TlsIdentitySigner(lifecycle: identity, identity: macIdentity) else {
+            connection.cancel()
+            record("attempt_refused", "identity_not_active", expectedPeer)
+            return
+        }
+        var stream: NWByteStream?
+        var attempt: TlsAttemptID?
+        // nil: end the handshake; a device id: that device was revoked while the handshake runs.
+        guard let id = registry.beginAttempt(initiatedLocally: initiatedLocally, expectedPeer: expectedPeer, authEnvironment: environment, cancel: { [weak self] revoked in
+            MainThreadConfinement.perform {
+                guard let self else { return }
+                if let revoked, let handle = attempt.flatMap({ self.handles[$0] }) { handle.revocationChanged(deviceID: revoked); return }
+                stream?.close()
+                connection.cancel()
+            }
+        }) else {
+            connection.cancel()
+            return
+        }
+        attempt = id
+        connections[id] = (connection, initiatedLocally)
+        connection.stateUpdateHandler = { [weak self] state in
+            DispatchQueue.main.async {
+                guard let self else { return }
+                switch state {
+                case .ready:
+                    // ALPN is not enforcement (Conscrypt completes without a protocol): require ours, else close before any byte.
+                    guard NetworkTlsFacts.negotiatedProtocol(of: connection) == Self.alpn else {
+                        self.record("alpn_refused", NetworkTlsFacts.negotiatedProtocol(of: connection) ?? "none", expectedPeer)
+                        self.registry.attemptFailed(id, .authenticationFailed)
+                        connection.cancel()
+                        return
+                    }
+                    guard case let .success(facts) = NetworkTlsFacts.extract(from: connection, ownLeafPublicKey: leaf.publicKey) else {
+                        self.registry.attemptFailed(id, .authenticationFailed)
+                        connection.cancel()
+                        return
+                    }
+                    guard self.registry.markAuthenticating(id) else { connection.cancel(); return }
+                    let byteStream = NWByteStream(connection: connection, queue: self.queue)
+                    stream = byteStream
+                    let authenticator = TlsAuthenticator(environment: environment, signer: signer, timers: DispatchTimerPort(queue: self.queue))
+                    let completion = self.registry.completion(for: id)
+                    let handle: HandshakeHandle
+                    if let expectedPeer {
+                        handle = authenticator.authenticateAsDialer(stream: byteStream, facts: facts, intendedAcceptorID: expectedPeer, completion: completion)
+                    } else {
+                        handle = authenticator.authenticateAsAcceptor(stream: byteStream, facts: facts, completion: completion)
+                    }
+                    self.handles[id] = handle
+                case .failed, .cancelled:
+                    if self.registry.state(of: id)?.isTerminal == false { self.registry.attemptFailed(id, .peerClosed) }
+                default:
+                    break
+                }
+            }
+        }
+        connection.start(queue: queue)
+    }
+
+    private func authEnvironment() -> TlsAuthEnvironment? {
+        guard case .active(let key, _) = identity.authorization() else { return nil }
+        return TlsAuthEnvironment(ownDeviceID: localDeviceID, ownIdentityKey: key, pins: TlsPinDirectory(trust: trust),
+                                  revocations: TlsRevocationView(trust: trust), budget: budget, limits: limits, clock: clock)
+    }
+
+    /// The throw-away leaf of this run (rotation is a later step); nil when the platform could not make one.
+    private func currentLeaf() -> TlsLeafIdentity? {
+        if let leaf { return leaf }
+        guard let made = try? TlsLeafIdentityFactory.make() else {
+            record("leaf_failed", "error", nil)
+            return nil
+        }
+        leaf = made
+        return made
+    }
+
+    // MARK: registry events
+
+    fileprivate func registered(_ session: TlsSession) {
+        guard let entry = connections[session.id] else { session.close(); return }
+        handles[session.id] = nil
+        onAdopted(Adopted(session: session, connection: entry.connection, initiatedLocally: entry.initiatedLocally))
+    }
+
+    fileprivate func ended(_ session: TlsSession, _ reason: TlsEnd) {
+        connections[session.id]?.connection.cancel()
+        connections[session.id] = nil
+        onEnded(session, reason)
+    }
+
+    fileprivate func attemptEnded(_ id: TlsAttemptID, expectedPeer: String?, end: TlsAttemptEnd) {
+        connections[id]?.connection.cancel()
+        connections[id] = nil
+        handles[id] = nil
+        onAttemptEnded(expectedPeer, end)
+    }
+
+    /// The registry holds its sink weakly and calls it on the main thread.
+    private final class SinkAdapter: TlsSessionSink {
+        weak var owner: TlsControlTransport?
+        func sessionRegistered(_ session: TlsSession) { MainActor.assumeIsolated { owner?.registered(session) } }
+        func sessionEnded(_ session: TlsSession, reason: TlsEnd) { MainActor.assumeIsolated { owner?.ended(session, reason) } }
+        func attemptEnded(_ id: TlsAttemptID, expectedPeer: String?, end: TlsAttemptEnd) {
+            MainActor.assumeIsolated { owner?.attemptEnded(id, expectedPeer: expectedPeer, end: end) }
+        }
+    }
+}
