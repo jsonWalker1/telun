@@ -51,6 +51,27 @@ final class FeaturePayloadTests: XCTestCase {
         XCTAssertNil(openFeaturePayload(PairingMessage(kind: "clipboard.update", sessionId: "s1", nonce: message.nonce, ciphertext: "not base64"), key: key))
     }
 
+    // TLS step 3: on an authenticated TLS session the payload travels as is, in `payload`.
+
+    func testAPlainMessageCarriesThePayloadAndNoV1Envelope() throws {
+        let message = plainFeatureMessage("files.chunk", payload: payload, sessionID: "tls1", messageID: "m1", transferID: "t1", sequence: 3)
+        XCTAssertNil(message.nonce)
+        XCTAssertNil(message.ciphertext)
+        XCTAssertEqual(message.transferId, "t1")
+        XCTAssertEqual(message.sequence, 3)
+        XCTAssertEqual(openPlainPayload(message), payload)
+        let wire = try JSONEncoder().encode(message)
+        XCTAssertEqual(openPlainPayload(try decodeProtocolMessage(wire)), payload, "the field survives the wire decoder")
+    }
+
+    func testThePlainAndTheV1PathsNeverOpenEachOther() throws {
+        let plain = plainFeatureMessage("clipboard.update", payload: payload, sessionID: "s1")
+        XCTAssertNil(openFeaturePayload(plain, key: key), "a V1 session never reads a payload in clear")
+        let sealed = try XCTUnwrap(sealFeatureMessage("clipboard.update", payload: payload, sessionID: "s1", key: key))
+        XCTAssertNil(openPlainPayload(sealed), "a TLS session does not take a V1 envelope")
+        XCTAssertNil(openPlainPayload(PairingMessage(kind: "clipboard.update", sessionId: "s1", payload: "not base64!")))
+    }
+
     /// Source scan (the coordinator is not unit-testable): no handler or sender decrypts or encrypts on its own any more.
     func testTheCoordinatorSealsAndOpensOnlyThroughTheTwoSteps() throws {
         let file = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
