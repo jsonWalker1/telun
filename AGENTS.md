@@ -121,8 +121,8 @@ Default principles:
 Canonical statement (referenced from docs/QR_PAIRING_V1.md §11.1; do not copy it elsewhere).
 - Production QR pairing code uses the secure default generation path. The call sites
   `QrPairingInitiator(` in `PairingCoordinator.kt` and `QrPairingResponder(` in `Pairing.swift` must not
-  pass `fresh` (`QrInitiatorValues`), `ephemeralKey`, deterministic test values or custom randomness
-  (a custom `random`).
+  pass deterministic test values, custom randomness (a custom `random`) or a custom clock (`now`).
+  (Since TLS step 5 the QR v1 handshake and its `fresh`/`ephemeralKey` injection points are gone; pairing is pair-v1.)
 - The injection points exist for testability only (fixed values replay the shared reference vector in the tests).
   Test values live in test sources and `protocol/test-vectors/` and never in production code or configuration.
 - Any future diff that touches `PairingCoordinator.kt` or `Pairing.swift` must say, in its review, that this was

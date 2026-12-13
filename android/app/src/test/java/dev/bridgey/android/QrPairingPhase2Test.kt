@@ -143,6 +143,9 @@ class QrPairingPhase2Test {
         }
     }
 
+    private fun readQrLine(input: java.io.InputStream, deadline: Long, now: () -> Long, setTimeout: (Int) -> Unit): String? =
+        readQrLineBytes(input, deadline, now, setTimeout)?.toString(Charsets.UTF_8)
+
     @Test
     fun aLineArrivesWithinTheStepDeadline() {
         val clock = longArrayOf(0)

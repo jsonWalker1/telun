@@ -128,4 +128,40 @@ class PairTlsInitiatorTest {
         val write = phone.receiveTls(PairTls.Message.Accept(PairTls.offererMac(PairTls.doneKey(payload.secret, exporter), t))) as QrPairingInitiator.TlsStep.Write
         assertFalse(write.write.replaces)
     }
+    // region PRECHECK and trust rules (QR §6.4, §6.5; moved from the QR v1 initiator tests)
+
+    @Test fun modeNewWithTheSameKeyIsARefreshUnderTheStoredName() {
+        pins[macId] = QrPinned(macId, "My Mac", Base64.getEncoder().encodeToString(x963(macKey)))
+        val phone = initiator()
+        assertEquals(QrPairingInitiator.Precheck.Ok, phone.precheck())
+        val (offerer, t) = offerer(phone.tlsBind(exporter, phoneLeaf, macLeaf))
+        val show = phone.receiveTls(offerer) as QrPairingInitiator.TlsStep.ShowCode
+        assertEquals("R7: the stored name", "My Mac", show.macName)
+        assertFalse(show.confirmReplace)
+        val write = phone.receiveTls(PairTls.Message.Accept(PairTls.offererMac(PairTls.doneKey(payload.secret, exporter), t))) as QrPairingInitiator.TlsStep.Write
+        assertEquals(Base64.getEncoder().encodeToString(x963(macKey)), write.write.expectedKey)
+        assertEquals("My Mac", write.write.name)
+        assertFalse(write.write.replaces)
+    }
+
+    @Test fun modeNewNeverReplacesAndFailsBeforeAnyTraffic() {
+        pins[macId] = QrPinned(macId, "My Mac", Base64.getEncoder().encodeToString(x963(keyPair())))
+        assertEquals(QrPairingInitiator.Precheck.AlreadyPaired("My Mac"), initiator().precheck())
+        pins.clear()
+        pins[macId.uppercase()] = QrPinned(macId.uppercase(), "Upper", Base64.getEncoder().encodeToString(x963(macKey)))
+        assertEquals("another spelling of the same UUID", QrPairingInitiator.Precheck.AlreadyPaired("Upper"), initiator().precheck())
+    }
+
+    @Test fun repairIgnoresTheCodeOfAnotherMac() {
+        val phone = initiator(QrScanMode.Repair("11111111-1111-4111-8111-111111111111", "My Mac", Base64.getEncoder().encodeToString(x963(macKey))))
+        assertEquals(QrPairingInitiator.Precheck.OtherMac, phone.precheck())
+    }
+
+    @Test fun displayNamesAreSanitized() {
+        assertEquals("ABCD", QrPairingNames.display("A\u0000B\u200FC\u2066D"))
+        assertEquals(40, QrPairingNames.display("x".repeat(64)).length)
+        assertEquals("Mac", QrPairingNames.display("\u202E"))
+    }
+
+    // endregion
 }
