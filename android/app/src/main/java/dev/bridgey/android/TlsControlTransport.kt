@@ -55,6 +55,8 @@ internal class TlsControlTransport(
     @Volatile private var server: SSLServerSocket? = null
     private val sockets = ConcurrentHashMap<Long, Pair<SSLSocket, Boolean>>()
     private val handles = ConcurrentHashMap<Long, HandshakeHandle>()
+    /** Devices with a dial in flight: at most one per device (hardware 2026-12-13: parallel redials raced each other in the arbitration). */
+    private val dialing = ConcurrentHashMap.newKeySet<String>()
 
     val registry: TlsConnectionRegistry = TlsConnectionRegistry.create(
         TlsConnectionRegistry.Environment(localDeviceId, TlsPinDirectory(trust, ledger), TlsRevocationView(ledger), identity, trust::trustGeneration),
@@ -69,6 +71,7 @@ internal class TlsControlTransport(
     init {
         registry.sink = object : TlsSessionSink {
             override fun sessionRegistered(session: TlsSession) {
+                dialing.remove(session.peerDeviceId)
                 val entry = sockets[session.id.value] ?: return session.close()
                 handles.remove(session.id.value)
                 onAdopted(Adopted(session, entry.first, entry.second))
@@ -80,6 +83,7 @@ internal class TlsControlTransport(
             override fun attemptEnded(id: TlsAttemptId, expectedPeer: String?, end: TlsAttemptEnd) {
                 sockets.remove(id.value)?.let { runCatching { it.first.close() } }
                 handles.remove(id.value)
+                expectedPeer?.let(dialing::remove)
                 onAttemptEnded(expectedPeer, end)
             }
         }
@@ -113,9 +117,11 @@ internal class TlsControlTransport(
     /** One dial to [deviceId] at [host], on its own thread. Results arrive through [onAdopted] or [onAttemptEnded]. */
     fun dial(host: String, deviceId: String) {
         val context = sslContext() ?: return
+        if (!dialing.add(deviceId)) return record("dial_skipped", "in_flight", deviceId)
         Thread({
             val socket = runCatching { context.socketFactory.createSocket(host, PORT) as SSLSocket }.getOrElse {
                 record("dial_failed", it.javaClass.simpleName, deviceId)
+                dialing.remove(deviceId)
                 onAttemptEnded(deviceId, TlsAttemptEnd.of(TlsEnd.TRANSPORT_FAILED))
                 return@Thread
             }
@@ -128,12 +134,13 @@ internal class TlsControlTransport(
     // region one connection: TLS, ALPN check, tls.auth, registration
 
     private fun run(socket: SSLSocket, initiatedLocally: Boolean, expectedPeer: String?) {
-        val leaf = leaf ?: return socket.closeQuietly()
+        val leaf = leaf ?: run { expectedPeer?.let(dialing::remove); return socket.closeQuietly() }
         val active = identity.authorization() as? TlsIdentityAuthorization.Active
         val key = identityKey()
         val signer = key?.let { TlsIdentitySigner.create(identity, it) }
         if (active == null || signer == null) {
             record("attempt_refused", "identity_not_active", expectedPeer)
+            expectedPeer?.let(dialing::remove)
             return socket.closeQuietly()
         }
         val environment = TlsAuthEnvironment(localDeviceId, active.key, TlsPinDirectory(trust, ledger), TlsRevocationView(ledger), budget, limits, clock)
@@ -143,7 +150,7 @@ internal class TlsControlTransport(
         val id = registry.beginAttempt(initiatedLocally, expectedPeer, environment) { revoked ->
             val handle = attempt?.let { handles[it] }
             if (revoked != null && handle != null) handle.revocationChanged(revoked) else { stream?.close(); socket.closeQuietly() }
-        } ?: return socket.closeQuietly()
+        } ?: run { expectedPeer?.let(dialing::remove); return socket.closeQuietly() }
         attempt = id.value
         sockets[id.value] = socket to initiatedLocally
         try {

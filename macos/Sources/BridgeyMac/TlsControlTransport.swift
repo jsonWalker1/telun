@@ -38,6 +38,8 @@ final class TlsControlTransport {
     /// The TLS connection of every attempt still running or registered, by attempt.
     private var connections: [TlsAttemptID: (connection: NWConnection, initiatedLocally: Bool)] = [:]
     private var handles: [TlsAttemptID: HandshakeHandle] = [:]
+    /// Devices with a dial in flight: at most one per device (hardware 2026-12-13: parallel redials raced each other in the arbitration).
+    private var dialing: Set<String> = []
     private let sinkAdapter = SinkAdapter()
 
     var onAdopted: (Adopted) -> Void = { _ in }
@@ -91,6 +93,7 @@ final class TlsControlTransport {
     /// One dial to `deviceID` at `host`. Results arrive through `onAdopted` or `onAttemptEnded`.
     func dial(host: String, deviceID: String) {
         guard let leaf = currentLeaf() else { return }
+        guard dialing.insert(deviceID).inserted else { record("dial_skipped", "in_flight", deviceID); return }
         let connection = NWConnection(host: NWEndpoint.Host(host), port: NWEndpoint.Port(rawValue: Self.port)!,
                                       using: TlsTransportParameters.make(identity: leaf, queue: queue, alpn: [Self.alpn]))
         run(connection, leaf: leaf, initiatedLocally: true, expectedPeer: deviceID)
@@ -107,6 +110,7 @@ final class TlsControlTransport {
         guard let environment = authEnvironment(), let signer = TlsIdentitySigner(lifecycle: identity, identity: macIdentity) else {
             connection.cancel()
             record("attempt_refused", "identity_not_active", expectedPeer)
+            if let expectedPeer { dialing.remove(expectedPeer) }
             return
         }
         var stream: NWByteStream?
@@ -121,6 +125,7 @@ final class TlsControlTransport {
             }
         }) else {
             connection.cancel()
+            if let expectedPeer { dialing.remove(expectedPeer) }
             return
         }
         attempt = id
@@ -184,6 +189,7 @@ final class TlsControlTransport {
     // MARK: registry events
 
     fileprivate func registered(_ session: TlsSession) {
+        dialing.remove(session.peerDeviceID)
         guard let entry = connections[session.id] else { session.close(); return }
         handles[session.id] = nil
         onAdopted(Adopted(session: session, connection: entry.connection, initiatedLocally: entry.initiatedLocally))
@@ -199,6 +205,7 @@ final class TlsControlTransport {
         connections[id]?.connection.cancel()
         connections[id] = nil
         handles[id] = nil
+        if let expectedPeer { dialing.remove(expectedPeer) }
         onAttemptEnded(expectedPeer, end)
     }
 
