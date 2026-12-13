@@ -1,6 +1,6 @@
 # macOS design guidelines
 
-Target: macOS 13+, SwiftUI with AppKit where needed. Sources: Apple HIG pages in `../SOURCE_REGISTER.md`
+Target: macOS 15+, SwiftUI with AppKit where needed. Sources: Apple HIG pages in `../SOURCE_REGISTER.md`
 (read 2026-11-01). Each rule says where it comes from.
 
 ## 1. What a Mac user expects (HIG Designing for macOS)

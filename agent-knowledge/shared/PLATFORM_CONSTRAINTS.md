@@ -5,7 +5,7 @@ Checked 2026-11-01 from the build files and code, plus external sources from `SO
 ## 1. macOS
 | Fact | Value | Source |
 |---|---|---|
-| Minimum OS | macOS 13 | `Package.swift:63` |
+| Minimum OS | macOS 15 (D-M1, 2026-12-13) | `Package.swift:64` |
 | UI toolkit | SwiftUI with AppKit where needed | `BridgeyApp.swift:1–3` |
 | Main surface | `MenuBarExtra` with `.menuBarExtraStyle(.window)` (a panel, not a menu) | `BridgeyApp.swift:45, 54` |
 | Settings | One grouped SwiftUI `Form` (`.formStyle(.grouped)`), per-device `DisclosureGroup` | `BridgeyApp.swift:728–873` |

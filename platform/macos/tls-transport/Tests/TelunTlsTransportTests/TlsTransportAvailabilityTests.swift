@@ -61,8 +61,13 @@ final class TlsTransportAvailabilityTests: XCTestCase {
         XCTAssertEqual(gate.lines.filter { $0.contains("if #available") }.count, 1, "one runtime availability check")
     }
 
-    func testThePackageStillTargetsMacOS13() throws {
+    func testThePackageTargetsMacOS15() throws {
+        // D-M1 (2026-12-13): with V1 removed the app has no transport below the TLS minimum, so the whole app requires macOS 15.
         let manifest = try String(contentsOf: repositoryFile("Package.swift"), encoding: .utf8)
-        XCTAssertTrue(manifest.contains("platforms: [.macOS(.v13)]"), "the application keeps its deployment target")
+        XCTAssertTrue(manifest.contains("platforms: [.macOS(\"15.0\")]"), "the application targets macOS 15")
+        for plist in ["macos/Resources/Info.plist", "macos/ShareExtension/Info.plist"] {
+            let text = try String(contentsOf: repositoryFile(plist), encoding: .utf8)
+            XCTAssertTrue(text.contains("<string>15.0</string>"), "\(plist): LSMinimumSystemVersion 15.0")
+        }
     }
 }

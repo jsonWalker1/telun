@@ -61,7 +61,7 @@ let testSources = ["macos/Tests/BridgeyMacTests"] + featureDirectories("tests/ma
 
 let package = Package(
     name: "Bridgey",
-    platforms: [.macOS(.v13)],
+    platforms: [.macOS("15.0")],   // D-M1 (2026-12-13): macOS 15+, the TLS transport minimum (D-B1); V1 is removed, so there is no fallback below it
     products: [.executable(name: "BridgeyMac", targets: ["BridgeyMac"])],
     targets: [
         .executableTarget(

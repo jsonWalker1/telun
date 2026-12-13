@@ -78,7 +78,8 @@ Details and consequences: [phase-c-plan.md](phase-c-plan.md) section 1.
 | D22 | **APPROVED (provisional port)** | separate TLS port, v1 stays on 42458; TLS port **42459** pending confirmation (the manual BLE POC under `experiments/` also uses it) |
 | D21 | **APPROVED, in Phase C** | ratchet `V1_ONLY → TLS_ANNOUNCED → TLS_REQUIRED`; born-TLS for new pairs stays tied to D24/D24a (QR), outside Phase C |
 | D35 | **OPEN** | v1 end date, deadline and override expiry: no value; the machine takes them as optional parameters |
-| D-B1 | **APPROVED** | TLS transport needs macOS 15+; the app target stays macOS 13 |
+| D-B1 | **APPROVED**, app part **superseded by D-M1** | TLS transport needs macOS 15+; ~~the app target stays macOS 13~~ |
+| D-M1 | **APPROVED** (2026-12-13) | the whole app requires macOS 15+: V1 is removed without migration, so below the TLS minimum there would be no connection at all (same reasoning as D-P1 for Android) |
 | D-C1 | **APPROVED** | Android variant A: app `minSdk` 26, TLS API 31+; if safety or compatibility cannot be shown, stop and present variant B |
 | D-C2 | **APPROVED** | Phase C covers the control connection only; video, input and `channelToken` unchanged |
 | D-C3 | **APPROVED** | no "purpose" field and no other wire change without a separate decision and new vectors |

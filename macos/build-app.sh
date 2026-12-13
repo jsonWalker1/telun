@@ -40,7 +40,7 @@ if xcrun --find actool >/dev/null 2>&1; then
   xcrun actool "$ASSET_CATALOG" \
     --compile "$APP_PATH/Contents/Resources" \
     --platform macosx \
-    --minimum-deployment-target 13.0 \
+    --minimum-deployment-target 15.0 \
     --app-icon AppIcon \
     --output-partial-info-plist "$CACHE_ROOT/BridgeyAppIcon.plist"
   test -f "$APP_PATH/Contents/Resources/Assets.car"
@@ -59,7 +59,7 @@ cp ShareExtension/Info.plist "$APPEX_PATH/Contents/Info.plist"
   "$APPEX_PATH/Contents/Info.plist"
 SWIFT_OPTIMIZE="-Onone"
 [ "$CONFIGURATION" = "release" ] && SWIFT_OPTIMIZE="-O"
-xcrun swiftc $SWIFT_OPTIMIZE -sdk "$SDK_PATH" -target "$(uname -m)-apple-macos13.0" \
+xcrun swiftc $SWIFT_OPTIMIZE -sdk "$SDK_PATH" -target "$(uname -m)-apple-macos15.0" \
   -module-name TelunShare -application-extension \
   -module-cache-path "$CACHE_ROOT/swift" \
   -Xlinker -e -Xlinker _NSExtensionMain \
@@ -89,11 +89,11 @@ for launcher in "Phone:phone:telun://phone" "Messages:messages:telun://messages"
   <key>CFBundlePackageType</key><string>APPL</string>
   <key>CFBundleShortVersionString</key><string>$VERSION</string>
   <key>CFBundleVersion</key><string>$VERSION</string>
-  <key>LSMinimumSystemVersion</key><string>13.0</string>
+  <key>LSMinimumSystemVersion</key><string>15.0</string>
   <key>TelunLink</key><string>$LINK</string>
 </dict></plist>
 PLIST
-  xcrun swiftc $SWIFT_OPTIMIZE -sdk "$SDK_PATH" -target "$(uname -m)-apple-macos13.0" \
+  xcrun swiftc $SWIFT_OPTIMIZE -sdk "$SDK_PATH" -target "$(uname -m)-apple-macos15.0" \
     -module-cache-path "$CACHE_ROOT/swift" Launchers/Launcher.swift -o "$BUNDLE/Contents/MacOS/TelunLauncher"
 done
 

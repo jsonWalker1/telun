@@ -17,7 +17,7 @@ Start with `INDEX.md`; read `../shared/QUALITY_STANDARD.md` first.
 ## Known limitations and outdated references
 - Apple HIG is Apple-copyrighted: only URLs and original summaries are stored. HIG pages were read on
   2026-11-01 through Apple's documentation JSON; each page carries its own change-log date in the register.
-- HIG now includes Liquid Glass guidance for the newest macOS. Bridgey supports macOS 13+, so guidance
+- HIG now includes Liquid Glass guidance for the newest macOS. Bridgey supports macOS 15+, so guidance
   that depends on Liquid Glass applies only when running on a release that has it; prefer system
   materials and controls, which adapt automatically.
 - Material Design 3 (m3.material.io) pages are JavaScript-rendered and were not read directly. Android
