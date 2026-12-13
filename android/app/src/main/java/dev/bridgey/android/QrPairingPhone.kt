@@ -15,8 +15,11 @@ internal sealed interface QrPhoneState {
     data class Connecting(val repairName: String?) : QrPhoneState
     /** M4 sent: the check code, waiting for Accept on the Mac (AWAIT_DONE). */
     data class CheckCode(val code: Int, val macName: String, val repair: Boolean) : QrPhoneState
-    /** Repair with another key, after M5: the user confirms the replacement (R3-3). */
-    data class ConfirmReplace(val code: Int, val macName: String) : QrPhoneState
+    /**
+     * Repair with another key: the user confirms the replacement (R3-3). QR v1 asks after M5 (the Mac accepted); pair-v1 asks
+     * [beforeAccept], when the Mac's new key is verified and before the Mac shows Accept (PV1-2).
+     */
+    data class ConfirmReplace(val code: Int, val macName: String, val beforeAccept: Boolean = false) : QrPhoneState
     data class Finishing(val macName: String) : QrPhoneState
     data class Paired(val macName: String) : QrPhoneState
     data class Failed(val outcome: QrPhoneOutcome, val macName: String? = null) : QrPhoneState
@@ -60,7 +63,12 @@ internal data class QrPhoneCopy(val title: String, val detail: String? = null, v
             )
             is QrPhoneState.ConfirmReplace -> QrPhoneCopy(
                 "Replace pairing with ${state.macName}?",
-                "${state.macName} accepted. The earlier pairing is replaced, and settings for ${state.macName} on this phone start fresh.",
+                if (state.beforeAccept) {
+                    "${state.macName} has a new identity. The earlier pairing is replaced, and settings for ${state.macName} on this phone " +
+                        "start fresh. Then click Accept on ${state.macName}."
+                } else {
+                    "${state.macName} accepted. The earlier pairing is replaced, and settings for ${state.macName} on this phone start fresh."
+                },
                 primary = "Replace",
                 secondary = "Cancel",
             )

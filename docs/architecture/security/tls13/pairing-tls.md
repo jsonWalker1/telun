@@ -57,7 +57,9 @@ TLS connections has a different `exp` and different leaves on each leg, so binde
 | 5 | S → O | `pair.done` | `v`, `mac` = MAC_S | sent only after the phone's pin write succeeded. The Mac checks `mac`; the pair is complete; the connection closes. |
 | – | either | `pair.reject` | `v`, `reason` (`declined`, `busy`, `expired`, `failed`) | the attempt ends; nothing is written. |
 
-Timers: 15 s per step except the wait for the user's Accept (up to the offer lifetime). After the Mac wrote the pin (4 sent), a
+Timers: 15 s per step except the waits for a user: the Mac's Accept (up to the offer lifetime) and, before `pair.scanner`, the
+phone's confirmation of a replacement (repair with another key, QR R3-3; 120 s on both sides). The phone asks there, before the Mac
+shows Accept and writes its pin, so the Mac's wait for `pair.done` never covers a phone that is still asking (PV1-2). After the Mac wrote the pin (4 sent), a
 missing or invalid `pair.done` within 30 s (**[MĚŘIT]**) makes the Mac remove the pin again with an ordinary Forget; until then that
 pin authorizes nothing the phone does not also hold (decisions.md "Pin lifecycle"). The phone writes its pin only after a valid
 `pair.accept`. There is no tentative pin and no separate verification connection: the first ordinary `telun/1` connection with

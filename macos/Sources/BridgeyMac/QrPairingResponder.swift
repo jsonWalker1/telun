@@ -520,7 +520,8 @@ final class QrPairingResponder {
             end(.identityChanged)
             return .close("failed")
         }
-        tlsHandshake = TlsHandshake(token: token, state: .awaitScanner, deadline: now() + Self.stepTimeout, inputs: inputs, transcript: transcript,
+        // The phone may ask its user to confirm a replacement before it sends pair.scanner (PV1-2): the user's time, not a step's.
+        tlsHandshake = TlsHandshake(token: token, state: .awaitScanner, deadline: now() + Self.userTimeout, inputs: inputs, transcript: transcript,
                                     doneKey: PairTls.doneKey(ps: current.secret, exporter: exporter), write: nil, pinWrittenID: nil)
         pendingScannerName = scannerName
         phase = .connecting

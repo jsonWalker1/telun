@@ -4791,7 +4791,6 @@ class PairingCoordinator(
             }
             send(initiator.tlsBind(pairing.exporter, pairing.ownLeaf, pairing.peerLeaf))
             var received = false
-            var code = 0
             var deadline = SystemClock.elapsedRealtime() + QR_STEP_MILLIS
             while (true) {
                 if (qrGeneration.get() != generation) return
@@ -4802,21 +4801,22 @@ class PairingCoordinator(
                 when (val step = initiator.receiveTls(message)) {
                     null -> Unit
                     is QrPairingInitiator.TlsStep.ShowCode -> {
-                        if (!qrSetState(generation, QrPhoneState.CheckCode(step.checkCode, step.macName, repair = repairName != null))) return
-                        send(step.message)
                         macName = step.macName
-                        code = step.checkCode
-                        deadline = SystemClock.elapsedRealtime() + QR_AWAIT_DONE_MILLIS
-                    }
-                    is QrPairingInitiator.TlsStep.Write -> {
-                        if (step.confirm) {
+                        // PV1-2: a replacement is confirmed here, before pair.scanner: the Mac shows Accept and writes its pin only after it,
+                        // so the Mac's wait for pair.done can never run out while this phone still asks.
+                        if (step.confirmReplace) {
                             val decision = CompletableDeferred<Boolean>()
                             qrReplaceDecision = decision
-                            if (!qrSetState(generation, QrPhoneState.ConfirmReplace(code, step.write.name))) return
+                            if (!qrSetState(generation, QrPhoneState.ConfirmReplace(step.checkCode, step.macName, beforeAccept = true))) return
                             val confirmed = withTimeoutOrNull(QR_CONFIRM_MILLIS) { decision.await() } == true
                             qrReplaceDecision = null
                             if (!confirmed) return qrFail(QrPhoneOutcome.CANCELLED, macName, generation)
                         }
+                        if (!qrSetState(generation, QrPhoneState.CheckCode(step.checkCode, step.macName, repair = repairName != null))) return
+                        send(step.message)
+                        deadline = SystemClock.elapsedRealtime() + QR_AWAIT_DONE_MILLIS
+                    }
+                    is QrPairingInitiator.TlsStep.Write -> {
                         if (qrGeneration.get() != generation) return
                         // The Mac already wrote its pin at Accept; this phone writes only after the verified accept MAC.
                         if (!writeQrPin(step.write)) return qrFail(QrPhoneOutcome.SAVE_FAILED, macName, generation)

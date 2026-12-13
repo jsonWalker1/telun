@@ -206,4 +206,16 @@ final class PairTlsResponderTests: XCTestCase {
         XCTAssertNil(mac.lockedTlsSession)
         XCTAssertNil(mac.deadline)
     }
+    /// PV1-2: before pair.scanner the phone may wait for its user to confirm a replacement, so the Mac gives it the user's time.
+    func testTheMacWaitsForPairScannerAsLongAsForAUser() throws {
+        let mac = responder()
+        let qr = try qr(mac)
+        guard case .send(.offerer) = bind(mac, qr) else { return XCTFail("no pair.offerer") }
+        clock += QrPairingResponder.stepTimeout + 1
+        XCTAssertNil(mac.tlsTick(), "a step's 15 s are not enough for a user")
+        clock += QrPairingResponder.userTimeout - QrPairingResponder.stepTimeout
+        let tick = try XCTUnwrap(mac.tlsTick())
+        XCTAssertNil(tick.rollback, "nothing was written before Accept")
+        guard case .ended(.timedOut) = mac.phase else { return XCTFail("\(mac.phase)") }
+    }
 }

@@ -238,10 +238,13 @@ internal class QrPairingInitiator(
     // region pair-v1: the same scan over TLS (docs/architecture/security/tls13/pairing-tls.md)
 
     sealed interface TlsStep {
-        /** pair.offerer verified: send [message] (pair.scanner) and show the check code. */
-        data class ShowCode(val message: PairTls.Message, val checkCode: Int, val macName: String) : TlsStep
-        /** pair.accept verified: write [write] (`confirm` = ask the user first, R3-3), then send [tlsDone]. */
-        data class Write(val write: QrPhonePinWrite, val confirm: Boolean) : TlsStep
+        /**
+         * pair.offerer verified: send [message] (pair.scanner) and show the check code. [confirmReplace]: a repair with another key; the
+         * user confirms the replacement (R3-3) before pair.scanner goes out, so before the Mac shows Accept and writes its pin (PV1-2).
+         */
+        data class ShowCode(val message: PairTls.Message, val checkCode: Int, val macName: String, val confirmReplace: Boolean = false) : TlsStep
+        /** pair.accept verified: write [write], then send [tlsDone]. A replacement was already confirmed at [ShowCode]. */
+        data class Write(val write: QrPhonePinWrite) : TlsStep
         data class Fail(val reason: Failure) : TlsStep
     }
 
@@ -300,13 +303,14 @@ internal class QrPairingInitiator(
         tlsOfferer = message
         tlsState = TlsState.AWAIT_ACCEPT
         val shownName = expected?.name ?: QrPairingNames.display(message.offererName)
-        return TlsStep.ShowCode(PairTls.Message.Scanner(signature), PairTls.code(tlsDoneKey, tlsTranscript).toInt(), shownName)
+        val replaces = mode is QrScanMode.Repair && tlsNewKey(message) != mode.pinnedKey
+        return TlsStep.ShowCode(PairTls.Message.Scanner(signature), PairTls.code(tlsDoneKey, tlsTranscript).toInt(), shownName, replaces)
     }
 
     private fun tlsAccept(message: PairTls.Message.Accept): TlsStep {
         val offerer = tlsOfferer ?: return tlsFail(Failure.PROTOCOL)
         if (!PairTls.equal(PairTls.offererMac(tlsDoneKey, tlsTranscript), message.mac)) return tlsFail(Failure.WRONG_MAC)
-        val newKey = java.util.Base64.getEncoder().encodeToString(offerer.offererKey)
+        val newKey = tlsNewKey(offerer)
         val pin = expected
         val result = when (mode) {
             is QrScanMode.New ->
@@ -316,8 +320,10 @@ internal class QrPairingInitiator(
         }
         write = result
         tlsState = TlsState.DONE
-        return TlsStep.Write(result, confirm = result.replaces)
+        return TlsStep.Write(result)
     }
+
+    private fun tlsNewKey(offerer: PairTls.Message.Offerer): String = java.util.Base64.getEncoder().encodeToString(offerer.offererKey)
 
     private fun tlsFail(reason: Failure): TlsStep {
         tlsState = TlsState.FAILED

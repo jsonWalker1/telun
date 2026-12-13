@@ -206,6 +206,7 @@ class QrPairingPhase2Test {
         listOf(
             QrPhoneState.CheckCode(482_913, "Studio Mac", repair = false),
             QrPhoneState.ConfirmReplace(482_913, "Studio Mac"),
+            QrPhoneState.ConfirmReplace(482_913, "Studio Mac", beforeAccept = true),
             QrPhoneState.Paired("Studio Mac"),
             QrPhoneState.Failed(QrPhoneOutcome.DECLINED, "Studio Mac"),
         ).forEach { state ->
@@ -222,6 +223,12 @@ class QrPairingPhase2Test {
         assertEquals("Replace pairing with Studio Mac?", replace.title)
         assertEquals("Replace", replace.primary)
         assertTrue(replace.detail!!.contains("start fresh"))
+        assertTrue("QR v1 asks after the Mac accepted", replace.detail!!.contains("Studio Mac accepted"))
+        val early = QrPhoneCopy.make(QrPhoneState.ConfirmReplace(1, "Studio Mac", beforeAccept = true))
+        assertEquals("Replace pairing with Studio Mac?", early.title)
+        assertTrue(early.detail!!.contains("start fresh"))
+        assertFalse("pair-v1 asks before the Mac's Accept (PV1-2)", early.detail!!.contains("accepted"))
+        assertTrue(early.detail!!.contains("Then click Accept on Studio Mac"))
         assertFalse(QrPhoneCopy.make(QrPhoneState.CheckCode(1, "Studio Mac", repair = true)).detail!!.contains("start fresh"))
         assertNull("no accept on the phone: Accept is on the Mac", QrPhoneCopy.make(QrPhoneState.CheckCode(1, "M", repair = false)).primary)
     }

@@ -10,6 +10,7 @@ import java.security.spec.ECGenParameterSpec
 import java.util.Base64
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -58,6 +59,7 @@ class PairTlsInitiatorTest {
         assertEquals(phoneId, bind.scannerId)
         val (offerer, t) = offerer(bind)
         val show = phone.receiveTls(offerer) as QrPairingInitiator.TlsStep.ShowCode
+        assertFalse("a new pairing replaces nothing", show.confirmReplace)
         val kDone = PairTls.doneKey(payload.secret, exporter)
         assertEquals(PairTls.code(kDone, t).toInt(), show.checkCode)
         assertEquals("Studio Mac", show.macName)
@@ -97,15 +99,28 @@ class PairTlsInitiatorTest {
             early.receiveTls(PairTls.Message.Accept(ByteArray(32))))
     }
 
-    @Test fun aRepairWithANewKeyAsksBeforeReplacing() {
+    /** PV1-2: the replacement is confirmed when pair.offerer is verified, before pair.scanner (so before the Mac's Accept and pin write). */
+    @Test fun aRepairWithANewKeyAsksBeforeThePhoneSignsAndNotAfterAccept() {
         val oldKey = Base64.getEncoder().encodeToString(x963(keyPair()))
         val phone = initiator(QrScanMode.Repair(macId, "Work Mac", oldKey))
         assertEquals(QrPairingInitiator.Precheck.Ok, phone.precheck())
         val (offerer, t) = offerer(phone.tlsBind(exporter, phoneLeaf, macLeaf))
-        phone.receiveTls(offerer)
+        val show = phone.receiveTls(offerer) as QrPairingInitiator.TlsStep.ShowCode
+        assertTrue("asked before pair.scanner goes out", show.confirmReplace)
+        assertEquals("Work Mac", show.macName)
         val write = phone.receiveTls(PairTls.Message.Accept(PairTls.offererMac(PairTls.doneKey(payload.secret, exporter), t))) as QrPairingInitiator.TlsStep.Write
-        assertTrue(write.confirm)
+        assertTrue(write.write.replaces)
         assertEquals(oldKey, write.write.expectedKey)
         assertEquals("Work Mac", write.write.name)
+    }
+
+    @Test fun aRepairWithTheSameKeyIsARefreshAndAsksNothing() {
+        val sameKey = Base64.getEncoder().encodeToString(x963(macKey))
+        val phone = initiator(QrScanMode.Repair(macId, "Work Mac", sameKey))
+        assertEquals(QrPairingInitiator.Precheck.Ok, phone.precheck())
+        val (offerer, t) = offerer(phone.tlsBind(exporter, phoneLeaf, macLeaf))
+        assertFalse((phone.receiveTls(offerer) as QrPairingInitiator.TlsStep.ShowCode).confirmReplace)
+        val write = phone.receiveTls(PairTls.Message.Accept(PairTls.offererMac(PairTls.doneKey(payload.secret, exporter), t))) as QrPairingInitiator.TlsStep.Write
+        assertFalse(write.write.replaces)
     }
 }
