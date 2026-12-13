@@ -87,7 +87,7 @@ final class PairTlsResponderTests: XCTestCase {
     func testAWrongBinderClosesOnlyThatConnectionAndTheOfferSurvives() throws {
         let mac = responder()
         let qr = try qr(mac)
-        for _ in 0..<(QrPairingResponder.maxBadBinders + 2) {
+        for _ in 0..<(PairTls.SourceLimit.maxBadBinders + 2) {
             XCTAssertEqual(bind(mac, qr, binder: Data(repeating: 0, count: 32), from: other), .close(nil), "nothing is disclosed")
         }
         guard case .showing = mac.phase else { return XCTFail("the offer must survive: \(mac.phase)") }
@@ -102,7 +102,7 @@ final class PairTlsResponderTests: XCTestCase {
         _ = try XCTUnwrap(mac.acceptTls())
         guard case .send(.accept) = mac.tlsPinWritten(.created(deviceID: phoneID)) else { return XCTFail("no pair.accept") }
         clock += QrPairingResponder.tlsDoneTimeout + 1
-        let tick = try XCTUnwrap(mac.tlsTick())
+        let tick = try XCTUnwrap(mac.tick())
         XCTAssertEqual(tick.rollback, phoneID, "the pin written at Accept is removed again")
         guard case .ended(.timedOut) = mac.phase else { return XCTFail("\(mac.phase)") }
     }
@@ -161,12 +161,10 @@ final class PairTlsResponderTests: XCTestCase {
             _ = try untilPrompt(mac, qr)
             _ = try XCTUnwrap(mac.acceptTls())
             _ = mac.tlsPinWritten(.created(deviceID: phoneID))
-            let result = try XCTUnwrap(mac.invalidate(reason), "\(reason)")
-            XCTAssertNil(result.reply, "\(reason): no V1 session")
-            XCTAssertEqual(result.tls, .init(token: connection, reply: .close(rejectReason), rollback: phoneID), "\(reason)")
+            XCTAssertEqual(mac.invalidate(reason), .init(token: connection, reply: .close(rejectReason), rollback: phoneID), "\(reason)")
             XCTAssertNil(mac.lockedTlsSession, "\(reason)")
             XCTAssertNil(mac.tlsSessionEnded(connection), "\(reason): the close that follows rolls back nothing twice")
-            XCTAssertNil(mac.tlsTick(), "\(reason): no later timeout either")
+            XCTAssertNil(mac.tick(), "\(reason): no later timeout either")
             XCTAssertEqual(mac.phase, .ended(reason == .cancelled ? .cancelled : reason == .sleep ? .sleep
                                              : reason == .screenLocked ? .screenLocked : .identityChanged), "\(reason)")
         }
@@ -175,13 +173,13 @@ final class PairTlsResponderTests: XCTestCase {
     func testInvalidationBeforeAcceptOrAfterARefreshClosesWithoutRollback() throws {
         let prompt = responder()
         _ = try untilPrompt(prompt, try qr(prompt))
-        XCTAssertEqual(prompt.invalidate(.cancelled)?.tls, .init(token: connection, reply: .close("declined"), rollback: nil))
+        XCTAssertEqual(prompt.invalidate(.cancelled), .init(token: connection, reply: .close("declined"), rollback: nil))
 
         let refreshed = responder()
         _ = try untilPrompt(refreshed, try qr(refreshed))
         _ = try XCTUnwrap(refreshed.acceptTls())
         _ = refreshed.tlsPinWritten(.refreshed(deviceID: phoneID))
-        XCTAssertEqual(refreshed.invalidate(.sleep)?.tls, .init(token: connection, reply: .close("failed"), rollback: nil),
+        XCTAssertEqual(refreshed.invalidate(.sleep), .init(token: connection, reply: .close("failed"), rollback: nil),
                        "a refresh changed nothing, so nothing is removed")
     }
 
@@ -195,7 +193,7 @@ final class PairTlsResponderTests: XCTestCase {
         _ = try untilPrompt(mac, qr)
         _ = try XCTUnwrap(mac.acceptTls())
         _ = mac.tlsPinWritten(.replaced(deviceID: phoneID))
-        XCTAssertEqual(mac.deviceForgotten(phoneID.uppercased())?.tls, .init(token: connection, reply: .close("failed"), rollback: nil))
+        XCTAssertEqual(mac.deviceForgotten(phoneID.uppercased()), .init(token: connection, reply: .close("failed"), rollback: nil))
         XCTAssertEqual(mac.phase, .ended(.targetForgotten))
     }
 
@@ -212,9 +210,9 @@ final class PairTlsResponderTests: XCTestCase {
         let qr = try qr(mac)
         guard case .send(.offerer) = bind(mac, qr) else { return XCTFail("no pair.offerer") }
         clock += QrPairingResponder.stepTimeout + 1
-        XCTAssertNil(mac.tlsTick(), "a step's 15 s are not enough for a user")
+        XCTAssertNil(mac.tick(), "a step's 15 s are not enough for a user")
         clock += QrPairingResponder.userTimeout - QrPairingResponder.stepTimeout
-        let tick = try XCTUnwrap(mac.tlsTick())
+        let tick = try XCTUnwrap(mac.tick())
         XCTAssertNil(tick.rollback, "nothing was written before Accept")
         guard case .ended(.timedOut) = mac.phase else { return XCTFail("\(mac.phase)") }
     }

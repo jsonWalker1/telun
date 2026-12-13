@@ -2850,8 +2850,6 @@ final class PairingCoordinator: ObservableObject {
         },
         isRepairable: { [weak self] in self?.registry.isRepairablePhone($0) == true }
     )
-    /// The session that locked the offer (at most one session in mode `qr`, §7.3).
-    private var qrLockedSession: Session?
     private var qrTickWork: DispatchWorkItem?
     /// The pin a repair offer is for (chosen locally) and its stored name, for "New Code" and the copy.
     private var qrRepairTarget: String?
@@ -2914,20 +2912,16 @@ final class PairingCoordinator: ObservableObject {
     }
 
     func acceptQrPairing() {
-        if let channel = pairChannel, qrResponder.lockedTlsSession == ObjectIdentifier(channel) { return acceptTlsPairing(channel) }
-        guard let locked = qrLockedSession, ObjectIdentifier(locked) == qrResponder.lockedSession, peers.contains(locked),
-              let (_, reply) = qrResponder.accept() else { return qrPublish() }
-        performQr(reply, on: locked, handshakeID: locked.id)
+        guard let channel = pairChannel, qrResponder.lockedTlsSession == ObjectIdentifier(channel) else { return qrPublish() }
+        acceptTlsPairing(channel)
     }
 
     func declineQrPairing() {
-        if let channel = pairChannel, qrResponder.lockedTlsSession == ObjectIdentifier(channel) {
-            if let (_, reply) = qrResponder.declineTls() { performTlsPairing(reply, on: channel) }
-            return qrPublish()
+        if let channel = pairChannel, qrResponder.lockedTlsSession == ObjectIdentifier(channel),
+           let (_, reply) = qrResponder.declineTls() {
+            performTlsPairing(reply, on: channel)
         }
-        guard let locked = qrLockedSession, ObjectIdentifier(locked) == qrResponder.lockedSession,
-              let (_, reply) = qrResponder.decline() else { return qrPublish() }
-        performQr(reply, on: locked, handshakeID: locked.id)
+        qrPublish()
     }
 
     /// Cancel, Done or the window closed: whatever is running ends, then IDLE.
@@ -2939,110 +2933,16 @@ final class PairingCoordinator: ObservableObject {
     }
 
     private func qrInvalidate(_ reason: QrPairingResponder.Invalidation) {
-        let active = qrResponder.mode != nil || qrLockedSession != nil
+        let active = qrResponder.mode != nil || qrResponder.lockedTlsSession != nil
         let result = qrResponder.invalidate(reason)
         if active { diagnostics.record(category: "qr", event: "offer_invalid", outcome: String(describing: reason)) }
         performQrInvalidation(result)
     }
 
-    /// A locked V1 session gets its reject; a locked pair-v1 connection is closed and a pin written at Accept is rolled back (PV1-1).
-    private func performQrInvalidation(_ result: QrPairingResponder.Invalidated?) {
-        if let tls = result?.tls { endTlsPairing(tls.token, reply: tls.reply, rollback: tls.rollback) }
-        if let reply = result?.reply, let locked = qrLockedSession { performQr(reply, on: locked, handshakeID: locked.id) } else { qrPublish() }
-    }
-
-    /// A strictly decoded qrpair.* message. §7.1: M1 only on an incoming session in mode `none` that
-    /// has not identified; everything else only on the locked session; any other case closes.
-    private func receiveQr(_ message: QrPairingMessage, in current: Session) {
-        guard QrSessionRules.acceptsMessage(closing: current.qrClosing, registered: peers.contains(current)) else { return }
-        let reply: QrPairingResponder.Reply
-        if current.qrMode {
-            reply = qrResponder.receive(message, from: ObjectIdentifier(current))
-        } else if case .initiate = message,
-                  QrSessionRules.acceptsInit(qrMode: current.qrMode, initiatedLocally: current.initiatedLocally,
-                                             identified: peers.deviceID(of: current) != nil || !current.remoteDeviceID.isEmpty,
-                                             hasKey: current.pairingKey != nil || current.privateKey != nil) {
-            reply = qrResponder.receiveInit(message, from: ObjectIdentifier(current))
-            if case .send = reply {
-                // §6.3 step 8: LOCKED; the generic 8 s timer no longer applies (§6.2).
-                current.qrMode = true
-                current.id = message.handshakeID
-                current.timeoutWork?.cancel()
-                qrLockedSession = current
-                diagnostics.record(category: "qr", event: "offer_locked", session: sessionPseudonym(current.id))
-            }
-        } else {
-            reply = .close(nil)
-        }
-        performQr(reply, on: current, handshakeID: message.handshakeID)
-    }
-
-    private func performQr(_ reply: QrPairingResponder.Reply, on current: Session, handshakeID: String) {
-        switch reply {
-        case let .send(messages):
-            messages.forEach(current.sendQr)
-        case let .close(reason):
-            if qrLockedSession === current {
-                qrLockedSession = nil
-                qrResponder.sessionEnded(ObjectIdentifier(current))
-            }
-            if current.closeReason == nil { current.closeReason = .authError }
-            if let reason, QrPairingMessage.isLowercaseUUID(handshakeID), !current.qrClosing {
-                current.qrClosing = true
-                current.sendQrThenFinish(.reject(handshakeID: handshakeID, reason: reason)) { [weak self, weak current] in
-                    guard let self, let current, self.peers.contains(current) else { return }
-                    self.endSession(current, scheduleReconnect: false)
-                }
-            } else {
-                endSession(current, scheduleReconnect: false)
-            }
-        case let .write(write):
-            completeQrPairing(write, on: current)
-        }
+    /// A locked pair-v1 connection is closed and a pin written at Accept is rolled back (PV1-1).
+    private func performQrInvalidation(_ ended: QrPairingResponder.TlsEnded?) {
+        if let ended { endTlsPairing(ended.token, reply: ended.reply, rollback: ended.rollback) }
         qrPublish()
-    }
-
-    /// PAIRED (§7.2): in this one main-queue step the pin is written (compare-and-set), every other
-    /// session of the device ends, the device's state is reset on a replacement, and the QR session
-    /// is identified and connected with the v1 session key; its first v1 message is features.update.
-    private func completeQrPairing(_ write: QrPinWrite, on current: Session) {
-        let effects = QrTrustEffects(
-            pinWritten: { [unowned self] in qrLockedSession = nil },
-            endOtherSessions: { [unowned self, unowned current] id in
-                tlsSessions?.abort(peer: id)   // a pin written or replaced by QR ends the device's TLS sessions too (the trust generation also invalidates them)
-                for other in peers.pendingSessions where other !== current
-                    && other.expectedDeviceID.map({ QrPairingResponder.sameUUID($0, id) }) == true {
-                    endSession(other, scheduleReconnect: false)
-                }
-                if let other = peers.session(for: id), other !== current { endSession(other, scheduleReconnect: false) }
-            },
-            resetDeviceState: { [unowned self] id in resetDeviceState(id) },
-            cancelReconnect: { [unowned self] id in reconnectWork.removeValue(forKey: id)?.cancel() },
-            trustChanged: { [unowned self] in
-                trustedDeviceIDs = registry.trustedDeviceIDs
-                bleCentral?.peersChanged()
-            })
-        guard let (id, result) = QrCompletion.commitPin(write, registry: registry, responder: qrResponder, effects: effects) else {
-            diagnostics.record(category: "qr", event: "failed", outcome: "save_failed")
-            performQr(.close(.failed), on: current, handshakeID: current.id)
-            return
-        }
-        current.qrMode = false
-        current.qrPaired = true
-        current.id = write.sessionID
-        current.pairingKey = write.sessionKey
-        current.remoteDeviceID = id
-        current.peerName = write.name
-        current.remoteIdentityKey = write.identityKey
-        current.localConfirmed = true
-        current.remoteConfirmed = true
-        // The phone's M6 is its acceptance: no CompletionGate hold for a QR session (Q-3).
-        _ = current.completion.peerFeatureState()
-        diagnostics.record(category: "qr", event: "paired", outcome: String(describing: result).components(separatedBy: "(")[0],
-                           peer: id, session: sessionPseudonym(current.id))
-        guard identify(current, as: id) else { return }
-        completeIfConfirmed(current)
-        refreshState()
     }
 
     private func qrPublish() {
@@ -3062,14 +2962,8 @@ final class PairingCoordinator: ObservableObject {
         guard let deadline = qrResponder.deadline else { return }
         let work = DispatchWorkItem { [weak self] in
             guard let self else { return }
-            if let (token, reply) = self.qrResponder.tick(), let locked = self.qrLockedSession, ObjectIdentifier(locked) == token {
-                self.performQr(reply, on: locked, handshakeID: locked.id)
-            } else if let (token, reply, rollback) = self.qrResponder.tlsTick() {
-                self.endTlsPairing(token, reply: reply, rollback: rollback)
-                self.qrPublish()
-            } else {
-                self.qrPublish()
-            }
+            if let ended = self.qrResponder.tick() { self.endTlsPairing(ended.token, reply: ended.reply, rollback: ended.rollback) }
+            self.qrPublish()
         }
         qrTickWork = work
         // Wall-clock deadline: keeps counting while the Mac sleeps (N9); tick() re-checks the clock.
@@ -3112,7 +3006,7 @@ final class PairingCoordinator: ObservableObject {
     /// §7.3 (N4): at most 16 unidentified incoming sessions in mode `none`, 4 per remote address. A new
     /// one evicts the oldest such session of the address holding the most (never a `qr` or legacy one).
     private func admitIncoming(from host: String?) {
-        let idle = peers.pendingSessions.filter { !$0.initiatedLocally && !$0.qrMode && $0.remoteDeviceID.isEmpty && $0.pairingKey == nil }
+        let idle = peers.pendingSessions.filter { !$0.initiatedLocally && $0.remoteDeviceID.isEmpty && $0.pairingKey == nil }
         let index = QrSessionRules.evictionIndex(idleHosts: idle.map(\.remoteHost), newHost: host,
                                                  maxTotal: Self.maxIncomingUnidentified, maxPerAddress: Self.maxIncomingPerAddress)
         if let index {
@@ -3876,10 +3770,6 @@ final class PairingCoordinator: ObservableObject {
 
     /// The message and failure handlers of a session, whichever transport carries it.
     private func wireHandlers(_ current: Session) {
-        current.onQrMessage = { [weak self, weak current] message in
-            guard let self, let current else { return }
-            self.receiveQr(message, in: current)
-        }
         current.onMessage = { [weak self, weak current] message in
             guard let self, let current else { return }
             let authenticatedBefore = !current.shadowActiveReported && self.peers.phase(of: current) == .connected
@@ -3975,11 +3865,6 @@ final class PairingCoordinator: ObservableObject {
     /// Ends exactly one session. Other devices' sessions are untouched; single-peer feature state
     /// is reset only when this was the routed (active) session.
     private func endSession(_ current: Session, scheduleReconnect: Bool) {
-        if qrLockedSession === current {
-            qrLockedSession = nil
-            qrResponder.sessionEnded(ObjectIdentifier(current))
-            qrPublish()
-        }
         current.heartbeatWork?.cancel()
         current.timeoutWork?.cancel()
         // D3: a phone left with its BLE link alone keeps Clear All (re-seeded after settling).
@@ -4214,16 +4099,6 @@ final class PairingCoordinator: ObservableObject {
     }
 
     private func receive(_ message: PairingMessage, in current: Session) {
-        // QR Pairing v1 §7.1, checked before HandshakeGate and routing: a session in mode `qr` accepts
-        // only qrpair.* messages, and a qrpair.* line the strict decoder refused is never handled.
-        if current.qrMode || message.kind.hasPrefix("qrpair.") {
-            NSLog("PAIRING qr mode rule: closing session (kind=%@)", String(message.kind.prefix(24)))
-            // §6.3 step 2: a refused qrpair line gets `reject: failed` (not counted); a legacy message in
-            // mode `qr` fails the locked session the same way.
-            performQr(.close(current.qrMode || current.remoteDeviceID.isEmpty ? .failed : nil), on: current,
-                      handshakeID: current.qrMode ? current.id : message.sessionId)
-            return
-        }
         // COMPATIBILITY SEAM: features consume only the routed session. An inactive session stays
         // connected; its feature messages are received by the Core but not consumed yet.
         guard Self.coreMessageKinds.contains(message.kind) || Self.deviceAddressedMessageKinds.contains(message.kind)
@@ -4893,9 +4768,8 @@ final class PairingCoordinator: ObservableObject {
             current.timeoutWork?.cancel()
             // F12: the ephemeral private key is not needed once the session key exists.
             current.privateKey = nil
-            // R3-7: a legacy completion whose trust write failed is never connected. A QR session's pin
-            // was written by replacePin before it got here.
-            if !current.qrPaired, !saveTrust(current),
+            // R3-7: a legacy completion whose trust write failed is never connected.
+            if !saveTrust(current),
                registry.evaluate(deviceID: id, identityKey: current.remoteIdentityKey ?? "") != .trusted {
                 // (Also the pin was forgotten meanwhile: evaluate is no longer trusted, so it never connects.)
                 NSLog("PAIRING could not store trust for peer=%@; not connecting", String(id.prefix(8)))
@@ -4906,8 +4780,6 @@ final class PairingCoordinator: ObservableObject {
                 return
             }
             peers.markConnected(current)
-            // QR §7.2 step 5 (Q-3): the Mac's features.update is its first message in the v1 session.
-            if current.qrPaired { sendFeatureState(to: current) }
             sessionConnected(current, id: id)
         }
     }
@@ -6275,14 +6147,6 @@ private final class Session {
     var expectedDeviceID: String?
     var unconsumedFeatureMessages = 0
     var onMessage: ((PairingMessage) -> Void)?
-    /// QR Pairing v1: strictly decoded qrpair.* lines (QrPairingMessage.decode over the raw line, N5).
-    var onQrMessage: ((QrPairingMessage) -> Void)?
-    /// Mode `qr` (§7.1): set when M1 locks the offer, cleared at PAIRED. Never changed otherwise.
-    var qrMode = false
-    /// Paired by QR: the pin is already written (replacePin), so completion stores nothing more.
-    var qrPaired = false
-    /// A qrpair.reject is on its way out; nothing more is read from this session.
-    var qrClosing = false
     var onFailure: (() -> Void)?
     private var buffer = Data()
     private var seenMessageIDs = Set<String>()
@@ -6308,22 +6172,6 @@ private final class Session {
         }
         connection.send(content: encoded + Data([0x0A]), completion: .contentProcessed { error in
             if let error { NSLog("TRANSPORT send failed kind=%@ error=%@", message.kind, String(describing: error)) }
-        })
-    }
-
-    /// A qrpair.* message, in the canonical encoding of QrPairingMessage.
-    func sendQr(_ message: QrPairingMessage) {
-        connection.send(content: Data(message.encoded.utf8) + Data([0x0A]), completion: .contentProcessed { error in
-            if let error { NSLog("TRANSPORT qr send failed error=%@", String(describing: error)) }
-        })
-    }
-
-    /// Sends `message`, then the end of the stream, and calls `done` once both left (D4: the reject
-    /// reaches the phone before the connection closes).
-    func sendQrThenFinish(_ message: QrPairingMessage, done: @escaping () -> Void) {
-        sendQr(message)
-        connection.send(content: nil, contentContext: .finalMessage, isComplete: true, completion: .contentProcessed { _ in
-            DispatchQueue.main.async(execute: done)
         })
     }
 
@@ -6363,15 +6211,6 @@ private final class Session {
         while let newline = self.buffer.firstIndex(of: 0x0A) {
             let line = self.buffer[..<newline]
             self.buffer.removeSubrange(...newline)
-            if self.qrClosing { continue }
-            // QR Pairing v1 (N5): qrpair.* lines go only through the strict decoder over the raw
-            // line. One it rejects falls through to the lenient decoder and is closed by kind.
-            if !isTls, let text = String(data: Data(line), encoding: .utf8), let qr = QrPairingMessage.decode(text) {
-                self.lastReceivedAt = Date()
-                self.onQrMessage?(qr)
-                if self.isClosed { return false }
-                continue
-            }
             do {
                 let message = try decodeProtocolMessage(Data(line))
                 self.lastReceivedAt = Date()
