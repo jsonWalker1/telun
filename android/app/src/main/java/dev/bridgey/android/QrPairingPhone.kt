@@ -97,7 +97,14 @@ internal data class QrPhoneCopy(val title: String, val detail: String? = null, v
  * strict decoder sees every byte (N5). Each read gets only the time that is left, so a peer that drips
  * bytes cannot stretch a step (§6.5). Null on timeout, end of stream or an oversized line.
  */
-internal fun readQrLine(input: InputStream, deadline: Long, now: () -> Long, setTimeout: (Int) -> Unit): String? {
+internal fun readQrLine(input: InputStream, deadline: Long, now: () -> Long, setTimeout: (Int) -> Unit): String? =
+    readQrLineBytes(input, deadline, now, setTimeout)?.toString(Charsets.US_ASCII)
+
+/**
+ * The raw bytes of one line (without the newline), for pair-v1, whose JSON carries UTF-8 names (hardware 2026-12-13: an ASCII decode
+ * garbled "Tomáš – MacBook Air"). Same deadline and size rules as [readQrLine].
+ */
+internal fun readQrLineBytes(input: InputStream, deadline: Long, now: () -> Long, setTimeout: (Int) -> Unit): ByteArray? {
     val bytes = ByteArrayOutputStream()
     while (true) {
         val remaining = deadline - now()
@@ -109,7 +116,7 @@ internal fun readQrLine(input: InputStream, deadline: Long, now: () -> Long, set
             return null
         }
         if (byte == -1) return null
-        if (byte == '\n'.code) return bytes.toByteArray().toString(Charsets.US_ASCII)
+        if (byte == '\n'.code) return bytes.toByteArray()
         if (bytes.size() >= MAX_PROTOCOL_FRAME_BYTES) return null
         bytes.write(byte)
     }

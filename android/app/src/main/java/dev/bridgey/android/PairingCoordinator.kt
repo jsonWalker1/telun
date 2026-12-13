@@ -4795,10 +4795,10 @@ class PairingCoordinator(
             var deadline = SystemClock.elapsedRealtime() + QR_STEP_MILLIS
             while (true) {
                 if (qrGeneration.get() != generation) return
-                val line = readQrLine(socket, input, deadline)
+                val line = readQrLineBytes(input, deadline, SystemClock::elapsedRealtime) { remaining -> socket.soTimeout = remaining }
                     ?: return qrFail(if (received) QrPhoneOutcome.STOPPED else QrPhoneOutcome.NO_REPLY, macName, generation)
                 received = true
-                val message = PairTls.decode(line.toByteArray(Charsets.UTF_8)) ?: return qrFail(QrPhoneOutcome.STOPPED, macName, generation)
+                val message = PairTls.decode(line) ?: return qrFail(QrPhoneOutcome.STOPPED, macName, generation)
                 when (val step = initiator.receiveTls(message)) {
                     null -> Unit
                     is QrPairingInitiator.TlsStep.ShowCode -> {

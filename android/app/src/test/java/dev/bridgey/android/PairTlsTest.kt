@@ -66,6 +66,14 @@ class PairTlsTest {
         }
     }
 
+    /** Hardware 2026-12-13: the Mac's name arrived garbled because the line was decoded as ASCII. */
+    @Test fun aUtf8NameSurvivesTheLineReaderAndTheCodec() {
+        val name = "Tomáš – MacBook Air (2)"
+        val wire = PairTls.encode(PairTls.Message.Offerer("ff185f1a-3937-46c7-af02-a48265daecbf", ByteArray(65) { 4 }, name, byteArrayOf(1)))
+        val line = readQrLineBytes(java.io.ByteArrayInputStream(wire), Long.MAX_VALUE, { 0L }) {}!!
+        assertEquals(name, (PairTls.decode(line) as PairTls.Message.Offerer).offererName)
+    }
+
     @Test fun theCodecRoundTripsAndRefusesMalformedLines() {
         val bind = PairTls.Message.Bind(ByteArray(16) { 1 }, ByteArray(32) { 2 }, "id", ByteArray(65) { 4 }, "Phone", "android", ByteArray(32) { 3 })
         val line = PairTls.encode(bind)
