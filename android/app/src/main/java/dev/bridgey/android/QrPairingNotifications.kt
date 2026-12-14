@@ -57,3 +57,34 @@ internal object QrPairingNotifications {
         runCatching { manager.notify(NOTIFICATION_ID, notification) }
     }
 }
+
+/** TLS-30: a Mac said it forgot this phone. While the app is visible its device card says it; otherwise one notification. */
+internal object ForgottenThereNotification {
+    private const val CHANNEL_ID = "bridgey.qr.pairing"
+    private const val NOTIFICATION_ID = 4_211
+
+    fun show(context: Context, macName: String) {
+        if (QrPairingNotifications.appVisible) return
+        val manager = context.getSystemService(NotificationManager::class.java) ?: return
+        manager.createNotificationChannel(
+            NotificationChannel(CHANNEL_ID, "Pairing", NotificationManager.IMPORTANCE_HIGH).apply {
+                description = "Shows when pairing with a Mac needs you or has finished"
+            },
+        )
+        val open = PendingIntent.getActivity(
+            context, NOTIFICATION_ID,
+            Intent(context, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP),
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+        )
+        val notification = Notification.Builder(context, CHANNEL_ID)
+            .setSmallIcon(R.drawable.ic_bridgey_notification)
+            .setContentTitle("$macName forgot this phone")
+            .setContentText("It won't connect until you pair them again.")
+            .setCategory(Notification.CATEGORY_STATUS)
+            .setVisibility(Notification.VISIBILITY_PRIVATE)
+            .setContentIntent(open)
+            .setAutoCancel(true)
+            .build()
+        runCatching { manager.notify(NOTIFICATION_ID, notification) }
+    }
+}

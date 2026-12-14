@@ -19,8 +19,10 @@ internal data class DeviceListItem(
     val bluetoothOnly: Boolean = false,
     /** It proved a security key other than its pin: listed (not connected) so it does not just vanish. */
     val blocked: Boolean = false,
-    /** It says it no longer has a pairing with this phone: listed (not connected) with what to do. */
+    /** It may no longer have a pairing with this phone (or, with [forgotThisPhone], said so): listed (not connected) with what to do. */
     val forgottenThere: Boolean = false,
+    /** TLS-30: it said over its authenticated session that it forgot this phone. */
+    val forgotThisPhone: Boolean = false,
     /** It says it lost its own security key: listed (not connected); it shows its user what to do. */
     val identityLostThere: Boolean = false,
     /** Phone alerts are on this Mac now (the attention Mac), or turned off for it. */
@@ -28,11 +30,29 @@ internal data class DeviceListItem(
 ) {
     val needsAttention: Boolean get() = blocked || forgottenThere || identityLostThere
 
+    /** TLS-30 (ux 2026-12-13): a guess from refused connections, shown quieter than a fact and never with Forget. */
+    val isHint: Boolean get() = forgottenThere && !forgotThisPhone && !blocked
+
+    /** What the attention card says (ux 2026-12-13). The Mac forgot this phone, so it has no Re-pair entry: it starts with Pair New Phone…. */
+    val attentionDetail: String
+        get() = when {
+            blocked ->
+                "${ProductName.DISPLAY} stopped a connection from a device using this name because it couldn't confirm it's the $name you paired. " +
+                    "Nothing was shared and your settings are unchanged."
+            forgotThisPhone ->
+                "$name forgot this phone, so it won't connect. To use them together again, click Pair New Phone… on $name, then tap Re-pair $name here and scan the code."
+            forgottenThere ->
+                "$name isn't accepting connections from this phone. If you forgot this phone on $name, click Pair New Phone… there, then tap Re-pair $name here. " +
+                    "Otherwise, ${ProductName.DISPLAY} keeps trying."
+            else -> "Open ${ProductName.DISPLAY} on $name and follow the steps there. Nothing to do on this phone yet."
+        }
+
     /** The status shown under the name. */
     val statusText: String
         get() = when {
             blocked -> "Not connected · couldn't confirm it's your Mac"
-            forgottenThere -> "Needs to be paired again"
+            forgotThisPhone -> "Forgot this phone"
+            forgottenThere -> "May need to be paired again"
             identityLostThere -> "Waiting for $name"
             alerts == PhoneAlerts.HERE && isConnected -> if (bluetoothOnly) "Alerts here · Bluetooth" else "Alerts here"
             else -> listOfNotNull(
@@ -117,16 +137,19 @@ internal object DeviceList {
         bluetoothLinked: Set<String> = emptySet(),
         blocked: Set<String> = emptySet(),
         forgottenThere: Set<String> = emptySet(),
+        forgotThisPhone: Set<String> = emptySet(),
         identityLostThere: Set<String> = emptySet(),
     ): List<DeviceListItem> = entries
         .map {
             val tcp = it.connection == PeerConnectionState.CONNECTED
-            val ble = !tcp && it.deviceId in bluetoothLinked
+            // TLS-30: a Mac that said it forgot this phone is not "connected over Bluetooth" (its link is closed; it must show what to do).
+            val ble = !tcp && it.deviceId in bluetoothLinked && it.deviceId !in forgotThisPhone
             val connected = tcp || ble
             DeviceListItem(
                 it.deviceId, it.name, it.platform, it.kind, connected, bluetoothOnly = ble,
                 blocked = !connected && it.deviceId in blocked,
-                forgottenThere = !connected && it.deviceId in forgottenThere,
+                forgottenThere = !connected && (it.deviceId in forgottenThere || it.deviceId in forgotThisPhone),
+                forgotThisPhone = !connected && it.deviceId in forgotThisPhone,
                 identityLostThere = !connected && it.deviceId in identityLostThere,
             )
         }

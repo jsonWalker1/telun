@@ -18,7 +18,7 @@ class DeviceBandTest {
     fun oneLineForWifiAndBluetoothWithBattery() {
         assertEquals("Wi‑Fi · secure · 84 %", DeviceBand.statusLine(device(battery = Metric.Value(RemoteBatteryStatus(84, false)))))
         assertEquals("Bluetooth only · 40 % · charging", DeviceBand.statusLine(device(bluetoothOnly = true, battery = Metric.Value(RemoteBatteryStatus(40, true)))))
-        assertEquals("Needs to be paired again", DeviceBand.statusLine(device(connected = false, forgottenThere = true)))
+        assertEquals("May need to be paired again", DeviceBand.statusLine(device(connected = false, forgottenThere = true)))
     }
 
     @Test

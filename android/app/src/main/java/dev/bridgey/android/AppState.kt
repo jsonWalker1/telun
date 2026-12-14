@@ -140,6 +140,7 @@ internal data class CoreSnapshot(
     val bluetoothLinked: Set<String> = emptySet(),
     val blocked: Set<String> = emptySet(),
     val forgottenThere: Set<String> = emptySet(),
+    val forgotThisPhone: Set<String> = emptySet(),
     val identityLostThere: Set<String> = emptySet(),
     val identityLost: Boolean = false,
     val pairingState: PairingState = PairingState.Idle,
@@ -183,6 +184,7 @@ internal object AppStateProjector {
             bluetoothLinked = core.bluetoothLinked,
             blocked = core.blocked,
             forgottenThere = core.forgottenThere,
+            forgotThisPhone = core.forgotThisPhone,
             identityLostThere = core.identityLostThere,
         ).let { items -> withPhoneAlerts(items, core) }
         val routed = core.directory.firstOrNull { it.isRouted }?.deviceId
@@ -290,7 +292,7 @@ internal class AppStateStore(
 ) {
     private val triggers: List<Flow<Any?>> = listOf(
         pairing.state, pairing.identityLost, pairing.blockedDeviceIds, pairing.peerIdentityLostDeviceIds,
-        pairing.forgottenThereDeviceIds, pairing.stillPairedThere, pairing.devicesToPairAgain,
+        pairing.forgottenThereDeviceIds, pairing.forgotThisPhoneDeviceIds, pairing.stillPairedThere, pairing.devicesToPairAgain,
         pairing.bluetoothLinkedDeviceIds, pairing.trustedDeviceIds, pairing.telemetry,
         pairing.deviceDirectoryRevision, pairing.remoteFeatures, pairing.remoteRinging, pairing.fileTransfers, pairing.recentFiles,
         pairing.phoneRinging, pairing.clipboardStatus, pairing.pingStatus, pairing.wifiRequired, pairing.trustedDevices,

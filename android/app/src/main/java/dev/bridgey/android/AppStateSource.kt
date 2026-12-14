@@ -15,6 +15,7 @@ internal fun PairingCoordinator.appStateSnapshot(discovered: List<DiscoveredPeer
         bluetoothLinked = bluetoothLinkedDeviceIds.value,
         blocked = blockedDeviceIds.value,
         forgottenThere = forgottenThereDeviceIds.value,
+        forgotThisPhone = forgotThisPhoneDeviceIds.value,
         identityLostThere = peerIdentityLostDeviceIds.value,
         identityLost = identityLost.value,
         pairingState = state.value,

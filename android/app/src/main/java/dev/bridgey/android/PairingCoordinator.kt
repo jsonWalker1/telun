@@ -561,12 +561,14 @@ class PairingCoordinator(
     private val mutablePeerIdentityLost = MutableStateFlow<Set<String>>(emptySet())
     /** Paired here, but the device says it lost its own security key (`identity_lost`): a hint only. */
     val peerIdentityLostDeviceIds: StateFlow<Set<String>> = mutablePeerIdentityLost.asStateFlow()
+    /** TLS-30: Macs that forgot this phone (said so) or may have (keep refusing it); guarded by itself. See [ForgottenThere]. */
+    private val forgottenThere = ForgottenThere()
     private val mutableForgottenThere = MutableStateFlow<Set<String>>(emptySet())
-    /**
-     * Paired here, but the device says it no longer has the pairing (set by no transport since TLS step 5; TLS-30): listed with
-     * "forget it here to pair again". Unauthenticated, so it only explains why nothing connects.
-     */
+    /** TLS-30: paired here, but the Mac may no longer have the pairing (its dials were refused again and again). A hint only; the dials go on. */
     val forgottenThereDeviceIds: StateFlow<Set<String>> = mutableForgottenThere.asStateFlow()
+    private val mutableForgotThisPhone = MutableStateFlow<Set<String>>(emptySet())
+    /** TLS-30: the Mac said over its own authenticated session that it forgot this phone; not dialled again until it authenticates again. */
+    val forgotThisPhoneDeviceIds: StateFlow<Set<String>> = mutableForgotThisPhone.asStateFlow()
     private val mutableStillPairedThere = MutableStateFlow<Map<String, String>>(emptyMap())
     /** Unknown here, but the device still has an old pairing with this phone (deviceId → name). */
     val stillPairedThere: StateFlow<Map<String, String>> = mutableStillPairedThere.asStateFlow()
@@ -1170,6 +1172,7 @@ class PairingCoordinator(
         control.onAttemptEnded = { expectedPeer, end ->
             if (expectedPeer != null) {
                 diagnostics.record("tls", "attempt_ended", end.end.name, peer = expectedPeer)
+                if (end.end == TlsEnd.AUTHENTICATION_FAILED) dialRefused(expectedPeer)
                 // Transient: try again with the usual backoff. Permanent (no pin, revoked, pin changed): never a retry loop.
                 if (end.failureClass == TlsFailureClass.TRANSIENT && peers.connectedSession(expectedPeer) == null) scheduleReconnect(expectedPeer)
             }
@@ -1202,6 +1205,40 @@ class PairingCoordinator(
         scope.launch(Dispatchers.IO) { readLoop(current, null) }
     }
 
+    /** Runs [change] on [forgottenThere] and publishes both sets; true when [change] said the shown state changed. */
+    private fun updateForgottenThere(change: ForgottenThere.() -> Any): Boolean = synchronized(forgottenThere) {
+        val changed = forgottenThere.change() == true
+        mutableForgottenThere.value = forgottenThere.suspected
+        mutableForgotThisPhone.value = forgottenThere.confirmed
+        changed
+    }
+
+    /** TLS-30 offline case: a Mac that keeps refusing this phone after the TLS handshake may have forgotten it. Only a hint; the dials go on. */
+    private fun dialRefused(deviceId: String) {
+        if (registry.identityKey(deviceId) == null || !updateForgottenThere { dialRefused(deviceId) }) return
+        diagnostics.record("trust", "forgotten_there", "suspected", peer = deviceId)
+        refreshState()
+    }
+
+    /**
+     * TLS-30: `trust.forgotten` over the Mac's own authenticated session. Nothing is deleted here: the Mac is shown as having forgotten this phone and
+     * is not dialled again until it authenticates again or is forgotten here.
+     */
+    private fun peerForgotThisPhone(current: Session) {
+        val id = peers.connectedDeviceId(current) ?: return
+        android.util.Log.i("Bridgey", "PAIRING peer=${id.take(8)} forgot this phone; not reconnecting")
+        diagnostics.record("trust", "forgotten_there", "notice", peer = id)
+        updateForgottenThere { notice(id) }
+        reconnectJobs.remove(id)?.cancel()
+        endSession(current, Reconnect.NONE)
+        // Its BLE link ends too (hardware 2026-12-13, Mac side: it outlived the session and the device looked connected over Bluetooth).
+        mediaContinuityBle.forget(id)
+        bleMediaStates.forget(id)
+        synchronized(bleLock) { blePeripheral?.closeDevice(id) }
+        ForgottenThereNotification.show(appContext, displayName(id))
+        refreshState()
+    }
+
     private fun tlsSessionEnded(tls: TlsSession, reason: TlsEnd) {
         val current = peers.identifiedSessions().firstOrNull { it.tls === tls } ?: return
         android.util.Log.i("Bridgey", "TLS session ended peer=${current.deviceIdForLog()} reason=$reason")
@@ -1216,6 +1253,11 @@ class PairingCoordinator(
         if (identity == null) return
         // QR §8.2 item 2: only pinned Macs are dialled (reconnect).
         if (expectedDeviceId == null || registry.identityKey(expectedDeviceId) == null) return
+        // TLS-30: it said it forgot this phone; it connects again itself after a new pairing.
+        if (!synchronized(forgottenThere) { forgottenThere.mayDial(expectedDeviceId) }) {
+            diagnostics.record("connect", "skipped", "forgotten_there", peer = expectedDeviceId)
+            return
+        }
         expectedDeviceId?.let { reconnectJobs.remove(it)?.cancel() }
         val control = tlsControl ?: return
         diagnostics.record("connect", "attempt_started", trigger.token, peer = expectedDeviceId, data = mapOf("endpointKind" to classifyEndpoint(host)))
@@ -1373,7 +1415,21 @@ class PairingCoordinator(
         )
     }
 
-    fun forget(deviceId: String) { forgetDevice(deviceId) }
+    fun forget(deviceId: String) {
+        // TLS-30: the Mac hears it was forgotten over its live session first (a blocking write, so off the caller's thread). This phone does not close
+        // the session itself: the Mac closes it once it has handled the notice, and the Forget runs then (at most FORGET_NOTICE_TIMEOUT_MILLIS
+        // later). Hardware 2026-12-14 (Mac side): a close right after the send lost the notice behind a file transfer. The notice passes the use gate.
+        val current = peers.connectedSession(deviceId) ?: return run { forgetDevice(deviceId) }
+        scope.launch {
+            val outcome = withTimeoutOrNull(FORGET_NOTICE_TIMEOUT_MILLIS) {
+                if (!kotlinx.coroutines.runInterruptible { current.send(Message(kind = "trust.forgotten", sessionId = current.id)) }) return@withTimeoutOrNull "not_sent"
+                while (peers.contains(current)) delay(50)
+                "closed_there"
+            } ?: "timed_out"
+            diagnostics.record("trust", "forget_notice", outcome, peer = deviceId)
+            forgetDevice(deviceId)
+        }
+    }
 
     /** Forget with its result, for the one caller that must not go on when a pairing could not be removed. */
     private fun forgetDevice(deviceId: String): DeviceForget.Result {
@@ -1433,7 +1489,7 @@ class PairingCoordinator(
      */
     private fun resetDeviceState(deviceId: String) {
         mutableBlockedDeviceIds.update { it - deviceId }
-        mutableForgottenThere.update { it - deviceId }
+        updateForgottenThere { clear(deviceId) }
         mutablePeerIdentityLost.update { it - deviceId }
         mutableStillPairedThere.update { it - deviceId }
         // P5: nothing of this Mac stays a media candidate over BLE (before its session ends).
@@ -3198,6 +3254,8 @@ class PairingCoordinator(
     /** Protocol messages owned by the Core; everything else belongs to a feature. */
     private val coreMessageKinds = setOf(
         "heartbeat.ping", "heartbeat.pong", "features.update",
+        // TLS-30: the Mac forgot this phone (sent just before its Forget closes the session).
+        "trust.forgotten",
     )
 
     /** MD-3: features that address devices explicitly; consumed from every connected session. */
@@ -3274,6 +3332,9 @@ class PairingCoordinator(
                 }
             }
             "features.update" -> receiveFeatureState(current, message)
+            "trust.forgotten" -> {
+                if (message.sessionId == current.id && peers.phase(current) == PeerSessionPhase.CONNECTED) peerForgotThisPhone(current)
+            }
             "clipboard.update" -> receiveClipboard(current, message, rich = false)
             "clipboard.rich" -> receiveClipboard(current, message, rich = true)
             "clipboard.ack" -> {
@@ -4038,7 +4099,7 @@ class PairingCoordinator(
      */
     private fun sessionConnected(current: Session, id: String) {
         mutableBlockedDeviceIds.update { it - id }
-        mutableForgottenThere.update { it - id }
+        updateForgottenThere { clear(id) }
         mutablePeerIdentityLost.update { it - id }
         // R5 / Q-4: a completed connection clears every status mark of this device, also the
         // "still paired there" card (left over when this device was forgotten and paired again).
@@ -4714,6 +4775,8 @@ class PairingCoordinator(
         const val HEARTBEAT_INTERVAL_MILLIS = 10_000L
         // QR Pairing v1 timers (§6.5), on socket timeouts and coroutine delays.
         const val QR_STEP_MILLIS = 15_000
+        /** TLS-30: how long a Forget waits for the Mac to close the session after its `trust.forgotten` notice. */
+        const val FORGET_NOTICE_TIMEOUT_MILLIS = 2_000L
         const val QR_AWAIT_DONE_MILLIS = 130_000
         const val QR_CONFIRM_MILLIS = 120_000L
         const val QR_RESCAN_DELAY_MILLIS = 1_500L

@@ -83,7 +83,9 @@ import androidx.compose.foundation.selection.toggleable
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.ListItemDefaults
 import androidx.compose.material3.ListItem
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -1499,7 +1501,8 @@ private fun DeviceScreen(
     val trustedIds = appState.trustedDeviceIds
     // Connected devices apart from devices that only need attention (never shown as connected or hidden).
     val connectedItems = deviceItems.filter { it.isConnected }
-    val attentionItems = deviceItems.filter { !it.isConnected && it.needsAttention }
+    // Facts before guesses (ux 2026-12-13: the refused-connections hint comes last); stable within each group.
+    val attentionItems = deviceItems.filter { !it.isConnected && it.needsAttention }.sortedBy { if (it.isHint) 1 else 0 }
     // Files dragged in from another app (split screen, DeX) go to the selected Mac, else the routed one.
     val dropTarget = appState.fileTargets.firstOrNull { it.deviceId == selectedDeviceId }
         ?: appState.fileTargets.firstOrNull { it.deviceId == appState.routedDeviceId }
@@ -1546,6 +1549,8 @@ private fun DeviceScreen(
                 AttentionCard(
                     item,
                     onRepair = if (appState.device(item.deviceId)?.canRepair == true) ({ actions.scanPairingCode(repair = item.deviceId) }) else null,
+                    // TLS-30: Forget only after the Mac said so over its own authenticated session (never for a guess or a blocked mark).
+                    onForget = if (item.forgotThisPhone) ({ actions.forget(item.deviceId) }) else null,
                 )
             }
         }
@@ -1730,31 +1735,37 @@ private fun NoticeCard(title: String, detail: String, action: Pair<String, () ->
 
 /** A Mac that is not connected and needs the user: never shown as connected, never hidden. */
 @Composable
-private fun AttentionCard(item: DeviceListItem, onRepair: (() -> Unit)? = null) {
+private fun AttentionCard(item: DeviceListItem, onRepair: (() -> Unit)? = null, onForget: (() -> Unit)? = null) {
+    var confirmingForget by remember { mutableStateOf(false) }
     Card(shape = RoundedCornerShape(20.dp), modifier = Modifier.fillMaxWidth()) {
         Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
             Column(Modifier.semantics(mergeDescendants = true) {}) {
                 Text(item.name, style = MaterialTheme.typography.titleMedium)
-                Text("⚠ ${item.statusText}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.tertiary)
+                // TLS-30 (ux 2026-12-13): a guess (refused connections) looks quieter than a fact, with another mark, not only another colour.
                 Text(
-                    when {
-                        item.blocked ->
-                            "${ProductName.DISPLAY} stopped a connection from a device using this name because it couldn't confirm it's the ${item.name} you paired. " +
-                                "Nothing was shared and your settings are unchanged."
-                        item.forgottenThere -> "${item.name} may no longer be paired with this phone. If so, tap Re-pair ${item.name}, then scan the code it shows."
-                        else -> "Open ${ProductName.DISPLAY} on ${item.name} and follow the steps there. Nothing to do on this phone yet."
-                    },
+                    "${if (item.isHint) "?" else "⚠"} ${item.statusText}",
                     style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    color = if (item.isHint) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.tertiary,
+                    modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
                 )
+                Text(item.attentionDetail, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
-            // A blocked device is never offered Forget here: anyone on the network can cause that mark.
+            // A blocked device is never offered Forget here: anyone on the network can cause that mark (and a refusal, for the hint).
             // QR R2: a hint may show the local "Re-pair <Mac>" entry of a pinned Mac, never open it itself.
-            if (onRepair != null) {
-                Button(onClick = onRepair) { Text("Re-pair ${item.name}") }
+            if (onRepair != null || onForget != null) {
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    if (onRepair != null) Button(onClick = onRepair) { Text("Re-pair ${item.name}") }
+                    if (onForget != null) {
+                        OutlinedButton(
+                            onClick = { confirmingForget = true },
+                            modifier = Modifier.semantics { contentDescription = "Forget ${item.name}" },
+                        ) { Text("Forget") }
+                    }
+                }
             }
         }
     }
+    if (confirmingForget && onForget != null) ForgetDialog(item.name, onConfirm = onForget, onDismiss = { confirmingForget = false })
 }
 
 @Composable

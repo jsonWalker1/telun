@@ -205,7 +205,44 @@ class DeviceListTest {
             forgottenThere = setOf(mac),
         )
         assertEquals(listOf(mac), items.map { it.deviceId })
-        assertEquals("Needs to be paired again", items[0].statusText)
+        assertEquals("May need to be paired again", items[0].statusText)
+        assertTrue("refused connections are a guess", items[0].isHint)
+        assertTrue(items[0].attentionDetail.endsWith("Otherwise, Telun keeps trying."))
+    }
+
+    /** TLS-30 (ux 2026-12-13): the Mac forgot this phone, so it has no Re-pair entry: the card says to start with Pair New Phone… there. */
+    @Test
+    fun theForgottenCardSaysWhatToDoOnEachDevice() {
+        val fact = DeviceList.items(
+            listOf(entry(mac, "Air", DevicePlatform.MACOS, DeviceKind.COMPUTER, connected = false)),
+            forgotThisPhone = setOf(mac),
+        )[0]
+        assertFalse(fact.isHint)
+        assertEquals(
+            "Air forgot this phone, so it won't connect. To use them together again, click Pair New Phone… on Air, then tap Re-pair Air here and scan the code.",
+            fact.attentionDetail,
+        )
+    }
+
+    @Test
+    fun aDeviceThatSaidItForgotThisPhoneSaysSoAndNeedsAttention() {
+        val items = DeviceList.items(
+            listOf(entry(mac, "Air", DevicePlatform.MACOS, DeviceKind.COMPUTER, connected = false)),
+            forgotThisPhone = setOf(mac),
+        )
+        assertEquals(listOf(mac), items.map { it.deviceId })
+        assertTrue(items[0].forgotThisPhone); assertTrue(items[0].forgottenThere); assertTrue(items[0].needsAttention)
+        assertEquals("Forgot this phone", items[0].statusText)
+        assertFalse(
+            "a connected Mac (it paired again) is not shown as having forgotten this phone",
+            DeviceList.items(listOf(entry(mac, "Air", DevicePlatform.MACOS, DeviceKind.COMPUTER)), forgotThisPhone = setOf(mac))[0].needsAttention,
+        )
+        val linked = DeviceList.items(
+            listOf(entry(mac, "Air", DevicePlatform.MACOS, DeviceKind.COMPUTER, connected = false)),
+            bluetoothLinked = setOf(mac), forgotThisPhone = setOf(mac),
+        )
+        assertFalse("a closing BLE link does not hide that it forgot this phone", linked[0].isConnected)
+        assertTrue(linked[0].needsAttention)
     }
 
     @Test
