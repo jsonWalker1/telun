@@ -366,13 +366,25 @@ class NsdDiscoveryService(
 
     @Suppress("DEPRECATION")
     private fun resolvedHost(info: NsdServiceInfo): InetAddress? =
-        if (Build.VERSION.SDK_INT >= 34) info.hostAddresses.firstOrNull() else info.host
+        if (Build.VERSION.SDK_INT >= 34) preferredHost(info.hostAddresses) else info.host
 
     private fun emitPeers() {
         mutablePeers.value = found.values.sortedBy { it.deviceNameHint.lowercase() }
     }
 
     companion object {
+        /**
+         * The address to dial among those a resolve returned (API 34+, in no promised order): IPv4, then a routable IPv6, a link-local IPv6 last.
+         * Hardware 2026-12-14: the first one was a link-local IPv6 without its interface, which cannot be dialled (ConnectException, QR "can't find").
+         */
+        internal fun preferredHost(addresses: List<InetAddress>): InetAddress? = addresses.minByOrNull {
+            when {
+                it is java.net.Inet4Address -> 0
+                !it.isLinkLocalAddress -> 1
+                else -> 2
+            }
+        }
+
         const val SERVICE_TYPE = "_bridgey._tcp."
         const val DEFAULT_PORT = 42_458
         const val PROTOCOL_VERSION = 1
