@@ -18,7 +18,18 @@ final class DeviceBandTests: XCTestCase {
         XCTAssertEqual(DeviceBand.statusLine(device(bluetoothOnly: true, battery: .value(RemoteBatteryStatus(level: 40, isCharging: true)))),
                        "Bluetooth only · 40 % · charging")
         XCTAssertEqual(DeviceBand.statusLine(device()), "Wi\u{2011}Fi · secure")
-        XCTAssertEqual(DeviceBand.statusLine(device(connected: false, forgottenThere: true)), "Needs to be paired again")
+        XCTAssertEqual(DeviceBand.statusLine(device(connected: false, forgottenThere: true)), "May need to be paired again")
+    }
+
+    /// TLS-30 (ux 2026-12-13): the collapsed notch names a device that said it forgot this Mac; a guess (refusals) stays out of it.
+    func testTheCollapsedLineNamesOnlyADeviceThatSaidItForgotThisMac() {
+        func item(_ name: String, forgot: Bool = false, hint: Bool = false) -> DeviceListItem {
+            DeviceListItem(deviceID: name, name: name, platform: .android, kind: .phone, isConnected: false, forgottenThere: forgot || hint, forgotThisMac: forgot)
+        }
+        XCTAssertNil(DeviceBand.attentionLine([]))
+        XCTAssertNil(DeviceBand.attentionLine([item("S23", hint: true)]), "a guess is not shown in the collapsed notch")
+        XCTAssertEqual(DeviceBand.attentionLine([item("S23", forgot: true), item("Pixel", hint: true)]), "S23 forgot this Mac")
+        XCTAssertEqual(DeviceBand.attentionLine([item("S23", forgot: true), item("Pixel", forgot: true)]), "2 need attention")
     }
 
     func testVoiceOverReadsOneSentence() {
@@ -28,7 +39,10 @@ final class DeviceBandTests: XCTestCase {
 
     func testTheHeaderDotSaysHowManyAreConnected() {
         XCTAssertEqual(DeviceBand.status(connected: 0, attention: false, connecting: false).0, .notConnected)
-        XCTAssertEqual(DeviceBand.status(connected: 1, attention: true, connecting: false).1, "Connected")
+        // ux 2026-12-13: another connected device does not hide one that needs the user.
+        XCTAssertEqual(DeviceBand.status(connected: 1, attention: true, connecting: false).1, "Connected · needs attention")
+        XCTAssertEqual(DeviceBand.status(connected: 2, attention: true, connecting: false).1, "2 connected · needs attention")
+        XCTAssertEqual(DeviceBand.status(connected: 1, attention: true, connecting: false).0, .connected)
         XCTAssertEqual(DeviceBand.status(connected: 2, attention: false, connecting: false).1, "2 connected")
         XCTAssertEqual(DeviceBand.status(connected: 0, attention: true, connecting: true).0, .attention)
         XCTAssertEqual(DeviceBand.status(connected: 0, attention: false, connecting: true).0, .connecting)

@@ -12,6 +12,7 @@ extension PairingCoordinator {
         core.bleLinked = bleLinkedDeviceIDs
         core.blocked = blockedDeviceIDs
         core.forgottenThere = forgottenThereDeviceIDs
+        core.forgotThisMac = forgotThisMacDeviceIDs
         core.identityLostThere = peerIdentityLostDeviceIDs
         core.identityRecovery = identityRecovery
         core.pairingState = state

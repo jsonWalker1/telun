@@ -284,9 +284,10 @@ final class PairingCoordinator: ObservableObject {
     /// Paired devices whose last authenticated confirm proved a key other than their pin. Shown in the
     /// device list; nothing is offered for them except Forget (a pin never changes over the network).
     @Published private(set) var blockedDeviceIDs: Set<String> = []
-    /// Paired here, but the device says it no longer has the pairing (PairingAgreement): listed with
-    /// "forget it here to pair again". Unauthenticated, so it only explains why nothing connects.
-    @Published private(set) var forgottenThereDeviceIDs: Set<String> = []
+    /// TLS-30: devices that forgot this Mac (said so) or may have (keep refusing it). See `ForgottenThere`.
+    @Published private(set) var forgottenThere = ForgottenThere()
+    var forgottenThereDeviceIDs: Set<String> { forgottenThere.suspected }
+    var forgotThisMacDeviceIDs: Set<String> { forgottenThere.confirmed }
     /// Paired here, but the device says it lost its own security key (`identity_lost`): listed with
     /// "open Bridgey on it". Unauthenticated, so it only explains why nothing connects.
     @Published private(set) var peerIdentityLostDeviceIDs: Set<String> = []
@@ -486,6 +487,8 @@ final class PairingCoordinator: ObservableObject {
     /// TLS STEP 3: the TLS control connection, only while the developer switch is on (V1 keeps running beside it until it is removed).
     private var tlsControl: TlsControlTransport?
     private var reconnectAttempts: [String: Int] = [:]
+    /// TLS-30: how long a Forget waits for the device to close the session after its `trust.forgotten` notice.
+    static let forgetNoticeTimeout: TimeInterval = 2
     private var lastEndpoints: [String: (host: String, port: Int, name: String)] = [:]
     private var callRequestID: String?
     /// S4 (security review 2026-11-25): the phone the call request went to; only it answers.
@@ -955,6 +958,11 @@ final class PairingCoordinator: ObservableObject {
             NSLog("CONNECT skipped: not a paired device")
             return
         }
+        // TLS-30: it said it forgot this Mac; it connects again itself after a new pairing.
+        guard forgottenThere.mayDial(expectedDeviceID) else {
+            diagnostics.record(category: "connect", event: "skipped", outcome: "forgotten_there", peer: expectedDeviceID)
+            return
+        }
         reconnectWork.removeValue(forKey: expectedDeviceID)?.cancel()
         guard let tlsControl else { return }
         lastEndpoints[expectedDeviceID] = (host, port, peerName)
@@ -1021,6 +1029,29 @@ final class PairingCoordinator: ObservableObject {
     }
 
     func forget(deviceID: String) {
+        // TLS-30: the device hears it was forgotten over its live session first. This Mac does not close the session itself: the device closes
+        // it once it has handled the notice, and the Forget runs then (at most `forgetNoticeTimeout` later). Hardware 2026-12-14: a close right
+        // after the send lost the notice behind a file transfer. The notice passes the use gate like any message.
+        if let current = peers.connectedSession(for: deviceID), current.sendAndWait(PairingMessage(kind: "trust.forgotten", sessionId: current.id)) {
+            diagnostics.record(category: "trust", event: "forget_notice", outcome: "sent", peer: deviceID)
+            forgetAfterNotice(deviceID, session: current, deadline: Date().addingTimeInterval(Self.forgetNoticeTimeout))
+            return
+        }
+        forgetNow(deviceID)
+    }
+
+    /// TLS-30: the Forget waits until the device closed `current` (it handled the notice) or the deadline passed.
+    private func forgetAfterNotice(_ deviceID: String, session current: Session, deadline: Date) {
+        guard peers.connectedSession(for: deviceID) === current, Date() < deadline else {
+            diagnostics.record(category: "trust", event: "forget_notice", outcome: peers.connectedSession(for: deviceID) === current ? "timed_out" : "closed_there",
+                               peer: deviceID)
+            forgetNow(deviceID)
+            return
+        }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) { [weak self] in self?.forgetAfterNotice(deviceID, session: current, deadline: deadline) }
+    }
+
+    private func forgetNow(_ deviceID: String) {
         // N4: the revocation is recorded first and the outcome is reported (a TrustWarning when it is not
         // completed); an incomplete removal keeps the device untrusted and is finished by the next recovery or launch.
         let outcome = trustLifecycle.forget(deviceID)
@@ -1053,7 +1084,7 @@ final class PairingCoordinator: ObservableObject {
         reconnectAttempts[deviceID] = nil
         lastEndpoints[deviceID] = nil
         blockedDeviceIDs.remove(deviceID)
-        forgottenThereDeviceIDs.remove(deviceID)
+        forgottenThere.clear(deviceID)
         peerIdentityLostDeviceIDs.remove(deviceID)
         stillPairedThere[deviceID] = nil
         // Transition 15: nothing of this phone's notifications stays (replicas, intents, NC, history).
@@ -3474,6 +3505,7 @@ final class PairingCoordinator: ObservableObject {
         control.onAttemptEnded = { [weak self] expectedPeer, end in
             guard let self, let expectedPeer else { return }
             diagnostics.record(category: "tls", event: "attempt_ended", outcome: String(describing: end.end), peer: expectedPeer)
+            if end.end == .authenticationFailed { dialRefused(expectedPeer) }
             // Transient: try again with the usual backoff. Permanent (no pin, revoked, pin changed): never a retry loop.
             if end.failureClass == .transient, peers.connectedSession(for: expectedPeer) == nil { scheduleReconnect(expectedPeer) }
         }
@@ -3504,6 +3536,39 @@ final class PairingCoordinator: ObservableObject {
         sendFeatureState(to: current)
         sessionConnected(current, id: id)
         current.receive()
+        refreshState()
+    }
+
+    /// TLS-30 offline case: a device that keeps refusing this Mac after the TLS handshake may have forgotten it. Only a hint; the dials go on.
+    private func dialRefused(_ deviceID: String) {
+        guard registry.identityKey(for: deviceID) != nil, forgottenThere.dialRefused(deviceID) else { return }
+        diagnostics.record(category: "trust", event: "forgotten_there", outcome: "suspected", peer: deviceID)
+        refreshState()
+    }
+
+    /// TLS-30: `trust.forgotten` over the device's own authenticated session. Nothing is deleted here: the device is shown as having forgotten
+    /// this Mac and is not dialled again until it authenticates again or is forgotten here.
+    private func peerForgotThisMac(_ current: Session) {
+        guard let id = peers.connectedDeviceID(of: current) else { return }
+        NSLog("PAIRING peer=%@ forgot this Mac; not reconnecting", String(id.prefix(8)))
+        diagnostics.record(category: "trust", event: "forgotten_there", outcome: "notice", peer: id)
+        _ = forgottenThere.notice(id)
+        reconnectWork.removeValue(forKey: id)?.cancel()
+        endSession(current, scheduleReconnect: false)
+        // Its BLE link ends too (hardware 2026-12-13: it outlived the session by ~15 s and the device looked connected over Bluetooth), and no player
+        // stays held for it.
+        releaseMediaPlayer(of: id)
+        bleLinkedDeviceIDs.remove(id)
+        bleCentral?.closeDevice(id)
+        let content = UNMutableNotificationContent()
+        content.title = "\(displayName(id)) forgot this Mac"
+        content.body = "It won't connect until you pair them again."
+        content.sound = .default
+        UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: "telun.forgotten-there.\(id)", content: content, trigger: nil)) { [weak self] error in
+            guard let error else { return }
+            NSLog("PAIRING forgotten-there notification not shown: %@", String(describing: error))
+            DispatchQueue.main.async { self?.diagnostics.record(category: "trust", event: "forgotten_there_notification", outcome: "failed", peer: id) }
+        }
         refreshState()
     }
 
@@ -3825,6 +3890,8 @@ final class PairingCoordinator: ObservableObject {
     /// Protocol messages owned by the Core; everything else belongs to a feature.
     private static let coreMessageKinds: Set<String> = [
         "heartbeat.ping", "heartbeat.pong", "features.update",
+        // TLS-30: the device forgot this Mac (sent just before its Forget closes the session).
+        "trust.forgotten",
     ]
 
     /// MD-3: features that address devices explicitly; consumed from every connected session.
@@ -3900,6 +3967,9 @@ final class PairingCoordinator: ObservableObject {
             case "heartbeat.pong":
                 guard message.sessionId == current.id, peers.phase(of: current) == .connected else { return }
                 current.heartbeatSupported = true
+            case "trust.forgotten":
+                guard message.sessionId == current.id, peers.phase(of: current) == .connected else { return }
+                peerForgotThisMac(current)
             case "features.update":
                 guard peers.phase(of: current) == .connected,
                       message.sessionId == current.id,
@@ -4410,7 +4480,7 @@ final class PairingCoordinator: ObservableObject {
     /// A device's status marks, also a left-over "still paired there" card (R5 / Q-4): it authenticated again.
     private func clearStatusMarks(of id: String) {
         blockedDeviceIDs.remove(id)
-        forgottenThereDeviceIDs.remove(id)
+        forgottenThere.clear(id)
         peerIdentityLostDeviceIDs.remove(id)
         stillPairedThere[id] = nil
         trustLifecycle.pairedAgain(deviceID: id) // A-5: by device, not by name; the list is the lifecycle's

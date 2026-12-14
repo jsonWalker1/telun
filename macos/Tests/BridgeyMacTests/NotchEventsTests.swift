@@ -127,6 +127,13 @@ final class NotchEventsTests: XCTestCase {
         var inputs = NotchInputs()
         inputs.unread = true
         XCTAssertEqual(inputs.resolve, .unread)
+        // TLS-30: a device that forgot this Mac is shown over the unread dot, never over music, a call or the overview.
+        inputs.attention = true
+        XCTAssertEqual(inputs.resolve, .attention)
+        inputs.mediaPlaying = true
+        XCTAssertEqual(inputs.resolve, .media)
+        inputs.mediaPlaying = false
+        inputs.attention = false
         inputs.mediaPlaying = true
         XCTAssertEqual(inputs.resolve, .media, "music wins over the dot")
         inputs.mediaPlaying = false

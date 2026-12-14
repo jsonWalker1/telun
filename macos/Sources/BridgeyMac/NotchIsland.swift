@@ -273,6 +273,7 @@ final class NotchIslandController {
         created.setMedia(lastMedia)
         created.setCallCalendar(theirs: callCalendar.theirs, mine: callCalendar.mine)
         created.setUnread(unread)
+        created.setAttention(attentionLine)
         created.onOverviewOpened = { [weak self] in self?.markStackSeen() }
         if let lastState { created.update(events: [], state: lastState, timing: callTiming) }
         created.orderFrontRegardless()
@@ -289,6 +290,16 @@ final class NotchIslandController {
     /// Read once per call and phase (Calendar is not queried on every state change).
     private var callCalendarKey: String?
     private var callCalendar: (theirs: String?, mine: String?) = (nil, nil)
+
+    /// TLS-30: the collapsed line while a device said it forgot this Mac.
+    private var attentionLine: String?
+
+    private func refreshAttention(_ state: AppState) {
+        let line = DeviceBand.attentionLine(state.attentionDevices.map(\.item))
+        guard line != attentionLine else { return }
+        attentionLine = line
+        for panel in panels { panel.setAttention(line) }
+    }
 
     /// PROD-10 unread dot: each message (and each repost of it) counts until an overview opens.
     private var seenStack: Set<String> = []
@@ -345,6 +356,7 @@ final class NotchIslandController {
         let announce = callTiming.observe(state.remoteCall, now: Date())
         refreshCallCalendar(state.remoteCall)
         refreshUnread(state.notificationStack)
+        refreshAttention(state)
         for panel in panels { panel.update(events: events, state: state, timing: callTiming, announceRinging: announce) }
     }
 
@@ -509,6 +521,15 @@ final class NotchPanel: NSPanel {
     func setUnread(_ unread: Bool) {
         island.setUnread(unread)
         if compactModel.unread != unread { compactModel.unread = unread }
+    }
+
+    /// TLS-30: the collapsed "<device> forgot this Mac" line (nil: none).
+    private var attentionLine: String?
+    func setAttention(_ line: String?) {
+        guard line != attentionLine else { return }
+        attentionLine = line
+        island.setAttention(line != nil)
+        refreshCompact()
     }
 
     func setCallCalendar(theirs: String?, mine: String?) {
@@ -762,6 +783,7 @@ final class NotchPanel: NSPanel {
         case .dropReady, .drop: content = dropContent
         case .media: content = mediaContent
         case .unread: content = .unread
+        case .attention: content = attentionLine.map { .attention(text: $0) }
         default: content = nil
         }
         compactModel.width = state.spec.width * notch.width
@@ -898,6 +920,7 @@ final class NotchIslandView: NSView {
     func setTransferring(_ transferring: Bool) { update { $0.transferring = transferring } }
     func setMediaPlaying(_ playing: Bool) { update { $0.mediaPlaying = playing } }
     func setUnread(_ unread: Bool) { if inputs.unread != unread { update { $0.unread = unread } } }
+    func setAttention(_ attention: Bool) { if inputs.attention != attention { update { $0.attention = attention } } }
 
     func shapeContains(_ point: CGPoint) -> Bool {
         shape.path?.contains(point) ?? false

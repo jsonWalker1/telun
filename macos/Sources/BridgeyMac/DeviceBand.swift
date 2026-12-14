@@ -25,9 +25,21 @@ enum DeviceBand {
         return parts.joined(separator: ", ")
     }
 
+    /// TLS-30 (ux 2026-12-13): the collapsed notch's line while a device said it forgot this Mac (a fact, not a guess); nil: nothing to show.
+    static func attentionLine(_ attention: [DeviceListItem]) -> String? {
+        let forgot = attention.filter(\.forgotThisMac)
+        switch forgot.count {
+        case 0: return nil
+        case 1: return "\(forgot[0].name) forgot this Mac"
+        default: return "\(forgot.count) need attention"
+        }
+    }
+
     /// The header / band dot with its words.
     static func status(connected: Int, attention: Bool, connecting: Bool) -> (InkStatus, String) {
         if attention && connected == 0 { return (.attention, "Needs attention") }
+        // ux 2026-12-13: a device that needs the user is not hidden by another one being connected.
+        if attention { return (.connected, connected == 1 ? "Connected · needs attention" : "\(connected) connected · needs attention") }
         if connecting && connected == 0 { return (.connecting, "Connecting…") }
         switch connected {
         case 0: return (.notConnected, "Not connected")

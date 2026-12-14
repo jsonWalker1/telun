@@ -17,8 +17,10 @@ struct DeviceListItem: Equatable, Identifiable {
     var bluetoothOnly: Bool = false
     /// It proved a security key other than its pin: listed (not connected) so it does not just vanish.
     var blocked: Bool = false
-    /// It says it no longer has a pairing with this Mac: listed (not connected) with what to do.
+    /// It may no longer have a pairing with this Mac (or, with `forgotThisMac`, said so): listed (not connected) with what to do.
     var forgottenThere: Bool = false
+    /// TLS-30: it said over its authenticated session that it forgot this Mac.
+    var forgotThisMac: Bool = false
     /// It says it lost its own security key: listed (not connected); it shows its user what to do.
     var identityLostThere: Bool = false
 
@@ -27,9 +29,31 @@ struct DeviceListItem: Equatable, Identifiable {
     /// The status shown under the name.
     var statusText: String {
         if blocked { return "Not connected · couldn't confirm it's your device" }
-        if forgottenThere { return "Needs to be paired again" }
+        if forgotThisMac { return "Forgot this Mac" }
+        if forgottenThere { return "May need to be paired again" }
         if identityLostThere { return "Waiting for \(name)" }
         return bluetoothOnly ? "Bluetooth only" : isConnected ? "Connected" : "Offline"
+    }
+
+    /// TLS-30 (ux 2026-12-13): a guess from refused connections, shown quieter than a fact and never with Forget.
+    var isHint: Bool { forgottenThere && !forgotThisMac && !blocked }
+
+    /// What the attention card says (ux 2026-12-13). `canRepair`: this Mac offers Re-pair for it.
+    func attentionDetail(canRepair: Bool) -> String {
+        if blocked {
+            return "\(ProductName.display) stopped a connection from a device using this name because it couldn't confirm it's the \(name) you paired. Nothing was shared and your settings are unchanged."
+        }
+        if forgotThisMac {
+            return canRepair
+                ? "\(name) forgot this Mac, so it won't connect. To use them together again, click Re-pair \(name)…, then on \(name) tap Scan pairing code."
+                : "\(name) forgot this Mac, so it won't connect. Pair them again to use them together."
+        }
+        if forgottenThere {
+            return canRepair
+                ? "\(name) isn't accepting connections from this Mac. If you forgot this Mac on \(name), click Re-pair \(name)…, then on \(name) tap Scan pairing code. Otherwise, \(ProductName.display) keeps trying."
+                : "\(name) isn't accepting connections from this Mac. \(ProductName.display) keeps trying."
+        }
+        return "Open \(ProductName.display) on \(name) and follow the steps there. Nothing to do on this Mac yet."
     }
 
     var id: String { deviceID }
@@ -81,13 +105,16 @@ enum DeviceList {
     /// `blocked`: devices that proved a key other than their pin stay listed, marked, never connected.
     static func items(_ entries: [DeviceDirectoryEntry], connectedOnly: Bool = true,
                       bluetoothLinked: Set<String> = [], blocked: Set<String> = [],
-                      forgottenThere: Set<String> = [], identityLostThere: Set<String> = []) -> [DeviceListItem] {
+                      forgottenThere: Set<String> = [], forgotThisMac: Set<String> = [],
+                      identityLostThere: Set<String> = []) -> [DeviceListItem] {
         let items = entries.map { entry -> DeviceListItem in
             let tcp = entry.connection == .connected
-            let ble = !tcp && bluetoothLinked.contains(entry.deviceID)
+            // TLS-30: a device that said it forgot this Mac is not "connected over Bluetooth" (its link is closed; it must show what to do).
+            let ble = !tcp && bluetoothLinked.contains(entry.deviceID) && !forgotThisMac.contains(entry.deviceID)
             return DeviceListItem(deviceID: entry.deviceID, name: entry.name, platform: entry.platform, kind: entry.kind,
                                   isConnected: tcp || ble, bluetoothOnly: ble, blocked: !tcp && blocked.contains(entry.deviceID),
-                                  forgottenThere: !tcp && forgottenThere.contains(entry.deviceID),
+                                  forgottenThere: !tcp && (forgottenThere.contains(entry.deviceID) || forgotThisMac.contains(entry.deviceID)),
+                                  forgotThisMac: !tcp && forgotThisMac.contains(entry.deviceID),
                                   identityLostThere: !tcp && identityLostThere.contains(entry.deviceID))
         }
         let filtered = connectedOnly ? items.filter { $0.isConnected || $0.needsAttention } : items

@@ -69,6 +69,8 @@ enum NotchCompactContent: Hashable {
     case media(artwork: NSImage?, title: String, appIcon: NSImage? = nil)
     /// PROD-10: unread messages in the notch stack.
     case unread
+    /// TLS-30: "<device> forgot this Mac" (or how many need attention).
+    case attention(text: String)
 
     var transient: NotchTransient? {
         switch self {
@@ -77,7 +79,7 @@ enum NotchCompactContent: Hashable {
         case .message: .message
         case let .finished(outgoing, _, _): outgoing ? .sent : .received
         case .callEnded: .ended
-        case .transfer, .dropTarget, .media, .unread: nil
+        case .transfer, .dropTarget, .media, .unread, .attention: nil
         }
     }
 
@@ -93,6 +95,7 @@ enum NotchCompactContent: Hashable {
         case let .dropTarget(name): name.map { "Drop to send to \($0)" } ?? "No phone can take files now"
         case let .media(_, title, _): "Playing \(title)"
         case .unread: "Unread phone notifications"
+        case let .attention(text): text
         }
     }
 
@@ -262,6 +265,8 @@ struct NotchCompactView: View {
                 .clipShape(RoundedRectangle(cornerRadius: appIcon == nil ? 5 : 0, style: .continuous))
                 Text(title).truncationMode(.tail)
             }
+        case let .attention(text):
+            Text(text).truncationMode(.tail)
         case .unread, nil:
             EmptyView()
         }
@@ -306,6 +311,8 @@ struct NotchCompactView: View {
         case .unread:
             Circle().fill(Ink.filament).frame(width: 6, height: 6)
                 .accessibilityLabel("Unread phone notifications")
+        case .attention:
+            Circle().fill(Color(nsColor: .systemOrange)).frame(width: 6, height: 6).accessibilityHidden(true)
         case nil:
             EmptyView()
         }

@@ -197,7 +197,18 @@ permanent state follows only from facts the device itself holds. Required test: 
 signature, then the real acceptor appears; the dialer must still connect.
 
 A dialer MUST NOT sign for a peer with pending revocation. An acceptor that silently closes on a revoked dialer looks
-transient to that dialer (retry about every 30 s, no signatures spent); an authenticated "forgotten" signal is out of scope.
+transient to that dialer (retry about every 30 s, no signatures spent).
+
+**Forget notice (TLS-30, decided 2026-12-13).** The only "forgotten" signal is authenticated: just before a Forget, the
+forgetting side sends `trust.forgotten` (no payload, the session's `sessionId`) over the peer's live `control` session,
+through the ordinary use gate. It does not close the session itself: the receiver closes it once it has handled the
+notice, and the Forget runs then (at most 2 s later; a close right after the send lost the notice behind a file
+transfer on hardware, 2026-12-14). The receiver accepts it only
+from that peer's own connected session; it deletes nothing, shows "forgot this Mac/phone" and stops dialling that peer
+until the peer authenticates again (a new pairing) or is forgotten there; the state is in memory only. Without a live
+session nothing is sent: after `5` dials in a row that end `authenticationFailed`, the dialer shows only a hint ("may no
+longer be paired") and keeps retrying, so a refusal (which anyone can produce, F1) never stops the dials. BLE does not
+carry the notice. A TLS alert or reset is still never read as "forgotten" (architecture.md E7).
 
 ## 13. Logging (finding A4)
 

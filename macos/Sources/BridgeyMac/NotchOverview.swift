@@ -285,6 +285,8 @@ struct NotchOverviewView: View {
                 NotchTrustWarnings(warnings: state.trustWarnings) { actions.dismissTrustWarning($0) }
                 // UX 2026-11-26: during a call the overview opens with the call first.
                 if let call = state.remoteCall, NotchCall.phase(call) == .active { callSection(call) }
+                // ux 2026-12-13: who needs the user and why, also while another device is connected.
+                if !state.attentionDevices.isEmpty { attentionRows }
                 if connected.count > 1 { selector }
                 if let selected {
                     if settings.suggestWorkingFile, !suggestions.isEmpty { suggestionChips(to: selected) }
@@ -442,11 +444,43 @@ struct NotchOverviewView: View {
         }
     }
 
-    private var emptyState: some View {
-        Text(state.attentionDevices.isEmpty ? "No device connected" : "Needs attention")
-            .font(.callout)
-            .foregroundStyle(Ink.muted)
-            .frame(maxWidth: .infinity, alignment: .leading)
+    @ViewBuilder private var emptyState: some View {
+        if state.attentionDevices.isEmpty {
+            Text("No device connected")
+                .font(.callout)
+                .foregroundStyle(Ink.muted)
+                .frame(maxWidth: .infinity, alignment: .leading)
+        }
+    }
+
+    /// TLS-30 (ux 2026-12-13): one row per device that needs the user (at most two; the rest is counted). Re-pair only for a fact (the device said it
+    /// forgot this Mac), never for a guess: the panel's card has the details.
+    private var attentionRows: some View {
+        let devices = state.attentionDevices
+        return VStack(alignment: .leading, spacing: 8) {
+            ForEach(devices.prefix(2)) { device in
+                let item = device.item
+                HStack(spacing: 10) {
+                    Image(systemName: glyph(for: item)).font(.system(size: 14)).foregroundStyle(Ink.muted).frame(width: 20)
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text(item.name).lineLimit(1)
+                        Text(item.statusText).font(.caption)
+                            .foregroundStyle(item.isHint ? Ink.muted : Color(nsColor: .systemOrange))
+                    }
+                    .accessibilityElement(children: .combine)
+                    .accessibilityLabel("\(item.name), \(item.statusText.lowercased())")
+                    Spacer(minLength: 8)
+                    if item.forgotThisMac, device.canRepair {
+                        Button("Re-pair…") { onClose(); actions.showQrPairing(repair: item.deviceID) }
+                            .buttonStyle(.borderedProminent).controlSize(.small)
+                            .accessibilityLabel("Re-pair \(item.name)")
+                    }
+                }
+            }
+            if devices.count > 2 {
+                Text("\(devices.count - 2) more need attention · open the menu bar panel").font(.caption).foregroundStyle(Ink.muted)
+            }
+        }
     }
 
     // MARK: The file you're working on, one click to the phone (ux 2026-11-22)

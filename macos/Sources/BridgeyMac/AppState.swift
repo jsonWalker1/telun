@@ -190,7 +190,12 @@ struct AppState: Equatable {
     var summary = AppSummary(isConnected: false, headerSubtitle: "Ready on your local network", menuBarSymbol: "link.circle")
 
     var connectedDevices: [DeviceState] { devices.filter { $0.item.isConnected } }
-    var attentionDevices: [DeviceState] { devices.filter { !$0.item.isConnected && $0.item.needsAttention } }
+    /// Facts before guesses (ux 2026-12-13: the refused-connections hint is listed after the others), otherwise in list order.
+    var attentionDevices: [DeviceState] {
+        devices.filter { !$0.item.isConnected && $0.item.needsAttention }.enumerated()
+            .sorted { ($0.element.item.isHint ? 1 : 0, $0.offset) < ($1.element.item.isHint ? 1 : 0, $1.offset) }
+            .map(\.element)
+    }
     var routedDeviceID: String? { devices.first(where: \.isRouted)?.id }
 
     func device(_ deviceID: String) -> DeviceState? { devices.first { $0.id == deviceID } }
@@ -203,6 +208,7 @@ struct CoreSnapshot {
     var bleLinked: Set<String> = []
     var blocked: Set<String> = []
     var forgottenThere: Set<String> = []
+    var forgotThisMac: Set<String> = []
     var identityLostThere: Set<String> = []
     var identityRecovery: MacIdentity.Status?
     var pairingState: PairingState = .idle
@@ -258,7 +264,8 @@ struct CoreSnapshot {
 enum AppStateProjector {
     static func project(_ core: CoreSnapshot) -> AppState {
         let items = DeviceList.items(core.directory, bluetoothLinked: core.keptWithoutSession, blocked: core.blocked,
-                                     forgottenThere: core.forgottenThere, identityLostThere: core.identityLostThere)
+                                     forgottenThere: core.forgottenThere, forgotThisMac: core.forgotThisMac,
+                                     identityLostThere: core.identityLostThere)
         let routed = core.directory.first(where: \.isRouted)?.deviceID
         let devices = items.map { item in
             device(item, core: core, isRouted: item.deviceID == routed)

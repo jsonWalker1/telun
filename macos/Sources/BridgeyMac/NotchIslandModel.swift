@@ -51,6 +51,8 @@ enum NotchState: Equatable {
     case media
     /// PROD-10: a message in the notch stack not seen in the overview yet (a dot beside the camera).
     case unread
+    /// TLS-30: a device said it forgot this Mac (its name and an orange dot until it is paired again or forgotten).
+    case attention
     case ringing, call, callExpanded
     case dropReady, drop
     case overview
@@ -67,6 +69,7 @@ enum NotchState: Equatable {
         case .message: (2.700, 1, 0.370)
         case .media: (2.700, 1, 0.370)
         case .unread: (1.300, 1, 0.370)
+        case .attention: (2.700, 1, 0.370)
         case .transfer: (2.500, 1, 0.370)
         // Wider than the study: "Call ended" / "Missed call" and a name must fit.
         case .ended: (2.600, 1, 0.370)
@@ -135,6 +138,8 @@ struct NotchInputs: Equatable {
     var transferring = false
     var mediaPlaying = false
     var unread = false
+    /// TLS-30: a device said it forgot this Mac.
+    var attention = false
     var hovering = false
 
     /// ringing > drop target > overview > active call > transients > media > idle. A drag never
@@ -153,6 +158,7 @@ struct NotchInputs: Equatable {
         if let transient { return transient.state }
         if transferring { return .transfer }
         if mediaPlaying { return .media }
+        if attention { return .attention }
         if unread { return .unread }
         return hovering ? .hover : .idle
     }

@@ -282,7 +282,31 @@ final class DeviceListTests: XCTestCase {
     func testADeviceThatForgotThisMacStaysListedWithWhatToDo() {
         let items = DeviceList.items([entry(air, "Air", .macos, .computer, connected: false)], forgottenThere: [air])
         XCTAssertEqual(items.map(\.deviceID), [air])
-        XCTAssertEqual(items[0].statusText, "Needs to be paired again")
+        XCTAssertEqual(items[0].statusText, "May need to be paired again")
+        XCTAssertTrue(items[0].isHint, "refused connections are a guess")
+        XCTAssertTrue(items[0].attentionDetail(canRepair: true).hasSuffix("Otherwise, Telun keeps trying."))
+    }
+
+    /// TLS-30 (ux 2026-12-13): the fact names what to do on both devices; the guess says it may be nothing.
+    func testTheForgottenCardSaysWhatToDoOnEachDevice() {
+        let fact = DeviceList.items([entry(phone, "S23", .android, .phone, connected: false)], forgotThisMac: [phone])[0]
+        XCTAssertFalse(fact.isHint)
+        XCTAssertEqual(fact.attentionDetail(canRepair: true),
+                       "S23 forgot this Mac, so it won't connect. To use them together again, click Re-pair S23…, then on S23 tap Scan pairing code.")
+        XCTAssertEqual(fact.attentionDetail(canRepair: false), "S23 forgot this Mac, so it won't connect. Pair them again to use them together.")
+    }
+
+    func testADeviceThatSaidItForgotThisMacSaysSoAndNeedsAttention() {
+        let items = DeviceList.items([entry(air, "Air", .macos, .computer, connected: false)], forgotThisMac: [air])
+        XCTAssertEqual(items.map(\.deviceID), [air])
+        XCTAssertTrue(items[0].forgotThisMac); XCTAssertTrue(items[0].forgottenThere)
+        XCTAssertEqual(items[0].statusText, "Forgot this Mac")
+        XCTAssertEqual(DeviceList.partition(items).attention.map(\.deviceID), [air])
+        XCTAssertFalse(DeviceList.items([entry(air, "Air", .macos, .computer)], forgotThisMac: [air])[0].needsAttention,
+                       "a connected device (it paired again) is not shown as having forgotten this Mac")
+        let linked = DeviceList.items([entry(air, "Air", .macos, .computer, connected: false)], bluetoothLinked: [air], forgotThisMac: [air])
+        XCTAssertFalse(linked[0].isConnected, "a BLE link (closing, or kept for a held player) does not hide that it forgot this Mac")
+        XCTAssertEqual(DeviceList.partition(linked).attention.map(\.deviceID), [air])
     }
 
     func testADeviceThatLostItsOwnKeyStaysListedAndIsNeverConnected() {

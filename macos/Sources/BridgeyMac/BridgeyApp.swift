@@ -109,6 +109,8 @@ private struct BridgeyPanel: View {
     let features: FeatureSurfaces
     let onOpenSettings: () -> Void
     @State private var showingDeviceDetails = false
+    /// TLS-30: the attention card's Forget… waits for this confirmation.
+    @State private var forgetAttention: DeviceListItem?
     @State private var confirmingIdentityReset = false
     /// MD-4c: telemetry is subscribed only while the panel is actually visible. A MenuBarExtra
     /// window's view can outlive its window, so onChange alone must not resubscribe a closed panel.
@@ -694,34 +696,39 @@ private struct BridgeyPanel: View {
             PanelSectionHeader(title: "Needs Attention")
             ForEach(attentionItems) { item in
                 VStack(alignment: .leading, spacing: 6) {
+                    // TLS-30 (ux 2026-12-13): a guess (refused connections) looks quieter than a fact: another shape, not only another colour.
+                    let symbol = item.isHint ? "questionmark.circle" : "exclamationmark.triangle.fill"
+                    let tint = item.isHint ? Color.secondary : Color(nsColor: .systemOrange)
                     HStack(spacing: 10) {
-                        Image(systemName: "exclamationmark.triangle.fill")
+                        Image(systemName: symbol)
                             .font(.system(size: 12))
-                            .foregroundStyle(Color(nsColor: .systemOrange))
+                            .foregroundStyle(tint)
                             .frame(width: 26, height: 26)
-                            .background(Color(nsColor: .systemOrange).opacity(0.18), in: Circle())
+                            .background(tint.opacity(0.18), in: Circle())
                         VStack(alignment: .leading, spacing: 1) {
                             Text(item.name).lineLimit(1)
-                            Label { Text(item.statusText) } icon: {
-                                Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(Color(nsColor: .systemOrange))
-                            }
+                            Label { Text(item.statusText) } icon: { Image(systemName: symbol).foregroundStyle(tint) }
                                 .font(.caption)
                         }
                     }
-                    Text(item.blocked
-                         ? "\(ProductName.display) stopped a connection from a device using this name because it couldn't confirm it's the \(item.name) you paired. Nothing was shared and your settings are unchanged."
-                         : item.forgottenThere
-                            ? (state.device(item.deviceID)?.canRepair == true
-                               ? "\(item.name) may no longer be paired with this Mac. If so, click Re-pair \(item.name)… and scan the code with it."
-                               : "\(item.name) may no longer be paired with this Mac, so it can't connect right now.")
-                         : "Open \(ProductName.display) on \(item.name) and follow the steps there. Nothing to do on this Mac yet.")
+                    .accessibilityElement(children: .combine)
+                    .accessibilityLabel("\(item.name), \(item.statusText.lowercased())")
+                    Text(item.attentionDetail(canRepair: state.device(item.deviceID)?.canRepair == true))
                         .font(.caption).foregroundStyle(.secondary)
                         .fixedSize(horizontal: false, vertical: true)
-                    // A blocked device is never offered Forget here: anyone on the network can cause that mark.
+                    // A blocked device is never offered Forget here: anyone on the network can cause that mark (and a refusal, for the hint).
+                    // TLS-30: Forget only after the device said so over its own authenticated session.
                     // QR R2: a hint may show the local Re-pair entry of a pinned phone, never open it itself.
-                    if state.device(item.deviceID)?.canRepair == true {
-                        Button("Re-pair \(item.name)…") { actions.showQrPairing(repair: item.deviceID) }
-                            .buttonStyle(.borderedProminent).controlSize(.small)
+                    HStack(spacing: 8) {
+                        if state.device(item.deviceID)?.canRepair == true {
+                            Button("Re-pair \(item.name)…") { actions.showQrPairing(repair: item.deviceID) }
+                                .buttonStyle(.borderedProminent).controlSize(.small)
+                        }
+                        if item.forgotThisMac {
+                            Button("Forget…") { forgetAttention = item }
+                                .buttonStyle(.bordered).controlSize(.small)
+                                .accessibilityLabel("Forget \(item.name)")
+                        }
                     }
                 }
                 .accessibilityElement(children: .contain)
@@ -730,6 +737,15 @@ private struct BridgeyPanel: View {
                 .padding(.vertical, 4)
             }
             PanelSeparator()
+        }
+        .alert("Forget “\(forgetAttention?.name ?? "")”?",
+               isPresented: Binding(get: { forgetAttention != nil }, set: { if !$0 { forgetAttention = nil } }),
+               presenting: forgetAttention) { item in
+            Button("Forget", role: .destructive) { actions.forget(item.deviceID) }
+            // Return never forgets: Cancel is the default button.
+            Button("Cancel", role: .cancel) {}.keyboardShortcut(.defaultAction)
+        } message: { item in
+            Text("This Mac stops connecting to \(item.name) and deletes its settings. To use them together again, pair them again.")
         }
     }
 
