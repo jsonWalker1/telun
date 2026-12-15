@@ -183,6 +183,18 @@ final class DeviceRegistry {
                          verifiedPlatform: verifiedPlatform, at: date)
     }
 
+    /// The pin write at QR Accept, and in the same step the end of every TLS session of the device, whatever the result (created, refreshed
+    /// or replaced): nothing authenticated before this pairing continues, also with the same key (Android does the same). A failed write ends nothing.
+    func commitQrPin(_ write: QrPinWrite, endingSessionsIn sessions: TlsSessionTerminating?, at date: Date = Date()) -> PinWriteResult {
+        let result = replacePin(deviceID: write.deviceID, expected: write.expected, identityKey: write.identityKey, name: write.name,
+                                verifiedPlatform: write.verifiedPlatform, at: date)
+        switch result {
+        case let .created(id), let .refreshed(id), let .replaced(id): sessions?.abort(peer: id)
+        case .failed: break
+        }
+        return result
+    }
+
     /// R4a / E5: only a pin that authenticated as a phone over QR can be a repair target.
     func isRepairablePhone(_ deviceID: String) -> Bool { trust.device(deviceID)?.verifiedPlatform == "android" }
 

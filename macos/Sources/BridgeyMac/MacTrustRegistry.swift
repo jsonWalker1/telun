@@ -301,7 +301,7 @@ final class MacTrustRegistry {
         let previous = devicesByID[storedID]
         devicesByID[storedID] = record
         let saved = save()
-        if !saved || result != .refreshed(deviceID: storedID) { noteTrustChange(storedID) }   // a refresh with the same key keeps sessions valid
+        if !saved || result != .refreshed(deviceID: storedID) { noteTrustChange(storedID) }   // a refresh with the same key keeps sessions valid at the use gate (QR Accept still ends them: commitQrPin)
         guard saved else {
             devicesByID[storedID] = previous
             return .failed

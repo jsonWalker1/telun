@@ -3649,11 +3649,9 @@ final class PairingCoordinator: ObservableObject {
     /// Accept over TLS: the pin is written now (compare-and-set, the QR v1 effects), then pair.accept goes out (no tentative pin).
     private func acceptTlsPairing(_ channel: PairTlsChannel) {
         guard let (_, write) = qrResponder.acceptTls() else { return qrPublish() }
-        let result = registry.replacePin(deviceID: write.deviceID, expected: write.expected, identityKey: write.identityKey, name: write.name,
-                                         verifiedPlatform: write.verifiedPlatform)
+        let result = registry.commitQrPin(write, endingSessionsIn: tlsSessions)   // its TLS sessions end in the same step
         switch result {
         case let .created(id), let .refreshed(id), let .replaced(id):
-            tlsSessions?.abort(peer: id)   // nothing authenticated with an older pin continues
             if let other = peers.session(for: id) { endSession(other, scheduleReconnect: false) }
             if case .replaced = result { resetDeviceState(id) } else { reconnectWork.removeValue(forKey: id)?.cancel() }
             trustedDeviceIDs = registry.trustedDeviceIDs

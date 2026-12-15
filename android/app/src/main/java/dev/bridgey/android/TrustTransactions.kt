@@ -6,7 +6,11 @@ package dev.bridgey.android
  * with them. The code was moved out of PairingCoordinator so that the real logic can be called from a JVM test
  * without a coordinator. The lock is owned here and nowhere else.
  */
-internal class TrustTransactions(private val registry: DeviceRegistry) {
+internal class TrustTransactions(
+    private val registry: DeviceRegistry,
+    /** The TLS registry once it exists; a QR pin write ends the device's sessions through it. */
+    private val tlsSessions: () -> TlsSessionTerminating? = { null },
+) {
     /** Guards a pin's check-and-write against Forget (was PairingCoordinator.trustLock). */
     private val lock = Any()
 
@@ -25,7 +29,9 @@ internal class TrustTransactions(private val registry: DeviceRegistry) {
             is PinWriteResult.Replaced -> result.deviceId
             PinWriteResult.Failed -> return false
         }
-        // §7.2 in the same step, before M6: no older session of this Mac continues against the new pin.
+        // §7.2 in the same step, before M6: no older session of this Mac continues against the new pin. Its TLS sessions end whatever the result,
+        // also for a refresh with the same key (the Mac does the same).
+        tlsSessions()?.abort(id)
         effects.endSessionsOf(id)
         if (result is PinWriteResult.Replaced) effects.resetDeviceState(id)
         return true

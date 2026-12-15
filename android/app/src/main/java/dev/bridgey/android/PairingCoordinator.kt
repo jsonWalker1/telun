@@ -588,7 +588,7 @@ class PairingCoordinator(
     /** The TLS connection registry, once something creates one (null today: no TLS listener or dialer exists yet). Forget and Reset identity end its sessions. */
     @Volatile internal var tlsSessions: TlsSessionTerminating? = null
     /** The pin transactions under one lock (QR pin write, Forget, completion guard); see TrustTransactions. */
-    private val trust = TrustTransactions(registry)
+    private val trust = TrustTransactions(registry) { tlsSessions }
     /**
      * C2.4/C2.6: this phone's identity as the TLS layer sees it (ACTIVE / ROTATING / UNAVAILABLE / RECOVERY_REQUIRED). Its transitions run under the same trust lock as TLS
      * registration and Forget. Whatever creates a TlsConnectionRegistry passes this lifecycle in its Environment (mandatory) and builds signers with it.
@@ -4342,7 +4342,6 @@ class PairingCoordinator(
             }
             override fun endSessionsOf(deviceId: String) {
                 // §7.2 in the same step, before M6: no older session of this Mac continues against the new pin.
-                tlsSessions?.abort(deviceId)   // its TLS sessions too (the trust generation also invalidates them)
                 peers.session(deviceId)?.let { endSession(it, Reconnect.NONE) }
                 peers.pendingSessions().filter { it.expectedDeviceId?.let { e -> QrPairingInitiator.sameUuid(e, deviceId) } == true }
                     .forEach { endSession(it, Reconnect.NONE) }

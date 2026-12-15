@@ -242,7 +242,7 @@ internal class AndroidTrustRegistry(
                 }
             }.commit()
         }
-        if (!stored || result !is PinWriteResult.Refreshed) noteTrustChange(id)   // a refresh with the same key keeps sessions valid
+        if (!stored || result !is PinWriteResult.Refreshed) noteTrustChange(id)   // a refresh with the same key keeps sessions valid at the use gate (QR Accept still ends them: commitQrPin)
         publish()
         return if (stored) result else PinWriteResult.Failed
     }
