@@ -1,3 +1,3 @@
 "welcome.title" = "Welcome to Telun";
-"welcome.body" = "Keep your Mac and phone on the same local network. Choose a device, compare the pairing code, and confirm it on both devices. Optional permissions are requested only when you use the related feature.";
+"welcome.body" = "Keep your Mac and phone on the same local network. Click Pair New Phone… and scan the QR code with Telun on the phone. Optional permissions are requested only when you use the related feature.";
 "welcome.continue" = "Get started";

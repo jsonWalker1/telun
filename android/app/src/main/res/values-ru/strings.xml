@@ -3,6 +3,14 @@
     <string name="app_name">Telun</string>
     <string name="notification_forwarding_label">Пересылка уведомлений Telun</string>
     <string name="welcome_title">Добро пожаловать в Telun</string>
-    <string name="welcome_body">Подключите Mac и телефон к одной локальной сети. Выберите Mac, сравните код сопряжения и подтвердите его на обоих устройствах. Необязательные разрешения запрашиваются только при включении соответствующей функции.</string>
+    <string name="welcome_body">Подключите Mac и телефон к одной локальной сети. На Mac нажмите Pair New Phone… и отсканируйте этим телефоном показанный QR-код. Необязательные разрешения запрашиваются только при включении соответствующей функции.</string>
     <string name="welcome_continue">Начать</string>
+    <string name="kvm_accessibility_service_label">Telun: управление с Mac</string>
+    <string name="kvm_accessibility_service_description">Позволяет доверенному сопряжённому Mac перемещать указатель и нажимать на экран этого телефона через существующее зашифрованное соединение Telun. Используется, только пока в настройках Telun включён KVM Input. При включённом кольце камеры (Labs) также рисует кольцо вокруг камеры; содержимое экрана не читается.</string>
+    <string name="kvm_input_method_label">Клавиатура Telun</string>
+    <string name="web_handoff_share_label">Продолжить на Mac</string>
+    <string name="books_handoff_tile_label">Продолжить чтение на Mac</string>
+    <string name="web_handoff_poc_service_label">Telun Web Handoff (POC)</string>
+    <string name="web_handoff_poc_service_description">Экспериментально: читает страницу, открытую в браузере (текст, идентификаторы элементов, адреса ссылок; никогда — поля паролей), чтобы вы могли продолжить чтение на Mac. Ничего не отправляется, пока вы сами не запустите передачу.</string>
+    <string name="send_text_to_mac_label">Отправить на Mac</string>
 </resources>

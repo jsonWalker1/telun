@@ -152,14 +152,14 @@ private struct BridgeyPanel: View {
             appState.panelVisible(false)
             actions.panelShows(nil)
         }
-        .onChange(of: isConnected) { connected in
+        .onChange(of: isConnected) { _, connected in
             if !connected { showingDeviceDetails = false }
         }
-        .onChange(of: deviceItems) { _ in
+        .onChange(of: deviceItems) {
             deviceSelection.reconcile(with: deviceItems)
             showSelectedTelemetry()
         }
-        .onChange(of: deviceSelection.selectedDeviceID) { _ in
+        .onChange(of: deviceSelection.selectedDeviceID) {
             showingDeviceDetails = false
             showSelectedTelemetry()
         }
@@ -499,7 +499,7 @@ private struct BridgeyPanel: View {
                 .font(.headline)
             Text(L10n.text(
                 "welcome.body",
-                fallback: "Keep your Mac and phone on the same local network. Choose a device, compare the pairing code, and confirm it on both devices. Optional permissions are requested only when you use the related feature."
+                fallback: "Keep your Mac and phone on the same local network. Click Pair New Phone… and scan the QR code with Telun on the phone. Optional permissions are requested only when you use the related feature."
             ))
             .font(.caption)
             .foregroundStyle(.secondary)
@@ -986,7 +986,7 @@ private struct SettingsView: View {
             TextField("Name", text: $editedName)
                 .focused($nameFocused)
                 .onSubmit(saveName)
-                .onChange(of: nameFocused) { focused in if !focused { saveName() } }
+                .onChange(of: nameFocused) { _, focused in if !focused { saveName() } }
             Toggle("Launch at login", isOn: Binding(
                 get: { settings.launchAtLogin },
                 set: { settings.setLaunchAtLogin($0) }

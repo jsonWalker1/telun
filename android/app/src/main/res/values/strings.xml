@@ -6,7 +6,7 @@
     <string name="kvm_accessibility_service_description">Lets a trusted, paired Mac move the pointer and tap on this phone over Telun\'s existing encrypted connection. Only used while KVM Input is turned on in Telun\'s settings. With the camera ring (Labs) on, it also draws the ring around the camera; it does not read screen content.</string>
     <string name="kvm_input_method_label">Telun Keyboard</string>
     <string name="welcome_title">Welcome to Telun</string>
-    <string name="welcome_body">Keep your Mac and phone on the same local network. Choose the Mac, compare the pairing code, then confirm it on both devices. Optional permissions are requested only when you enable the related feature.</string>
+    <string name="welcome_body">Keep your Mac and phone on the same local network. On the Mac, click Pair New Phone… and scan the QR code it shows with this phone. Optional permissions are requested only when you enable the related feature.</string>
     <string name="welcome_continue">Get started</string>
     <string name="web_handoff_share_label">Continue on Mac</string>
     <string name="books_handoff_tile_label">Continue reading on Mac</string>
