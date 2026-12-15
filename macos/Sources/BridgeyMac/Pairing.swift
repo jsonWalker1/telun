@@ -435,7 +435,7 @@ final class PairingCoordinator: ObservableObject {
         effects.resetDeviceState = { [weak self] in self?.resetDeviceState($0) }
         effects.endSession = { [weak self] deviceID in
             guard let self else { return }
-            // TLS sessions of a forgotten device end in the same step as its V1 session (TlsConnectionRegistry also refuses them at its use gate).
+            // Its TLS sessions end in the same step (TlsConnectionRegistry also refuses them at its use gate).
             tlsSessions?.abort(peer: deviceID)
             guard let current = peers.session(for: deviceID) else { return }
             endSession(current, scheduleReconnect: false)
@@ -484,11 +484,13 @@ final class PairingCoordinator: ObservableObject {
     private var routingCancellable: AnyCancellable?
     private var notificationIntentTimer: Timer?
     private var reconnectWork: [String: DispatchWorkItem] = [:]
-    /// TLS STEP 3: the TLS control connection, only while the developer switch is on (V1 keeps running beside it until it is removed).
+    /// The TLS control connection: the only transport to a phone (TLS step 5).
     private var tlsControl: TlsControlTransport?
     private var reconnectAttempts: [String: Int] = [:]
     /// TLS-30: how long a Forget waits for the device to close the session after its `trust.forgotten` notice.
     static let forgetNoticeTimeout: TimeInterval = 2
+    /// TLS-30: Forgets waiting for their notice.
+    private var pendingForgets = PendingForgets()
     private var lastEndpoints: [String: (host: String, port: Int, name: String)] = [:]
     private var callRequestID: String?
     /// S4 (security review 2026-11-25): the phone the call request went to; only it answers.
@@ -691,9 +693,6 @@ final class PairingCoordinator: ObservableObject {
         startDiagnosticObservers()
         startQrObservers()
         startBleTransportIfEnabled()
-        #if DEBUG
-        startBlePocTrigger()
-        #endif
         startTlsControl()
         // F-B4: a Forget that a restart could not finish is shown again, derived from the revocation ledger.
         trustLifecycle.deriveWarningsFromLedger()
@@ -1030,25 +1029,34 @@ final class PairingCoordinator: ObservableObject {
 
     func forget(deviceID: String) {
         // TLS-30: the device hears it was forgotten over its live session first. This Mac does not close the session itself: the device closes
-        // it once it has handled the notice, and the Forget runs then (at most `forgetNoticeTimeout` later). Hardware 2026-12-14: a close right
-        // after the send lost the notice behind a file transfer. The notice passes the use gate like any message.
-        if let current = peers.connectedSession(for: deviceID), current.sendAndWait(PairingMessage(kind: "trust.forgotten", sessionId: current.id)) {
-            diagnostics.record(category: "trust", event: "forget_notice", outcome: "sent", peer: deviceID)
-            forgetAfterNotice(deviceID, session: current, deadline: Date().addingTimeInterval(Self.forgetNoticeTimeout))
-            return
-        }
-        forgetNow(deviceID)
+        // it once it has handled the notice, and the Forget runs then, or `forgetNoticeTimeout` after the click at the latest (also when the app
+        // quits first). Hardware 2026-12-14: a close right after the send lost the notice behind a file transfer. From the click on, the session
+        // carries nothing else in either direction (Session.revoking); a second click while the Forget waits does nothing.
+        guard pendingForgets.waiting[deviceID] == nil else { return }
+        guard let current = peers.connectedSession(for: deviceID) else { return forgetNow(deviceID) }
+        current.revoking = true
+        guard current.sendAndWait(PairingMessage(kind: "trust.forgotten", sessionId: current.id)) else { return forgetNow(deviceID) }
+        _ = pendingForgets.begin(deviceID, generation: registry.trustStore.trustGeneration(of: deviceID))
+        forgetAfterNotice(deviceID, session: current, deadline: Date().addingTimeInterval(Self.forgetNoticeTimeout))
     }
 
     /// TLS-30: the Forget waits until the device closed `current` (it handled the notice) or the deadline passed.
     private func forgetAfterNotice(_ deviceID: String, session current: Session, deadline: Date) {
-        guard peers.connectedSession(for: deviceID) === current, Date() < deadline else {
-            diagnostics.record(category: "trust", event: "forget_notice", outcome: peers.connectedSession(for: deviceID) === current ? "timed_out" : "closed_there",
-                               peer: deviceID)
-            forgetNow(deviceID)
-            return
-        }
+        guard pendingForgets.waiting[deviceID] != nil else { return }
+        let open = peers.connectedSession(for: deviceID) === current
+        guard open, Date() < deadline else { return finishPendingForget(deviceID, outcome: open ? "timed_out" : "closed_there") }
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) { [weak self] in self?.forgetAfterNotice(deviceID, session: current, deadline: deadline) }
+    }
+
+    /// The waiting Forget runs, unless the device's trust changed since the click (a new pairing must not be removed by an old Forget).
+    private func finishPendingForget(_ deviceID: String, outcome: String) {
+        switch pendingForgets.finish(deviceID, generation: registry.trustStore.trustGeneration(of: deviceID)) {
+        case .notWaiting: return
+        case .superseded: diagnostics.record(category: "trust", event: "forget_notice", outcome: "superseded", peer: deviceID)
+        case .run:
+            diagnostics.record(category: "trust", event: "forget_notice", outcome: outcome, peer: deviceID)
+            forgetNow(deviceID)
+        }
     }
 
     private func forgetNow(_ deviceID: String) {
@@ -1146,7 +1154,7 @@ final class PairingCoordinator: ObservableObject {
         let messageID = UUID().uuidString.lowercased()
         guard let current = activeSession, case .connected = state,
               let plaintext = try? JSONEncoder().encode(CallRequestPayload(number: number, subId: subID)),
-              let message = sealedMessage("calls.request", payload: plaintext, in: current, messageID: messageID) else {
+              let message = featureMessage("calls.request", payload: plaintext, in: current, messageID: messageID) else {
             setTransientCallStatus("Android is not connected")
             return
         }
@@ -1221,7 +1229,7 @@ final class PairingCoordinator: ObservableObject {
               let plaintext = try? JSONEncoder().encode(
                 CallActionPayload(version: 1, callId: callID, action: action, route: route)
               ),
-              let message = sealedMessage("calls.action", payload: plaintext, in: current) else { return }
+              let message = featureMessage("calls.action", payload: plaintext, in: current) else { return }
         current.send(message)
         diagnostics.record(category: "calls", event: "action_sent", outcome: action)
     }
@@ -1516,7 +1524,7 @@ final class PairingCoordinator: ObservableObject {
     private func sendQuickPayload(kind: String, payload: [String: Any], to deviceID: String) -> Bool {
         guard let current = peers.connectedSession(for: deviceID),
               let data = try? JSONSerialization.data(withJSONObject: payload), data.count <= 32768,
-              let message = sealedMessage(kind, payload: data, in: current) else { return false }
+              let message = featureMessage(kind, payload: data, in: current) else { return false }
         current.send(message)
         return true
     }
@@ -1535,7 +1543,7 @@ final class PairingCoordinator: ObservableObject {
     private func sendQuickPayload(kind: String, payload: [String: Any]) -> Bool {
         guard let current = activeSession, case .connected = state,
               let data = try? JSONSerialization.data(withJSONObject: payload), data.count <= 32768,
-              let message = sealedMessage(kind, payload: data, in: current) else { return false }
+              let message = featureMessage(kind, payload: data, in: current) else { return false }
         current.send(message)
         return true
     }
@@ -2254,7 +2262,7 @@ final class PairingCoordinator: ObservableObject {
                     let key = FileTransferKey(deviceID: deviceID, transferID: transfer.transferID)
                     do {
                         let payload = try JSONEncoder().encode(transfer.offer)
-                        guard let message = self.sealedMessage("files.offer", payload: payload, in: current, transferID: transfer.transferID) else {
+                        guard let message = self.featureMessage("files.offer", payload: payload, in: current, transferID: transfer.transferID) else {
                             throw PairingError.invalidMessage
                         }
                         self.outgoingFiles.insert(transfer, for: key)
@@ -2749,7 +2757,7 @@ final class PairingCoordinator: ObservableObject {
     private func sendRemoteScreenShareStart() {
         guard let current = activeSession, case .connected = state, isFeatureAvailable(.remoteScreenShare) else { return }
         guard let plaintext = try? JSONEncoder().encode(RemoteScreenSharePayload(version: 1)),
-              let message = sealedMessage("screenshare.remoteStart", payload: plaintext, in: current) else { return }
+              let message = featureMessage("screenshare.remoteStart", payload: plaintext, in: current) else { return }
         current.send(message)
         NSLog("REMOTE_START request sent to Android")
     }
@@ -2757,7 +2765,7 @@ final class PairingCoordinator: ObservableObject {
     private func sendRemoteScreenShareStop() {
         guard let current = activeSession, case .connected = state, isFeatureAvailable(.remoteScreenShare) else { return }
         guard let plaintext = try? JSONEncoder().encode(RemoteScreenSharePayload(version: 1)),
-              let message = sealedMessage("screenshare.remoteStop", payload: plaintext, in: current) else { return }
+              let message = featureMessage("screenshare.remoteStop", payload: plaintext, in: current) else { return }
         current.send(message)
         NSLog("REMOTE_STOP request sent to Android")
     }
@@ -2770,7 +2778,7 @@ final class PairingCoordinator: ObservableObject {
     private func sendSwitchKeyboard() {
         guard let current = activeSession, case .connected = state else { return }
         guard let plaintext = try? JSONEncoder().encode(SwitchKeyboardPayload(version: 1)),
-              let message = sealedMessage("kvm.switchKeyboard", payload: plaintext, in: current) else { return }
+              let message = featureMessage("kvm.switchKeyboard", payload: plaintext, in: current) else { return }
         current.send(message)
         NSLog("KVM switchKeyboard request sent to Android")
     }
@@ -3383,49 +3391,6 @@ final class PairingCoordinator: ObservableObject {
         if !tcpConnected && !linkStillReady { deviceUnreachable(deviceID) } // BLE CONTROL PLANE
     }
 
-    #if DEBUG
-    // MARK: - BLE TRANSPORT POC (experiments/ble-transport-poc; DEBUG builds only)
-
-    // Inert unless `defaults write dev.bridgey.mac experiment.blePoc.enabled -bool true`. The POC gets
-    // read-only access: this Mac's identity signature, the identity keys it already trusts and the
-    // discovered endpoints of trusted Android peers. It never touches sessions, pairing or reconnect.
-    private var blePocRunner: BlePocRunner?
-    private var blePocObserver: NSObjectProtocol?
-
-    private func startBlePocTrigger() {
-        guard UserDefaults.standard.bool(forKey: "experiment.blePoc.enabled") else { return }
-        blePocObserver = DistributedNotificationCenter.default().addObserver(
-            forName: Notification.Name("dev.bridgey.blepoc.run"), object: nil, queue: .main
-        ) { [weak self] note in
-            MainActor.assumeIsolated {
-                guard let self else { return }
-                if self.blePocRunner == nil {
-                    // Every lookup is live and runs on the main thread (the POC calls from its own queue;
-                    // the main thread never waits for that queue, so this cannot deadlock).
-                    func onMain<T>(_ body: @escaping @MainActor () -> T) -> T { DispatchQueue.main.sync { MainActor.assumeIsolated(body) } }
-                    self.blePocRunner = BlePocRunner(context: BlePocContext(
-                        localID: self.deviceID,
-                        sign: { [weak self] data in onMain { self?.identity.sign(data) } },
-                        trustedKey: { [weak self] id in onMain { self?.registry.identityKey(for: id) } },
-                        trustedAndroidIDs: { [weak self] in
-                            onMain { Set(self?.registry.trustedDeviceIDs.filter { self?.registry.device($0)?.platform == "android" } ?? []) }
-                        },
-                        androidPeers: { [weak self] in
-                            onMain {
-                                guard let self else { return [] }
-                                return self.registry.presence.values
-                                    .filter { self.registry.trustedDeviceIDs.contains($0.deviceID) && $0.platform == "android" }
-                                    .map { (id: $0.deviceID, hosts: $0.endpoints.map(\.host)) }
-                            }
-                        }
-                    ))
-                }
-                self.blePocRunner?.run(note.object as? String ?? "A")
-            }
-        }
-    }
-    #endif
-
     // MARK: - PERSISTENT DIAGNOSTICS V1 (observation only)
 
     /// The first resync of a feature on a session: the peer's state actually arrived here.
@@ -3481,6 +3446,8 @@ final class PairingCoordinator: ObservableObject {
         ) { [weak self] _ in
             guard let self else { return }
             self.recordPresence(self.presenceDebouncer.flushAll(nowMs: Self.presenceNowMs()))
+            // TLS-30: a Forget still waiting for its notice is not lost with the app.
+            for deviceID in Array(self.pendingForgets.waiting.keys) { self.finishPendingForget(deviceID, outcome: "app_quit") }
             self.diagnostics.recordStop()
         })
     }
@@ -3653,6 +3620,7 @@ final class PairingCoordinator: ObservableObject {
         switch result {
         case let .created(id), let .refreshed(id), let .replaced(id):
             if let other = peers.session(for: id) { endSession(other, scheduleReconnect: false) }
+            forgottenThere.clear(id)   // paired again: whatever the device said before no longer holds
             if case .replaced = result { resetDeviceState(id) } else { reconnectWork.removeValue(forKey: id)?.cancel() }
             trustedDeviceIDs = registry.trustedDeviceIDs
             bleCentral?.peersChanged()
@@ -3917,30 +3885,23 @@ final class PairingCoordinator: ObservableObject {
         "media.remote.state", "media.remote.action.ack",
     ]
 
-    // TLS STEP 2 (plan/tls-clean-roadmap.md): the one place a received feature payload is opened. Today it is the V1
-    // AES-GCM payload under the session key; with TLS it becomes the plain payload and no handler changes. Session and
-    // state checks stay with the caller, in the order they had.
+    // The one place a received feature payload is opened (the TLS session protects it). Session and state checks stay with the caller.
 
-    /// Accepts the message id once (replay) and returns the payload; nil without a session key, for a replayed id or for
-    /// a payload that does not open.
+    /// Accepts the message id once (replay) and returns the payload; nil for a replayed id or a payload that is not valid base64.
     private func openPayload(_ message: PairingMessage, id: String, in current: Session) -> Data? {
         guard current.acceptMessageID(id) else { return nil }
-        return decryptPayload(message, in: current)
+        return openPlainPayload(message)
     }
 
-    /// The payload alone, for the callers that accept the message id themselves (clipboard retransmission, file chunks).
-    private func decryptPayload(_ message: PairingMessage, in current: Session) -> Data? {
-        openPlainPayload(message)
-    }
-
-    /// The one place an outgoing feature payload becomes a message (V1: sealed with the session key). Nil without a session
-    /// key or when sealing fails.
-    private func sealedMessage(_ kind: String, payload: Data, in session: Session, messageID: String = UUID().uuidString.lowercased(),
+    /// The one place an outgoing feature payload becomes a message.
+    private func featureMessage(_ kind: String, payload: Data, in session: Session, messageID: String = UUID().uuidString.lowercased(),
                                transferID: String? = nil) -> PairingMessage? {
         plainFeatureMessage(kind, payload: payload, sessionID: session.id, messageID: messageID, transferID: transferID)
     }
 
     private func receive(_ message: PairingMessage, in current: Session) {
+        // TLS-30: a session this Mac is forgetting carries nothing more in.
+        guard !current.revoking else { return }
         // COMPATIBILITY SEAM: features consume only the routed session. An inactive session stays
         // connected; its feature messages are received by the Core but not consumed yet.
         guard Self.coreMessageKinds.contains(message.kind) || Self.deviceAddressedMessageKinds.contains(message.kind)
@@ -4064,7 +4025,7 @@ final class PairingCoordinator: ObservableObject {
                     current.send(PairingMessage(kind: "clipboard.ack", sessionId: current.id, messageId: messageID))
                     return
                 }
-                guard let plaintext = decryptPayload(message, in: current) else {
+                guard let plaintext = openPlainPayload(message) else {
                     throw PairingError.invalidMessage
                 }
                 let text: String
@@ -4297,7 +4258,7 @@ final class PairingCoordinator: ObservableObject {
                       let transferID = message.transferId,
                       let sequence = message.sequence,
                       let transfer = incomingFiles[FileTransferKey(deviceID: senderID, transferID: transferID)],
-                      let chunk = decryptPayload(message, in: current) else {
+                      let chunk = openPlainPayload(message) else {
                     throw PairingError.invalidMessage
                 }
                 try transfer.append(chunk, sequence: sequence)
@@ -4484,8 +4445,7 @@ final class PairingCoordinator: ObservableObject {
         trustLifecycle.pairedAgain(deviceID: id) // A-5: by device, not by name; the list is the lifecycle's
     }
 
-    /// Everything that follows a session becoming the device's connected one, whichever transport authenticated it
-    /// (V1 completion, TLS registration).
+    /// Everything that follows a session becoming the device's connected one (its TLS registration).
     private func sessionConnected(_ current: Session, id: String) {
         failureMessage = nil // transient only: trust warnings are separate and untouched
         registry.recordConnection(deviceID: id, name: current.peerName, at: Date())
@@ -4603,7 +4563,7 @@ final class PairingCoordinator: ObservableObject {
                 return self?.bleCentral?.sendMessage(to: deviceID, kind: kind, plaintext: plaintext) ?? false
             }
         ) { session in
-            guard let message = sealedMessage(kind, payload: payload, in: session, messageID: messageID) else { return false }
+            guard let message = featureMessage(kind, payload: payload, in: session, messageID: messageID) else { return false }
             session.send(message)
             return true
         }
@@ -4677,7 +4637,7 @@ final class PairingCoordinator: ObservableObject {
         guard peers.phase(of: current) == .connected else { return }
         let features = PeerFeatureState.payload(for: current.remoteDeviceID) { [settings] in settings.isEnabled($0, for: $1) }
         guard let payload = try? JSONEncoder().encode(FeatureStatePayload(version: 1, features: features)),
-              let message = sealedMessage("features.update", payload: payload, in: current) else { return }
+              let message = featureMessage("features.update", payload: payload, in: current) else { return }
         current.send(message)
     }
 
@@ -5570,7 +5530,7 @@ final class PairingCoordinator: ObservableObject {
                 replyText: replyText,
                 route: route
               )),
-              let message = sealedMessage("notifications.action", payload: plaintext, in: current) else { return }
+              let message = featureMessage("notifications.action", payload: plaintext, in: current) else { return }
         current.send(message)
         diagnostics.record(category: "notification", event: replyText == nil ? "action_sent" : "reply_sent")
     }
@@ -5711,12 +5671,17 @@ private final class Session {
         self.tls = tls
     }
 
+    /// TLS-30: this Mac is forgetting the device; only `trust.forgotten` goes out, and nothing received is handled.
+    var revoking = false
+
     func send(_ message: PairingMessage) {
+        guard !revoking || message.kind == "trust.forgotten" else { return }
         guard let encoded = try? JSONEncoder().encode(message) else { return }
         if !tls.send(encoded + Data([0x0A])) { NSLog("TRANSPORT tls send refused kind=%@", message.kind) }
     }
 
     func sendAndWait(_ message: PairingMessage) -> Bool {
+        guard !revoking || message.kind == "trust.forgotten" else { return false }
         guard let encoded = try? JSONEncoder().encode(message) else { return false }
         // The send is accepted (or refused by the use gate) synchronously; flow control stays with the file acks.
         return tls.send(encoded + Data([0x0A]))

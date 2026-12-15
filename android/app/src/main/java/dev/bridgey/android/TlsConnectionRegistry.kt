@@ -16,8 +16,8 @@ import dev.bridgey.core.tlsauth.RevocationView
 import dev.bridgey.core.tlsauth.SecureChannel
 
 // THE LIFECYCLE OWNER of TLS connections (twin of TlsConnectionRegistry.swift). It owns attempts (a handshake and the session it may become), their tokens and their
-// states. It does not decide who wins between two connections (ConnectionArbitration does, the same rule V1 uses), it does not own V1 sessions (PeerSessionManager does)
-// and it never falls back to V1.
+// states. It does not decide who wins between two connections (ConnectionArbitration does, the same rule PeerSessionManager uses), it does not own the app's sessions
+// (PeerSessionManager does).
 //
 // SERIALIZATION AND LOCK ORDER (Android). State lives under ONE monitor, `lock`. Side effects (closing a channel, cancelling a handshake, calling the sink) run after the
 // monitor is released, so no callback can re-enter while it is held. Order of acquisition, outermost first:
@@ -419,7 +419,7 @@ internal class TlsConnectionRegistry private constructor(
                         PinLookup.Unavailable -> { rejection = TlsEnd.STORE_UNAVAILABLE; return@synchronized }
                     }
                     if (!pin.identityKey.contentEquals(channel.peerIdentityKey)) { rejection = TlsEnd.PIN_CHANGED; return@synchronized }
-                    // One connection per peer; the same rule as V1 decides which one stays.
+                    // One connection per peer; the same rule as PeerSessionManager decides which one stays.
                     val winnerToken = winners[canonicalPeer]
                     val winner = winnerToken?.let { records[it] }
                     if (winnerToken != null && winner != null) {

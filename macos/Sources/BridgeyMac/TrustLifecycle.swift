@@ -209,7 +209,7 @@ final class TrustLifecycle {
 
     // MARK: Recovery from a lost revocation record
 
-    /// The explicit recovery (C2.8, F3), with Forget's effects for EVERY device it removed: the QR offer ends, per-device state resets, the V1 and TLS sessions end, and every TLS
+    /// The explicit recovery (C2.8, F3), with Forget's effects for EVERY device it removed: the QR offer ends, per-device state resets, the sessions end, and every TLS
     /// handshake ends. The registry has already moved every trust generation, so the use gate refuses an old session before these effects run. The effects run when pins were
     /// (or may have been) destroyed, `.completed` or `.failed`; a recovery that destroyed nothing (`.notRecovered`) changes nothing. Not wired to a UI (a product decision).
     @discardableResult

@@ -40,4 +40,22 @@ final class ForgottenThereTests: XCTestCase {
         XCTAssertTrue(state.mayDial(phone))
         XCTAssertFalse(state.dialRefused(other), "the count started again")
     }
+
+    // MARK: PendingForgets (security review S3, code review F4)
+
+    func testOneWaitingForgetPerDeviceAndItRunsWhileTheTrustIsUnchanged() {
+        var pending = PendingForgets()
+        XCTAssertTrue(pending.begin(phone, generation: 3))
+        XCTAssertFalse(pending.begin(phone, generation: 3), "a second click while it waits does nothing")
+        XCTAssertTrue(pending.begin(other, generation: 1))
+        XCTAssertEqual(pending.finish(phone, generation: 3), .run)
+        XCTAssertEqual(pending.finish(phone, generation: 3), .notWaiting, "it runs once")
+    }
+
+    func testANewPairingInTheMeantimeIsNotRemovedByTheOldForget() {
+        var pending = PendingForgets()
+        XCTAssertTrue(pending.begin(phone, generation: 3))
+        XCTAssertEqual(pending.finish(phone, generation: 4), .superseded)
+        XCTAssertTrue(pending.waiting.isEmpty)
+    }
 }

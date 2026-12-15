@@ -277,7 +277,7 @@ final class PeerSessionManager<Session: AnyObject> {
         let candidate = pending[index]
         var displaced: Session?
         if let existing = entries[deviceID] {
-            // The rule is shared with the TLS registry (ConnectionArbitration); for V1 the candidate is never established yet.
+            // The rule is shared with the TLS registry (ConnectionArbitration); here the candidate is never established yet.
             guard ConnectionArbitration.candidateReplaces(
                 localDeviceID: localDeviceID, remoteDeviceID: deviceID,
                 existing: .init(initiatedLocally: existing.initiatedLocally, established: existing.phase == .connected),

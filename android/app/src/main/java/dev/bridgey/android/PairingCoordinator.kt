@@ -505,7 +505,7 @@ class PairingCoordinator(
                 if (!stillThere()) return
                 current.outbox.enqueue {
                     if (!stillThere()) return@enqueue
-                    sealedMessage(current, kind, bytes)?.let(current::send)
+                    featureMessage(current, kind, bytes)?.let(current::send)
                 }
             }
         }
@@ -563,6 +563,10 @@ class PairingCoordinator(
     val peerIdentityLostDeviceIds: StateFlow<Set<String>> = mutablePeerIdentityLost.asStateFlow()
     /** TLS-30: Macs that forgot this phone (said so) or may have (keep refusing it); guarded by itself. See [ForgottenThere]. */
     private val forgottenThere = ForgottenThere()
+    /** TLS-30: Forgets waiting for their notice (see [PendingForgets]). */
+    private val pendingForgets = PendingForgets(
+        scope, { registry.trustGeneration(it) }, { forgetDevice(it) }, { id, outcome -> diagnostics.record("trust", "forget_notice", outcome, peer = id) },
+    )
     private val mutableForgottenThere = MutableStateFlow<Set<String>>(emptySet())
     /** TLS-30: paired here, but the Mac may no longer have the pairing (its dials were refused again and again). A hint only; the dials go on. */
     val forgottenThereDeviceIds: StateFlow<Set<String>> = mutableForgottenThere.asStateFlow()
@@ -1416,19 +1420,12 @@ class PairingCoordinator(
     }
 
     fun forget(deviceId: String) {
-        // TLS-30: the Mac hears it was forgotten over its live session first (a blocking write, so off the caller's thread). This phone does not close
-        // the session itself: the Mac closes it once it has handled the notice, and the Forget runs then (at most FORGET_NOTICE_TIMEOUT_MILLIS
-        // later). Hardware 2026-12-14 (Mac side): a close right after the send lost the notice behind a file transfer. The notice passes the use gate.
+        // TLS-30: the Mac hears it was forgotten over its live session first; this phone does not close the session itself (hardware 2026-12-14,
+        // Mac side: a close right after the send lost the notice behind a file transfer). From the tap on, the session carries nothing else in either
+        // direction (Session.revoking). The Forget runs when the Mac closed it, or PendingForgets.TIMEOUT_MILLIS after the tap at the latest.
         val current = peers.connectedSession(deviceId) ?: return run { forgetDevice(deviceId) }
-        scope.launch {
-            val outcome = withTimeoutOrNull(FORGET_NOTICE_TIMEOUT_MILLIS) {
-                if (!kotlinx.coroutines.runInterruptible { current.send(Message(kind = "trust.forgotten", sessionId = current.id)) }) return@withTimeoutOrNull "not_sent"
-                while (peers.contains(current)) delay(50)
-                "closed_there"
-            } ?: "timed_out"
-            diagnostics.record("trust", "forget_notice", outcome, peer = deviceId)
-            forgetDevice(deviceId)
-        }
+        current.revoking = true
+        pendingForgets.start(deviceId, { current.send(Message(kind = "trust.forgotten", sessionId = current.id)) }, { peers.contains(current) })
     }
 
     /** Forget with its result, for the one caller that must not go on when a pairing could not be removed. */
@@ -1456,7 +1453,7 @@ class PairingCoordinator(
             },
             resetDeviceState = ::resetDeviceState,
             endSession = { id ->
-                // TLS sessions of a forgotten device end in the same step as its V1 session (TlsConnectionRegistry also refuses them at its use gate).
+                // Its TLS sessions end in the same step (TlsConnectionRegistry also refuses them at its use gate).
                 tlsSessions?.abort(id)
                 peers.session(id)?.let { endSession(it, Reconnect.NONE) }
             },
@@ -1885,7 +1882,7 @@ class PairingCoordinator(
         if (peers.connectedDeviceId(current) == null || message.sessionId != current.id) return
         val messageId = message.messageId ?: return
         if (!current.acceptMessageId(messageId)) return
-        val plaintext = openPayload(current, message) ?: return failSession(current, "Invalid encrypted ping")
+        val plaintext = openPayload(current, message) ?: return failSession(current, "Invalid ping")
         if (runCatching { JSONObject(plaintext.toString(Charsets.UTF_8)).getInt("version") }.getOrNull() != 1) {
             return failSession(current, "Invalid ping")
         }
@@ -1901,7 +1898,7 @@ class PairingCoordinator(
     /** Advanced Screen Continuity - Remote Start (Case A/B). `current` only ever reaches here on a session whose Mac proved
      *  its pinned identity in tls.auth (PairingState.Connected); the whole message travels inside that TLS session, so a LAN
      *  observer can neither read nor replay it. */
-    /** UP-3: checked by [features] (session, replay, decrypt, version 1); a broken one ends the session, as before. */
+    /** UP-3: checked by [features] (session, replay, payload, version 1); a broken one ends the session, as before. */
     private fun receiveRemoteScreenShareStart(inbound: FeatureRouter.Inbound) {
         val current = activeSession ?: return
         val messageId = inbound.messageId
@@ -1944,7 +1941,7 @@ class PairingCoordinator(
         if (mutableState.value !is PairingState.Connected || message.sessionId != current.id) return
         val messageId = message.messageId ?: return
         if (!current.acceptMessageId(messageId)) return
-        val plaintext = openPayload(current, message) ?: return failSession(current, "Invalid encrypted switch-keyboard request")
+        val plaintext = openPayload(current, message) ?: return failSession(current, "Invalid switch-keyboard request")
         if (runCatching { JSONObject(plaintext.toString(Charsets.UTF_8)).getInt("version") }.getOrNull() != 1) {
             return failSession(current, "Invalid switch-keyboard request")
         }
@@ -1968,7 +1965,7 @@ class PairingCoordinator(
     private fun sendQuickPayload(kind: String, payload: JSONObject): Boolean {
         val current = activeSession ?: return false
         if (mutableState.value !is PairingState.Connected) return false
-        val message = sealedMessage(current, kind, payload.toString().toByteArray(Charsets.UTF_8)) ?: return false
+        val message = featureMessage(current, kind, payload.toString().toByteArray(Charsets.UTF_8)) ?: return false
         scope.launch {
             if (activeSession === current) current.send(message)
         }
@@ -2112,7 +2109,7 @@ class PairingCoordinator(
                 .put("notificationIds", JSONArray(ids))
                 .toString()
                 .toByteArray()
-            val message = sealedMessage(connectedSession, "notifications.sync", payload) ?: return@forEachIndexed
+            val message = featureMessage(connectedSession, "notifications.sync", payload) ?: return@forEachIndexed
             // The session's own outbox, like posts and removes (send()): a sync never overtakes a post.
             connectedSession.outbox.enqueue { connectedSession.send(message) }
         }
@@ -2311,7 +2308,7 @@ class PairingCoordinator(
                 .put("callerNumber", callerNumber.take(32))
                 .toString()
                 .toByteArray()
-            connectedSession.send(sealedMessage(connectedSession, "calls.state", payload) ?: return@launch)
+            connectedSession.send(featureMessage(connectedSession, "calls.state", payload) ?: return@launch)
             diagnostics.record("calls", "state_sent", outcome = state)
         }
     }
@@ -2468,7 +2465,7 @@ class PairingCoordinator(
         if (message.sessionId != current.id) return
         val messageId = message.messageId ?: return
         if (!current.acceptMessageId(messageId)) return
-        val plaintext = openPayload(current, message) ?: return failSession(current, "Invalid encrypted find-device message")
+        val plaintext = openPayload(current, message) ?: return failSession(current, "Invalid find-device message")
         if (findAlertId(plaintext) == null) return failSession(current, "Invalid find-device message")
         handleFindCommand(sender, plaintext, start, session = current)
     }
@@ -2704,7 +2701,7 @@ class PairingCoordinator(
             // unlike the chunk-send/completion encrypts further below (already inside a runCatching
             // that turns a failure into a clean "transfer failed" outcome), this one was unguarded and
             // could crash the whole process exactly like sendBattery did.
-            val offer = sealedMessage(connectedSession, "files.offer", offerPayload, transferId = transferId) ?: run {
+            val offer = featureMessage(connectedSession, "files.offer", offerPayload, transferId = transferId) ?: run {
                 updateFileTransfer(key, metadata.first, "Connection lost — file was not sent", false, outgoing = true)
                 return@launch
             }
@@ -2736,7 +2733,7 @@ class PairingCoordinator(
                         coroutineContext.ensureActive()
                         val count = input.read(buffer)
                         if (count < 0) break
-                        val chunk = checkNotNull(sealedMessage(connectedSession, "files.chunk", buffer.copyOf(count), transferId = transferId, sequence = sequence++))
+                        val chunk = checkNotNull(featureMessage(connectedSession, "files.chunk", buffer.copyOf(count), transferId = transferId, sequence = sequence++))
                         check(connectedSession.send(chunk))
                         total += count
                         progress.status(total)?.let {
@@ -2745,7 +2742,7 @@ class PairingCoordinator(
                     }
                     updateFileTransfer(key, metadata.first, FileTransferText.verifying(metadata.first, peerName), true, outgoing = true)
                 } ?: error("File unavailable")
-                val completion = checkNotNull(sealedMessage(connectedSession, "files.complete",
+                val completion = checkNotNull(featureMessage(connectedSession, "files.complete",
                     JSONObject().put("transferId", transferId).put("sha256", hash).toString().toByteArray()))
                 check(connectedSession.send(completion))
             }.isSuccess
@@ -2948,7 +2945,7 @@ class PairingCoordinator(
         refreshState()
     }
 
-    /** The session's read loop, heartbeat and teardown: V1 socket or TLS session alike (a TLS session's input is fed by the registry). */
+    /** The session's read loop, heartbeat and teardown (its input is fed by the TLS registry). */
     private fun readLoop(current: Session, deadlineWatchdog: Job?) {
         val result = runCatching {
             while (true) {
@@ -3283,21 +3280,22 @@ class PairingCoordinator(
         "media.remote.action",
     )
 
-    // TLS STEP 2 (plan/tls-clean-roadmap.md): the one place a received feature payload is opened. Today it is the V1 AES-GCM
-    // payload under the session key; with TLS it becomes the plain payload and no handler changes. Session, state and message
-    // id checks stay with the caller, in the order they had. FeatureRouter opens its kinds through the decrypt it is given.
+    // The one place a received feature payload is opened (the TLS session protects it). Session, state and message id checks stay with the
+    // caller. FeatureRouter opens its kinds through the function it is given.
 
-    /** The payload of [message] on [current]; null without a session key, without an envelope or when it does not open. */
+    /** The payload of [message]; null without a payload or when it is not valid base64. */
     private fun openPayload(current: Session, message: Message): ByteArray? =
         openPlainPayload(message)
 
-    /** The one place an outgoing feature payload becomes a message (V1: sealed with the session key); null without a key. */
-    private fun sealedMessage(session: Session, kind: String, payload: ByteArray, messageId: String = UUID.randomUUID().toString(),
+    /** The one place an outgoing feature payload becomes a message. */
+    private fun featureMessage(session: Session, kind: String, payload: ByteArray, messageId: String = UUID.randomUUID().toString(),
                               transferId: String? = null, sequence: Long? = null): Message? {
         return plainFeatureMessage(kind, payload, session.id, messageId, transferId, sequence)
     }
 
     private fun receive(current: Session, message: Message) {
+        // TLS-30: a session this phone is forgetting carries nothing more in.
+        if (current.revoking) return
         // Anything over the session shows it reaches the Mac: no longer suspect.
         peers.connectedDeviceId(current)?.let(sessionSuspect::remove)
         // COMPATIBILITY SEAM: features consume only the routed session. An inactive session stays
@@ -3414,7 +3412,7 @@ class PairingCoordinator(
         if (!acceptsNotificationCommandFrom(current) || message.sessionId != current.id) return
         val messageId = message.messageId ?: return
         if (!current.acceptMessageId(messageId)) return
-        val plaintext = openPayload(current, message) ?: return failSession(current, "Invalid encrypted notification command")
+        val plaintext = openPayload(current, message) ?: return failSession(current, "Invalid notification command")
         val notificationId = runCatching {
             JSONObject(plaintext.toString(Charsets.UTF_8)).getString("notificationId")
         }.getOrNull()?.takeIf { it.isNotBlank() && it.length <= 512 }
@@ -3438,7 +3436,7 @@ class PairingCoordinator(
         if (!acceptsNotificationCommandFrom(current) || message.sessionId != current.id) return
         val messageId = message.messageId ?: return
         if (!current.acceptMessageId(messageId)) return
-        val plaintext = openPayload(current, message) ?: return failSession(current, "Invalid encrypted notification command")
+        val plaintext = openPayload(current, message) ?: return failSession(current, "Invalid notification command")
         val ids = parseNotificationDismissManyPayload(plaintext.toString(Charsets.UTF_8))
             ?: return failSession(current, "Invalid notification command")
         val outcomes = ids.map(BridgeyNotificationListenerService::dismissFromMacClearAll)
@@ -3460,7 +3458,7 @@ class PairingCoordinator(
             sendFeatureState()
             return
         }
-        val plaintext = openPayload(current, message) ?: return failSession(current, "Invalid encrypted call request")
+        val plaintext = openPayload(current, message) ?: return failSession(current, "Invalid call request")
         val request = runCatching { JSONObject(plaintext.toString(Charsets.UTF_8)) }.getOrNull()
         val number = request?.optString("number")?.let(::normalizedPhoneNumber)
         // Dual SIM (2026-11-24): an active SIM's account, else the phone chooses as before.
@@ -3507,7 +3505,7 @@ class PairingCoordinator(
             sendFeatureState()
             return
         }
-        val plaintext = openPayload(current, message) ?: return failSession(current, "Invalid encrypted call action")
+        val plaintext = openPayload(current, message) ?: return failSession(current, "Invalid call action")
         val payload = runCatching { JSONObject(plaintext.toString(Charsets.UTF_8)) }.getOrNull()
             ?: return failSession(current, "Invalid call action")
         val callId = payload.optString("callId")
@@ -3530,7 +3528,7 @@ class PairingCoordinator(
             .put("accepted", accepted)
             .toString()
             .toByteArray()
-        current.send(sealedMessage(current, "calls.action.ack", ackPayload) ?: return)
+        current.send(featureMessage(current, "calls.action.ack", ackPayload) ?: return)
         diagnostics.record("calls", "action_received", outcome = "$action:${if (accepted) "accepted" else "rejected"}")
     }
 
@@ -3548,7 +3546,7 @@ class PairingCoordinator(
             sendFeatureState()
             return
         }
-        val plaintext = openPayload(current, message) ?: return failSession(current, "Invalid encrypted media action")
+        val plaintext = openPayload(current, message) ?: return failSession(current, "Invalid media action")
         if (plaintext.size > MEDIA_REMOTE_ACTION_MAX_BYTES) return failSession(current, "Media action payload too large")
         val (payload, requestId) = parseMediaRemoteAction(plaintext) ?: return failSession(current, "Invalid media action")
         executeMediaRemoteAction(sender, payload, requestId) { ack ->
@@ -3817,7 +3815,7 @@ class PairingCoordinator(
         if (!acceptsNotificationCommandFrom(current) || message.sessionId != current.id) return
         val messageId = message.messageId ?: return
         if (!current.acceptMessageId(messageId)) return
-        val plaintext = openPayload(current, message) ?: return failSession(current, "Invalid encrypted notification action")
+        val plaintext = openPayload(current, message) ?: return failSession(current, "Invalid notification action")
         val payload = runCatching { JSONObject(plaintext.toString(Charsets.UTF_8)) }.getOrNull()
             ?: return failSession(current, "Invalid notification action")
         val notificationId = payload.optString("notificationId")
@@ -3850,7 +3848,7 @@ class PairingCoordinator(
             current.send(Message(kind = "clipboard.ack", sessionId = current.id, messageId = messageId))
             return
         }
-        val plaintext = openPayload(current, message) ?: return failSession(current, "Invalid encrypted clipboard message")
+        val plaintext = openPayload(current, message) ?: return failSession(current, "Invalid clipboard message")
         val clip = if (rich) {
             val content = RichClipboardContent.decode(plaintext)
                 ?: return failSession(current, "Invalid rich clipboard message")
@@ -3873,7 +3871,7 @@ class PairingCoordinator(
         if (message.sessionId != current.id) return
         val messageId = message.messageId ?: return
         if (!current.acceptMessageId(messageId)) return
-        val plaintext = openPayload(current, message) ?: return failSession(current, "Invalid encrypted find-device acknowledgement")
+        val plaintext = openPayload(current, message) ?: return failSession(current, "Invalid find-device acknowledgement")
         if (runCatching { JSONObject(plaintext.toString(Charsets.UTF_8)).getString("alertId") }.getOrNull() != "active") {
             return failSession(current, "Invalid find-device acknowledgement")
         }
@@ -3895,7 +3893,7 @@ class PairingCoordinator(
         if (message.sessionId != current.id) return
         val messageId = message.messageId ?: return
         if (!current.acceptMessageId(messageId)) return
-        val plaintext = openPayload(current, message) ?: return failSession(current, "Invalid encrypted file offer")
+        val plaintext = openPayload(current, message) ?: return failSession(current, "Invalid file offer")
         val payload = runCatching { JSONObject(plaintext.toString(Charsets.UTF_8)) }.getOrNull()
             ?: return failSession(current, "Invalid file offer")
         val transferId = payload.optString("transferId")
@@ -3963,7 +3961,7 @@ class PairingCoordinator(
             if (key in cancelledFileTransfers) return
             return failSession(current, "Unknown file transfer")
         }
-        val chunk = openPayload(current, message) ?: return failSession(current, "Invalid encrypted file chunk")
+        val chunk = openPayload(current, message) ?: return failSession(current, "Invalid file chunk")
         if (!runCatching { transfer.append(chunk, message.sequence ?: -1) }.isSuccess) {
             incomingFiles.remove(key)?.cancel()
             return failSession(current, "Invalid file data")
@@ -3986,7 +3984,7 @@ class PairingCoordinator(
         if (message.sessionId != current.id) return
         val messageId = message.messageId ?: return
         if (!current.acceptMessageId(messageId)) return
-        val plaintext = openPayload(current, message) ?: return failSession(current, "Invalid encrypted file completion")
+        val plaintext = openPayload(current, message) ?: return failSession(current, "Invalid file completion")
         val payload = runCatching { JSONObject(plaintext.toString(Charsets.UTF_8)) }.getOrNull()
             ?: return failSession(current, "Invalid file completion")
         val transferId = payload.optString("transferId")
@@ -4094,8 +4092,8 @@ class PairingCoordinator(
     }
 
     /**
-     * Everything that follows a session becoming the device's connected one, whichever transport authenticated it (V1 completion after the trust
-     * write, TLS registration): status marks cleared, connected, the usual bookkeeping.
+     * Everything that follows a session becoming the device's connected one (its TLS registration): status marks cleared, connected, the usual
+     * bookkeeping.
      */
     private fun sessionConnected(current: Session, id: String) {
         mutableBlockedDeviceIds.update { it - id }
@@ -4196,7 +4194,6 @@ class PairingCoordinator(
             QrPairingInitiator.Precheck.Ok -> Unit
         }
         if (!qrSetState(generation, QrPhoneState.Connecting(repairName))) return
-        // TLS STEP 4: with the TLS switch on, the scan pairs over TLS (pair-v1) and never over the V1 port.
         // Pairing runs only as pair-v1 over TLS (TLS step 5): without the TLS transport there is no pairing.
         qrJob = scope.launch { runTlsQrHandshake(initiator, repairName, generation) }
     }
@@ -4345,6 +4342,7 @@ class PairingCoordinator(
                 peers.session(deviceId)?.let { endSession(it, Reconnect.NONE) }
                 peers.pendingSessions().filter { it.expectedDeviceId?.let { e -> QrPairingInitiator.sameUuid(e, deviceId) } == true }
                     .forEach { endSession(it, Reconnect.NONE) }
+                updateForgottenThere { clear(deviceId) }   // paired again: whatever the Mac said before no longer holds
             }
             override fun resetDeviceState(deviceId: String) = this@PairingCoordinator.resetDeviceState(deviceId)
         })
@@ -4454,7 +4452,7 @@ class PairingCoordinator(
         transport = transportState(to),
         viaSessionIndependent = { sendOverBle(to, kind, payload, messageId) },
     ) { session ->
-        session.outbox.enqueue { sealedMessage(session, kind, payload, messageId)?.let(session::send) }
+        session.outbox.enqueue { featureMessage(session, kind, payload, messageId)?.let(session::send) }
         true
     }
 
@@ -4563,14 +4561,14 @@ class PairingCoordinator(
     private fun sendFeatureState(current: Session) {
         if (peers.phase(current) != PeerSessionPhase.CONNECTED) return
         val payload = localFeatureStatePayload(current.remoteDeviceId)
-        current.send(sealedMessage(current, "features.update", payload) ?: return)
+        current.send(featureMessage(current, "features.update", payload) ?: return)
     }
 
     private fun receiveFeatureState(current: Session, message: Message) {
         if (peers.phase(current) != PeerSessionPhase.CONNECTED || message.sessionId != current.id) return
         val messageId = message.messageId ?: return
         if (!current.acceptMessageId(messageId)) return
-        val plaintext = openPayload(current, message) ?: return failSession(current, "Invalid encrypted feature state")
+        val plaintext = openPayload(current, message) ?: return failSession(current, "Invalid feature state")
         val payload = runCatching { JSONObject(plaintext.toString(Charsets.UTF_8)) }.getOrNull()
             ?: return failSession(current, "Invalid feature state")
         val values = payload.optJSONObject("features") ?: return failSession(current, "Invalid feature state")
@@ -4630,7 +4628,7 @@ class PairingCoordinator(
         if (message.sessionId != current.id) return
         val messageId = message.messageId ?: return
         if (!current.acceptMessageId(messageId)) return
-        val plaintext = openPayload(current, message) ?: return failSession(current, "Invalid encrypted battery status")
+        val plaintext = openPayload(current, message) ?: return failSession(current, "Invalid battery status")
         val payload = runCatching { JSONObject(plaintext.toString(Charsets.UTF_8)) }.getOrNull()
             ?: return failSession(current, "Invalid battery status")
         val level = payload.optInt("level", -1)
@@ -4648,7 +4646,7 @@ class PairingCoordinator(
         if (message.sessionId != current.id) return
         val messageId = message.messageId ?: return
         if (!current.acceptMessageId(messageId)) return
-        val plaintext = openPayload(current, message) ?: return failSession(current, "Invalid encrypted storage status")
+        val plaintext = openPayload(current, message) ?: return failSession(current, "Invalid storage status")
         if (!applyTelemetryUpdate(sender, plaintext) { featureEnabled(it, current) }) failSession(current, "Invalid telemetry status")
     }
 
@@ -4774,8 +4772,6 @@ class PairingCoordinator(
         const val HEARTBEAT_INTERVAL_MILLIS = 10_000L
         // QR Pairing v1 timers (§6.5), on socket timeouts and coroutine delays.
         const val QR_STEP_MILLIS = 15_000
-        /** TLS-30: how long a Forget waits for the Mac to close the session after its `trust.forgotten` notice. */
-        const val FORGET_NOTICE_TIMEOUT_MILLIS = 2_000L
         const val QR_AWAIT_DONE_MILLIS = 130_000
         const val QR_CONFIRM_MILLIS = 120_000L
         const val QR_RESCAN_DELAY_MILLIS = 1_500L
@@ -4791,8 +4787,8 @@ class PairingCoordinator(
     }
 
     /**
-     * TLS STEP 3: with [tls] the session's lines travel over an authenticated TLS session (the registry's use gate sits in `tls.send` and in the receiver),
-     * and [input] is fed from it, so the read loop, the heartbeat and the teardown are the V1 ones. [socket] is then the TLS socket underneath, kept for the
+     * The session's lines travel over an authenticated TLS session [tls] (the registry's use gate sits in `tls.send` and in the receiver), and [input] is
+     * fed from it for the read loop and the heartbeat. [socket] is then the TLS socket underneath, kept for the
      * remote address only: nothing is read from or written to it directly.
      */
     private class Session(private val socket: Socket, val outbox: SessionWriter, val tls: TlsSession) {
@@ -4833,7 +4829,12 @@ class PairingCoordinator(
 
         fun deviceIdForLog(): String = remoteDeviceId.ifEmpty { expectedDeviceId ?: "unknown" }.take(8)
 
-        @Synchronized fun send(message: Message): Boolean = tls.send((message.encode() + "\n").toByteArray(Charsets.UTF_8))
+        /** TLS-30: this phone is forgetting the Mac; only `trust.forgotten` goes out, and nothing received is handled. */
+        @Volatile var revoking = false
+
+        fun send(message: Message): Boolean = (!revoking || message.kind == "trust.forgotten") && sendLine(message)
+
+        @Synchronized private fun sendLine(message: Message): Boolean = tls.send((message.encode() + "\n").toByteArray(Charsets.UTF_8))
 
         fun close() {
             tls.close()

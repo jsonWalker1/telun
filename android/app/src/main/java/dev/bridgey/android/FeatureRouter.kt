@@ -9,8 +9,7 @@ import org.json.JSONObject
  * fault. Here a feature registers its kinds once and gets only a checked [Inbound]; a broken
  * message is dropped unless the kind keeps the old behaviour ([Invalid.END_SESSION]).
  *
- * Handshake kinds (pairing.*, qrpair.*) never come here. The payload arrives as is in `payload`: the TLS session
- * protects it (the V1 per-message AES-GCM is gone since TLS step 5).
+ * Core kinds (heartbeat, trust) never come here. The payload arrives as is in `payload`: the TLS session protects it.
  */
 internal class FeatureRouter {
     /** What a broken message does: dropped (the new default), or the session ends (upstream behaviour). */

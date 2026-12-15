@@ -60,11 +60,6 @@
          asks for "Nearby devices" at runtime (D2). -->
     <uses-permission android:name="android.permission.BLUETOOTH_ADVERTISE" />
     <uses-permission android:name="android.permission.BLUETOOTH_CONNECT" />
-    <!-- BRIDGEY SMB POC (feasibility spike only, see SmbPocServer.kt) - lets SmbPocService run as a
-         foreground service so the embedded SMB server survives backgrounding, same requirement as
-         BridgeyConnectionService/ScreenCaptureService elsewhere in this app. DELETE alongside the
-         Smb*.kt files and the <activity>/<service> entries below to remove the POC entirely. -->
-    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
     <uses-feature android:name="android.hardware.telephony" android:required="false" />
     <!-- Part 3 KVM: BIND_ACCESSIBILITY_SERVICE needs no <uses-permission> declaration here (it is
          declared on the <service> below); the service only becomes active once the user explicitly
@@ -278,19 +273,6 @@
         <!-- Part 3 KVM POC #2 keyboard-injection test. Requires the user to explicitly enable and
              switch to this keyboard under Settings > System > Languages & input > Manage keyboards -
              the same standard mechanism any third-party keyboard app uses. -->
-        <!-- BRIDGEY SMB POC (feasibility spike only, see SmbPocServer.kt's doc comment). Launch via
-             a debug build's own code only (not exported since the 2026-11-23 security review: any app
-             could start it, and its credentials are in the repo) - never linked from any
-             production UI. Delete this activity + the service below + the three Smb*.kt files to
-             remove the POC entirely. -->
-        <activity
-            android:name=".SmbPocActivity"
-            android:exported="false"
-            android:label="Telun SMB POC" />
-        <service
-            android:name=".SmbPocService"
-            android:exported="false"
-            android:foregroundServiceType="dataSync" />
         <service
             android:name=".BridgeyInputMethodService"
             android:exported="false"

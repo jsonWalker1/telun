@@ -5,6 +5,6 @@ production code never depends on it. Results that graduate move into their real 
 
 | Experiment | Status |
 |---|---|
-| smb-poc (planned move) | currently `SmbPoc*.kt` in the production app and manifest |
-| ble-transport-poc | `ble-transport-poc/` - BLE + POC TCP transport experiment, compiled into **debug builds only** (Android `debug` source set, macOS `#if DEBUG`); see its README |
-| kvm-gaming-udp-poc (planned move) | currently `GamingUdp*` (no production use) — basis for a future UDP auxiliary channel |
+| `tls-exporter-spike/` | done 2026-12-13: exporter parity Mac/Android/OpenSSL, in-memory identity, tls.auth vectors v3 on the S23; results in its RESULTS.md |
+| `hw-key-auth-spike/` | done 2026-12-10: Android Keystore answers for docs/qr-pairing-v2/KEY_USE_LIMITATION_DESIGN.md |
+| `hfp-audio-poc/` | parked until after release (docs/hfp-handsfree-spike.md) |

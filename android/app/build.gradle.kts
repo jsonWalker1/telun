@@ -30,10 +30,6 @@ fun featureDirectories(subdirectory: String): List<File> =
 val domains = listOf("context", "diagnostics")
 fun domainDirectories(subdirectory: String): List<File> =
     domains.map { repositoryRoot.resolve("$it/$subdirectory") }.filter { it.isDirectory }
-/** Experiments compiled into DEBUG builds only, never into a release (see experiments/README.md). */
-val debugExperiments = listOf("ble-transport-poc")
-fun experimentDirectories(subdirectory: String): List<File> =
-    debugExperiments.map { repositoryRoot.resolve("experiments/$it/$subdirectory") }.filter { it.isDirectory }
 
 android {
     namespace = "dev.bridgey.android"
@@ -69,19 +65,9 @@ android {
         }
     }
 
-    // BRIDGEY SMB POC: jfileserver's transitive deps (JNA, bouncycastle, guava) duplicate a few
-    // META-INF license/notice files. DELETE this block alongside the POC.
-    packaging {
-        resources {
-            excludes += setOf("META-INF/AL2.0", "META-INF/LGPL2.1", "META-INF/DEPENDENCIES", "META-INF/LICENSE.md", "META-INF/NOTICE.md")
-        }
-    }
-
     sourceSets {
         getByName("main").kotlin.directories.addAll((featureDirectories("android") + domainDirectories("android")).map { it.path })
         getByName("test").kotlin.directories.addAll((featureDirectories("tests/android") + domainDirectories("tests/android")).map { it.path })
-        getByName("debug").kotlin.directories.addAll(experimentDirectories("android").map { it.path })
-        getByName("testDebug").kotlin.directories.addAll(experimentDirectories("tests/android").map { it.path })
     }
 
     buildFeatures { compose = true }
@@ -111,17 +97,6 @@ dependencies {
     implementation("androidx.camera:camera-lifecycle:1.4.1")
     implementation("androidx.camera:camera-view:1.4.1")
     implementation("com.google.zxing:core:3.5.3")
-    // BRIDGEY SMB POC (feasibility spike only - see SmbPocServer.kt/SmbPocActivity.kt/SmbPocService.kt).
-    // DELETE this whole block, the JitPack repo in settings.gradle.kts, and the three Smb*.kt files
-    // to fully remove the POC. org.filesys/jfileserver's only Android-friendly build is this fork.
-    implementation("com.github.buttercookie42:jfileserver:ff550a7") {
-        exclude(group = "com.hazelcast", module = "hazelcast")
-        exclude(group = "org.bouncycastle", module = "bcprov-jdk15on")
-    }
-    implementation("org.bouncycastle:bcprov-jdk15to18:1.79")
-    implementation("org.slf4j:slf4j-nop:2.0.16")
-    implementation("com.google.guava:guava:33.4.0-android")
-    implementation("org.apache.commons:commons-lang3:3.17.0")
     testImplementation("junit:junit:4.13.2")
     // Real org.json implementation for local JVM unit tests - the bundled android.jar stub throws
     // "not mocked" for JSONObject.put/opt* outside instrumented/Robolectric tests.

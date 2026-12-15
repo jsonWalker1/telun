@@ -294,6 +294,7 @@ internal class DeviceRegistry(private val trust: AndroidTrustRegistry) {
     fun trustedDeviceIds(): Set<String> = trust.trustedDeviceIds.value
     fun device(deviceId: String): TrustRecord? = trust.record(deviceId)
     fun identityKey(deviceId: String): String? = trust.identityKey(deviceId)
+    fun trustGeneration(deviceId: String): Long = trust.trustGeneration(deviceId)
     fun presence(): Map<String, PeerPresence> = presenceByDevice
 
     fun evaluate(deviceId: String, identityKey: String): TrustEvaluation {
@@ -399,7 +400,7 @@ internal class PeerSessionManager<S : Any>(val localDeviceId: String) {
         val candidate = pending[index]
         var displaced: S? = null
         entries[deviceId]?.let { existing ->
-            // The rule is shared with the TLS registry (ConnectionArbitration); for V1 the candidate is never established yet.
+            // The rule is shared with the TLS registry (ConnectionArbitration); here the candidate is never established yet.
             if (!ConnectionArbitration.candidateReplaces(
                     localDeviceId, deviceId,
                     existing = ConnectionArbitration.Side(existing.initiatedLocally, established = existing.phase == PeerSessionPhase.CONNECTED),

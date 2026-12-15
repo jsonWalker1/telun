@@ -21,8 +21,8 @@ let features = ["calls", "clipboard", "files", "find", "handoff", "media", "noti
 let platformSources = ["platform/macos/transport"]
 
 /// Non-feature domain directories (keep in sync with android/app/build.gradle.kts).
-let domainSources = ["diagnostics/macos", "experiments/ble-transport-poc/macos"]
-let domainTestSources = ["diagnostics/tests/macos", "experiments/ble-transport-poc/tests/macos"]
+let domainSources = ["diagnostics/macos"]
+let domainTestSources = ["diagnostics/tests/macos"]
 
 let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().path
 let fileManager = FileManager.default

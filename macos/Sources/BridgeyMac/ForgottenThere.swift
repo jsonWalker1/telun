@@ -37,3 +37,23 @@ struct ForgottenThere: Equatable {
         refusals[deviceID] = nil
     }
 }
+
+/// TLS-30: Forgets that wait for their `trust.forgotten` notice, with the device's trust generation at the click. One per device; a Forget runs only
+/// while the generation is unchanged, so a new pairing in between is not removed by an old Forget. Mirrors Android's `PendingForgets`.
+struct PendingForgets: Equatable {
+    enum Finish: Equatable { case run, superseded, notWaiting }
+
+    private(set) var waiting: [String: UInt64] = [:]
+
+    /// False when a Forget of the device is already waiting.
+    mutating func begin(_ deviceID: String, generation: UInt64) -> Bool {
+        guard waiting[deviceID] == nil else { return false }
+        waiting[deviceID] = generation
+        return true
+    }
+
+    mutating func finish(_ deviceID: String, generation: UInt64) -> Finish {
+        guard let atClick = waiting.removeValue(forKey: deviceID) else { return .notWaiting }
+        return atClick == generation ? .run : .superseded
+    }
+}

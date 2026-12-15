@@ -2,8 +2,7 @@ import Foundation
 import TelunTlsAuth
 
 // THE LIFECYCLE OWNER of TLS connections (C2-B, hardened). It owns attempts (a handshake and the session it may become), their tokens and their states. It does not
-// decide who wins between two connections (ConnectionArbitration does, the same rule V1 uses), it does not own V1 sessions (PeerSessionManager does) and it never
-// falls back to V1.
+// decide who wins between two connections (ConnectionArbitration does, the same rule PeerSessionManager uses), it does not own the app's sessions (PeerSessionManager does).
 //
 // SERIALIZATION (macOS): this class is confined to the main thread, exactly like MacTrustRegistry, MacIdentity and TrustLifecycle (Forget runs on main). Every method is
 // one uninterrupted main-thread turn, so "validate and commit" cannot interleave with a Forget. A caller that is not on main must hop first.
@@ -388,7 +387,7 @@ final class TlsConnectionRegistry: TlsSessionTerminating {
             case .unavailable: rejection = .storeUnavailable; return
             }
             guard pin.identityKey == channel.peerIdentityKey else { rejection = .pinChanged; return }
-            // One connection per peer; the same rule as V1 decides which one stays.
+            // One connection per peer; the same rule as PeerSessionManager decides which one stays.
             if let winnerToken = winners[canonicalPeer], let winner = records[winnerToken] {
                 let replaces = ConnectionArbitration.candidateReplaces(
                     localDeviceID: environment.localDeviceID, remoteDeviceID: peer,
