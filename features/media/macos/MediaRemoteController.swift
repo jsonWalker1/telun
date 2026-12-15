@@ -190,7 +190,8 @@ final class MediaRemoteController: ObservableObject {
     /// How long a command may stay without a visible result before the panel says so.
     var resultTimeout: TimeInterval = 4
     var scheduleResultCheck: (TimeInterval, @escaping () -> Void) -> Void = { delay, check in
-        DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: check)
+        nonisolated(unsafe) let check = check   // scheduled and run on the main thread
+        DispatchQueue.main.asyncAfter(deadline: .now() + delay) { check() }
     }
 
     /// Playing as the panel shows it: the expected result of a pending play/pause/toggle until the

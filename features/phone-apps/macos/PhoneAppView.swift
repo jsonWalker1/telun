@@ -108,9 +108,9 @@ struct PhoneAppView: View {
             store.refresh("contacts")
             updateSubtitle()
         }
-        .onChange(of: calendar.revision) { _ in updateSubtitle() }
-        .onChange(of: store.contacts) { _ in updateSubtitle() }
-        .onChange(of: store.phoneName) { _ in updateSubtitle() }
+        .onChange(of: calendar.revision) { updateSubtitle() }
+        .onChange(of: store.contacts) { updateSubtitle() }
+        .onChange(of: store.phoneName) { updateSubtitle() }
         // QA D4: "Standup in 10 min" follows the clock.
         .onReceive(Timer.publish(every: 60, on: .main, in: .common).autoconnect()) { _ in updateSubtitle() }
     }
@@ -295,7 +295,7 @@ struct PhoneAppView: View {
                     openContact = store.contacts.first { ids.contains($0.id) }
                 }
                 // User 2026-11-25: a click opens the card, as on the phone (arrow keys only select).
-                .onChange(of: selectedContact) { id in
+                .onChange(of: selectedContact) { _, id in
                     guard let id, let event = NSApp.currentEvent, event.type == .leftMouseUp || event.type == .leftMouseDown else { return }
                     openContact = store.contacts.first { $0.id == id }
                     selectedContact = nil

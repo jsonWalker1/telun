@@ -331,7 +331,7 @@ struct NotchCallView: View {
         .fixedSize(horizontal: false, vertical: true)
         .background(GeometryReader { proxy in
             Color.clear.onAppear { onExpandedHeight(proxy.size.height) }
-                .onChange(of: proxy.size.height) { onExpandedHeight($0) }
+                .onChange(of: proxy.size.height) { _, height in onExpandedHeight(height) }
         })
     }
 }

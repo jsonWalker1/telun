@@ -102,7 +102,7 @@ final class LimiterAuditTests: XCTestCase {
         for _ in 0..<30 {
             var m = AcceptorMachine(environment: p.acceptorEnvironment)
             _ = m.handle(.tlsReady(p.acceptorFacts()))
-            if actionsContain(m.handle(.bytes(hello(dialer: p.dialerID, acceptor: p.acceptorID)))) { if case .requestSignature = $0 { return true } else { return false } } { requested += 1 }
+            if actionsContain(m.handle(.bytes(hello(dialer: p.dialerID, acceptor: p.acceptorID))), { if case .requestSignature = $0 { return true } else { return false } }) { requested += 1 }
         }
         XCTAssertEqual(requested, 10, "a known source can have at most knownPerSource unresolved signatures per window")
     }
@@ -113,7 +113,7 @@ final class LimiterAuditTests: XCTestCase {
             var m = AcceptorMachine(environment: p.acceptorEnvironment)
             let facts = TlsFacts(exporter: p.exporter, ownLeafPublicKey: p.acceptorLeaf, peerLeafPublicKey: p.dialerLeaf, remote: Endpoint(address: ipv4(UInt8(100 + last)), port: 1))
             _ = m.handle(.tlsReady(facts))
-            if actionsContain(m.handle(.bytes(hello(dialer: p.dialerID, acceptor: p.acceptorID)))) { if case .requestSignature = $0 { return true } else { return false } } { requested += 1 }
+            if actionsContain(m.handle(.bytes(hello(dialer: p.dialerID, acceptor: p.acceptorID))), { if case .requestSignature = $0 { return true } else { return false } }) { requested += 1 }
         }
         XCTAssertEqual(requested, 10, "claiming a pinned id gives an unknown address only the general share of the global budget (G - R)")
     }

@@ -17,6 +17,7 @@ import android.view.accessibility.AccessibilityNodeInfo
 import android.widget.FrameLayout
 import android.widget.TextView
 import android.widget.Toast
+import androidx.core.content.ContextCompat
 import kotlinx.coroutines.launch
 import org.json.JSONObject
 
@@ -75,11 +76,8 @@ class WebHandoffPocService : AccessibilityService() {
         val filter = IntentFilter().apply {
             addAction(ACTION_DUMP); addAction(ACTION_PICK); addAction(ACTION_SELECTION); addAction(ACTION_CHIP)
         }
-        if (Build.VERSION.SDK_INT >= 33) {
-            registerReceiver(receiver, filter, android.Manifest.permission.DUMP, null, RECEIVER_EXPORTED)
-        } else {
-            registerReceiver(receiver, filter, android.Manifest.permission.DUMP, null)
-        }
+        // Exported for the shell only: the DUMP permission is held by adb, never by other apps.
+        ContextCompat.registerReceiver(this, receiver, filter, android.Manifest.permission.DUMP, null, ContextCompat.RECEIVER_EXPORTED)
         chip = WebHandoffToolbarChip(
             this,
             onTap = { WebHandoff.perform(this, chipSource(), origin = "chip") },

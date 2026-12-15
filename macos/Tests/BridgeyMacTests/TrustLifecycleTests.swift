@@ -333,7 +333,7 @@ final class TrustLifecycleTests: XCTestCase {
 
     func testRepeatedRetriesWhileTheKeychainStaysLockedNeitherNotifyNorTouchWarnings() throws {
         let h = try harness(pins: [(a, "A", keyA)], readFailure: errSecInteractionNotAllowed)
-        h.lifecycle.resetIdentity() // raises the refusal warning
+        _ = h.lifecycle.resetIdentity() // raises the refusal warning
         let before = h.warnings
         for _ in 0..<4 { XCTAssertEqual(h.lifecycle.recoverTrustIfLocked(), .stillLocked) }
         XCTAssertEqual(h.warnings, before)

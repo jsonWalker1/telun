@@ -1,7 +1,7 @@
 package dev.bridgey.android
 
-import android.app.Activity
 import android.net.Uri
+import androidx.activity.compose.LocalActivity
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -24,7 +24,6 @@ import androidx.compose.ui.draganddrop.DragAndDropEvent
 import androidx.compose.ui.draganddrop.DragAndDropTarget
 import androidx.compose.ui.draganddrop.mimeTypes
 import androidx.compose.ui.draganddrop.toAndroidDragEvent
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 
@@ -36,7 +35,7 @@ import androidx.compose.ui.unit.dp
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun FileDropBox(targetName: String?, onDrop: (List<Uri>) -> Unit, modifier: Modifier = Modifier, content: @Composable BoxScope.() -> Unit) {
-    val activity = LocalContext.current as? Activity
+    val activity = LocalActivity.current
     var over by remember { mutableStateOf(false) }
     val target = remember(targetName, onDrop) {
         object : DragAndDropTarget {

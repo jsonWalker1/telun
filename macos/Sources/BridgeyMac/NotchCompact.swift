@@ -183,7 +183,7 @@ struct NotchCompactView: View {
         .frame(width: maxWidth, height: max(maxHeight, notch.height), alignment: .top)
         .animation(.easeInOut(duration: 0.15), value: model.content)
         .environment(\.colorScheme, .dark)
-        .onChange(of: model.latch) { _ in runLatch() }
+        .onChange(of: model.latch) { runLatch() }
         .accessibilityHidden(true)
     }
 

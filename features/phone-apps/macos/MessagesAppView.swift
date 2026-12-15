@@ -275,7 +275,7 @@ struct ConversationView: View {
                     .padding(.horizontal, 14).padding(.vertical, 10)
                 }
                 .onAppear { proxy.scrollTo(messages.first?.id, anchor: .bottom) }
-                .onChange(of: messages.first?.id) { id in withAnimation { proxy.scrollTo(id, anchor: .bottom) } }
+                .onChange(of: messages.first?.id) { _, id in withAnimation { proxy.scrollTo(id, anchor: .bottom) } }
             }
             composer
         }
@@ -291,7 +291,7 @@ struct ConversationView: View {
             if let threadID { store.refresh("messages", threadID: threadID) }
             composerFocused = true
         }
-        .onChange(of: threadID) { id in if let id { store.refresh("messages", threadID: id) } }
+        .onChange(of: threadID) { _, id in if let id { store.refresh("messages", threadID: id) } }
     }
 
     /// Same side and within two minutes: one group (2 pt apart, one time under the last).
@@ -394,11 +394,11 @@ struct ConversationView: View {
         }
         .padding(.horizontal, 14).padding(.vertical, 10)
         .background(Color(nsColor: .windowBackgroundColor))
-        .onChange(of: recorder.recording) { recording in
+        .onChange(of: recorder.recording) { _, recording in
             // Ninety seconds reached: the recording waits to be sent like one you stopped.
             if !recording, let data = recorder.stop() { attachVoice(data) }
         }
-        .onChange(of: recorder.problem) { problem in if let problem { attachmentProblem = problem; recorder.problem = nil } }
+        .onChange(of: recorder.problem) { _, problem in if let problem { attachmentProblem = problem; recorder.problem = nil } }
         // P6: another conversation or a closed window ends the recording; nothing stays on disk.
         .onDisappear { if recorder.recording { recorder.cancel() } }
     }

@@ -333,7 +333,7 @@ struct NotchOverviewView: View {
         .scaleEffect(model.isOpen || reduceMotion ? 1 : 0.94, anchor: .top)
         .blur(radius: model.isOpen || reduceMotion ? 0 : 6)
         .animation(model.isOpen ? .easeOut(duration: 0.2).delay(0.08) : .easeIn(duration: 0.13), value: model.isOpen)
-        .onChange(of: model.isOpen) { open in
+        .onChange(of: model.isOpen) { _, open in
             // Telemetry (battery) is sampled only while something shows it.
             actions.panelShows(open ? selected?.id : nil)
             if !open {
@@ -345,7 +345,7 @@ struct NotchOverviewView: View {
                 Task { suggestions = await FileSuggester.suggestions(excluding: folders) }
             }
         }
-        .onChange(of: selection.selectedDeviceID) { _ in
+        .onChange(of: selection.selectedDeviceID) {
             if model.isOpen { actions.panelShows(selected?.id) }
         }
     }
@@ -554,7 +554,7 @@ struct NotchOverviewView: View {
             model.onRemove = { [actions] urls in actions.removeRecentFiles(urls) }
             model.reconcile(state.recentFiles)
         }
-        .onChange(of: state.recentFiles) { model.reconcile($0) }
+        .onChange(of: state.recentFiles) { _, files in model.reconcile(files) }
     }
 
     private func batchHeader(_ batch: NotchOverviewModel.BatchScope, groups: [RecentGroup]) -> String {
@@ -764,11 +764,11 @@ private struct SuggestionChip: View {
         .help(help)
         .accessibilityLabel("Send \(file.sentName) to \(name)")
         .accessibilityHint(FileSuggester.subtitle(file))
-        .onChange(of: activeTransfer) { transfer in
+        .onChange(of: activeTransfer) { _, transfer in
             guard phase == .sending, let transfer, transfer.outgoing, transfer.name == file.sentName else { return }
             percent = transfer.percent ?? percent
         }
-        .onChange(of: finishedSends) { sends in
+        .onChange(of: finishedSends) { _, sends in
             // The phone saved it (or the send ended otherwise): a small file never shows progress.
             guard phase == .sending,
                   let result = sends.first(where: { !known.contains($0.key) && $0.value.name == file.sentName })?.value else { return }
@@ -978,7 +978,7 @@ private struct NotchStackTile: View {
         // A click shows the batch in the notch (user 2026-11-22), not in Finder.
         // Closed: the stack drags all of its files, like a folder. Open: what the grid would act on,
         // the selection or else the batch (ux 2026-11-22: dragging it then moved every photo).
-        .overlay(FileDragSource(urls: { model.batch?.groupID == group.id ? model.scope : group.urls }) { model.openBatch(group.id) })
+        .overlay(FileDragSource(urls: { model.batch?.groupID == group.id ? model.scope : group.urls }, onDoubleClick: { model.openBatch(group.id) }))
         .onHover { inside in
             hovering = inside
             if inside { model.hoveredGroup = group.id; model.hoveredURL = nil } else if model.hoveredGroup == group.id { model.hoveredGroup = nil }
@@ -1051,7 +1051,7 @@ private struct NotchBatchPreview: View {
                     }
                     .frame(height: 250)
                     .onAppear { if let url = model.current { proxy.scrollTo(url) } }
-                    .onChange(of: model.current) { url in
+                    .onChange(of: model.current) { _, url in
                         guard let url else { return }
                         if reduceMotion { proxy.scrollTo(url) } else { withAnimation(.easeOut(duration: 0.15)) { proxy.scrollTo(url) } }
                     }

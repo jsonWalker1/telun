@@ -2,7 +2,7 @@ name: Build
 
 on:
   push:
-    branches: [main]
+    branches: [main, develop, "feature/**", "fix/**"]
   pull_request:
 
 permissions:
@@ -16,7 +16,7 @@ jobs:
       - uses: actions/setup-java@v6
         with:
           distribution: temurin
-          java-version: "17"
+          java-version: "21"
           cache: gradle
       - uses: gradle/actions/setup-gradle@v5
       - run: chmod +x android/gradlew
@@ -41,9 +41,11 @@ jobs:
           path: android/app/build/outputs/apk/debug/app-debug.apk
 
   macos:
-    runs-on: macos-15
+    # The newest image: the app builds with the newest Xcode locally (macOS 15 is only the deployment floor).
+    runs-on: macos-latest
     steps:
       - uses: actions/checkout@v7
+      - run: xcodebuild -version && swift --version
       - run: chmod +x build-app.sh
         working-directory: macos
       - name: Swift tests with warnings as errors
@@ -56,9 +58,9 @@ jobs:
         working-directory: macos
       - run: ./build-app.sh
         working-directory: macos
-      - run: ditto -c -k --sequesterRsrc --keepParent .build/debug/Bridgey.app BridgeyMac-debug.zip
+      - run: ditto -c -k --sequesterRsrc --keepParent .build/debug/Telun.app Telun-macOS-debug.zip
         working-directory: macos
       - uses: actions/upload-artifact@v7
         with:
-          name: Bridgey-macOS-debug
-          path: macos/BridgeyMac-debug.zip
+          name: Telun-macOS-debug
+          path: macos/Telun-macOS-debug.zip

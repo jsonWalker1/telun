@@ -58,7 +58,7 @@ struct NotchTrustWarnings: View {
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
-            .onChange(of: warnings.isEmpty) { empty in if empty { expanded = false } }
+            .onChange(of: warnings.isEmpty) { _, empty in if empty { expanded = false } }
         }
     }
 }

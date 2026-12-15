@@ -54,6 +54,8 @@ final class TlsConnectionRegistryTests: XCTestCase {
     private var keep: TlsConnectionRegistry?   // a session holds its registry weakly: without an owner it is unusable (fail closed)
     private var cancels: [(String?)] = []
 
+    private var sinks: [Sink] = []
+
     private func makeRegistry(local: String, pins: PinDirectory, revocations: RevocationView, sink: Sink, generation custom: ((String) -> UInt64)? = nil,
                               transaction: @escaping (() -> Void) -> Void = { $0() }) -> TlsConnectionRegistry {
         identity = ownKey
@@ -63,7 +65,8 @@ final class TlsConnectionRegistryTests: XCTestCase {
             environment: .init(localDeviceID: local, pins: pins, revocations: revocations, identity: lifecycle,
                                trustGeneration: { [unowned self] id in custom?(id) ?? generation }),
             transaction: transaction)
-        registry.sink = sink
+        registry.sink = sink   // weak in the registry: the test keeps it
+        sinks.append(sink)
         return registry
     }
 
@@ -113,7 +116,7 @@ final class TlsConnectionRegistryTests: XCTestCase {
         let pins = Pins(), sink = Sink()
         pinned(pins, high, keyHigh)
         // The registration waits for the transaction (on Android: TrustTransactions.underLock); a Forget runs first.
-        let registry = makeRegistry(local: low, pins: pins, revocations: Revocations(), sink: sink) { body in pins.peers[self.high] = nil; body() }
+        let registry = makeRegistry(local: low, pins: pins, revocations: Revocations(), sink: sink, transaction: { body in pins.peers[self.high] = nil; body() })
         let id = begin(registry, locally: false)
         let channel = Channel(peer: high, key: keyHigh)
         XCTAssertNil(registry.registerForTesting(id, channel: channel))

@@ -62,7 +62,7 @@ final class ScreenStreamDecoder: ObservableObject {
         pps = nil
         isReceivingVideo = false
         sourceSize = nil
-        displayLayer.flush()
+        displayLayer.sampleBufferRenderer.flush()
     }
 
     private func tryBuildFormat() {
@@ -144,7 +144,7 @@ final class ScreenStreamDecoder: ObservableObject {
             let dict = unsafeBitCast(CFArrayGetValueAtIndex(attachments, 0), to: CFMutableDictionary.self)
             CFDictionarySetValue(dict, Unmanaged.passUnretained(kCMSampleAttachmentKey_DisplayImmediately).toOpaque(), Unmanaged.passUnretained(kCFBooleanTrue).toOpaque())
         }
-        displayLayer.enqueue(sampleBuffer)
+        displayLayer.sampleBufferRenderer.enqueue(sampleBuffer)
     }
 
     private static func splitAnnexB(_ data: Data) -> [Data] {

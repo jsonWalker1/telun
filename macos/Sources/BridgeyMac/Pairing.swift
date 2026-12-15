@@ -5,7 +5,7 @@ import Foundation
 import Network
 import Security
 import Carbon
-import UserNotifications
+@preconcurrency import UserNotifications
 import UniformTypeIdentifiers
 
 enum PairingState: Equatable {
@@ -867,8 +867,8 @@ final class PairingCoordinator: ObservableObject {
 
     private func requestNotificationAuthorization() {
         let notificationCenter = UNUserNotificationCenter.current()
-        notificationCenter.requestAuthorization(options: [.alert, .sound]) { granted, error in
-            DispatchQueue.main.async { [weak self] in
+        notificationCenter.requestAuthorization(options: [.alert, .sound]) { [weak self] granted, error in
+            DispatchQueue.main.async {
                 self?.notificationsAuthorized = granted
                 self?.notificationPermissionDetermined = true
             }
@@ -2951,12 +2951,12 @@ final class PairingCoordinator: ObservableObject {
         for (name, reason) in [(NSWorkspace.willSleepNotification, QrPairingResponder.Invalidation.sleep),
                                (NSWorkspace.screensDidSleepNotification, .sleep)] {
             lifecycleObservers.append(workspace.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
-                self?.qrInvalidate(reason)
+                MainActor.assumeIsolated { self?.qrInvalidate(reason) }
             })
         }
         lifecycleObservers.append(DistributedNotificationCenter.default().addObserver(
             forName: Notification.Name("com.apple.screenIsLocked"), object: nil, queue: .main
-        ) { [weak self] _ in self?.qrInvalidate(.screenLocked) })
+        ) { [weak self] _ in MainActor.assumeIsolated { self?.qrInvalidate(.screenLocked) } })
     }
 
     static let maxIncomingUnidentified = 16
@@ -3438,17 +3438,19 @@ final class PairingCoordinator: ObservableObject {
         ]
         lifecycleObservers = power.map { name, event, outcome in
             workspace.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
-                self?.diagnostics.record(category: "power", event: event, outcome: outcome)
+                MainActor.assumeIsolated { self?.diagnostics.record(category: "power", event: event, outcome: outcome) }
             }
         }
         lifecycleObservers.append(NotificationCenter.default.addObserver(
             forName: NSApplication.willTerminateNotification, object: nil, queue: .main
         ) { [weak self] _ in
-            guard let self else { return }
-            self.recordPresence(self.presenceDebouncer.flushAll(nowMs: Self.presenceNowMs()))
-            // TLS-30: a Forget still waiting for its notice is not lost with the app.
-            for deviceID in Array(self.pendingForgets.waiting.keys) { self.finishPendingForget(deviceID, outcome: "app_quit") }
-            self.diagnostics.recordStop()
+            MainActor.assumeIsolated {
+                guard let self else { return }
+                self.recordPresence(self.presenceDebouncer.flushAll(nowMs: Self.presenceNowMs()))
+                // TLS-30: a Forget still waiting for its notice is not lost with the app.
+                for deviceID in Array(self.pendingForgets.waiting.keys) { self.finishPendingForget(deviceID, outcome: "app_quit") }
+                self.diagnostics.recordStop()
+            }
         })
     }
 
@@ -5034,7 +5036,7 @@ final class PairingCoordinator: ObservableObject {
     private func checkNotificationClearAll() {
         let forwardingAvailable = !notificationPhoneIDs.isEmpty || !linkNotificationPhoneIDs.isEmpty
         let center = UNUserNotificationCenter.current()
-        center.getNotificationSettings { settings in
+        center.getNotificationSettings { [weak self] settings in
             // Turning Bridgey notifications off in System Settings also empties Notification Center;
             // that must never look like a user Clear All.
             let authorized = settings.authorizationStatus == .authorized && settings.notificationCenterSetting == .enabled
@@ -5046,7 +5048,7 @@ final class PairingCoordinator: ObservableObject {
                           let notificationID = userInfo["androidNotificationId"] as? String else { continue }
                     entries[notification.request.identifier] = ClearAllSnapshotEntry(deviceID: itemDeviceID, notificationID: notificationID)
                 }
-                DispatchQueue.main.async { [weak self] in
+                DispatchQueue.main.async {
                     self?.applyNotificationClearAll(entries, active: forwardingAvailable, authorized: authorized)
                 }
             }

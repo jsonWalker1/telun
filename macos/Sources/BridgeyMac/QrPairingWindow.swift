@@ -196,7 +196,7 @@ private struct QrPairingView: View {
         }
         .padding(24)
         .frame(width: 420, height: 560)
-        .onChange(of: pairing.qrPhase) { phase in announce(phase) }
+        .onChange(of: pairing.qrPhase) { _, phase in announce(phase) }
     }
 
     private func primaryAction(_ title: String) {

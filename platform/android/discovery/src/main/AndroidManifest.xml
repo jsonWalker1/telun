@@ -1,2 +1,6 @@
-<manifest />
-
+<?xml version="1.0" encoding="utf-8"?>
+<!-- What discovery itself needs (the app declares the same; the merged manifest is unchanged). -->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+    <uses-permission android:name="android.permission.CHANGE_WIFI_MULTICAST_STATE" />
+</manifest>

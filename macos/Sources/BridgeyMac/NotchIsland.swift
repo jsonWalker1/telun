@@ -407,7 +407,10 @@ final class NotchIslandController {
                 panel.update(events: [], state: lastState ?? base, timing: callTiming)
             }),
         ]
-        for (delay, step) in steps { DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: step) }
+        for (delay, step) in steps {
+            nonisolated(unsafe) let step = step   // created and run on the main thread
+            DispatchQueue.main.asyncAfter(deadline: .now() + delay) { step() }
+        }
     }
     #endif
 
