@@ -1,25 +1,35 @@
 # Bridgey Protocol v1
 
 Status: mixed implementation reference and future design draft. The native
-clients currently use newline-delimited JSON over TCP, **not TLS/WebSockets**.
+clients currently use newline-delimited JSON over TLS 1.3, **not WebSockets**.
 The proposed WebSocket envelope and `core.hello` negotiation below are future
 design, not the wire format shipped in 0.5/0.6. JSON is UTF-8 encoded.
 
-## Current native transport (0.5/0.6)
+## Current native transport (TLS, since `feature/tls-clean` step 5)
 
+The control connection is TLS 1.3 only, on TCP port 42458 (one listener), ALPN
+`telun/1`. Both ends authenticate with their long-term P-256 identity keys over
+the TLS exporter (`tls.auth`); the peer's key must match the pinned one. The
+wire format, the authentication and the use gate (pin, trust generation,
+identity key checked on every message) are specified in
+`docs/architecture/security/tls13/wire.md`; QR pairing over TLS (ALPN
+`telun-pair/1`, pair-v1) in `docs/architecture/security/tls13/pairing-tls.md`.
+
+Inside the TLS session the lines are the same newline-delimited JSON as before:
 `PairingMessage` / Android `Message` use `kind`, `sessionId`, optional
-`messageId`, and message-specific fields. Encrypted payloads use base64 `nonce`
-and `ciphertext` (AES-GCM ciphertext followed by its authentication tag).
-Native frames have a 65,536-byte limit. The session ID salts HKDF-SHA-256 for
-ephemeral P-256 ECDH; the shared info is `bridgey-pairing-v1`. The displayed code
-is derived from the first four key bytes modulo 1,000,000. Confirmation HMACs
-bind identity keys; P-256 signatures bind session ID, ordered device IDs and
-ephemeral keys. Trusted reconnects verify the stored peer signing identity.
+`messageId`, and message-specific fields. A feature payload is carried as base64
+in `payload`; the TLS session protects it (the former per-message AES-GCM, the
+ECDH pairing handshake and port 42459 are gone). Native frames have a
+65,536-byte limit. Replay caches of message ids are bounded and session-local.
 
-Payload encryption is application-layer protection, not TLS. Routing headers
-and some acknowledgements remain outside the encrypted payload; traffic
-metadata is visible. Replay caches are bounded and session-local, not persistent.
-The future transport design must not be advertised as an implemented guarantee.
+**`trust.forgotten`** (TLS-30): no payload, only the session's `sessionId`. A
+device that is about to Forget its peer sends it over the peer's live session
+and stops sending or handling anything else on it; the receiver accepts it only
+on its connected session, deletes nothing, ends the session and the Bluetooth
+link, stops dialling that device until it pairs again and tells the user. See
+wire.md §12.
+
+BLE (below) is unchanged and keeps its own encryption.
 
 ## Discovery
 
@@ -105,35 +115,15 @@ predating this message are treated as enabling the original v1 features for
 compatibility; the later `calls`, `ping`, `links`, `media`, and `telemetry` features are disabled unless a peer
 advertises them explicitly.
 
-### Planned additive field: TLS availability (NOT IMPLEMENTED, PROVISIONAL, 2026-12-11)
-
-Phase C of the TLS migration (`docs/architecture/security/tls13/phase-c-plan.md` section 5) proposes one optional top-level field in the encrypted `features.update` plaintext, beside `version` and `features`:
-
-```
-{ "version": 1, "features": { ... }, "transports": ["tls13-v1"] }
-```
-
-Rules: optional; absent means no announcement; at most 8 entries, each a printable ASCII string of at most 32 characters; unknown entries and a malformed field are ignored (a hint never fails the session); it is not placed inside `features`, where a non-boolean value is rejected by the current decoders. The field carries **only the declaration** that the device supports `tls13-v1`: no key, fingerprint, port, endpoint or signature. It is **not an authentication message** and not proof that TLS works. Receiving it may set only the informational, non-restrictive state `TLS_ANNOUNCED`; it changes no security requirement and **never** leads to `TLS_REQUIRED`: only a successful `tls.auth` does. Compatibility: the current Mac and Android decoders ignore unknown top-level keys (Mac: checked with a scratch script of the same shape; Android: source reading only); builds older than 2026-08-15 are **unverified**. No code sends or reads this field today, and this section is not a guarantee of any shipped behaviour.
-
 ## Pairing flow
 
-Pairing runs only after a user selects a discovered peer:
-
-1. Both peers create ephemeral P-256 ECDH key pairs and exchange
-   `pairing.offer`/`pairing.answer` containing nonces and public keys.
-2. Each validates all fields and derives the same secret with platform crypto.
-3. HKDF-SHA-256 derives independent verification and session keys, binding the
-   ordered public keys, nonces, device IDs, and protocol version into `info`.
-4. A six-digit code derived from the verification key is displayed on both
-   devices. It is never sent over the network.
-5. Each user explicitly confirms; peers exchange authenticated
-   `pairing.confirm` records containing their long-term public keys.
-6. Trust is stored only after both confirmations verify. Any timeout, mismatch,
-   rejection, or disconnect erases ephemeral state.
-
-Pairing offers expire after two minutes and cannot be silently retried. The
-short code is a human MITM check, not a password. Detailed primitive and storage
-requirements are in `SECURITY.md`.
+Pairing is QR pairing over TLS (pair-v1): the Mac shows a QR code with a
+one-time offer, the phone scans it and connects with ALPN `telun-pair/1`, both
+prove the offer and their identity keys, and each side writes the other's pin
+(compare-and-set) only after the exchange verified. A pin write ends every
+existing TLS session of that device. Specification:
+`docs/architecture/security/tls13/pairing-tls.md`. The earlier ECDH pairing with
+a six-digit code (`pairing.offer`/`pairing.answer`/`pairing.confirm`) is removed.
 
 ## Plugin messages
 
@@ -757,6 +747,8 @@ with `calls.action.ack` echoing `callId` and `action` plus `accepted`; Mac
 ignores an ack that does not match the call it currently displays.
 
 ### Video / Input dedicated channels (`video.channel.v1`) — M1 transport foundation, no encoder/decoder/UI yet
+
+**Off since TLS step 5:** these channels were keyed by the removed pairing key; `channelKeyProvider` returns nil, so no channel opens until a key from the TLS session (exporter) exists. The section below describes the former design.
 
 M1 of the Bridgey Video Transport + Digital KVM design (see `docs/architecture.md`
 for the full audit/proposal). Establishes two independent, dedicated TCP

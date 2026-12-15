@@ -13,8 +13,8 @@ only by shared vectors and hardware tests.
 ## Method
 1. For each changed behaviour, Grep both test trees for the function/class name and for the message
    kind or constant. Name the test as `path::testName`. If you cannot find one, write `none`.
-2. If a guard or rule exists on both platforms, check both suites (`HandshakeGateTest.kt` and
-   `HandshakeGateTests.swift` are a pair).
+2. If a guard or rule exists on both platforms, check both suites (`ForgottenThereTest.kt` and
+   `ForgottenThereTests.swift` are a pair).
 3. For each Confirmed finding, describe the smallest failing test (inputs → expected result) and the
    level: unit, shared vector, or HW.
 4. **Never name a test you have not found.** If the reviewer cannot Grep, say "not verified".

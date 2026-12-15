@@ -144,8 +144,8 @@ Canonical statement (referenced from docs/QR_PAIRING_V1.md §11.1; do not copy i
 - REPO_INDEX.md: every file + its types/functions (regen: tools/gen-repo-index.sh).
 
 Topic → files (same name on Mac .swift and Android .kt unless noted):
-- handshake, crypto: ChannelSecurity, HandshakeGate, ProtocolCrypto (Mac only),
-  RecordLayerV2, SecurityVersionPolicy
+- transport, TLS: TlsControlTransport, TlsConnectionRegistry, TlsIdentityLifecycle, PairTls,
+  core/connection/tls-auth; BLE crypto: ChannelSecurity, ProtocolCrypto (Mac only)
 - identity, trust, pairing: IdentityKey, MacTrustRegistry (Mac), Pairing.swift,
   PairingCoordinator.kt, QrPairing*
 - connection, reconnect, devices: DeviceCore, DeviceList, Discovery (Mac),

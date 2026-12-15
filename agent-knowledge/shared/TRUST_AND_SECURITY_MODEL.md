@@ -1,7 +1,7 @@
 # Trust and security model (summary)
 
 Authoritative sources: `ARCHITECTURE.md` §Security distinctions, `SECURITY.md`, `docs/protocol.md`,
-`docs/SECURITY_STATUS.md` (finding register; read-only for agents). Checked 2026-11-01.
+`docs/SECURITY_STATUS.md` (finding register; read-only for agents). Checked 2026-11-01; §2–3 updated 2026-12-15.
 
 ## 1. Concepts
 | Concept | Bridgey meaning | Where |
@@ -11,23 +11,27 @@ Authoritative sources: `ARCHITECTURE.md` §Security distinctions, `SECURITY.md`,
 | Presence | Unauthenticated claims from Bonjour/NSD (name, id, endpoints) | IMPLEMENTED |
 | Authorization | Per-feature, per-device switches; a newly trusted device gets every globally enabled feature (MD11-F8, open decision) | IMPLEMENTED; policy OPEN |
 
-## 2. Pairing security vs session record security — keep separate
-- **Pairing** (first contact) establishes trust: today a six-digit code compared by the user (SAS).
-  Weakness: the code can be ground by an active attacker (SV2-F1, High, OPEN). QR Pairing v1 is the
-  planned fix (SPECIFIED only).
-- **Trusted reconnect** proves the pinned identity with an ECDSA signature over a transcript with fresh
-  ephemerals (IMPLEMENTED). Its session state machine is gated by `HandshakeGate` (SV2-F12 fixed in
-  `189462f`).
-- **Session record layer** protects messages after the handshake: one AES-GCM key for both directions
-  (SV2-F4), `messageId`/`kind` outside the AEAD (SV2-F3/F5), some plaintext control messages. OPEN;
-  record layer v2 is the direction.
-- A fix in one layer does not fix the other. QR v1 hands over to the v1 record layer, so F3–F5 remain
-  after QR (maintainer decision recorded in the QR spec §0).
+## 2. Pairing and transport (since TLS step 5, `feature/tls-clean`, 2026-12-14)
+- **Transport:** TLS 1.3 only, port 42458, ALPN `telun/1`. The peers authenticate with their identity keys over the
+  TLS exporter (`tls.auth`); `TlsConnectionRegistry` checks pin, trust generation and identity key on every
+  message (use gate). Spec: `docs/architecture/security/tls13/wire.md`. The V1 ECDH handshake, `HandshakeGate`,
+  `RecordLayerV2`, `SecurityVersionPolicy`, per-message AES-GCM and port 42459 are deleted.
+- **Pairing:** QR over TLS (pair-v1, ALPN `telun-pair/1`, `docs/architecture/security/tls13/pairing-tls.md`);
+  the six-digit SAS pairing is gone (SV2-F1 no longer applies to the shipped path). A QR pin write ends the
+  device's TLS sessions (`DeviceRegistry.commitQrPin` / `TrustTransactions.commitQrPin`).
+- **BLE is unchanged:** its own handshake and AES-GCM channel keyed by the pairing material
+  (`BleTransport`, `ChannelSecurity`, `ProtocolCrypto`). Video/KVM channels are off (no channel key).
+- Older SV2 findings about the record layer (F3–F5) refer to the deleted V1 path; check
+  `docs/SECURITY_STATUS.md` before citing them (it still describes V1 in places).
 
 ## 3. Forget and revocation
-- Forget is **local only** (MD11-F2). The other side keeps its pin and may keep dialing; the
-  forgetting side then sees an unsolicited code prompt (MD11-F1). No revocation protocol, no identity
-  rotation (SV2-F11).
+- Durable Forget: revocation ledger first, then pin removal and purge; a pending revocation blocks dial,
+  accept and signing.
+- TLS-30: before Forget, the forgetting side sends `trust.forgotten` over the peer's live session and then
+  sends or handles nothing else on it; the Forget runs when the peer closes the session or 2 s after the
+  click (also when the app stops). The receiver deletes nothing; it stops dialling that device (in memory).
+  Offline Forget: the peer only gets a hint after 5 refused dials. Mac → phone notice is not delivered on
+  hardware (TLS-31, accepted).
 - A forgotten or revoked device must lose all access immediately on the forgetting side.
 
 ## 4. Current security posture (honest statement)
