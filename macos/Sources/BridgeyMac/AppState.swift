@@ -237,6 +237,7 @@ struct CoreSnapshot {
     /// Labs ▸ Webcam on this Mac.
     var webcamEnabled = false
     var phoneAppsEnabled = false
+    var screenShareEnabled = true
     /// Calls are on here and on the phone (PairingCoordinator.isFeatureAvailable(.calls)).
     var callsAvailable = false
     var notificationsAvailable = false
@@ -338,8 +339,9 @@ enum AppStateProjector {
         if eligible(.ping) { commands.append(.ping) }
         if legacy && core.callsAvailable { commands.append(.callFromClipboard) }
         if eligible(.linkToPhone) { commands.append(.linkToPhone) }
-        // M2: no BridgeyFeature gate yet; the window waits for a stream until Android starts one.
-        if legacy { commands.append(.screenShare) }
+        // M2: no BridgeyFeature gate; this Mac's own switch (Features ▸ Screen sharing). The window waits for a
+        // stream until Android starts one.
+        if legacy && core.screenShareEnabled { commands.append(.screenShare) }
         // ux 2026-11-22: the routed phone's camera; Stop while it waits, runs or is paused.
         if legacy && (core.webcamEnabled || core.webcamActive.contains(item.deviceID)) {
             commands.append(core.webcamActive.contains(item.deviceID) ? .stopWebcam : .webcam)

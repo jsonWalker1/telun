@@ -42,6 +42,7 @@ extension PairingCoordinator {
         core.ringing = Set(ids.filter(find.isRinging))
         core.webcamEnabled = webcamLabsEnabled
         core.phoneAppsEnabled = phoneAppsLabsEnabled
+        core.screenShareEnabled = screenShareEnabled
         core.webcamActive = webcam.flatMap { $0.isActive ? [$0.deviceID] : nil }.map(Set.init) ?? []
         core.callsAvailable = isFeatureAvailable(.calls)
         core.notificationsAvailable = isFeatureAvailable(.notifications)

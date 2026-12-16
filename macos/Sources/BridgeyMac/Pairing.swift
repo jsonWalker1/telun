@@ -2432,6 +2432,9 @@ final class PairingCoordinator: ObservableObject {
 
     var phoneAppsLabsEnabled: Bool { settings.phoneAppsEnabled }
 
+    /// Features ▸ Screen sharing on this Mac: the Screen button and its window.
+    var screenShareEnabled: Bool { settings.screenShareEnabled }
+
     /// PROD-13 in the notch call card: Calendar lines for this call. The contact comes from the phone
     /// the windows show; with none read yet (Phone never opened) they are read now, for the next line.
     func callCalendarNotes(_ call: RemoteCallStatus) -> (theirs: String?, mine: String?) {
@@ -2695,6 +2698,7 @@ final class PairingCoordinator: ObservableObject {
     }
 
     func showScreenShareWindow() {
+        guard settings.screenShareEnabled else { return }
         if screenShareWindow == nil {
             screenShareWindow = ScreenShareWindowController(
                 decoder: screenStreamDecoder,

@@ -143,6 +143,8 @@ final class BridgeySettings: ObservableObject {
     @Published private(set) var webcamEnabled: Bool
     /// Labs (2026-11-23): the phone's Phone and Messages apps in their own windows.
     @Published private(set) var phoneAppsEnabled: Bool
+    /// The Screen button (the phone's screen in a window on this Mac) and that window. On; a choice of this Mac only.
+    @Published private(set) var screenShareEnabled: Bool
     @Published private(set) var webcamQuality: String
     /// The notch suggests the file you're working on, to send in one click (ux 2026-11-22). On.
     @Published private(set) var suggestWorkingFile: Bool
@@ -181,6 +183,7 @@ final class BridgeySettings: ObservableObject {
         webcamLens = storedDefaults.string(forKey: "settings.webcam.lens") ?? "1×"
         webcamEnabled = storedDefaults.bool(forKey: "settings.labs.webcam")
         phoneAppsEnabled = storedDefaults.bool(forKey: "settings.labs.phoneApps")
+        screenShareEnabled = storedDefaults.object(forKey: "settings.screenShare.enabled") as? Bool ?? true
         webcamQuality = storedDefaults.string(forKey: "settings.webcam.quality") ?? "1080p"
         suggestWorkingFile = storedDefaults.object(forKey: "settings.files.suggestWorking") as? Bool ?? true
         addReceivedToPhotos = storedDefaults.bool(forKey: "settings.files.addToPhotos")
@@ -257,6 +260,11 @@ final class BridgeySettings: ObservableObject {
     func setPhoneAppsEnabled(_ enabled: Bool) {
         defaults.set(enabled, forKey: "settings.labs.phoneApps")
         phoneAppsEnabled = enabled
+    }
+
+    func setScreenShareEnabled(_ enabled: Bool) {
+        defaults.set(enabled, forKey: "settings.screenShare.enabled")
+        screenShareEnabled = enabled
     }
 
     func setWebcamEnabled(_ enabled: Bool) {

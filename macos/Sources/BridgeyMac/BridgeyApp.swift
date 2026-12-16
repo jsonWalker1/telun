@@ -1129,20 +1129,21 @@ private struct SettingsView: View {
     private func featureToggle(_ feature: BridgeyFeature, device: PairedDevice) -> some View {
         let globallyOff = settings.globalFeatures[feature] == false
         let binding = Binding<Bool>(
-            get: { !globallyOff && settings.deviceFeatures[device.id]?[feature] != false },
+            get: { !globallyOff && !device.offRemotely.contains(feature) && settings.deviceFeatures[device.id]?[feature] != false },
             set: {
                 settings.setForDevice(device.id, feature: feature, enabled: $0)
                 if feature == .findDevice && !$0 { actions.stopFinding(device.id) }
             }
         )
-        let caption = globallyOff ? "Turned off in Features" : device.offRemotely.contains(feature) ? "Off on \(device.name)" : nil
+        let remotelyOff = device.offRemotely.contains(feature)
+        let caption = globallyOff ? "Turned off in Features" : remotelyOff ? "Off on \(device.name)" : nil
         return Toggle(isOn: binding) {
             VStack(alignment: .leading, spacing: 1) {
                 Text(feature.title)
                 if let caption { Text(caption).font(.caption).foregroundStyle(.secondary) }
             }
         }
-        .disabled(globallyOff)
+        .disabled(globallyOff || remotelyOff)
         .accessibilityElement(children: .combine)
     }
 
@@ -1228,14 +1229,24 @@ private struct SettingsView: View {
             ForEach(BridgeyFeature.allCases.filter { ![.notifications, .calls, .media, .files].contains($0) && !Self.labsFeatures.contains($0) }) { feature in
                 globalToggle(feature)
             }
+            Toggle(isOn: Binding(get: { settings.screenShareEnabled }, set: { settings.setScreenShareEnabled($0) })) {
+                VStack(alignment: .leading, spacing: 1) {
+                    Text("Screen sharing")
+                    Text("Show your phone's screen on this Mac.").font(.caption).foregroundStyle(.secondary)
+                }
+            }
+            .accessibilityElement(children: .combine)
         }
     }
 
     static let labsFeatures: Set<BridgeyFeature> = [.remoteScreenShare]
 
     private func globalToggle(_ feature: BridgeyFeature) -> some View {
-        Toggle(isOn: Binding(
-            get: { settings.globalFeatures[feature] != false },
+        // Off on every paired device (the other side turned it off): shown off, with who.
+        let devices = state.pairedDevices
+        let remotelyOff = !devices.isEmpty && devices.allSatisfy { $0.offRemotely.contains(feature) }
+        return Toggle(isOn: Binding(
+            get: { settings.globalFeatures[feature] != false && !remotelyOff },
             set: {
                 settings.setGlobal(feature, enabled: $0)
                 if feature == .findDevice && !$0 { actions.stopFinding(nil) }
@@ -1243,9 +1254,11 @@ private struct SettingsView: View {
         )) {
             VStack(alignment: .leading, spacing: 1) {
                 Text(feature.title)
-                Text(feature.settingsSubtitle).font(.caption).foregroundStyle(.secondary)
+                Text(remotelyOff ? "Off on \(devices.map(\.name).joined(separator: ", "))" : feature.settingsSubtitle)
+                    .font(.caption).foregroundStyle(.secondary)
             }
         }
+        .disabled(remotelyOff)
         .accessibilityElement(children: .combine)
     }
 
