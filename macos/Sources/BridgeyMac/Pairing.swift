@@ -2141,8 +2141,7 @@ final class PairingCoordinator: ObservableObject {
                     alert.informativeText = "\(ProductName.display) sends up to \(FolderSend.maxFiles.formatted()) files or 4 GB at a time. Send it as one .zip instead?"
                     alert.addButton(withTitle: "Send as .zip")
                     alert.addButton(withTitle: "Cancel")
-                    NSApp.activate(ignoringOtherApps: true)
-                    guard alert.runModal() == .alertFirstButtonReturn else { return }
+                    guard NotchModal.runAlert(alert) == .alertFirstButtonReturn else { return }
                     DispatchQueue.global(qos: .userInitiated).async { [weak self] in
                         let zip = FolderSend.zipWhole(folder)
                         DispatchQueue.main.async {
@@ -2564,7 +2563,7 @@ final class PairingCoordinator: ObservableObject {
             let alert = NSAlert()
             alert.messageText = "Phone & Messages is off"
             alert.informativeText = "Turn it on in Telun Settings ▸ Labs on this Mac, and in Telun ▸ Settings ▸ Labs on your phone."
-            alert.runModal()
+            _ = NotchModal.runAlert(alert)
             return
         }
         switch link {
@@ -3171,7 +3170,7 @@ final class PairingCoordinator: ObservableObject {
             let alert = NSAlert()
             alert.messageText = "BLE Link Test"
             alert.informativeText = lines.isEmpty ? "No authenticated BLE link." : lines.joined(separator: "\n")
-            alert.runModal()
+            _ = NotchModal.runAlert(alert)
         } }
     }
 
@@ -4549,8 +4548,7 @@ final class PairingCoordinator: ObservableObject {
         alert.messageText = "Connected over Bluetooth"
         alert.informativeText = wifiRequiredNotice(peerName: displayName(deviceID))
         alert.addButton(withTitle: "OK")
-        NSApp.activate(ignoringOtherApps: true)
-        alert.runModal()
+        _ = NotchModal.runAlert(alert)
         return false
     }
 
