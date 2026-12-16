@@ -3908,6 +3908,10 @@ final class PairingCoordinator: ObservableObject {
     private func receive(_ message: PairingMessage, in current: Session) {
         // TLS-30: a session this Mac is forgetting carries nothing more in.
         guard !current.revoking else { return }
+        // Anything over the session shows it reaches the phone: no longer suspect (as on Android, where this is
+        // the first thing receive does). Only a media state used to clear it, so after one message over the link
+        // the panel kept saying "Local network: not responding" while telemetry and files went over TCP.
+        if peers.phase(of: current) == .connected { sessionNoLongerSuspect(current.remoteDeviceID) }
         // COMPATIBILITY SEAM: features consume only the routed session. An inactive session stays
         // connected; its feature messages are received by the Core but not consumed yet.
         guard Self.coreMessageKinds.contains(message.kind) || Self.deviceAddressedMessageKinds.contains(message.kind)
