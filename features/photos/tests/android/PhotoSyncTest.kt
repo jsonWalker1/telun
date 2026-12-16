@@ -107,4 +107,12 @@ class PhotoSyncTest {
         assertFalse("the new batch is still running", gate.request())
         assertTrue(gate.finished(current))
     }
+
+    @Test
+    fun receivedFilesAreExcludedByTheirFolderNotByTheirOwner() {
+        // Hardware 2026-12-16: a filter on OWNER_PACKAGE_NAME returned no rows to the app, so nothing was synced from 2026-11-21 on.
+        assertFalse(RECEIVED_FILES_EXCLUDED.contains("owner_package_name"))
+        assertTrue(RECEIVED_FILES_EXCLUDED.contains("relative_path"))
+        assertEquals("Download/Telun/%", receivedFilesPattern("Download"))
+    }
 }

@@ -10,6 +10,7 @@ import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.provider.MediaStore
+import android.util.Log
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -63,7 +64,7 @@ internal class PhotoSyncManager(
     fun requestScan() {
         if (!registered || !hasMediaPermission() || !settings.isEnabled(BridgeyFeature.PHOTO_SYNC, null)) return
         // MD-8: a running batch keeps its target; this request is served after it.
-        if (!batch.request()) return
+        if (!batch.request()) { Log.i(TAG, "PHOTO scan deferred: a batch is running"); return }
         scanJob?.cancel()
         scanJob = scope.launch {
             delay(1_500)
@@ -100,10 +101,16 @@ internal class PhotoSyncManager(
             }
         }
         // MD-8: one target for the whole batch - the preferred Mac (no fallback), else the routed one.
-        val target = photoSyncTarget(settings.state.value.legacyFeaturesDeviceId, pairing.routedDeviceId(), pairing.photoSyncTargets())
-            ?: return
+        val eligible = pairing.photoSyncTargets()
+        val target = photoSyncTarget(settings.state.value.legacyFeaturesDeviceId, pairing.routedDeviceId(), eligible)
+        if (target == null) {
+            Log.i(TAG, "PHOTO scan skipped: no target (routed=${pairing.routedDeviceId()?.take(8)} eligible=${eligible.map { it.take(8) }})")
+            return
+        }
         val ledgerKeys = preferences.getStringSet(KEY_SYNCED, emptySet()).orEmpty()
-        val pending = unsyncedAssets(queryCandidates(), ledgerKeys)
+        val candidates = queryCandidates()
+        val pending = unsyncedAssets(candidates, ledgerKeys)
+        Log.i(TAG, "PHOTO scan target=${target.take(8)} candidates=${candidates.size} pending=${pending.size}")
         var failures = 0
         for (asset in pending) {
             currentCoroutineContext().ensureActive()
@@ -139,6 +146,7 @@ internal class PhotoSyncManager(
         val done = CompletableDeferred<Boolean>()
         pairing.sendSyncAsset(uri, asset.ledgerKey(), target) { success -> done.complete(success) }
         val sent = done.await()
+        if (!sent) Log.w(TAG, "PHOTO asset not sent to ${target.take(8)}")
         if (sent) markSynced(asset)
         return sent
     }
@@ -157,9 +165,10 @@ internal class PhotoSyncManager(
         val results = mutableListOf<MediaAssetRef>()
         runCatching {
             // Never this app's own files: a photo received from a Mac (Download/Telun) would otherwise
-            // go straight back to the Mac as a "new photo" (found on hardware 2026-11-21).
-            val (selection, args) = ownFilesExcluded(appContext.packageName)
-            appContext.contentResolver.query(collection, projection, selection, args, "${MediaStore.MediaColumns.DATE_MODIFIED} DESC")?.use { cursor ->
+            // go straight back to the Mac as a "new photo" (found on hardware 2026-11-21). By folder, not by
+            // OWNER_PACKAGE_NAME: a filter on that column returned no rows at all to the app (hardware 2026-12-16,
+            // Photo Sync sent nothing from 2026-11-21 on), although the same query from the shell worked.
+            appContext.contentResolver.query(collection, projection, RECEIVED_FILES_EXCLUDED, arrayOf(receivedFilesPattern()), "${MediaStore.MediaColumns.DATE_MODIFIED} DESC")?.use { cursor ->
                 val idIndex = cursor.getColumnIndexOrThrow(MediaStore.MediaColumns._ID)
                 val dateIndex = cursor.getColumnIndexOrThrow(MediaStore.MediaColumns.DATE_MODIFIED)
                 val sizeIndex = cursor.getColumnIndexOrThrow(MediaStore.MediaColumns.SIZE)
@@ -167,17 +176,19 @@ internal class PhotoSyncManager(
                     results += MediaAssetRef(mediaType, cursor.getLong(idIndex), cursor.getLong(dateIndex), cursor.getLong(sizeIndex))
                 }
             }
-        }
+        }.onFailure { Log.w(TAG, "PHOTO query of $mediaType failed: ${it.javaClass.simpleName}: ${it.message}") }
         return results
     }
 
     private companion object {
-        fun ownFilesExcluded(packageName: String): Pair<String?, Array<String>?> =
-            if (android.os.Build.VERSION.SDK_INT >= 29) {
-                "${MediaStore.MediaColumns.OWNER_PACKAGE_NAME} IS NULL OR ${MediaStore.MediaColumns.OWNER_PACKAGE_NAME} != ?" to arrayOf(packageName)
-            } else null to null
-
+        const val TAG = "Bridgey"
         const val KEY_SYNCED = "synced_keys"
         const val KEY_BASELINE_SEEDED = "baseline_seeded"
     }
 }
+
+/** MediaStore rows outside the folder where received files land (Download/Telun and below). */
+internal const val RECEIVED_FILES_EXCLUDED =
+    "${MediaStore.MediaColumns.RELATIVE_PATH} IS NULL OR ${MediaStore.MediaColumns.RELATIVE_PATH} NOT LIKE ?"
+
+internal fun receivedFilesPattern(downloads: String = android.os.Environment.DIRECTORY_DOWNLOADS): String = "$downloads/${ProductName.DISPLAY}/%"
