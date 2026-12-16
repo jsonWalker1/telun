@@ -825,6 +825,7 @@ private fun BridgeyApp(
                 content.text?.let { actions.sendText(direct, it) }
                 content.files.forEach { actions.sendFile(direct, it) }
                 val name = recipients.first { it.deviceId == direct }.name
+                DirectShareTargets.reportUsed(context, direct)
                 Toast.makeText(context, "Sending to $name", Toast.LENGTH_SHORT).show()
                 onSharedContentHandled()
                 (context as? Activity)?.moveTaskToBack(true)
@@ -838,6 +839,7 @@ private fun BridgeyApp(
             val context = LocalContext.current
             LaunchedEffect(content) {
                 content.files.forEach { actions.sendFile(away.id, it) }
+                DirectShareTargets.reportUsed(context, away.id)
                 Toast.makeText(context, FileTransferText.queued(away.item.name), Toast.LENGTH_LONG).show()
                 onSharedContentHandled()
                 (context as? Activity)?.moveTaskToBack(true)
