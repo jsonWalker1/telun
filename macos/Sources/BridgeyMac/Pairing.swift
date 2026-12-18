@@ -399,6 +399,8 @@ final class PairingCoordinator: ObservableObject {
     // MULTI-DEVICE CORE (DeviceCore.swift): trust + presence per deviceId and one independent
     // PeerSession per device. Nothing below the routing seam is limited to a single peer.
     private let registry: DeviceRegistry
+    /// L-1: a pin written at Accept that no `pair.done` confirmed yet; survives a crash of this Mac.
+    private let unconfirmedPin = UnconfirmedTlsPin()
     private let peers: PeerSessionManager<Session>
     /// COMPATIBILITY SEAM. Today's features are single-peer, so they use `activeSession`: the session
     /// of the routed device (`DeviceRouting.activePeer`). This is routing only - inactive sessions
@@ -691,6 +693,7 @@ final class PairingCoordinator: ObservableObject {
             platformVersion: "macos_\(ProcessInfo.processInfo.operatingSystemVersion.majorVersion)_\(ProcessInfo.processInfo.operatingSystemVersion.minorVersion)"
         )
         startDiagnosticObservers()
+        rollbackPinUnconfirmedBeforeRestart()
         startQrObservers()
         startBleTransportIfEnabled()
         startTlsControl()
@@ -2141,8 +2144,7 @@ final class PairingCoordinator: ObservableObject {
                     alert.informativeText = "\(ProductName.display) sends up to \(FolderSend.maxFiles.formatted()) files or 4 GB at a time. Send it as one .zip instead?"
                     alert.addButton(withTitle: "Send as .zip")
                     alert.addButton(withTitle: "Cancel")
-                    NSApp.activate(ignoringOtherApps: true)
-                    guard alert.runModal() == .alertFirstButtonReturn else { return }
+                    guard NotchModal.runAlert(alert) == .alertFirstButtonReturn else { return }
                     DispatchQueue.global(qos: .userInitiated).async { [weak self] in
                         let zip = FolderSend.zipWhole(folder)
                         DispatchQueue.main.async {
@@ -2432,6 +2434,9 @@ final class PairingCoordinator: ObservableObject {
 
     var phoneAppsLabsEnabled: Bool { settings.phoneAppsEnabled }
 
+    /// Features ▸ Screen sharing on this Mac: the Screen button and its window.
+    var screenShareEnabled: Bool { settings.screenShareEnabled }
+
     /// PROD-13 in the notch call card: Calendar lines for this call. The contact comes from the phone
     /// the windows show; with none read yet (Phone never opened) they are read now, for the next line.
     func callCalendarNotes(_ call: RemoteCallStatus) -> (theirs: String?, mine: String?) {
@@ -2561,7 +2566,7 @@ final class PairingCoordinator: ObservableObject {
             let alert = NSAlert()
             alert.messageText = "Phone & Messages is off"
             alert.informativeText = "Turn it on in Telun Settings ▸ Labs on this Mac, and in Telun ▸ Settings ▸ Labs on your phone."
-            alert.runModal()
+            _ = NotchModal.runAlert(alert)
             return
         }
         switch link {
@@ -2695,6 +2700,7 @@ final class PairingCoordinator: ObservableObject {
     }
 
     func showScreenShareWindow() {
+        guard settings.screenShareEnabled else { return }
         if screenShareWindow == nil {
             screenShareWindow = ScreenShareWindowController(
                 decoder: screenStreamDecoder,
@@ -3167,7 +3173,7 @@ final class PairingCoordinator: ObservableObject {
             let alert = NSAlert()
             alert.messageText = "BLE Link Test"
             alert.informativeText = lines.isEmpty ? "No authenticated BLE link." : lines.joined(separator: "\n")
-            alert.runModal()
+            _ = NotchModal.runAlert(alert)
         } }
     }
 
@@ -3586,6 +3592,7 @@ final class PairingCoordinator: ObservableObject {
             case let .done(mac):
                 let (reply, rollback) = qrResponder.receiveTlsDone(mac: mac, from: token)
                 if rollback == nil, case .paired = qrResponder.phase {
+                    unconfirmedPin.clear()   // pair.done was valid: the pin is confirmed
                     diagnostics.record(category: "qr", event: "paired", outcome: "tls")
                     // The phone dials the ordinary TLS listener next; this Mac may dial it too.
                 }
@@ -3621,6 +3628,7 @@ final class PairingCoordinator: ObservableObject {
         let result = registry.commitQrPin(write, endingSessionsIn: tlsSessions)   // its TLS sessions end in the same step
         switch result {
         case let .created(id), let .refreshed(id), let .replaced(id):
+            if case .refreshed = result {} else { unconfirmedPin.mark(id) }   // right after the write, before any side effect; a refresh changed nothing to take back
             if let other = peers.session(for: id) { endSession(other, scheduleReconnect: false) }
             forgottenThere.clear(id)   // paired again: whatever the device said before no longer holds
             if case .replaced = result { resetDeviceState(id) } else { reconnectWork.removeValue(forKey: id)?.cancel() }
@@ -3636,15 +3644,23 @@ final class PairingCoordinator: ObservableObject {
     /// The responder ended the pair-v1 pairing of `token` (timeout, Cancel, sleep, …): its connection closes, an unconfirmed pin goes.
     private func endTlsPairing(_ token: ObjectIdentifier, reply: QrPairingResponder.TlsReply, rollback: String?) {
         if let channel = pairChannel, ObjectIdentifier(channel) == token { performTlsPairing(reply, on: channel) }
-        if let rollback { rollbackTlsPairingPin(rollback) }
+        if let rollback { rollbackTlsPairingPin(rollback) } else { unconfirmedPin.clear() }   // nothing to take back: no pin, a refresh, or a Forget that already removed it
     }
 
     /// The phone never confirmed a pin this Mac wrote at Accept: it is removed again with an ordinary Forget (decisions.md "Pin lifecycle").
-    private func rollbackTlsPairingPin(_ deviceID: String) {
+    private func rollbackTlsPairingPin(_ deviceID: String, outcome: String = "no_done") {
         NSLog("QR tls pairing not confirmed by the phone: removing the pin peer=%@", String(deviceID.prefix(8)))
-        diagnostics.record(category: "qr", event: "pin_rolled_back", outcome: "no_done", peer: deviceID)
-        _ = trustLifecycle.forget(deviceID)
+        diagnostics.record(category: "qr", event: "pin_rolled_back", outcome: outcome, peer: deviceID)
+        let outcome = trustLifecycle.forget(deviceID)
+        if UnconfirmedTlsPin.mayClear(after: outcome) { unconfirmedPin.clear(ifDeviceID: deviceID) }   // .notStarted: keep it, the next start tries again
         trustedDeviceIDs = registry.trustedDeviceIDs
+    }
+
+    /// L-1: the last run ended between Accept and `pair.done` (crash, force quit, power loss): that pin was never confirmed, so it goes.
+    /// Runs before the pairing listener starts, so no pairing can be in progress.
+    private func rollbackPinUnconfirmedBeforeRestart() {
+        guard let deviceID = unconfirmedPin.deviceID else { return }
+        rollbackTlsPairingPin(deviceID, outcome: "restart")
     }
 
     /// Extracts the peer's dotted-quad/host string from an accepted incoming connection, for
@@ -3904,6 +3920,10 @@ final class PairingCoordinator: ObservableObject {
     private func receive(_ message: PairingMessage, in current: Session) {
         // TLS-30: a session this Mac is forgetting carries nothing more in.
         guard !current.revoking else { return }
+        // Anything over the session shows it reaches the phone: no longer suspect (as on Android, where this is
+        // the first thing receive does). Only a media state used to clear it, so after one message over the link
+        // the panel kept saying "Local network: not responding" while telemetry and files went over TCP.
+        if peers.phase(of: current) == .connected { sessionNoLongerSuspect(current.remoteDeviceID) }
         // COMPATIBILITY SEAM: features consume only the routed session. An inactive session stays
         // connected; its feature messages are received by the Core but not consumed yet.
         guard Self.coreMessageKinds.contains(message.kind) || Self.deviceAddressedMessageKinds.contains(message.kind)
@@ -4541,8 +4561,7 @@ final class PairingCoordinator: ObservableObject {
         alert.messageText = "Connected over Bluetooth"
         alert.informativeText = wifiRequiredNotice(peerName: displayName(deviceID))
         alert.addButton(withTitle: "OK")
-        NSApp.activate(ignoringOtherApps: true)
-        alert.runModal()
+        _ = NotchModal.runAlert(alert)
         return false
     }
 

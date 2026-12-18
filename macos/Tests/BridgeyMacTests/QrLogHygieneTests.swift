@@ -11,7 +11,9 @@ final class QrLogHygieneTests: XCTestCase {
     private let logCall = try! NSRegularExpression(pattern: #"(NSLog\(|diagnostics\.record\(|print\(|os_log\(|Logger\()"#)
     private let forbidden = try! NSRegularExpression(
         pattern: #"\b(ps|pid|uri|secret|payload|binder|keys|sessionKey|session_key|checkCode|check_code|identityKey|privateKey|"#
-            + #"handOver|nonce|ephemeral|ephemeralKey|macAuth|phoneAuth|m6|raw|write|reply|message|record)\b"#)
+            + #"handOver|nonce|ephemeral|ephemeralKey|macAuth|phoneAuth|m6|raw|write|reply|message|record|"#
+            // L-4 (pair-v1 review): the pair-v1 values a log must never name either.
+            + #"exporter|exp|leaf|leafS|leafO|offererLeaf|scannerLeaf|doneKey|bindKey|scannerName|offererName|source)\b"#)
 
     private func matches(_ regex: NSRegularExpression, _ text: String) -> [String] {
         let range = NSRange(text.startIndex..., in: text)
@@ -94,6 +96,9 @@ final class QrLogHygieneTests: XCTestCase {
         XCTAssertTrue(leaks("NSLog(\"the ps and the message\")").isEmpty, "words inside a literal are not data")
         XCTAssertTrue(leaks("NSLog(\"x \\(a ? \"closed\" : \"message\")\")").isEmpty, "a nested literal inside an interpolation is not data")
         XCTAssertTrue(leaks("NSLog(\"x \\(a ? ps : 1)\")").contains("ps"), "an interpolated expression is")
+        for name in ["exporter", "exp", "leafS", "offererLeaf", "doneKey", "scannerName", "source"] {
+            XCTAssertTrue(leaks("NSLog(\"t\", \(name))").contains(name), "pair-v1 value \(name) written into a log statement")
+        }
         XCTAssertTrue(leaks("diagnostics.record(category: \"qr\", event: \"offer_created\", outcome: deviceID == nil ? \"new\" : \"repair\")").isEmpty,
                       "an ordinary diagnostics event is clean")
     }
@@ -113,6 +118,18 @@ final class QrLogHygieneTests: XCTestCase {
         XCTAssertTrue(bad.isEmpty, "log statements that name a secret or a message:\n"
             + bad.map { "\($0.0): \(leaks($0.1)) in \($0.1.components(separatedBy: "\n")[0])" }.joined(separator: "\n"))
         XCTAssertGreaterThanOrEqual(all.filter { $0.0 == "the coordinator's QR region" }.count, 4, "the scan must find the coordinator's QR statements")
+    }
+
+    /// L-4: the pair-v1 core and the TLS transport are scanned too (they were outside the scan before); today they hold no secret in a log.
+    func testThePairV1CoreAndTheTransportLogNothingSecret() throws {
+        var all: [(String, String)] = []
+        for file in ["PairTls.swift", "TlsControlTransport.swift"] {
+            let text = try String(contentsOf: sources.appendingPathComponent(file), encoding: .utf8)
+            all += statements(text).map { (file, $0) }
+        }
+        let bad = all.filter { !leaks($0.1).isEmpty }
+        XCTAssertTrue(bad.isEmpty, "log statements that name a pair-v1 value:\n"
+            + bad.map { "\($0.0): \(leaks($0.1)) in \($0.1.components(separatedBy: "\n")[0])" }.joined(separator: "\n"))
     }
 
     func testThePureQrFilesDoNotLogAtAll() throws {

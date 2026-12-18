@@ -154,6 +154,14 @@ final class AppStateProjectorTests: XCTestCase {
         XCTAssertFalse(commands.contains(.webcam))
     }
 
+    func testScreenButtonFollowsTheScreenSharingSwitchOfThisMac() {
+        var core = CoreSnapshot()
+        core.directory = [entry(phone, "S23", routed: true)]
+        XCTAssertTrue(AppStateProjector.project(core).devices[0].commands.contains(.screenShare), "on by default")
+        core.screenShareEnabled = false
+        XCTAssertFalse(AppStateProjector.project(core).devices[0].commands.contains(.screenShare))
+    }
+
     func testTheRoutedPhoneShowsItsOfferedCommandsInCardOrder() {
         var core = CoreSnapshot()
         core.directory = [entry(phone, "S23", routed: true)]

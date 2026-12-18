@@ -135,6 +135,22 @@ struct PanelClearWindow: NSViewRepresentable {
     func updateNSView(_ nsView: NSView, context: Context) {}
 
     private final class ClearingView: NSView {
+        /// MenuBarExtra keeps its window at the height of the tallest state it has shown (605 pt for a 375 pt
+        /// panel) and centres the panel in it, so the panel hangs well below the menu bar. This view lies behind
+        /// the panel and has its size: the window follows it, its top edge (under the menu bar) staying put.
+        override func setFrameSize(_ newSize: NSSize) {
+            super.setFrameSize(newSize)
+            DispatchQueue.main.async { [weak self] in self?.fitWindow() }
+        }
+
+        private func fitWindow() {
+            guard let window, bounds.height > 0 else { return }
+            let frame = window.frame
+            guard abs(frame.height - bounds.height) > 0.5 else { return }
+            window.setFrame(NSRect(x: frame.minX, y: frame.maxY - bounds.height, width: frame.width, height: bounds.height),
+                            display: true)
+        }
+
         override func viewDidMoveToWindow() {
             super.viewDidMoveToWindow()
             guard let window else { return }

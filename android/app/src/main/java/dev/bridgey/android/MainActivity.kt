@@ -825,6 +825,7 @@ private fun BridgeyApp(
                 content.text?.let { actions.sendText(direct, it) }
                 content.files.forEach { actions.sendFile(direct, it) }
                 val name = recipients.first { it.deviceId == direct }.name
+                DirectShareTargets.reportUsed(context, direct)
                 Toast.makeText(context, "Sending to $name", Toast.LENGTH_SHORT).show()
                 onSharedContentHandled()
                 (context as? Activity)?.moveTaskToBack(true)
@@ -838,6 +839,7 @@ private fun BridgeyApp(
             val context = LocalContext.current
             LaunchedEffect(content) {
                 content.files.forEach { actions.sendFile(away.id, it) }
+                DirectShareTargets.reportUsed(context, away.id)
                 Toast.makeText(context, FileTransferText.queued(away.item.name), Toast.LENGTH_LONG).show()
                 onSharedContentHandled()
                 (context as? Activity)?.moveTaskToBack(true)
@@ -1113,9 +1115,10 @@ private fun SettingsScreen(
                     item { SettingsNote(deviceStatus(device.id), "Choose what this phone may use with ${device.name}.") }
                     items(BridgeyFeature.entries.toList(), key = { "device.${it.key}" }) { feature ->
                         val globallyOn = global(feature)
+                        val remotelyOff = feature in device.offRemotely
                         val caption = when {
                             !globallyOn -> "Turned off in Features"
-                            feature in device.offRemotely -> "Off on ${device.name}"
+                            remotelyOff -> "Off on ${device.name}"
                             else -> null
                         }
                         // Multi-Mac attention: this grant decides whether phone alerts may come here.
@@ -1123,8 +1126,9 @@ private fun SettingsScreen(
                         SettingsSwitch(
                             title = if (alerts) "Show phone alerts on this Mac" else feature.title,
                             subtitle = caption ?: if (alerts) "Notifications, calls and Now Playing appear on the Mac you're using." else null,
-                            checked = globallyOn && state.deviceFeatures[device.id]?.get(feature) != false,
-                            enabled = globallyOn,
+                            // The switch shows what is in effect: off here, or off on the other device.
+                            checked = globallyOn && !remotelyOff && state.deviceFeatures[device.id]?.get(feature) != false,
+                            enabled = globallyOn && !remotelyOff,
                             onChanged = { onDeviceFeatureChanged(device.id, feature, it) },
                         )
                     }
@@ -1144,7 +1148,14 @@ private fun SettingsScreen(
                 item { SettingsNote(null, "Turn a feature off here to turn it off with every paired device. To turn it off with one device, use Devices.") }
                 BridgeyFeature.entries.filterNot { it in LABS_FEATURES }.forEach { feature ->
                     item(key = "global.${feature.key}") {
-                        SettingsSwitch(feature.title, feature.settingsSubtitle, global(feature), true) { onGlobalFeatureChanged(feature, it) }
+                        // Off on every paired device (the other side turned it off): shown off, with who.
+                        val remotelyOff = pairedDevices.isNotEmpty() && pairedDevices.all { feature in it.offRemotely }
+                        SettingsSwitch(
+                            feature.title,
+                            if (remotelyOff) "Off on ${pairedDevices.joinToString(", ") { it.name }}" else feature.settingsSubtitle,
+                            global(feature) && !remotelyOff,
+                            !remotelyOff,
+                        ) { onGlobalFeatureChanged(feature, it) }
                     }
                     // Each feature's options sit right under its switch.
                     if (feature == BridgeyFeature.NOTIFICATIONS && global(feature)) {

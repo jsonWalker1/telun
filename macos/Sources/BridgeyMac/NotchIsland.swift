@@ -85,6 +85,15 @@ enum NotchModal {
         defer { NotificationCenter.default.post(name: ended, object: nil) }
         return body()
     }
+
+    /// Every Telun alert goes through here: shown above the island with the island out of its way. A plain
+    /// `runModal()` leaves the island (a higher window level than an alert) over the buttons, so clicks land on it,
+    /// nothing reacts and the Mac beeps (the keyboard still works).
+    @MainActor static func runAlert(_ alert: NSAlert) -> NSApplication.ModalResponse {
+        NSApp.activate(ignoringOtherApps: true)
+        alert.window.level = NotchLevels.aboveNotch
+        return run { alert.runModal() }
+    }
 }
 
 /// Notch island, step N0 (docs/reskin.md §4.1): one borderless, non-activating panel at the top of

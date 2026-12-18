@@ -265,6 +265,9 @@ struct NotchOverviewView: View {
     @State private var suggestions: [SuggestedFile] = []
     @State private var hoverNotes = false
 
+    /// Side padding of the content column below the camera band.
+    private static let contentInset: CGFloat = 22
+
     private var state: AppState { appState.state }
     private var connected: [DeviceState] { state.connectedDevices }
     private var selected: DeviceState? {
@@ -313,9 +316,12 @@ struct NotchOverviewView: View {
                 }
                 else if showsNotifications { notifications }
             }
+            // Exactly the shape's width less the padding: a row that is wider than that (or that shrinks
+            // when a feature is off and its tiles go) must not shift the whole column off the centre.
+            .frame(width: max(0, size.width - 2 * Self.contentInset), alignment: .leading)
             .contentShape(Rectangle())
             .contextMenu { backgroundMenu }
-            .padding(.horizontal, 22)
+            .padding(.horizontal, Self.contentInset)
             .padding(.top, 10)
             .padding(.bottom, 16)
         }
