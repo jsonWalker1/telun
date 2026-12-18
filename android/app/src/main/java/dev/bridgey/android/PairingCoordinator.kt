@@ -606,6 +606,7 @@ class PairingCoordinator(
         prove = { key -> identity?.let { current -> IdentityProof.check(key) { current.signNonInteractive(it) } } ?: IdentityProof.Outcome.UNAVAILABLE },
     )
     private val peers = PeerSessionManager<Session>(localDeviceId)
+    private val tlsEnds = TlsSessionEnds(peers, { it.tls }, ::endAfterTlsEnd, { it.tlsEnded() })
     private val mediaActionIdempotency = MediaActionIdempotency(now = SystemClock::elapsedRealtime)
     private val mediaContinuityBle = MediaContinuityBle()
     /** P5: media states over BLE, latest wins (players emit bursts; each would be a notification). */
@@ -1243,11 +1244,22 @@ class PairingCoordinator(
         refreshState()
     }
 
-    private fun tlsSessionEnded(tls: TlsSession, reason: TlsEnd) {
-        val current = peers.identifiedSessions().firstOrNull { it.tls === tls } ?: return
+    private fun tlsSessionEnded(tls: TlsSession, reason: TlsEnd) = tlsEnds.ended(tls, reason)
+
+    /**
+     * Synchronous: the registry delivers `ended(A)` before `registered(B)` when B replaces A, and `identify(B)` is refused while A still holds the device's slot, so A is out of
+     * the table when this returns (the read loop then finds it gone and ends nothing twice).
+     */
+    private fun endAfterTlsEnd(current: Session, reason: TlsEnd) {
         android.util.Log.i("Bridgey", "TLS session ended peer=${current.deviceIdForLog()} reason=$reason")
-        // The read loop sees the end of its input and runs the usual teardown (reconnect with backoff).
-        current.tlsEnded()
+        if (current.closeReason == null) current.closeReason = LinkReason.PEER_CLOSED
+        // A replaced, aborted or closed-on-purpose session is no outage; anything else reconnects as the read loop did for a clean end.
+        if (!tlsEndReconnects(reason)) return endSession(current, Reconnect.NONE)
+        if (peers.phase(current) == PeerSessionPhase.CONNECTED) {
+            diagnostics.record("transport", "disconnected", "reconnecting")
+            peers.deviceId(current)?.let(reconnectAttempts::remove)
+        }
+        endSession(current, Reconnect.IMMEDIATE)
     }
 
     // endregion
@@ -3047,12 +3059,16 @@ class PairingCoordinator(
      * Ends exactly one session. Other devices' sessions are untouched; single-peer feature state is
      * reset only when this was the routed (active) session.
      */
-    private fun endSession(current: Session, reconnect: Reconnect) {
+    private fun endSession(current: Session, reconnect: Reconnect) =
+        // The TLS registry's end and the read loop's end of one session race: only the one that detaches it tears it down.
+        endOnce(peers, current, close = current::close) { endDetachedSession(current, it, reconnect) }
+
+    private fun endDetachedSession(current: Session, detached: PeerDetached, reconnect: Reconnect) {
         // Lifecycle is bound to this session object: only the session that was started ends its
         // device (a failed pending dial or an older session never ends a newer one).
-        val identifiedDeviceId = peers.deviceId(current)
-        val wasConnected = peers.phase(current) == PeerSessionPhase.CONNECTED
-        val deviceId = peers.remove(current)
+        val identifiedDeviceId = detached.identifiedDeviceId
+        val wasConnected = detached.wasConnected
+        val deviceId = detached.deviceId
         current.close()
         clearMmsIncoming(current) // F8
         val now = SystemClock.elapsedRealtime()

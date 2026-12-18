@@ -361,6 +361,9 @@ data class ConnectedPeer(val deviceId: String, val order: Int)
  * Owns which session belongs to which device. One session per deviceId; any number of devices.
  * Thread-safe: each session's read loop runs on its own coroutine. Never touches I/O.
  */
+/** What [PeerSessionManager.detach] took out of the table: the device (identified, or the target of a pending dial), the identified one, and whether it was connected. */
+internal class PeerDetached(val deviceId: String?, val identifiedDeviceId: String?, val wasConnected: Boolean)
+
 internal class PeerSessionManager<S : Any>(val localDeviceId: String) {
     private class Entry<S>(
         val session: S,
@@ -451,6 +454,20 @@ internal class PeerSessionManager<S : Any>(val localDeviceId: String) {
         val id = deviceIdLocked(session) ?: return null
         entries.remove(id)
         return id
+    }
+
+    /**
+     * [remove], with what ending the session needs read in the same step: which device it was identified as, and whether it was
+     * connected. Null if it was already removed, so exactly one of several concurrent enders gets the session to tear down.
+     */
+    @Synchronized
+    fun detach(session: S): PeerDetached? {
+        val index = pending.indexOfFirst { it.session === session }
+        if (index >= 0) return PeerDetached(pending.removeAt(index).expectedDeviceId, null, wasConnected = false)
+        val id = deviceIdLocked(session) ?: return null
+        val connected = entries[id]?.phase == PeerSessionPhase.CONNECTED
+        entries.remove(id)
+        return PeerDetached(id, id, connected)
     }
 
     @Synchronized fun contains(session: S): Boolean = containsLocked(session)
