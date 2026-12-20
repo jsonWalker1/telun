@@ -33,9 +33,9 @@ Moved features live in `features/<name>/`; the others are still in the platform 
 | [find](find/README.md) | `find/android/` | `find/macos/` | per-device state; first multi-device migration (MD-3), handlers still in the coordinators |
 | [ping](ping/README.md) | `ping/android/` | `ping/macos/` | per-device requests; first multi-device migration (MD-3), handlers still in the coordinators |
 | [screen-share](screen-share/README.md) | `screen-share/android/` (`VideoFrameFraming.kt` pending) | `screen-share/macos/` (`ScreenShareWindow.swift`, `VideoFrameFraming.swift` pending) | partly moved |
-| kvm | `KvmInputInjector.kt`, `KvmCoordinateMapper.kt`, `KvmCursorOverlay.kt`, `KvmKeyboardSwitcher.kt`, `ScrollGestureAccumulator.kt`, `BridgeyAccessibilityService.kt`, `BridgeyInputMethodService.kt`, codec in `InputTransport.kt` | `KvmGestureRecognizer.swift`, `KvmKeyMapping.swift`, `KvmPointerCalibration.swift`, codec in `InputTransport.swift` | **frozen**; state: [BRIDGEY_KVM_STATE.md](../BRIDGEY_KVM_STATE.md) |
+| [kvm](kvm/README.md) | `kvm/android/` | `kvm/macos/` | moved 2026-12-19 (files only; handlers still in the coordinators) |
 | [handoff](handoff/README.md) | `handoff/android/` (web + books) | `handoff/macos/` (`BooksAutomation`) | moved; not yet split into web/books; state: [BRIDGEY_WEB_HANDOFF_STATE.md](../BRIDGEY_WEB_HANDOFF_STATE.md) |
-| quick actions (links, book cards, media requests) | `QuickActions.kt`, `QuickActionsView.kt` | `QuickActions.swift`, `QuickActionsView.swift` | not moved: shared quick-action transport, ownership undecided |
+| [quick actions](quick-actions/README.md) (links, book cards, media requests) | `quick-actions/android/` | `quick-actions/macos/` | moved 2026-12-19; shared quick-action transport, ownership undecided |
 | sharing | — | — | nearby/ephemeral sharing, designed, not implemented |
 
 Feature dependencies today (must stay explicit):

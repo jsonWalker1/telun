@@ -25,12 +25,12 @@ kotlin {
     }
 }
 
-// DEVICE TEST ONLY: the production identity class (android/app/.../IdentityKey.kt, self-contained: Android SDK and the standard library) is compiled into the
+// DEVICE TEST ONLY: the production identity class (core/identity/android/IdentityKey.kt, self-contained: Android SDK and the standard library) is compiled into the
 // instrumented test APK as it is, without a dependency on the app module. It then runs against the real Android Keystore of the TEST application
 // (dev.bridgey.core.tlstransport.test), whose Keystore namespace is isolated from Telun's by the Android UID: the installed Telun, its identity and its data are never touched.
 val identityUnderTest = layout.buildDirectory.dir("generated/identity-under-test")
 val copyIdentityUnderTest by tasks.registering(Copy::class) {
-    from(rootDir.resolve("app/src/main/java/dev/bridgey/android/IdentityKey.kt"))
+    from(rootDir.resolve("../core/identity/android/IdentityKey.kt"))
     into(identityUnderTest.map { it.dir("dev/bridgey/android") })
 }
 androidComponents {
