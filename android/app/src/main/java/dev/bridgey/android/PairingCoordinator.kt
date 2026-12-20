@@ -1178,6 +1178,8 @@ class PairingCoordinator(
             if (expectedPeer != null) {
                 diagnostics.record("tls", "attempt_ended", end.end.name, peer = expectedPeer)
                 if (end.end == TlsEnd.AUTHENTICATION_FAILED) dialRefused(expectedPeer)
+                // TLN-0018: a dial that never reached the peer may have used an old address (the Mac rejoined Wi-Fi): resolve it again.
+                if (end.end == TlsEnd.TRANSPORT_FAILED && expectedPeer in registry.trustedDeviceIds()) onDialFailed?.invoke()
                 // Transient: try again with the usual backoff. Permanent (no pin, revoked, pin changed): never a retry loop.
                 if (end.failureClass == TlsFailureClass.TRANSIENT && peers.connectedSession(expectedPeer) == null) scheduleReconnect(expectedPeer)
             }
