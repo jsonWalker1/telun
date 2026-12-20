@@ -15,13 +15,17 @@ import PackageDescription
 
 /// Feature domains that have moved into features/<name>/ (keep in sync with android/app/build.gradle.kts).
 /// A new features/<name>/tests directory is seen only after the manifest is evaluated again (edit this file).
-let features = ["calls", "clipboard", "files", "find", "handoff", "media", "notifications", "phone-apps", "photos", "ping", "screen-share", "telemetry"]
+let features = ["calls", "clipboard", "files", "find", "handoff", "kvm", "media", "notifications", "phone-apps", "photos", "ping", "quick-actions", "screen-share", "telemetry"]
 
 /// Platform adapter directories that have moved into platform/macos/.
-let platformSources = ["platform/macos/transport"]
+let platformSources = ["platform/macos/transport", "platform/macos/ble"]
 
 /// Non-feature domain directories (keep in sync with android/app/build.gradle.kts).
-let domainSources = ["diagnostics/macos"]
+let domainSources = [
+    "diagnostics/macos", "app/macos", "ui/macos",
+    "core/identity/macos", "core/trust/macos", "core/presence/macos",
+    "core/connection/macos", "core/messaging/macos", "core/authorization/macos",
+]
 let domainTestSources = ["diagnostics/tests/macos"]
 
 let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().path

@@ -23,11 +23,16 @@ val gitShortSha: String = providers.exec {
     isIgnoreExitValue = true
 }.standardOutput.asText.get().trim().ifEmpty { "nogit" }
 /** Feature domains that have moved into features/<name>/ (keep in sync with the root Package.swift). */
-val features = listOf("calls", "clipboard", "files", "find", "handoff", "media", "notifications", "phone-apps", "photos", "ping", "screen-share", "telemetry")
+val features = listOf("calls", "clipboard", "files", "find", "handoff", "kvm", "media", "notifications", "phone-apps", "photos", "ping", "quick-actions", "screen-share", "telemetry")
 fun featureDirectories(subdirectory: String): List<File> =
     features.map { repositoryRoot.resolve("features/$it/$subdirectory") }.filter { it.isDirectory }
 /** Non-feature domains with Android code in <domain>/android and <domain>/tests/android (keep in sync with Package.swift). */
-val domains = listOf("context", "diagnostics")
+val domains = listOf(
+    "context", "diagnostics", "app", "ui",
+    "core/identity", "core/trust", "core/presence", "core/connection", "core/messaging", "core/authorization",
+)
+/** Platform adapters that live in platform/android/<adapter> (the others there are their own Gradle modules). */
+val platformAdapters = listOf("platform/android/ble")
 fun domainDirectories(subdirectory: String): List<File> =
     domains.map { repositoryRoot.resolve("$it/$subdirectory") }.filter { it.isDirectory }
 
@@ -66,7 +71,7 @@ android {
     }
 
     sourceSets {
-        getByName("main").kotlin.directories.addAll((featureDirectories("android") + domainDirectories("android")).map { it.path })
+        getByName("main").kotlin.directories.addAll((featureDirectories("android") + domainDirectories("android") + platformAdapters.map { repositoryRoot.resolve(it) }).map { it.path })
         getByName("test").kotlin.directories.addAll((featureDirectories("tests/android") + domainDirectories("tests/android")).map { it.path })
     }
 

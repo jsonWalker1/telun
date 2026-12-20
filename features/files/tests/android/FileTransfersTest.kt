@@ -171,3 +171,29 @@ class FileTransfersTest {
         assertTrue(FileTransferText.receiving("a.txt", "Galaxy S23 Ultra", "50%").startsWith("Receiving a.txt ← Galaxy S23 Ultra"))
     }
 }
+
+class InterruptedTransfersTest {
+    private fun state(id: String, active: Boolean, startedAt: Long, status: String = "s") =
+        FileTransferState(id, "name-$id", status, active, progressPercent = 42, startedAtMillis = startedAt, retryable = true)
+
+    @Test fun `a running transfer becomes a finished one that can be retried`() {
+        val recovered = recoverInterruptedTransfers(mapOf("a" to state("a", true, 42)))
+        assertFalse(recovered.getValue("a").active)
+        assertEquals("Transfer interrupted — reconnect to retry", recovered.getValue("a").status)
+        assertNull(recovered.getValue("a").progressPercent)
+    }
+
+    @Test fun `a finished transfer is left as it was`() {
+        val recovered = recoverInterruptedTransfers(mapOf("b" to state("b", false, 1, "Saved")))
+        assertEquals("Saved", recovered.getValue("b").status)
+    }
+
+    @Test fun `only the newest are kept`() {
+        val many = (0 until MAX_TRANSFER_HISTORY + 5).associate { "t$it" to state("t$it", false, it.toLong()) }
+        val kept = recoverInterruptedTransfers(many)
+        assertEquals(MAX_TRANSFER_HISTORY, kept.size)
+        assertTrue("t${MAX_TRANSFER_HISTORY + 4}" in kept)
+        assertFalse("t0" in kept)
+    }
+}
+

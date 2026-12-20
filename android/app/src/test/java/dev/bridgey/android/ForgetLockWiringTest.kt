@@ -28,8 +28,7 @@ class ForgetLockWiringTest {
     @Test
     fun noOtherPinWriterBypassesTheTrustTransactions() {
         // replacePin and remember are called from TrustTransactions only (both under its lock).
-        val main = File(root, "android/app/src/main/java/dev/bridgey/android")
-        val offenders = main.walkTopDown().filter { it.extension == "kt" && it.name != "TrustTransactions.kt" && it.name != "DeviceCore.kt" }
+        val offenders = AppSources.files.filter { it.name != "TrustTransactions.kt" && it.name != "DeviceCore.kt" }
             .filter { Regex("""\.(replacePin|remember)\(""").containsMatchIn(it.readText()) }
             .map { it.name }.toList()
         assertTrue("pin writers outside TrustTransactions: $offenders", offenders.isEmpty())

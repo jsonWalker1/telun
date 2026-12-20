@@ -882,7 +882,7 @@ internal fun notificationActionToken(notificationId: String, index: Int, title: 
 /**
  * BRIDGEY NOTIFICATION++ POC: validates an incoming `notifications.action` payload's three fields
  * before it's allowed to reach [BridgeyNotificationListenerService.perform] - extracted out of
- * PairingCoordinator.receiveNotificationAction so it's testable without needing a live Session, a
+ * PairingCoordinator.registerNotificationCommandRoutes (notifications.action) so it's testable without needing a live Session, a
  * decrypted Message, or Android's NotificationListenerService plumbing at all. `replyText` is `null`
  * (open/plain-action request) vs. present-but-possibly-empty (a reply) - see `payload.has("replyText")`
  * at the call site - `null` and `""` are deliberately NOT the same case here.

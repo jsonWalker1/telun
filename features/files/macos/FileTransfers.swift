@@ -132,3 +132,6 @@ enum FileTransferText {
     static let notSentTitle = "File not sent"
     static let chooseDevice = "Choose a device in the \(ProductName.display) panel to send files"
 }
+
+/// How many finished transfers the list keeps.
+let maximumTransferHistory = 20

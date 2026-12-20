@@ -195,10 +195,7 @@ final class TlsAuthorizationBoundaryTests: XCTestCase {
     // MARK: L3
 
     private var productionSources: [URL] {
-        var url = URL(fileURLWithPath: #filePath)
-        while url.lastPathComponent != "macos" && url.path != "/" { url.deleteLastPathComponent() }
-        let dir = url.appendingPathComponent("Sources/BridgeyMac")
-        return (FileManager.default.enumerator(at: dir, includingPropertiesForKeys: nil)?.compactMap { $0 as? URL } ?? []).filter { $0.pathExtension == "swift" }
+        AppSources.all
     }
 
     func testOnlyTheCoreChannelConformsToTheChannelProtocolInProduction() throws {

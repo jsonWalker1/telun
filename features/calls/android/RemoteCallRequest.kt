@@ -1,109 +1,85 @@
 package dev.bridgey.android
 
 import android.Manifest
+import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.graphics.drawable.Icon
 import android.net.Uri
+import android.os.Bundle
+import android.telecom.PhoneAccountHandle
 import android.telecom.TelecomManager
 import android.telephony.TelephonyManager
 
+/** How a call requested from a Mac ended up; [wireKind] is what the Mac is told (calls.v1). */
 internal enum class RemoteCallResult(val wireKind: String) {
     STARTED("calls.started"),
     CONFIRMATION_REQUIRED("calls.confirmation_required"),
     REJECTED("calls.rejected"),
 }
 
-internal fun normalizedPhoneNumber(value: String): String? {
-    val trimmed = value.trim()
-    if (trimmed.isEmpty() || trimmed.any { it !in '0'..'9' && it !in "+-(). " }) return null
-    if (trimmed.count { it == '+' } > 1 || ('+' in trimmed && !trimmed.startsWith('+'))) return null
-    val normalized = buildString {
-        if (trimmed.startsWith('+')) append('+')
-        trimmed.forEach { if (it in '0'..'9') append(it) }
-    }
-    val digits = normalized.count { it in '0'..'9' }
-    return normalized.takeIf { digits in 3..15 }
-}
-
+/**
+ * A call the Mac asked for. With the user's permission to call directly, and not for an emergency number, it is
+ * placed at once; otherwise the user gets a notification and the call is only dialed after they tap it.
+ */
 internal class RemoteCallRequest(private val context: Context) {
     /** [account]: the SIM to call from (dual SIM); null lets the phone choose. */
-    fun execute(number: String, directEnabled: Boolean, account: android.telecom.PhoneAccountHandle? = null): RemoteCallResult {
-        val normalized = normalizedPhoneNumber(number) ?: return RemoteCallResult.REJECTED
-        val uri = Uri.fromParts("tel", normalized, null)
-        val canCallDirectly = directEnabled &&
-            context.checkSelfPermission(Manifest.permission.CALL_PHONE) == PackageManager.PERMISSION_GRANTED &&
-            !isEmergencyNumber(normalized)
-        if (canCallDirectly) {
-            return runCatching {
-                val extras = android.os.Bundle().apply { account?.let { putParcelable(TelecomManager.EXTRA_PHONE_ACCOUNT_HANDLE, it) } }
-                context.getSystemService(TelecomManager::class.java).placeCall(uri, extras)
-                RemoteCallResult.STARTED
-            }.getOrDefault(RemoteCallResult.REJECTED)
-        }
-        val manager = context.getSystemService(NotificationManager::class.java)
-        if (!manager.areNotificationsEnabled()) return RemoteCallResult.REJECTED
-        manager.createNotificationChannel(
+    fun execute(number: String, directEnabled: Boolean, account: PhoneAccountHandle? = null): RemoteCallResult {
+        val digits = normalizedPhoneNumber(number) ?: return RemoteCallResult.REJECTED
+        val mayCallDirectly = directEnabled && !isEmergencyNumber(digits) &&
+            context.checkSelfPermission(Manifest.permission.CALL_PHONE) == PackageManager.PERMISSION_GRANTED
+        return if (mayCallDirectly) placeCall(digits, account) else askToConfirm(digits, account)
+    }
+
+    private fun placeCall(number: String, account: PhoneAccountHandle?): RemoteCallResult = try {
+        val extras = Bundle().apply { account?.let { putParcelable(TelecomManager.EXTRA_PHONE_ACCOUNT_HANDLE, it) } }
+        context.getSystemService(TelecomManager::class.java).placeCall(Uri.fromParts("tel", number, null), extras)
+        RemoteCallResult.STARTED
+    } catch (failure: Exception) {
+        RemoteCallResult.REJECTED
+    }
+
+    private fun askToConfirm(number: String, account: PhoneAccountHandle?): RemoteCallResult {
+        val notifications = context.getSystemService(NotificationManager::class.java)
+        if (!notifications.areNotificationsEnabled()) return RemoteCallResult.REJECTED
+        notifications.createNotificationChannel(
             NotificationChannel(CHANNEL_ID, "Call requests", NotificationManager.IMPORTANCE_HIGH).apply {
                 description = "Calls requested from a trusted ${ProductName.DISPLAY} device"
             },
         )
-        val dialIntent = Intent()
-        dialIntent.setClass(context, ConfirmCallActivity::class.java)
-        dialIntent.data = uri // Distinct PendingIntent identity for each validated number.
-        dialIntent.putExtra("number", normalized)
-        account?.let { dialIntent.putExtra(TelecomManager.EXTRA_PHONE_ACCOUNT_HANDLE, it) }
-        dialIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-        val pendingIntent = PendingIntent.getActivity(
-            context,
-            normalized.hashCode(),
-            dialIntent,
-            PendingIntent.FLAG_IMMUTABLE,
+        val confirm = Intent(context, ConfirmCallActivity::class.java)
+            .setData(Uri.fromParts("tel", number, null)) // a PendingIntent of its own for each number
+            .putExtra("number", number)
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        account?.let { confirm.putExtra(TelecomManager.EXTRA_PHONE_ACCOUNT_HANDLE, it) }
+        val tap = PendingIntent.getActivity(context, number.hashCode(), confirm, PendingIntent.FLAG_IMMUTABLE)
+        val dialAction = Notification.Action.Builder(
+            Icon.createWithResource(context, android.R.drawable.sym_action_call), "Open dialer", tap,
+        ).build()
+        notifications.notify(
+            NOTIFICATION_ID,
+            Notification.Builder(context, CHANNEL_ID)
+                .setSmallIcon(R.drawable.ic_bridgey_notification)
+                .setContentTitle("Call requested from Mac")
+                .setContentText(number)
+                .setContentIntent(tap)
+                .setAutoCancel(true)
+                .addAction(dialAction)
+                .build(),
         )
-        val notification = android.app.Notification.Builder(context, CHANNEL_ID)
-            .setSmallIcon(dev.bridgey.android.R.drawable.ic_bridgey_notification)
-            .setContentTitle("Call requested from Mac")
-            .setContentText(normalized)
-            .setContentIntent(pendingIntent)
-            .setAutoCancel(true)
-            .addAction(
-                android.app.Notification.Action.Builder(
-                    android.graphics.drawable.Icon.createWithResource(context, android.R.drawable.sym_action_call),
-                    "Open dialer",
-                    pendingIntent,
-                ).build(),
-            )
-            .build()
-        manager.notify(NOTIFICATION_ID, notification)
         return RemoteCallResult.CONFIRMATION_REQUIRED
     }
 
-    private fun isEmergencyNumber(number: String): Boolean = runCatching {
-        context.getSystemService(TelephonyManager::class.java).isEmergencyNumber(number)
-    }.getOrDefault(true)
+    /** When the system cannot say, the number is treated as an emergency number: never dialed without a tap. */
+    private fun isEmergencyNumber(number: String): Boolean =
+        runCatching { context.getSystemService(TelephonyManager::class.java).isEmergencyNumber(number) }.getOrDefault(true)
 
-    companion object {
-        private const val CHANNEL_ID = "bridgey_call_requests"
-        private const val NOTIFICATION_ID = 41_770
-    }
-}
-
-/** Only an explicit user tap on Bridgey's immutable notification can enter here. */
-class ConfirmCallActivity : android.app.Activity() {
-    override fun onCreate(savedInstanceState: android.os.Bundle?) {
-        super.onCreate(savedInstanceState)
-        val number = intent.getStringExtra("number")?.let(::normalizedPhoneNumber)
-        if (number != null) {
-            val dial = Intent(Intent.ACTION_DIAL, Uri.fromParts("tel", number, null))
-            // The SIM chosen on the Mac, when there was one (the dialer may still ask).
-            @Suppress("DEPRECATION") intent.getParcelableExtra<android.telecom.PhoneAccountHandle>(TelecomManager.EXTRA_PHONE_ACCOUNT_HANDLE)
-                ?.let { dial.putExtra(TelecomManager.EXTRA_PHONE_ACCOUNT_HANDLE, it) }
-            runCatching { startActivity(dial) }
-                .onFailure { android.widget.Toast.makeText(this, "No dialer available", android.widget.Toast.LENGTH_SHORT).show() }
-        }
-        finish()
+    private companion object {
+        const val CHANNEL_ID = "bridgey_call_requests"
+        const val NOTIFICATION_ID = 41_770
     }
 }

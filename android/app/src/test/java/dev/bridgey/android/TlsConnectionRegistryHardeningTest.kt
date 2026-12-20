@@ -110,9 +110,8 @@ class TlsConnectionRegistryHardeningTest {
     }
 
     @Test fun noProductionSourceUsesTheTestFactory() {
-        val root = File(System.getProperty("user.dir"), "src/main/java")
-        assertTrue("source root found: $root", root.isDirectory)
-        val offenders = root.walkTopDown().filter { it.isFile && it.extension == "kt" }.filter { f ->
+        assertTrue("production sources found", AppSources.files.isNotEmpty())
+        val offenders = AppSources.files.filter { f ->
             val text = f.readText()
             (f.name != "TlsConnectionRegistry.kt" && (text.contains("TlsConnectionRegistry.createForTest") || text.contains("registerForTest"))) ||
                 (f.name != "TlsAdapters.kt" && text.contains("TlsIdentitySigner.createForTest"))

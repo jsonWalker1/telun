@@ -129,3 +129,14 @@ internal object FileTransferText {
     const val QUEUE_UNREADABLE = "Could not read the shared file"
     const val CHOOSE_DEVICE = "Choose a device in Telun to send files"
 }
+
+/** How many finished transfers the list keeps. */
+internal const val MAX_TRANSFER_HISTORY = 20
+
+/** A transfer that was running when the connection ended becomes a finished one that can be retried; the newest [MAX_TRANSFER_HISTORY] stay. */
+internal fun recoverInterruptedTransfers(transfers: Map<String, FileTransferState>): Map<String, FileTransferState> =
+    transfers.values
+        .map { if (it.active) it.copy(status = "Transfer interrupted — reconnect to retry", active = false, progressPercent = null) else it }
+        .sortedByDescending(FileTransferState::startedAtMillis)
+        .take(MAX_TRANSFER_HISTORY)
+        .associateBy(FileTransferState::id)

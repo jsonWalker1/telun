@@ -174,31 +174,6 @@ struct NotificationReferencePayload: Codable {
     }
 }
 
-private struct NotificationActionCommandPayload: Codable {
-    let notificationId: String
-    let actionToken: String
-    let replyText: String?
-    let route: String?
-}
-
-private struct FileOfferPayload: Codable {
-    let transferId: String
-    let name: String
-    let mimeType: String
-    let size: Int64
-    let sha256: String
-    var assetKey: String? = nil
-    /// A file from a sent folder: its folder path ("Holiday/Day 1") and the folder's batch id, so
-    /// the phone rebuilds the folder and shows it as one batch. Older phones ignore both.
-    var folder: String? = nil
-    var folderBatch: String? = nil
-}
-
-private struct FileCompletePayload: Codable {
-    let transferId: String
-    let sha256: String
-}
-
 private struct FindDevicePayload: Codable {
     let alertId: String
 }
@@ -328,10 +303,10 @@ final class PairingCoordinator: ObservableObject {
     @Published private(set) var telemetry = DeviceTelemetryStore()
     @Published private(set) var notificationsAuthorized = false
     @Published private(set) var notificationPermissionDetermined = false
-    @Published private(set) var fileTransferStatus: String? = nil
+    @Published var fileTransferStatus: String? = nil
     /// PROD-30: the latest failed send; fileTransferStatus alone is read by no UI.
     @Published private(set) var fileSendFailure: FileSendFailure?
-    private var fileSendFailureClearWorkItem: DispatchWorkItem?
+    private lazy var briefFileFailure = BriefValue<FileSendFailure> { [weak self] in self?.fileSendFailure = $0 }
     private var lastFileSendFailureAlert: [String: TimeInterval] = [:]
     @Published private(set) var fileTransferActive = false
     @Published private(set) var fileTransfers: [String: FileTransferRow] = [:]
@@ -360,6 +335,8 @@ final class PairingCoordinator: ObservableObject {
     private var notchShowsMoments: Bool { settings.notchIslandEnabled }
     @Published var callOverlayExpanded = false
     @Published private(set) var callStatus: String?
+    /// S4 (security review 2026-11-25): only the phone a call request went to answers it.
+    private lazy var callDialer = CallDialer { [weak self] in self?.callStatus = $0 }
     @Published private(set) var pingStatus: String?
     let quickActions = QuickActions()
     let mediaController = MediaController()
@@ -394,14 +371,14 @@ final class PairingCoordinator: ObservableObject {
 
     private let deviceID: String
     private var deviceName: String
-    private let settings: BridgeySettings
+    let settings: BridgeySettings
     private let identity: MacIdentity
     // MULTI-DEVICE CORE (DeviceCore.swift): trust + presence per deviceId and one independent
     // PeerSession per device. Nothing below the routing seam is limited to a single peer.
     private let registry: DeviceRegistry
     /// L-1: a pin written at Accept that no `pair.done` confirmed yet; survives a crash of this Mac.
     private let unconfirmedPin = UnconfirmedTlsPin()
-    private let peers: PeerSessionManager<Session>
+    let peers: PeerSessionManager<Session>
     /// COMPATIBILITY SEAM. Today's features are single-peer, so they use `activeSession`: the session
     /// of the routed device (`DeviceRouting.activePeer`). This is routing only - inactive sessions
     /// stay connected and authenticated and keep their own capabilities. Migrating a feature to
@@ -413,7 +390,7 @@ final class PairingCoordinator: ObservableObject {
     let peerLifecycle = PeerLifecycle()
     /// Device-addressed features (MD-3) drop a device's state only when that device's session ends.
     private var featureLifecycle: FeatureLifecycleHandler?
-    private let localProfile: DeviceProfile
+    let localProfile: DeviceProfile
     private var authorizationSnapshot: (global: [BridgeyFeature: Bool], perDevice: [String: [BridgeyFeature: Bool]])
     /// The transient status line: connection errors and the like. An UNRESOLVED trust operation (a failed Forget,
     /// a refused Reset Identity) is not kept here but in `trustWarnings`, which nothing else clears.
@@ -494,14 +471,7 @@ final class PairingCoordinator: ObservableObject {
     /// TLS-30: Forgets waiting for their notice.
     private var pendingForgets = PendingForgets()
     private var lastEndpoints: [String: (host: String, port: Int, name: String)] = [:]
-    private var callRequestID: String?
-    /// S4 (security review 2026-11-25): the phone the call request went to; only it answers.
-    private var callRequestPhone: String?
-    private var callTimeoutWorkItem: DispatchWorkItem?
-    private var callStatusClearWorkItem: DispatchWorkItem?
-    private var pingStatusClearWorkItem: DispatchWorkItem?
-    private var pendingCallNumber: String?
-    private var pendingCallExpiryWorkItem: DispatchWorkItem?
+    private lazy var briefPing = BriefValue<String> { [weak self] in self?.pingStatus = $0 }
     private var remoteFeatureStateReceived = false
     /// MD-5: clipboard sends per (deviceId, messageId).
     @Published private(set) var clipboardSends = ClipboardSends()
@@ -512,21 +482,21 @@ final class PairingCoordinator: ObservableObject {
     /// completion per send, keyed like the send itself.
     private var clipboardCompletions: [ClipboardSends.Key: (Bool) -> Void] = [:]
     private let notificationPresenter = NotificationPresenter()
-    private var remoteNotificationCategories: [String: UNNotificationCategory] = [:]
+    private let notificationCategories = NotificationCategoryBook()
     private let notificationSyncAssembler = NotificationSyncAssembler()
     // When each Bridgey request identifier was last (re)posted to Notification Center - Clear All
     // inference settles after posts (getDeliveredNotifications lags behind add()).
     private var notificationPostedAt: [String: Date] = [:]
     // MD-6: every transfer belongs to one peer and is keyed (deviceId, transferId).
-    private var incomingFiles = FileTransferTable<IncomingFileTransfer>()
+    var incomingFiles = FileTransferTable<IncomingFileTransfer>()
     /// Devices whose last received file finished while more of their files were still coming.
     private var receivingMore: Set<String> = []
-    private var incomingSyncAssets: [FileTransferKey: (assetKey: String, isVideo: Bool)] = [:]
+    var incomingSyncAssets: [FileTransferKey: (assetKey: String, isVideo: Bool)] = [:]
     /// M1: the latest received-files notification, extended while files keep arriving from one device.
     private var receivedFilesBatch: ReceivedFilesBatch?
-    private var outgoingFiles = FileTransferTable<OutgoingFileTransfer>()
+    var outgoingFiles = FileTransferTable<OutgoingFileTransfer>()
     /// The source of each outgoing transfer, kept for Retry (to the same peer).
-    private var outgoingFileSources: [FileTransferKey: URL] = [:]
+    var outgoingFileSources: [FileTransferKey: URL] = [:]
     /// Files being hashed before their offer goes out, each bound to the peer chosen for it.
     private var filePreparations: [UUID: (deviceID: String, cancellation: FileCancellationToken)] = [:]
     private var fileTransferWindow: FileTransferWindowController?
@@ -572,7 +542,7 @@ final class PairingCoordinator: ObservableObject {
     var callPhases = RemoteCallPhaseTracker()
     var finishedCallWorkItem: DispatchWorkItem?
     var pendingCallFinish: (identity: String, work: DispatchWorkItem)?
-    private var cancelledFileTransfers = CancelledFileTransfers()
+    var cancelledFileTransfers = CancelledFileTransfers()
     private var findDeviceSound: NSSound?
     /// Battery last sent to each peer (sent on change to every connected peer that grants it).
     private var lastSentBattery: [String: LocalBatteryStatus] = [:]
@@ -586,7 +556,7 @@ final class PairingCoordinator: ObservableObject {
     private var telemetrySubscription = TelemetrySubscription()
     // PERSISTENT DIAGNOSTICS V1: every event also goes to rotating JSONL files in
     // ~/Library/Application Support/Bridgey/Diagnostics.
-    private let diagnostics = BridgeyDiagnostics(log: DiagnosticLog())
+    let diagnostics = BridgeyDiagnostics(log: DiagnosticLog())
     /// Observation only (never drives connections): network path and sleep/wake for diagnostics.
     private var pathMonitor: NWPathMonitor?
     private var lastPathSignature: String?
@@ -677,15 +647,10 @@ final class PairingCoordinator: ObservableObject {
                 )
             }
         }
-        let remoteNotificationCategory = UNNotificationCategory(
-            identifier: "bridgey.android.notification",
-            actions: [],
-            intentIdentifiers: [],
-            options: [.customDismissAction]
-        )
-        remoteNotificationCategories[remoteNotificationCategory.identifier] = remoteNotificationCategory
-        for category in ReceivedFilesBatch.categories { remoteNotificationCategories[category.identifier] = category }
-        UNUserNotificationCenter.current().setNotificationCategories(Set(remoteNotificationCategories.values))
+        notificationCategories.installFixed([
+            UNNotificationCategory(identifier: NotificationCenterContent.phoneCategory, actions: [], intentIdentifiers: [],
+                                   options: [.customDismissAction]),
+        ] + ReceivedFilesBatch.categories)
         UNUserNotificationCenter.current().delegate = notificationPresenter
         refreshNotificationAuthorization()
         diagnostics.recordStart(
@@ -1121,27 +1086,16 @@ final class PairingCoordinator: ObservableObject {
             setTransientCallStatus("Phone link does not contain a valid number")
             return
         }
-        pendingCallNumber = number
-        pendingCallExpiryWorkItem?.cancel()
-        if flushPendingCallIfPossible() { return }
-        callStatusClearWorkItem?.cancel()
-        callStatusClearWorkItem = nil
-        callStatus = "Waiting for Android connection…"
-        let expiry = DispatchWorkItem { [weak self] in
-            guard let self, self.pendingCallNumber == number else { return }
-            self.pendingCallNumber = nil
-            self.pendingCallExpiryWorkItem = nil
-            self.setTransientCallStatus("Android did not connect in time")
-        }
-        pendingCallExpiryWorkItem = expiry
-        DispatchQueue.main.asyncAfter(deadline: .now() + 30, execute: expiry)
+        callDialer.queue(number, isReady: { [weak self] in
+            guard let self else { return false }
+            if case .connected = self.state { return pendingPhoneCallCanDispatch(isConnected: true, featureStateReceived: self.remoteFeatureStateReceived) }
+            return false
+        }, dispatch: { [weak self] in self?.sendCall($0) })
     }
 
     /// [phone]: the Phone window's phone (user 2026-11-25), over its session or else its BLE link;
     /// nil: the routed phone, as before (clipboard, the menu).
     func sendCall(_ value: String, subID: Int? = nil, to phone: String? = nil) {
-        callStatusClearWorkItem?.cancel()
-        callStatusClearWorkItem = nil
         if let phone {
             sendAddressedCall(value, subID: subID, to: phone)
             return
@@ -1161,22 +1115,8 @@ final class PairingCoordinator: ObservableObject {
             setTransientCallStatus("Android is not connected")
             return
         }
-        callRequestID = messageID
-        callRequestPhone = current.remoteDeviceID
-        callStatus = "Sending call request…"
         current.send(message)
-        waitForCallAnswer(messageID)
-    }
-
-    private func waitForCallAnswer(_ messageID: String) {
-        callTimeoutWorkItem?.cancel()
-        let timeout = DispatchWorkItem { [weak self] in
-            guard self?.callRequestID == messageID else { return }
-            self?.callRequestID = nil
-            self?.setTransientCallStatus("Android did not confirm the call request")
-        }
-        callTimeoutWorkItem = timeout
-        DispatchQueue.main.asyncAfter(deadline: .now() + 10, execute: timeout)
+        callDialer.requestSent(id: messageID, to: current.remoteDeviceID)
     }
 
     /// The same `calls.request` to exactly this phone: its session when connected, else its BLE link
@@ -1198,24 +1138,12 @@ final class PairingCoordinator: ObservableObject {
             setTransientCallStatus("\(displayName(phone)) is not connected")
             return
         }
-        callRequestID = messageID
-        callRequestPhone = phone
-        callStatus = "Sending call request…"
-        waitForCallAnswer(messageID)
+        callDialer.requestSent(id: messageID, to: phone)
     }
 
     /// A call request's answer, over the session (its envelope id) or the BLE link (`requestId`).
-    private func receiveCallAnswer(kind: String, requestID: String?, from phone: String) {
-        guard let requestID, requestID == callRequestID, phone == callRequestPhone else { return }
-        callRequestPhone = nil
-        callTimeoutWorkItem?.cancel()
-        callTimeoutWorkItem = nil
-        callRequestID = nil
-        switch kind {
-        case "calls.started": setTransientCallStatus("Call started on Android")
-        case "calls.confirmation_required": setTransientCallStatus("Confirm the call from the Android notification")
-        default: setTransientCallStatus("Android rejected the call request")
-        }
+    func receiveCallAnswer(kind: String, requestID: String?, from phone: String) {
+        callDialer.answered(kind: kind, requestID: requestID, from: phone)
     }
 
     /// Sends an answer/decline/hangup command for a call reported over the Telecom v2 channel.
@@ -1266,50 +1194,16 @@ final class PairingCoordinator: ObservableObject {
     }
 
     // Called from the incoming-call state machine in Calls.swift, hence not `private`.
-    func clearCallStatus() {
-        callTimeoutWorkItem?.cancel()
-        callTimeoutWorkItem = nil
-        callStatusClearWorkItem?.cancel()
-        callStatusClearWorkItem = nil
-        callRequestID = nil
-        callStatus = nil
-    }
+    func clearCallStatus() { callDialer.clear() }
 
-    @discardableResult
-    private func flushPendingCallIfPossible() -> Bool {
-        let isConnected: Bool
-        if case .connected = state { isConnected = true } else { isConnected = false }
-        guard let number = pendingCallNumber,
-              pendingPhoneCallCanDispatch(
-                isConnected: isConnected,
-                featureStateReceived: remoteFeatureStateReceived
-              ) else { return false }
-        pendingCallNumber = nil
-        pendingCallExpiryWorkItem?.cancel()
-        pendingCallExpiryWorkItem = nil
-        sendCall(number)
-        return true
-    }
+    private func flushPendingCallIfPossible() { callDialer.flush() }
 
-    private func clearPendingCall() {
-        pendingCallNumber = nil
-        pendingCallExpiryWorkItem?.cancel()
-        pendingCallExpiryWorkItem = nil
-    }
+    private func clearPendingCall() { callDialer.dropQueued() }
 
     // Called from updateRemoteCallFromTelecom in Calls.swift, hence not `private`.
-    func setTransientCallStatus(_ status: String) {
-        callStatusClearWorkItem?.cancel()
-        callStatus = status
-        let work = DispatchWorkItem { [weak self] in
-            self?.callStatus = nil
-            self?.callStatusClearWorkItem = nil
-        }
-        callStatusClearWorkItem = work
-        DispatchQueue.main.asyncAfter(deadline: .now() + 6, execute: work)
-    }
+    func setTransientCallStatus(_ status: String) { callDialer.showBriefly(status) }
 
-    private func featureEnabled(_ feature: BridgeyFeature, current: Session? = nil) -> Bool {
+    func featureEnabled(_ feature: BridgeyFeature, current: Session? = nil) -> Bool {
         let id = (current ?? activeSession)?.remoteDeviceID
         return settings.isEnabled(feature, for: id?.isEmpty == false ? id : nil)
     }
@@ -1420,7 +1314,7 @@ final class PairingCoordinator: ObservableObject {
     }
 
     /// Completes one send if `transition` still finds it pending; runs its completion once.
-    private func finishClipboardSend(
+    func finishClipboardSend(
         _ key: ClipboardSends.Key,
         success: Bool,
         status: String,
@@ -1471,55 +1365,18 @@ final class PairingCoordinator: ObservableObject {
             setTransientPingStatus("Ping could not be sent to \(name)")
             return
         }
-        pingStatusClearWorkItem?.cancel()
-        pingStatus = "Pinging \(name)…"
+        briefPing.hold("Pinging \(name)…")
         DispatchQueue.main.asyncAfter(deadline: .now() + 5) { [weak self] in
             guard let self, self.pings.timeOut(deviceID: deviceID, requestID: requestID) else { return }
             self.setTransientPingStatus("\(name) did not acknowledge the ping")
         }
     }
 
-    private func receivePingAcknowledgement(_ message: PairingMessage, in current: Session) {
-        guard let sender = peers.connectedDeviceID(of: current),
-              message.sessionId == current.id,
-              let requestID = message.messageId,
-              pings.acknowledge(requestID: requestID, from: sender) else { return }
-        setTransientPingStatus("Ping delivered to \(displayName(sender))")
-    }
-
-    private func receivePing(_ message: PairingMessage, in current: Session) throws {
-        guard featureEnabled(.ping, current: current) else {
-            sendFeatureState()
-            return
-        }
-        guard peers.connectedDeviceID(of: current) != nil,
-              message.sessionId == current.id,
-              let messageID = message.messageId,
-              let plaintext = openPayload(message, id: messageID, in: current),
-              let payload = try? JSONDecoder().decode(PingPayload.self, from: plaintext),
-              payload.version == 1 else { throw PairingError.invalidMessage }
-        NSSound(named: NSSound.Name("Glass"))?.play()
-        setTransientPingStatus("Ping from \(current.peerName)")
-        current.send(PairingMessage(kind: "ping.ack", sessionId: current.id, messageId: messageID))
-        NSLog("PLUGIN ping received")
-    }
-
-    private func setTransientPingStatus(_ value: String) {
-        pingStatusClearWorkItem?.cancel()
-        pingStatus = value
-        let work = DispatchWorkItem { [weak self] in
-            self?.pingStatus = nil
-            self?.pingStatusClearWorkItem = nil
-        }
-        pingStatusClearWorkItem = work
-        DispatchQueue.main.asyncAfter(deadline: .now() + 6, execute: work)
-    }
+    private func setTransientPingStatus(_ value: String) { briefPing.show(value, for: 6) }
 
     private func clearPingStatus() {
         pings.reset()
-        pingStatusClearWorkItem?.cancel()
-        pingStatusClearWorkItem = nil
-        pingStatus = nil
+        briefPing.clear()
     }
 
     /// MD-7: one quick-action message on exactly `deviceID`'s session (handoff links), never the
@@ -1833,17 +1690,6 @@ final class PairingCoordinator: ObservableObject {
         return send(to: deviceID, kind: kind, payload: payload, deliveryClass: .smallControl)
     }
 
-    private func receiveFindCommand(_ message: PairingMessage, in current: Session, start: Bool) throws {
-        if start && !featureEnabled(.findDevice, current: current) { return }
-        guard let sender = peers.connectedDeviceID(of: current),
-              message.sessionId == current.id,
-              let messageID = message.messageId,
-              let plaintext = openPayload(message, id: messageID, in: current),
-              let payload = try? JSONDecoder().decode(FindDevicePayload.self, from: plaintext),
-              payload.alertId == "active" else { throw PairingError.invalidMessage }
-        handleFindCommand(from: sender, start: start)
-    }
-
     /// find.start / find.stop from `sender`, over its session or its BLE link.
     private func handleFindCommand(from sender: String, start: Bool) {
         if start && !settings.isEnabled(.findDevice, for: sender) { return }
@@ -1858,20 +1704,6 @@ final class PairingCoordinator: ObservableObject {
             sendFindCommand(kind: "find.stopped", to: sender)
         }
         NSLog("PLUGIN find-device %@", start ? "started" : "stopped")
-    }
-
-    private func receiveFindAcknowledgement(
-        _ message: PairingMessage,
-        in current: Session,
-        started: Bool
-    ) throws {
-        guard let sender = peers.connectedDeviceID(of: current),
-              message.sessionId == current.id,
-              let messageID = message.messageId,
-              let plaintext = openPayload(message, id: messageID, in: current),
-              let payload = try? JSONDecoder().decode(FindDevicePayload.self, from: plaintext),
-              payload.alertId == "active" else { throw PairingError.invalidMessage }
-        find.remoteReported(sender, ringing: started)
     }
 
     /// MD-3: a device's session ended - drop only that device's Ping and Find state.
@@ -1929,7 +1761,7 @@ final class PairingCoordinator: ObservableObject {
         .findDevice: .findDevice,
     ]
 
-    private func displayName(_ deviceID: String) -> String {
+    func displayName(_ deviceID: String) -> String {
         device(deviceID)?.name ?? "The device"
     }
 
@@ -2044,13 +1876,13 @@ final class PairingCoordinator: ObservableObject {
         NSWorkspace.shared.activateFileViewerSelecting([directory])
     }
 
-    private func noteClipboardArrival(from deviceID: String) {
+    func noteClipboardArrival(from deviceID: String) {
         clipboardArrival = ClipboardArrival(count: (clipboardArrival?.count ?? 0) + 1, deviceName: displayName(deviceID))
     }
 
     /// M1: a received file is announced with a notification (Show in Finder / Open) instead of
     /// opening Finder and taking focus.
-    private func notifyReceivedFile(_ url: URL, from deviceID: String) {
+    func notifyReceivedFile(_ url: URL, from deviceID: String) {
         guard let file = ReceivedFilesBatch.File(url) else { return }
         // One batch while the phone is still sending: a file that finishes with more of the same
         // device's files in flight keeps the batch open for the next one.
@@ -2242,6 +2074,33 @@ final class PairingCoordinator: ObservableObject {
         }
     }
 
+    /// Streams `transfer` on a background queue; `completion` gets files.complete (or why it failed) on the main actor.
+    func streamFile(
+        _ transfer: OutgoingFileTransfer,
+        through session: Session,
+        peerName: String,
+        status: @escaping @MainActor (String) -> Void,
+        completion: @escaping @MainActor (Result<PairingMessage, Error>) -> Void
+    ) {
+        // sendAndWait is the one Session call that is safe off the main thread (it only hands bytes to TLS).
+        nonisolated(unsafe) let session = session
+        DispatchQueue.global(qos: .userInitiated).async {
+            do {
+                let message = try transfer.stream(
+                    sessionID: session.id,
+                    transmit: { session.sendAndWait($0) },
+                    progress: { detail in
+                        DispatchQueue.main.async { status(FileTransferText.sending(transfer.displayName, to: peerName, progress: detail)) }
+                    }
+                )
+                DispatchQueue.main.async { status(FileTransferText.verifying(transfer.displayName, on: peerName)) }
+                DispatchQueue.main.async { completion(.success(message)) }
+            } catch {
+                DispatchQueue.main.async { completion(.failure(error)) }
+            }
+        }
+    }
+
     private func startPreparingFile(_ url: URL, to deviceID: String, folder: String? = nil, folderBatch: String? = nil) {
         let peerName = displayName(deviceID)
         let preparationID = UUID()
@@ -2311,7 +2170,7 @@ final class PairingCoordinator: ObservableObject {
     }
 
     /// Cancels one transfer: only its own peer is told, nothing else is touched.
-    private func cancelFileTransfer(_ key: FileTransferKey) {
+    func cancelFileTransfer(_ key: FileTransferKey) {
         markTransferCancelled(key)
         if let session = peers.connectedSession(for: key.deviceID) {
             session.send(PairingMessage(kind: "files.cancel", sessionId: session.id, transferId: key.transferID))
@@ -2396,16 +2255,9 @@ final class PairingCoordinator: ObservableObject {
     /// PROD-30: a send to `deviceID` failed. The device's card says why and a notification says it
     /// wherever the send started (the notch says nothing about a failure). A burst - a folder the
     /// peer refuses file by file - replaces one notification and plays its sound once.
-    private func fileSendFailed(_ text: String, to deviceID: String) {
+    func fileSendFailed(_ text: String, to deviceID: String) {
         fileTransferStatus = text
-        fileSendFailure = FileSendFailure(deviceID: deviceID, text: text)
-        fileSendFailureClearWorkItem?.cancel()
-        let work = DispatchWorkItem { [weak self] in
-            self?.fileSendFailure = nil
-            self?.fileSendFailureClearWorkItem = nil
-        }
-        fileSendFailureClearWorkItem = work
-        DispatchQueue.main.asyncAfter(deadline: .now() + 12, execute: work)
+        briefFileFailure.show(FileSendFailure(deviceID: deviceID, text: text), for: 12)
         diagnostics.record(category: "transfer", event: "send_failed")
         let now = ProcessInfo.processInfo.systemUptime
         let quiet = lastFileSendFailureAlert[deviceID].map { now - $0 < 10 } ?? false
@@ -2778,7 +2630,7 @@ final class PairingCoordinator: ObservableObject {
 
     /// BRIDGEY KVM KEYBOARD V1 (switch shortcut): Command+K while the Screen Share window is key asks
     /// Android to toggle its active keyboard to/from "Bridgey KVM Keyboard" - see
-    /// PairingCoordinator.receiveSwitchKeyboard / KvmKeyboardSwitcher.kt for what happens on the phone.
+    /// PairingCoordinator.registerMacCommandRoutes (kvm.switchKeyboard) / KvmKeyboardSwitcher.kt for what happens on the phone.
     /// No feature-negotiation gate (unlike Remote Screen Share): a peer that doesn't understand this
     /// command kind just ignores it, same fallback every other unrecognized `kind` already gets.
     private func sendSwitchKeyboard() {
@@ -2789,7 +2641,7 @@ final class PairingCoordinator: ObservableObject {
         NSLog("KVM switchKeyboard request sent to Android")
     }
 
-    private func beginFileTransferUI() {
+    func beginFileTransferUI() {
         // Update state only — do not force the transfer window to the front. Progress is
         // reachable from the menu bar (icon reflects an active transfer; the panel's
         // "N transfers" button opens the window on demand) instead of interrupting the user
@@ -2975,9 +2827,9 @@ final class PairingCoordinator: ObservableObject {
     // session, never routed to by any feature. Read-only access to identity and trust, on the main thread.
     private var bleCentral: BleCentral?
     /// P5: phones whose media state was applied over their TCP session (MD-10 source + media offered).
-    private var mediaFlowedOverTCP: Set<String> = []
+    var mediaFlowedOverTCP: Set<String> = []
     /// P5: the phone whose player is kept over its BLE link while its TCP session is gone (at most one).
-    private var mediaHeldOverBle: String?
+    var mediaHeldOverBle: String?
     /// P5: devices with an authenticated BLE link (for the device list; one entry per device).
     @Published private(set) var bleLinkedDeviceIDs: Set<String> = []
     /// P5: the held phone whose link dropped with no session either: its player stays (unreachable)
@@ -3119,7 +2971,7 @@ final class PairingCoordinator: ObservableObject {
 
     /// Something arrived over this peer's TCP session, a new session started, the link that showed it
     /// dead is gone, or the peer is forgotten: its session is no longer suspect.
-    private func sessionNoLongerSuspect(_ deviceID: String) { sessionSuspect.remove(deviceID) }
+    func sessionNoLongerSuspect(_ deviceID: String) { sessionSuspect.remove(deviceID) }
 
     /// Read once at launch, like the flag itself (shows the Diagnostics test button).
     var bleTransportRunning: Bool { settings.bleTransportEnabled }
@@ -3408,7 +3260,7 @@ final class PairingCoordinator: ObservableObject {
     }
 
     /// The first media state on a session (sent by the phone after it connects; not a reply to a request).
-    private func recordFirstMediaState(sender: String, in current: Session) {
+    func recordFirstMediaState(sender: String, in current: Session) {
         guard !current.resyncVerified.contains("media") else { return }
         current.resyncVerified.insert("media")
         diagnostics.record(category: "feature", event: "first_state_received", outcome: "media", peer: sender,
@@ -3903,6 +3755,114 @@ final class PairingCoordinator: ObservableObject {
         "media.remote.state", "media.remote.action.ack",
     ]
 
+    /// UP-3: the one router the received feature messages go through first (core/messaging/macos/FeatureRouter.swift).
+    private lazy var featureRouter = makeFeatureRouter()
+
+    /// The kinds the router owns. A handler throws `PairingError.invalidMessage` for a payload it cannot use, as the
+    /// cases here did; the message is then dropped and counted, the session stays (docs/protocol.md, "A message that fails its checks").
+    private func makeFeatureRouter() -> FeatureRouter<Session> {
+        let router = FeatureRouter<Session>(
+            sessionID: { $0.id },
+            connectedSender: { [weak self] in self?.peers.connectedDeviceID(of: $0) },
+            acceptMessageID: { $0.acceptMessageID($1) })
+
+        router.register("ping.request",
+                        gate: { [weak self] session in
+                            guard let self else { return false }
+                            if featureEnabled(.ping, current: session) { return true }
+                            sendFeatureState()
+                            return false
+                        }) { [weak self] inbound in
+            guard let self,
+                  let ping = try? JSONDecoder().decode(PingPayload.self, from: inbound.payload),
+                  ping.version == 1 else { throw PairingError.invalidMessage }
+            NSSound(named: NSSound.Name("Glass"))?.play()
+            setTransientPingStatus("Ping from \(inbound.session.peerName)")
+            inbound.session.send(PairingMessage(kind: "ping.ack", sessionId: inbound.session.id,
+                                                messageId: inbound.message.messageId))
+            NSLog("PLUGIN ping received")
+        }
+        router.register("ping.ack", delivery: .signal) { [weak self] inbound in
+            guard let self, let requestID = inbound.message.messageId,
+                  pings.acknowledge(requestID: requestID, from: inbound.sender) else { return }
+            setTransientPingStatus("Ping delivered to \(displayName(inbound.sender))")
+        }
+
+        router.register("find.start",
+                        gate: { [weak self] in self?.featureEnabled(.findDevice, current: $0) ?? false }) { [weak self] inbound in
+            try self?.handleFind(inbound, start: true)
+        }
+        router.register("find.stop") { [weak self] inbound in try self?.handleFind(inbound, start: false) }
+        router.register("find.started") { [weak self] inbound in
+            try self?.findAcknowledged(inbound, ringing: true)
+        }
+        router.register("find.stopped") { [weak self] inbound in
+            try self?.findAcknowledged(inbound, ringing: false)
+        }
+
+        router.register("battery.update",
+                        gate: { [weak self] in self?.featureEnabled(.battery, current: $0) ?? false }) { [weak self] inbound in
+            guard let battery = try? JSONDecoder().decode(BatteryPayload.self, from: inbound.payload),
+                  (0...100).contains(battery.level) else { throw PairingError.invalidMessage }
+            self?.telemetry.update(inbound.sender) {
+                $0.battery = RemoteBatteryStatus(level: battery.level, isCharging: battery.isCharging)
+            }
+            NSLog("PLUGIN battery received level=%d charging=%@", battery.level, String(battery.isCharging))
+        }
+        // Not gated by one telemetry feature: each field block checks its own toggle (MD-4c: values belong to the sender).
+        router.register("telemetry.update") { [weak self] inbound in
+            guard let self,
+                  let telemetry = try? JSONDecoder().decode(TelemetryPayload.self, from: inbound.payload),
+                  applyTelemetryUpdate(telemetry, from: inbound.sender,
+                                       enabled: { self.featureEnabled($0, current: inbound.session) }) else {
+                throw PairingError.invalidMessage
+            }
+        }
+        router.register("telemetry.subscribe", delivery: .signal) { [weak self] in self?.telemetrySubscribed(by: $0.sender) }
+        router.register("telemetry.unsubscribe", delivery: .signal) { [weak self] in self?.telemetryUnsubscribed(by: $0.sender) }
+
+        // MD-9: each phone mirrors its notifications to one Mac it chooses; this Mac shows them from any connected
+        // phone that may mirror here (the gate), whatever it routes to. The sender is the authenticated session's.
+        let mirrorsHere: (Session) -> Bool = { [weak self] in self?.notificationSender($0) != nil }
+        router.register("notifications.post", gate: mirrorsHere) { [weak self] inbound in
+            guard let notification = RemoteNotificationPayload.parse(inbound.payload) else { throw PairingError.invalidMessage }
+            self?.receiveRemoteNotificationPost(notification, deviceID: inbound.sender)
+        }
+        router.register("notifications.remove", gate: mirrorsHere) { [weak self] inbound in
+            guard let reference = NotificationReferencePayload.parse(inbound.payload) else { throw PairingError.invalidMessage }
+            self?.receiveRemoteNotificationRemoval(reference.notificationId, deviceID: inbound.sender)
+        }
+        router.register("notifications.sync", gate: mirrorsHere) { [weak self] inbound in
+            guard let self,
+                  let sync = try? JSONDecoder().decode(NotificationSyncPayload.self, from: inbound.payload),
+                  isValidNotificationSyncPayload(sync) else { throw PairingError.invalidMessage }
+            // Identity and cleanup stay scoped to the authenticated sender: an empty sync (the phone moved its
+            // notifications to another Mac) removes only this phone's copies.
+            guard let snapshot = notificationSyncAssembler.add(sync, deviceID: inbound.sender) else { return }
+            applyNotificationEvent(.snapshot(deviceID: inbound.sender, notificationIDs: snapshot))
+            // The projection follows: whatever NC still has of this phone and the domain does not show goes.
+            clearDeliveredRemoteNotifications(reason: "sync") { $0 == inbound.sender }
+            recordResyncVerified("notifications", sender: inbound.sender, in: inbound.session)
+        }
+        registerFileRoutes(on: router)
+        registerClipboardRoutes(on: router)
+        registerCallRoutes(on: router)
+        registerMediaRoutes(on: router)
+        return router
+    }
+
+    private func handleFind(_ inbound: FeatureRouter<Session>.Inbound, start: Bool) throws {
+        guard let find = try? JSONDecoder().decode(FindDevicePayload.self, from: inbound.payload),
+              find.alertId == "active" else { throw PairingError.invalidMessage }
+        handleFindCommand(from: inbound.sender, start: start)
+    }
+
+    private func findAcknowledged(_ inbound: FeatureRouter<Session>.Inbound, ringing: Bool) throws {
+        guard let reported = try? JSONDecoder().decode(FindDevicePayload.self, from: inbound.payload),
+              reported.alertId == "active" else { throw PairingError.invalidMessage }
+        find.remoteReported(inbound.sender, ringing: ringing)
+    }
+
     // The one place a received feature payload is opened (the TLS session protects it). Session and state checks stay with the caller.
 
     /// Accepts the message id once (replay) and returns the payload; nil for a replayed id or a payload that is not valid base64.
@@ -3938,6 +3898,14 @@ final class PairingCoordinator: ObservableObject {
             return
         }
         do {
+            // UP-3: the kinds the router owns (`featureRouter.kinds`) are checked and handled there.
+            switch try featureRouter.dispatch(message, in: current) {
+            case .notMine: break
+            case .handled, .dropped: return
+            case .invalid(let reason):
+                messageDropped(in: current, outcome: reason)
+                return
+            }
             switch message.kind {
             case "quick.request", "quick.result":
                 receiveQuickPayload(message, current: current)
@@ -3952,19 +3920,28 @@ final class PairingCoordinator: ObservableObject {
                 guard message.sessionId == current.id, peers.phase(of: current) == .connected else { return }
                 peerForgotThisMac(current)
             case "features.update":
+                // A repeat, a stray or an unconnected one is ignored like any other kind.
                 guard peers.phase(of: current) == .connected,
                       message.sessionId == current.id,
                       let messageID = message.messageId,
-                      let plaintext = openPayload(message, id: messageID, in: current),
-                      let payload = try? JSONDecoder().decode(FeatureStatePayload.self, from: plaintext),
-                      payload.version == 1,
-                      BridgeyFeature.allCases.filter(featureEnabledByLegacyPeer).allSatisfy({ payload.features[$0.rawValue] != nil }) else {
-                    throw PairingError.invalidMessage
+                      current.acceptMessageID(messageID) else { return }
+                // Negotiation is the one message a session cannot do without: a broken one ends the session, a
+                // newer version is ignored (FeatureStateMessage, docs/protocol.md).
+                let capabilities: [String: Bool]
+                switch openPlainPayload(message).map(FeatureStateMessage.parse) ?? .broken {
+                case .valid(let parsed):
+                    // Core: every session keeps its own real negotiated capabilities.
+                    capabilities = parsed
+                case .unknownVersion:
+                    diagnostics.record(category: "protocol", event: "features_update_ignored", outcome: "unknown_version")
+                    return
+                case .broken:
+                    NSLog("PROTOCOL broken features.update from peer=%@, closing that session", String(current.remoteDeviceID.prefix(8)))
+                    if current.closeReason == nil { current.closeReason = .protocolError }
+                    current.close()
+                    diagnostics.record(category: "protocol", event: "negotiation_invalid", outcome: "session_closed")
+                    return
                 }
-                // Core: every session keeps its own real negotiated capabilities.
-                let capabilities = Dictionary(uniqueKeysWithValues: BridgeyFeature.allCases.map {
-                    ($0.rawValue, payload.features[$0.rawValue] ?? false)
-                })
                 let previousCapabilities = peers.capabilities(for: current.remoteDeviceID)
                 peers.setCapabilities(capabilities, for: current)
                 // BLE CONTROL PLANE: capabilities exist only with a session; remember them for the phone's
@@ -4016,432 +3993,30 @@ final class PairingCoordinator: ObservableObject {
                 receivePhoneApps(message, current: current)
             case "screenshare.remoteStartResult":
                 NSLog("REMOTE_START result from Android: %@", message.status ?? "unknown")
-            case "ping.request":
-                try receivePing(message, in: current)
-            case "ping.ack":
-                receivePingAcknowledgement(message, in: current)
-            case "clipboard.update", "clipboard.rich":
-                // MD-5: accepted from any connected peer the clipboard is offered with (direction and
-                // its own grant, checked below); the sender is the session it arrived on, never the
-                // routed peer. Unauthenticated sessions get no clipboard.rejected reply.
-                guard let senderID = peers.connectedDeviceID(of: current),
-                      message.sessionId == current.id,
-                      let messageID = message.messageId else {
-                    throw PairingError.invalidMessage
-                }
-                let senderAccepted = device(senderID).map {
-                    ClipboardReceiveAction.acceptsSender($0.profile, receiver: localProfile)
-                } ?? false
-                guard senderAccepted, featureEnabled(.clipboard, current: current) else {
-                    current.send(PairingMessage(
-                        kind: "clipboard.rejected",
-                        sessionId: current.id,
-                        messageId: messageID
-                    ))
-                    sendFeatureState()
-                    return
-                }
-                // A retransmission (the sender retried before our ack arrived) is acknowledged again,
-                // not applied twice and not treated as a protocol error.
-                guard ClipboardReceiveAction.forMessage(isNewMessageID: current.acceptMessageID(messageID)) == .apply else {
-                    current.send(PairingMessage(kind: "clipboard.ack", sessionId: current.id, messageId: messageID))
-                    return
-                }
-                guard let plaintext = openPlainPayload(message) else {
-                    throw PairingError.invalidMessage
-                }
-                let text: String
-                let html: String?
-                if message.kind == "clipboard.rich" {
-                    guard let payload = try? JSONDecoder().decode(RichClipboardContent.self, from: plaintext),
-                          let content = payload.validated() else { throw PairingError.invalidMessage }
-                    text = content.text
-                    html = content.html
-                } else {
-                    guard let decoded = String(data: plaintext, encoding: .utf8),
-                          clipboardTextFits(decoded) else { throw PairingError.invalidMessage }
-                    text = decoded
-                    html = nil
-                }
-                NSPasteboard.general.clearContents()
-                NSPasteboard.general.setString(text, forType: .string)
-                if let html { NSPasteboard.general.setData(Data(html.utf8), forType: .html) }
-                diagnostics.record(category: "clipboard", event: html == nil ? "text_received" : "rich_received")
-                NSLog("PLUGIN clipboard received")
-                noteClipboardArrival(from: senderID)
-                current.send(PairingMessage(kind: "clipboard.ack", sessionId: current.id, messageId: messageID))
-            case "clipboard.ack":
-                guard let sender = peers.connectedDeviceID(of: current), let messageID = message.messageId else { return }
-                finishClipboardSend(ClipboardSends.Key(deviceID: sender, messageID: messageID), success: true,
-                                    status: "Delivered to \(displayName(sender))") {
-                    $0.acknowledge(messageID: messageID, from: sender)
-                }
-                NSLog("PLUGIN clipboard acknowledged")
-            case "clipboard.rejected":
-                guard let sender = peers.connectedDeviceID(of: current), let messageID = message.messageId else { return }
-                finishClipboardSend(ClipboardSends.Key(deviceID: sender, messageID: messageID), success: false,
-                                    status: "Clipboard is turned off on \(displayName(sender))") {
-                    $0.reject(messageID: messageID, from: sender)
-                }
-            case "find.start":
-                try receiveFindCommand(message, in: current, start: true)
-            case "find.stop":
-                try receiveFindCommand(message, in: current, start: false)
-            case "find.started":
-                try receiveFindAcknowledgement(message, in: current, started: true)
-            case "find.stopped":
-                try receiveFindAcknowledgement(message, in: current, started: false)
-            case "battery.update":
-                guard featureEnabled(.battery, current: current) else { return }
-                guard let sender = peers.connectedDeviceID(of: current),
-                      message.sessionId == current.id,
-                      let messageID = message.messageId,
-                      let plaintext = openPayload(message, id: messageID, in: current),
-                      let payload = try? JSONDecoder().decode(BatteryPayload.self, from: plaintext),
-                      (0...100).contains(payload.level) else {
-                    throw PairingError.invalidMessage
-                }
-                telemetry.update(sender) { $0.battery = RemoteBatteryStatus(level: payload.level, isCharging: payload.isCharging) }
-                NSLog("PLUGIN battery received level=%d charging=%@", payload.level, String(payload.isCharging))
-            case "telemetry.update":
-                // Not gated by a single telemetry feature here - each field block below
-                // independently checks its own Settings toggle. MD-4c: values belong to the sender.
-                guard let sender = peers.connectedDeviceID(of: current),
-                      message.sessionId == current.id,
-                      let messageID = message.messageId,
-                      let plaintext = openPayload(message, id: messageID, in: current),
-                      let payload = try? JSONDecoder().decode(TelemetryPayload.self, from: plaintext) else {
-                    throw PairingError.invalidMessage
-                }
-                guard applyTelemetryUpdate(payload, from: sender, enabled: { featureEnabled($0, current: current) }) else {
-                    throw PairingError.invalidMessage
-                }
-            case "telemetry.subscribe":
-                guard let sender = peers.connectedDeviceID(of: current), message.sessionId == current.id else { return }
-                telemetrySubscribed(by: sender)
-            case "telemetry.unsubscribe":
-                guard let sender = peers.connectedDeviceID(of: current), message.sessionId == current.id else { return }
-                telemetryUnsubscribed(by: sender)
-            case "notifications.post":
-                guard let sender = notificationSender(current) else { return }
-                guard message.sessionId == current.id,
-                      let messageID = message.messageId,
-                      let plaintext = openPayload(message, id: messageID, in: current),
-                      let payload = RemoteNotificationPayload.parse(plaintext) else {
-                    throw PairingError.invalidMessage
-                }
-                receiveRemoteNotificationPost(payload, deviceID: sender)
-            case "notifications.remove":
-                guard let sender = notificationSender(current),
-                      let reference = try receiveNotificationReference(message, in: current) else { return }
-                receiveRemoteNotificationRemoval(reference.notificationId, deviceID: sender)
-            case "notifications.sync":
-                guard let sender = notificationSender(current) else { return }
-                guard message.sessionId == current.id,
-                      let messageID = message.messageId,
-                      let plaintext = openPayload(message, id: messageID, in: current),
-                      let payload = try? JSONDecoder().decode(NotificationSyncPayload.self, from: plaintext),
-                      isValidNotificationSyncPayload(payload) else {
-                    throw PairingError.invalidMessage
-                }
-                // Identity and cleanup stay scoped to the authenticated sender: an empty sync (the
-                // phone moved its notifications to another Mac) removes only this phone's copies.
-                if let snapshot = notificationSyncAssembler.add(payload, deviceID: sender) {
-                    applyNotificationEvent(.snapshot(deviceID: sender, notificationIDs: snapshot))
-                    // The projection follows: whatever NC still has of this phone and the domain does not show goes.
-                    clearDeliveredRemoteNotifications(reason: "sync") { $0 == sender }
-                    recordResyncVerified("notifications", sender: sender, in: current)
-                }
-            case "calls.started", "calls.confirmation_required", "calls.rejected":
-                receiveCallAnswer(kind: message.kind, requestID: message.messageId, from: current.remoteDeviceID)
-            case "calls.state":
-                guard featureEnabled(.calls, current: current) else { return }
-                guard case .connected = state,
-                      message.sessionId == current.id,
-                      let messageID = message.messageId,
-                      let plaintext = openPayload(message, id: messageID, in: current),
-                      let payload = try? JSONDecoder().decode(CallStatePayload.self, from: plaintext),
-                      payload.version == 1,
-                      UUID(uuidString: payload.callId) != nil,
-                      isKnownRemoteCallState(payload.state),
-                      payload.callerName.utf8.count <= 128,
-                      payload.callerNumber.utf8.count <= 64 else {
-                    throw PairingError.invalidMessage
-                }
-                updateRemoteCallFromTelecom(payload, deviceID: current.remoteDeviceID)
-            case "calls.action.ack":
-                guard case .connected = state,
-                      message.sessionId == current.id,
-                      let messageID = message.messageId,
-                      let plaintext = openPayload(message, id: messageID, in: current),
-                      let payload = try? JSONDecoder().decode(CallActionAckPayload.self, from: plaintext),
-                      payload.version == 1 else {
-                    throw PairingError.invalidMessage
-                }
-                // Only surface a failure for the call currently displayed; an ack for a call
-                // that already ended or was replaced is a normal race, not worth reporting.
-                if !payload.accepted, remoteCall?.notificationID == payload.callId {
-                    setTransientCallStatus("Android could not \(payload.action) the call")
-                }
-            case "media.remote.state":
-                guard let sender = mediaRemoteSender(current) else { return }
-                guard message.sessionId == current.id,
-                      let messageID = message.messageId,
-                      let plaintext = openPayload(message, id: messageID, in: current),
-                      let payload = MediaRemoteStatePayload.parse(plaintext) else {
-                    throw PairingError.invalidMessage
-                }
-                sessionNoLongerSuspect(sender) // something arrived over this TCP session: it reaches the phone
-                if mediaRemote.receive(payload, from: sender) {
-                    mediaFlowedOverTCP.insert(sender)
-                    mediaHeldOverBle = nil // TCP media again (this phone back, or another phone took over)
-                }
-                recordFirstMediaState(sender: sender, in: current)
-            case "media.remote.action.ack":
-                guard let sender = mediaRemoteSender(current), sender == mediaRemote.deviceID else { return }
-                guard message.sessionId == current.id,
-                      let messageID = message.messageId,
-                      let plaintext = openPayload(message, id: messageID, in: current),
-                      let payload = MediaRemoteActionAckPayload.parse(plaintext) else {
-                    throw PairingError.invalidMessage
-                }
-                mediaRemote.receiveAck(payload)
             case "video.offer", "video.accept", "video.reject", "video.stop",
                  "input.offer", "input.accept", "input.reject", "input.stop":
                 receiveVideoChannelMessage(message, current: current)
-            // MD-6: files.* is accepted from any connected peer and every transfer belongs to the
-            // authenticated sender: it is looked up as (sender deviceId, transferId), never by
-            // transferId alone and never via the routed peer.
-            case "files.offer":
-                guard let senderID = peers.connectedDeviceID(of: current),
-                      message.sessionId == current.id,
-                      let messageID = message.messageId,
-                      let plaintext = openPayload(message, id: messageID, in: current),
-                      let offer = try? JSONDecoder().decode(FileOfferPayload.self, from: plaintext),
-                      UUID(uuidString: offer.transferId) != nil,
-                      !offer.name.isEmpty,
-                      offer.size >= 0,
-                      offer.size <= 10 * 1024 * 1024 * 1024,
-                      Data(base64Encoded: offer.sha256)?.count == 32 else {
-                    throw PairingError.invalidMessage
-                }
-                // A files.offer carrying an assetKey is a Photo Sync send: gated by its own
-                // feature flag and routed to the dedicated sync folder instead of the general
-                // receive folder, with a dedup check against that folder's sync index.
-                let requiredFeature: BridgeyFeature = offer.assetKey != nil ? .photoSync : .files
-                // Mac <-> Mac transfers additionally need this Mac's opt-in (off by default).
-                let senderAllowed = device(senderID).map {
-                    FileTransferPolicy.allows(local: localProfile.platform, peer: $0.platform, macToMacEnabled: settings.macToMacFilesEnabled)
-                } ?? false
-                guard senderAllowed, featureEnabled(requiredFeature, current: current) else {
-                    current.send(PairingMessage(
-                        kind: "files.rejected",
-                        sessionId: current.id,
-                        transferId: offer.transferId
-                    ))
-                    sendFeatureState()
-                    return
-                }
-                let key = FileTransferKey(deviceID: senderID, transferID: offer.transferId)
-                guard !incomingFiles.contains(key) else { throw PairingError.invalidMessage }
-                let directoryAccess = offer.assetKey != nil ? settings.syncDirectoryAccess() : settings.receiveDirectoryAccess()
-                if let assetKey = offer.assetKey, settings.isAssetSynced(assetKey, directory: directoryAccess.url) {
-                    current.send(PairingMessage(
-                        kind: "files.rejected",
-                        sessionId: current.id,
-                        transferId: offer.transferId
-                    ))
-                    return
-                }
-                let transfer = try IncomingFileTransfer(offer: offer, directoryAccess: directoryAccess, origin: displayName(senderID))
-                incomingFiles.insert(transfer, for: key)
-                if let assetKey = offer.assetKey {
-                    incomingSyncAssets[key] = (assetKey, offer.mimeType.hasPrefix("video/"))
-                }
-                beginFileTransferUI()
-                let status = FileTransferText.receiving(transfer.displayName, from: displayName(senderID), progress: transfer.progressStatus(force: true)!)
-                fileTransferStatus = status
-                updateFileTransfer(key, name: transfer.displayName, status: status, active: true, outgoing: false)
-                current.send(PairingMessage(
-                    kind: "files.accept",
-                    sessionId: current.id,
-                    transferId: offer.transferId
-                ))
-                NSLog("PLUGIN file accepted name=%@ size=%lld from=%@", transfer.displayName, offer.size, String(senderID.prefix(8)))
-            case "files.chunk":
-                guard let senderID = peers.connectedDeviceID(of: current) else { throw PairingError.invalidMessage }
-                if let transferID = message.transferId {
-                    let key = FileTransferKey(deviceID: senderID, transferID: transferID)
-                    if !incomingFiles.contains(key), cancelledFileTransfers.contains(key) { return }
-                }
-                guard message.sessionId == current.id,
-                      let messageID = message.messageId,
-                      current.acceptMessageID(messageID),
-                      let transferID = message.transferId,
-                      let sequence = message.sequence,
-                      let transfer = incomingFiles[FileTransferKey(deviceID: senderID, transferID: transferID)],
-                      let chunk = openPlainPayload(message) else {
-                    throw PairingError.invalidMessage
-                }
-                try transfer.append(chunk, sequence: sequence)
-                // Cumulative files.chunk.ack (files.v1 flow control): a Mac sender keeps at most 64
-                // chunks unacknowledged. Android senders ignore it.
-                current.send(PairingMessage(
-                    kind: "files.chunk.ack",
-                    sessionId: current.id,
-                    transferId: transferID,
-                    sequence: sequence
-                ))
-                if let progress = transfer.progressStatus() {
-                    let key = FileTransferKey(deviceID: senderID, transferID: transferID)
-                    let status = FileTransferText.receiving(transfer.displayName, from: displayName(senderID), progress: progress)
-                    fileTransferStatus = status
-                    updateFileTransfer(key, name: transfer.displayName, status: status, active: true, outgoing: false)
-                }
-            case "files.complete":
-                guard let senderID = peers.connectedDeviceID(of: current),
-                      message.sessionId == current.id,
-                      let messageID = message.messageId,
-                      let plaintext = openPayload(message, id: messageID, in: current),
-                      let completion = try? JSONDecoder().decode(FileCompletePayload.self, from: plaintext) else {
-                    throw PairingError.invalidMessage
-                }
-                let key = FileTransferKey(deviceID: senderID, transferID: completion.transferId)
-                guard let transfer = incomingFiles.remove(key) else {
-                    if cancelledFileTransfers.contains(key) { return }
-                    throw PairingError.invalidMessage
-                }
-                let syncAsset = incomingSyncAssets.removeValue(forKey: key)
-                do {
-                    let destination = try transfer.finish(expectedHash: completion.sha256)
-                    if let syncAsset {
-                        settings.markAssetSynced(syncAsset.assetKey, directory: destination.deletingLastPathComponent())
-                        let destinationMode = settings.syncDestination
-                        if destinationMode.savesToPhotosLibrary {
-                            PhotosImport.importAsset(at: destination, isVideo: syncAsset.isVideo) { success in
-                                if !success {
-                                    NSLog("PLUGIN photo sync: %@ was not added to Photos", destination.lastPathComponent)
-                                } else if !destinationMode.savesToFolder {
-                                    try? FileManager.default.removeItem(at: destination)
-                                }
-                            }
-                        }
-                    }
-                    let folder = destination.deletingLastPathComponent().path
-                    let status = FileTransferText.received(transfer.displayName, from: displayName(senderID), folder: folder)
-                    fileTransferStatus = status
-                    updateFileTransfer(key, name: transfer.displayName, status: status, active: false, outgoing: false)
-                    current.send(PairingMessage(
-                        kind: "files.complete.ack",
-                        sessionId: current.id,
-                        transferId: completion.transferId
-                    ))
-                    if syncAsset == nil { notifyReceivedFile(destination, from: senderID) }
-                    NSLog("PLUGIN file received name=%@ from=%@", transfer.displayName, String(senderID.prefix(8)))
-                } catch {
-                    transfer.cancel()
-                    fileTransferStatus = "File verification failed"
-                    markFileTransferFinished(key, status: "File verification failed")
-                    throw error
-                }
-            case "files.accept":
-                guard let senderID = peers.connectedDeviceID(of: current) else { throw PairingError.invalidMessage }
-                if let transferID = message.transferId {
-                    let key = FileTransferKey(deviceID: senderID, transferID: transferID)
-                    if !outgoingFiles.contains(key), cancelledFileTransfers.contains(key) { return }
-                }
-                guard message.sessionId == current.id,
-                      let transferID = message.transferId,
-                      let transfer = outgoingFiles[FileTransferKey(deviceID: senderID, transferID: transferID)],
-                      transfer.beginSending() else {
-                    throw PairingError.invalidMessage
-                }
-                let key = FileTransferKey(deviceID: senderID, transferID: transferID)
-                let peerName = displayName(senderID)
-                updateFileTransfer(key, name: transfer.displayName, status: FileTransferText.sending(transfer.displayName, to: peerName), active: true, outgoing: true)
-                transfer.send(
-                    through: current,
-                    peerName: peerName,
-                    status: { [weak self] value in
-                        guard let self, self.outgoingFiles[key] === transfer,
-                              !transfer.isCancelled,
-                              !self.cancelledFileTransfers.contains(key) else { return }
-                        self.fileTransferStatus = value
-                        self.updateFileTransfer(key, name: transfer.displayName, status: value, active: true, outgoing: true)
-                    },
-                    completion: { [weak self, weak current] result in
-                        // Only this peer's own session counts - the routed peer is irrelevant.
-                        guard let self, let current, self.peers.connectedSession(for: senderID) === current else { return }
-                        switch result {
-                        case let .success(completion):
-                            guard !transfer.isCancelled,
-                                  self.outgoingFiles[key] === transfer,
-                                  !self.cancelledFileTransfers.contains(key) else { return }
-                            current.send(completion)
-                        case .failure:
-                            guard self.outgoingFiles[key] === transfer else { return }
-                            self.outgoingFiles.remove(key)
-                            let status = transfer.isCancelled ? "Transfer cancelled" : "File transfer to \(peerName) failed"
-                            self.fileTransferStatus = status
-                            self.markFileTransferFinished(key, status: status)
-                            if !transfer.isCancelled { self.fileSendFailed("\(transfer.displayName) was not sent to \(peerName)", to: senderID) }
-                        }
-                    }
-                )
-            case "files.rejected":
-                guard let senderID = peers.connectedDeviceID(of: current),
-                      let transferID = message.transferId else { return }
-                let key = FileTransferKey(deviceID: senderID, transferID: transferID)
-                guard let transfer = outgoingFiles.remove(key) else { return }
-                transfer.cancel()
-                markTransferCancelled(key)
-                let status = FileTransferText.turnedOff(on: displayName(senderID))
-                markFileTransferFinished(key, status: status)
-                fileSendFailed(status, to: senderID)
-            case "files.complete.ack":
-                guard let senderID = peers.connectedDeviceID(of: current),
-                      let transferID = message.transferId else { return }
-                let key = FileTransferKey(deviceID: senderID, transferID: transferID)
-                guard let transfer = outgoingFiles.remove(key) else { return }
-                outgoingFileSources.removeValue(forKey: key)
-                let status = FileTransferText.saved(transfer.displayName, on: displayName(senderID))
-                fileTransferStatus = status
-                updateFileTransfer(key, name: transfer.displayName, status: status, active: false, outgoing: true)
-                NSLog("PLUGIN file sent name=%@ to=%@", transfer.displayName, String(senderID.prefix(8)))
-            case "files.cancel":
-                guard let senderID = peers.connectedDeviceID(of: current),
-                      let transferID = message.transferId else { return }
-                let key = FileTransferKey(deviceID: senderID, transferID: transferID)
-                // Only a transfer that exists is remembered as cancelled (a peer cannot flush the list).
-                if incomingFiles.contains(key) || outgoingFiles.contains(key) { markTransferCancelled(key) }
-                incomingFiles.remove(key)?.cancel()
-                incomingSyncAssets.removeValue(forKey: key)
-                let wasSending = outgoingFiles.remove(key).map { $0.cancel(); return true } ?? false
-                let status = FileTransferText.cancelled(by: displayName(senderID))
-                markFileTransferFinished(key, status: status)
-                fileTransferStatus = status
-                if wasSending { fileSendFailed(status, to: senderID) }
-                current.send(PairingMessage(kind: "files.cancel.ack", sessionId: current.id, transferId: transferID))
-                NSLog("PLUGIN file cancellation received transfer=%@", String(transferID.prefix(8)))
-            case "files.cancel.ack":
-                if let senderID = peers.connectedDeviceID(of: current), let transferID = message.transferId {
-                    markFileTransferFinished(FileTransferKey(deviceID: senderID, transferID: transferID), status: "Transfer cancelled")
-                }
-            case "files.chunk.ack":
-                if let senderID = peers.connectedDeviceID(of: current),
-                   let transferID = message.transferId, let sequence = message.sequence {
-                    outgoingFiles[FileTransferKey(deviceID: senderID, transferID: transferID)]?.acknowledge(sequence: sequence)
-                }
             default:
                 break
             }
         } catch {
-            NSLog("PROTOCOL invalid message kind=%@ from peer=%@, closing that session", message.kind, String(current.remoteDeviceID.prefix(8)))
-            // Protocol violations throw PairingError; anything else is local (e.g. writing a file).
-            if current.closeReason == nil { current.closeReason = error is PairingError ? .protocolError : .localError }
-            current.close()
-            diagnostics.record(category: "protocol", event: "message_rejected", outcome: "session_closed")
+            // Audit A/B, decided 2026-12-19 (docs/protocol.md, "A message that fails its checks"): a message that
+            // fails its checks, or fails locally (a full disk), is dropped and counted; the session stays. Only the
+            // transport ends a session (framing, heartbeat, forgetting). What the message belonged to ends with it.
+            NSLog("PROTOCOL message kind=%@ from peer=%@ dropped", message.kind, String(current.remoteDeviceID.prefix(8)))
+            messageDropped(in: current, outcome: error is PairingError || error is IncomingFileError ? "invalid" : "local_error")
         }
+    }
+
+    /// Counts a dropped message; a session that produces a burst of them is broken or hostile and ends
+    /// (InvalidMessageBudget).
+    private func messageDropped(in current: Session, outcome: String) {
+        diagnostics.record(category: "protocol", event: "message_dropped", outcome: outcome)
+        guard current.invalidMessages.spend() else { return }
+        NSLog("PROTOCOL too many dropped messages from peer=%@, closing that session", String(current.remoteDeviceID.prefix(8)))
+        if current.closeReason == nil { current.closeReason = .protocolError }
+        current.close()
+        diagnostics.record(category: "protocol", event: "message_flood", outcome: "session_closed")
     }
 
     /// Mirrors the routed session's capabilities into today's single-peer feature state.
@@ -4604,7 +4179,7 @@ final class PairingCoordinator: ObservableObject {
 
     /// Sends every connected session its real local feature state (per-device settings). Never
     /// depends on which device is active.
-    private func sendFeatureState() {
+    func sendFeatureState() {
         // PROD-36: a phone reachable only over its link hears it there.
         for deviceID in bleLinkedDeviceIDs where peers.connectedSession(for: deviceID) == nil {
             sendLinkFeatureState(to: deviceID)
@@ -4662,11 +4237,11 @@ final class PairingCoordinator: ObservableObject {
         current.send(message)
     }
 
-    private func markTransferCancelled(_ key: FileTransferKey) {
+    func markTransferCancelled(_ key: FileTransferKey) {
         cancelledFileTransfers.insert(key)
     }
 
-    private func updateFileTransfer(_ key: FileTransferKey, name: String, status: String, active: Bool, outgoing: Bool) {
+    func updateFileTransfer(_ key: FileTransferKey, name: String, status: String, active: Bool, outgoing: Bool) {
         let previous = fileTransfers[key.rowID]
         fileTransfers[key.rowID] = FileTransferRow(
             id: key.rowID,
@@ -4683,7 +4258,7 @@ final class PairingCoordinator: ObservableObject {
         refreshFileTransferActive()
     }
 
-    private func markFileTransferFinished(_ key: FileTransferKey, status: String) {
+    func markFileTransferFinished(_ key: FileTransferKey, status: String) {
         guard let transfer = fileTransfers[key.rowID] else { return }
         fileTransfers[key.rowID] = FileTransferRow(
             id: transfer.id,
@@ -4860,7 +4435,7 @@ final class PairingCoordinator: ObservableObject {
         // macOS removes a clicked notification from Notification Center without a dismiss callback;
         // it must never count towards an inferred Clear All.
         clearAllDetector.noteExplainedRemoval([identifier], at: Date())
-        let phoneOpenToken = remoteNotificationCategories[content.categoryIdentifier]?.actions
+        let phoneOpenToken = notificationCategories.category(withIdentifier: content.categoryIdentifier)?.actions
             .first(where: { $0.title == "Open" })?.identifier
         let context = NotificationClickContext(
             androidPackage: content.userInfo["androidPackage"] as? String,
@@ -4980,7 +4555,7 @@ final class PairingCoordinator: ObservableObject {
 
     /// The phone a `media.remote.*` message on `current` comes from, when it may show its player on
     /// this Mac (connected, Android -> Mac, its media capability and this Mac's grant for it).
-    private func mediaRemoteSender(_ current: Session) -> String? {
+    func mediaRemoteSender(_ current: Session) -> String? {
         guard let sender = peers.connectedDeviceID(of: current),
               applicability(of: .mediaRemote, with: sender, localIsSource: false) == .offered else { return nil }
         return sender
@@ -5159,46 +4734,23 @@ final class PairingCoordinator: ObservableObject {
         if payload.callType == nil {
             notificationActions.observe(androidPackage: payload.packageName, displayName: payload.applicationName)
         }
-        let content = UNMutableNotificationContent()
-        content.title = payload.callType == nil ? payload.applicationName : remoteCallStatusTitle(payload.callType)
-        content.subtitle = payload.title
-        content.body = payload.callType == nil ? payload.text : remoteCallDetail(payload.text, type: payload.callType)
-        content.categoryIdentifier = notificationCategoryIdentifier(for: payload, deviceID: deviceID)
-        // BRIDGEY NOTIFICATION++ PHASE 2: lets macOS's own native Notification Center grouping
-        // collapse repeated notifications for the same Android logical identity (e.g. the same
-        // WhatsApp conversation) under one thread, instead of appearing as unrelated entries.
         let identifier = remoteNotificationRequestIdentifier(deviceID: deviceID, notificationID: payload.notificationId)
-        content.threadIdentifier = identifier
-        let resync = payload.resync == true
         let now = Date()
         notificationPostedAt = notificationPostedAt.filter { now.timeIntervalSince($0.value) < 120 }
         notificationPostedAt[identifier] = now
-        content.sound = alert ? .default : nil
         // A new message that alerts (not a silent update, a resync, or a call) is also a notch moment.
         if alert && payload.callType == nil {
             notificationArrival = NotificationArrival(count: (notificationArrival?.count ?? 0) + 1,
                                                       appName: payload.applicationName, sender: payload.title)
         }
-        if resync { content.interruptionLevel = .passive }
         // User decision 2026-11-20: with the notch on, the notch tells you everything and nothing goes
         // to Notification Center (the moment above, history if it is on). Calls ring in the notch.
         // Nothing already delivered is removed here: that would read as a Clear All and dismiss the
         // phone's notifications.
         if notchShowsMoments { return }
-        if let attachment = notificationIconAttachment(for: payload) {
-            content.attachments = [attachment]
-        }
-        content.userInfo = [
-            "androidPackage": payload.packageName,
-            "androidNotificationId": payload.notificationId,
-            "androidDeviceId": deviceID,
-            "resync": resync,
-        ]
-        // Read back only by the launch adoption (transition 11): a call is not a message of the notch.
-        if payload.callType != nil { content.userInfo["androidKind"] = "call" }
-        if let conversationID = payload.conversationId, !conversationID.isEmpty, conversationID.count <= 256 {
-            content.userInfo["androidConversationId"] = conversationID // for {conversationId} URL rules
-        }
+        let content = NotificationCenterContent.make(payload, deviceID: deviceID, alert: alert,
+                                                     category: notificationCategories.identifier(for: payload, deviceID: deviceID))
+        if let attachment = NotificationCenterContent.iconAttachment(for: payload) { content.attachments = [attachment] }
         let request = UNNotificationRequest(
             identifier: identifier,
             content: content,
@@ -5443,74 +4995,9 @@ final class PairingCoordinator: ObservableObject {
         notificationHistory = notificationHistoryStore.record(item, in: notificationHistory)
     }
 
-    private func notificationIconAttachment(for payload: RemoteNotificationPayload) -> UNNotificationAttachment? {
-        guard let data = remoteNotificationIconData(payload.applicationIcon) else { return nil }
-        let fileManager = FileManager.default
-        guard let caches = fileManager.urls(for: .cachesDirectory, in: .userDomainMask).first else { return nil }
-        let directory = caches.appendingPathComponent("Bridgey/NotificationIcons", isDirectory: true)
-        // UNUserNotificationCenter MOVES an attachment's file into its own data store on add(), so a
-        // file shared between posts is gone for every concurrent or later post of the same app
-        // ("Failed to move attachment file into data store") - and a failed add() of a replacement
-        // also drops the notification it was replacing. Every post therefore gets its own copy.
-        let file = directory.appendingPathComponent(
-            remoteNotificationIconFileName(packageName: payload.packageName, data: data, uniqueSuffix: UUID().uuidString)
-        )
-        do {
-            try fileManager.createDirectory(at: directory, withIntermediateDirectories: true)
-            try data.write(to: file, options: .atomic)
-            return try UNNotificationAttachment(
-                identifier: "android-app-icon",
-                url: file,
-                options: [UNNotificationAttachmentOptionsTypeHintKey: UTType.png.identifier]
-            )
-        } catch {
-            try? fileManager.removeItem(at: file)
-            NSLog("PLUGIN notification icon attachment failed package=%@ error=%@", payload.packageName, String(describing: error))
-            return nil
-        }
-    }
-
-    private func notificationCategoryIdentifier(for payload: RemoteNotificationPayload, deviceID: String) -> String {
-        let actions = (payload.actions ?? []).prefix(4).compactMap { action -> UNNotificationAction? in
-            guard action.actionToken.range(of: "^[0-9a-f]{64}$", options: .regularExpression) != nil,
-                  !action.title.isEmpty,
-                  action.title.count <= 64 else { return nil }
-            if action.allowsReply {
-                return UNTextInputNotificationAction(
-                    identifier: action.actionToken,
-                    title: action.title,
-                    options: [],
-                    textInputButtonTitle: "Send",
-                    textInputPlaceholder: "Reply"
-                )
-            }
-            return UNNotificationAction(identifier: action.actionToken, title: action.title, options: [])
-        }
-        guard !actions.isEmpty else { return "bridgey.android.notification" }
-        let categoryID = remoteNotificationCategoryIdentifier(
-            deviceID: deviceID,
-            notificationID: payload.notificationId,
-            actionTokens: actions.map(\.identifier)
-        )
-        remoteNotificationCategories[categoryID] = UNNotificationCategory(
-            identifier: categoryID,
-            actions: actions,
-            intentIdentifiers: [],
-            options: [.customDismissAction]
-        )
-        while remoteNotificationCategories.count > 129,
-              let staleID = remoteNotificationCategories.keys.first(where: { $0 != "bridgey.android.notification" }) {
-            remoteNotificationCategories.removeValue(forKey: staleID)
-        }
-        UNUserNotificationCenter.current().setNotificationCategories(Set(remoteNotificationCategories.values))
-        return categoryID
-    }
-
     private func dismissAndroidNotification(_ notificationID: String, deviceID: String) {
         guard notificationCommandReachable(deviceID),
-              !notificationID.isEmpty,
-              notificationID.count <= 512,
-              let plaintext = try? JSONEncoder().encode(NotificationReferencePayload(notificationId: notificationID)) else { return }
+              let plaintext = PhoneNotificationCommands.dismiss(notificationID) else { return }
         // The session, else the phone's BLE link (D3).
         if send(to: deviceID, kind: "notifications.dismiss", payload: plaintext, deliveryClass: .smallControl) {
             diagnostics.record(category: "notification", event: "dismiss_sent")
@@ -5527,43 +5014,18 @@ final class PairingCoordinator: ObservableObject {
     ) {
         // BLE CONTROL PLANE: a call's own action (answer / decline / hang up) goes through PeerDelivery -
         // the session, else the phone's BLE link. Any other action and every reply stay on the session.
+        guard let plaintext = PhoneNotificationCommands.action(notificationID: notificationID, actionToken: actionToken,
+                                                              replyText: replyText, route: route) else { return }
         if replyText == nil, let call = remoteCall, call.notificationID == notificationID, call.deviceID == deviceID {
-            guard notificationID.count <= 512,
-                  actionToken.range(of: "^[0-9a-f]{64}$", options: .regularExpression) != nil,
-                  isValidAudioRoute(route),
-                  let plaintext = try? JSONEncoder().encode(NotificationActionCommandPayload(
-                    notificationId: notificationID, actionToken: actionToken, replyText: nil, route: route
-                  )) else { return }
             if send(to: deviceID, kind: "notifications.action", payload: plaintext, deliveryClass: .smallControl) {
                 diagnostics.record(category: "notification", event: "action_sent")
             }
             return
         }
         guard let current = notificationCommandSession(for: deviceID),
-              !notificationID.isEmpty,
-              notificationID.count <= 512,
-              actionToken.range(of: "^[0-9a-f]{64}$", options: .regularExpression) != nil,
-              (replyText?.count ?? 0) <= 4_096,
-              isValidAudioRoute(route),
-              let plaintext = try? JSONEncoder().encode(NotificationActionCommandPayload(
-                notificationId: notificationID,
-                actionToken: actionToken,
-                replyText: replyText,
-                route: route
-              )),
               let message = featureMessage("notifications.action", payload: plaintext, in: current) else { return }
         current.send(message)
         diagnostics.record(category: "notification", event: replyText == nil ? "action_sent" : "reply_sent")
-    }
-
-    private func receiveNotificationReference(_ message: PairingMessage, in current: Session) throws -> NotificationReferencePayload? {
-        guard message.sessionId == current.id,
-              let messageID = message.messageId,
-              let plaintext = openPayload(message, id: messageID, in: current),
-              let payload = NotificationReferencePayload.parse(plaintext) else {
-            throw PairingError.invalidMessage
-        }
-        return payload
     }
 
     /// `.hide`: the replica left the domain or was dismissed - out of Notification Center, and its call
@@ -5642,7 +5104,7 @@ final class PairingCoordinator: ObservableObject {
 
 }
 
-private final class Session {
+final class Session {
     let connection: NWConnection
     // Used by VideoChannelController to dial the dedicated video/input socket to the same peer this
     // control session is already talking to.
@@ -5680,6 +5142,7 @@ private final class Session {
     private var buffer = Data()
     private var seenMessageIDs = Set<String>()
     var quickSequence = QuickRequestSequence()
+    var invalidMessages = InvalidMessageBudget()
 
     /// The authenticated TLS session that carries this session's lines (the only transport since TLS step 5). `connection` is
     /// the TLS connection underneath, kept for path diagnostics only: nothing is written to it directly (the registry's use
@@ -5724,7 +5187,7 @@ private final class Session {
                 let message = try decodeProtocolMessage(Data(line))
                 self.lastReceivedAt = Date()
                 self.onMessage?(message)
-                // A rejected message closes the session: drop whatever else was buffered.
+                // A broken line closes the session: drop whatever else was buffered.
                 if self.isClosed { return false }
             } catch {
                 NSLog("TRANSPORT invalid message error=%@", String(describing: error))
@@ -5792,299 +5255,6 @@ func openPlainPayload(_ message: PairingMessage) -> Data? {
 private func featureMessage(_ kind: String, payload: Data, for session: Session, transferID: String? = nil,
                             sequence: Int64? = nil) -> PairingMessage? {
     plainFeatureMessage(kind, payload: payload, sessionID: session.id, transferID: transferID, sequence: sequence)
-}
-
-private final class FileCancellationToken: @unchecked Sendable {
-    private let lock = NSLock()
-    private var value = false
-    var isCancelled: Bool { lock.withLock { value } }
-    func cancel() { lock.withLock { value = true } }
-}
-
-/// A file opened for sending: never through a symlink (O_NOFOLLOW) and only a regular file.
-enum OpenedFile {
-    static func regular(_ url: URL) throws -> FileHandle {
-        let fd = open(url.path, O_RDONLY | O_NOFOLLOW | O_CLOEXEC)
-        guard fd >= 0 else { throw PairingError.invalidMessage }
-        var info = stat()
-        guard fstat(fd, &info) == 0, (info.st_mode & S_IFMT) == S_IFREG else {
-            close(fd)
-            throw PairingError.invalidMessage
-        }
-        return FileHandle(fileDescriptor: fd, closeOnDealloc: true)
-    }
-}
-
-private final class OutgoingFileTransfer {
-    private static let chunkSize = 24 * 1024
-    private static let acknowledgementWindow: Int64 = 64
-    let transferID = UUID().uuidString.lowercased()
-    let displayName: String
-    let offer: FileOfferPayload
-    /// Opened once, without following a symlink (security review SE-3): the bytes hashed for the
-    /// offer and the bytes sent come from this same file, even if the path is swapped meanwhile.
-    private let handle: FileHandle
-    private let lock = NSLock()
-    private var cancelled = false
-    private let acknowledgement = NSCondition()
-    private var acknowledgedSequence: Int64 = -1
-    /// The last chunk handed to the connection; an ack beyond it is ignored (MD-6).
-    private var highestSentSequence: Int64 = -1
-    var isCancelled: Bool { lock.withLock { cancelled } }
-    private var sending = false
-
-    /// True exactly once: a duplicate files.accept must not start a second send loop.
-    func beginSending() -> Bool {
-        lock.withLock {
-            guard !sending else { return false }
-            sending = true
-            return true
-        }
-    }
-
-    func cancel() {
-        lock.withLock { cancelled = true }
-        acknowledgement.lock()
-        acknowledgement.broadcast()
-        acknowledgement.unlock()
-    }
-
-    func acknowledge(sequence: Int64) {
-        acknowledgement.lock()
-        acknowledgedSequence = FileChunkAcknowledgement.advance(
-            current: acknowledgedSequence,
-            acknowledged: sequence,
-            highestSent: highestSentSequence
-        )
-        acknowledgement.broadcast()
-        acknowledgement.unlock()
-    }
-
-    private func waitForAcknowledgement(sequence: Int64) throws {
-        acknowledgement.lock()
-        defer { acknowledgement.unlock() }
-        let deadline = Date().addingTimeInterval(10)
-        while acknowledgedSequence < sequence && !isCancelled {
-            if !acknowledgement.wait(until: deadline) { throw PairingError.invalidMessage }
-        }
-        if isCancelled { throw PairingError.cancelled }
-    }
-
-    init(url: URL, cancellation: FileCancellationToken, folder: String? = nil, folderBatch: String? = nil) throws {
-        displayName = url.lastPathComponent
-        let handle = try OpenedFile.regular(url)
-        self.handle = handle
-        let values = try? url.resourceValues(forKeys: [.contentTypeKey])
-        var info = stat()
-        guard fstat(handle.fileDescriptor, &info) == 0 else { throw PairingError.invalidMessage }
-        let size = Int64(info.st_size)
-        guard size >= 0, size <= 10 * 1024 * 1024 * 1024 else { throw PairingError.invalidMessage }
-        var digest = SHA256()
-        while let data = try handle.read(upToCount: 256 * 1024), !data.isEmpty {
-            guard !cancellation.isCancelled else { throw PairingError.cancelled }
-            digest.update(data: data)
-        }
-        offer = FileOfferPayload(
-            transferId: transferID,
-            name: displayName,
-            mimeType: values?.contentType?.preferredMIMEType ?? "application/octet-stream",
-            size: size,
-            sha256: Data(digest.finalize()).base64EncodedString(),
-            folder: folder,
-            folderBatch: folderBatch
-        )
-    }
-
-    func send(
-        through session: Session,
-        peerName: String,
-        status: @escaping @MainActor (String) -> Void,
-        completion: @escaping @MainActor (Result<PairingMessage, Error>) -> Void
-    ) {
-        DispatchQueue.global(qos: .userInitiated).async {
-            do {
-                let handle = self.handle
-                try handle.seek(toOffset: 0)
-                var sent: Int64 = 0
-                var sequence: Int64 = 0
-                let progress = MacTransferProgress(totalBytes: self.offer.size)
-                while let chunk = try handle.read(upToCount: Self.chunkSize), !chunk.isEmpty {
-                    guard !self.isCancelled else { throw PairingError.cancelled }
-                    guard let message = featureMessage("files.chunk", payload: chunk, for: session,
-                                                       transferID: self.transferID, sequence: sequence) else { throw PairingError.invalidMessage }
-                    // Recorded before sending: the receiver's ack can be handled on the main queue
-                    // before sendAndWait returns, and must not be discarded as "ahead of the data".
-                    self.acknowledgement.lock()
-                    self.highestSentSequence = sequence
-                    self.acknowledgement.unlock()
-                    guard session.sendAndWait(message) else { throw PairingError.invalidMessage }
-                    if sequence >= Self.acknowledgementWindow - 1 {
-                        try self.waitForAcknowledgement(sequence: sequence - (Self.acknowledgementWindow - 1))
-                    }
-                    sequence += 1
-                    sent += Int64(chunk.count)
-                    if let detail = progress.status(transferred: sent) {
-                        DispatchQueue.main.async { status(FileTransferText.sending(self.displayName, to: peerName, progress: detail)) }
-                    }
-                }
-                if sequence > 0 { try self.waitForAcknowledgement(sequence: sequence - 1) }
-                guard !self.isCancelled else { throw PairingError.cancelled }
-                let completionData = try JSONEncoder().encode(FileCompletePayload(
-                    transferId: self.transferID,
-                    sha256: self.offer.sha256
-                ))
-                guard let message = featureMessage("files.complete", payload: completionData, for: session) else {
-                    throw PairingError.invalidMessage
-                }
-                guard !self.isCancelled else { throw PairingError.cancelled }
-                DispatchQueue.main.async { status(FileTransferText.verifying(self.displayName, on: peerName)) }
-                DispatchQueue.main.async { completion(.success(message)) }
-            } catch {
-                DispatchQueue.main.async { completion(.failure(error)) }
-            }
-        }
-    }
-}
-
-private final class MacTransferProgress {
-    private let totalBytes: Int64
-    private var lastAt = ProcessInfo.processInfo.systemUptime
-    private var lastBytes: Int64 = 0
-    private var smoothed = 0.0
-
-    init(totalBytes: Int64) { self.totalBytes = totalBytes }
-
-    func status(transferred: Int64, force: Bool = false) -> String? {
-        let now = ProcessInfo.processInfo.systemUptime
-        let elapsed = now - lastAt
-        if !force && elapsed < 0.25 && transferred < totalBytes { return nil }
-        if elapsed > 0 {
-            let sample = Double(max(0, transferred - lastBytes)) / elapsed
-            smoothed = smoothed == 0 ? sample : smoothed * 0.7 + sample * 0.3
-        }
-        lastAt = now
-        lastBytes = transferred
-        let percent = totalBytes == 0 ? 100 : min(100, Int(transferred * 100 / totalBytes))
-        let remaining = max(0, totalBytes - transferred)
-        let eta: String
-        if smoothed >= 1 && remaining > 0 {
-            let seconds = Int64(Double(remaining) / smoothed)
-            eta = seconds < 60 ? "\(max(1, seconds)) sec" : "\(seconds / 60) min \(seconds % 60) sec"
-        } else { eta = "calculating…" }
-        return "\(percent)% · \(ByteCountFormatter.string(fromByteCount: transferred, countStyle: .file)) / \(ByteCountFormatter.string(fromByteCount: totalBytes, countStyle: .file)) · \(ByteCountFormatter.string(fromByteCount: Int64(smoothed), countStyle: .file))/s · \(eta) left"
-    }
-}
-
-private final class IncomingFileTransfer {
-    let displayName: String
-    let expectedSize: Int64
-    private let expectedHash: String
-    private let partialURL: URL
-    private let finalURL: URL
-    private let handle: FileHandle
-    private let directoryAccess: ReceiveDirectoryAccess
-    private var hasher = SHA256()
-    private(set) var receivedSize: Int64 = 0
-    private var nextSequence: Int64 = 0
-    private var lastProgressAt = ProcessInfo.processInfo.systemUptime
-    private var lastProgressBytes: Int64 = 0
-    private var smoothedBytesPerSecond = 0.0
-
-    /// `origin` is the sender's display name, written into the file's Where from (M1).
-    init(offer: FileOfferPayload, directoryAccess: ReceiveDirectoryAccess, origin: String) throws {
-        expectedSize = offer.size
-        expectedHash = offer.sha256
-        self.directoryAccess = directoryAccess
-        let sanitized = Self.sanitize(offer.name)
-        displayName = sanitized
-        let directory = directoryAccess.url
-        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-        finalURL = Self.uniqueURL(directory.appendingPathComponent(sanitized))
-        partialURL = finalURL.appendingPathExtension("bridgey-part")
-        FileManager.default.createFile(atPath: partialURL.path, contents: nil)
-        // M1: quarantined before the first byte; the attributes stay with the file through the rename.
-        do {
-            try ReceivedFileMetadata.mark(partialURL, from: origin)
-        } catch {
-            try? FileManager.default.removeItem(at: partialURL)
-            throw error
-        }
-        handle = try FileHandle(forWritingTo: partialURL)
-    }
-
-    func append(_ data: Data, sequence: Int64) throws {
-        guard sequence == nextSequence,
-              data.count <= 24 * 1024,
-              receivedSize + Int64(data.count) <= expectedSize else { throw PairingError.invalidMessage }
-        try handle.write(contentsOf: data)
-        hasher.update(data: data)
-        receivedSize += Int64(data.count)
-        nextSequence += 1
-    }
-
-    func finish(expectedHash completionHash: String) throws -> URL {
-        try handle.close()
-        let actual = Data(hasher.finalize()).base64EncodedString()
-        guard receivedSize == expectedSize,
-              completionHash == expectedHash,
-              actual == expectedHash else {
-            try? FileManager.default.removeItem(at: partialURL)
-            throw PairingError.invalidMessage
-        }
-        try FileManager.default.moveItem(at: partialURL, to: finalURL)
-        return finalURL
-    }
-
-    func progressStatus(force: Bool = false) -> String? {
-        let now = ProcessInfo.processInfo.systemUptime
-        let elapsed = now - lastProgressAt
-        if !force && elapsed < 0.25 && receivedSize < expectedSize { return nil }
-        if elapsed > 0 {
-            let sample = Double(max(0, receivedSize - lastProgressBytes)) / elapsed
-            smoothedBytesPerSecond = smoothedBytesPerSecond == 0 ? sample : smoothedBytesPerSecond * 0.7 + sample * 0.3
-        }
-        lastProgressAt = now
-        lastProgressBytes = receivedSize
-        let percent = expectedSize == 0 ? 100 : min(100, Int(receivedSize * 100 / expectedSize))
-        let remaining = max(0, expectedSize - receivedSize)
-        let eta = smoothedBytesPerSecond >= 1 && remaining > 0
-            ? Self.formatDuration(Int64(Double(remaining) / smoothedBytesPerSecond))
-            : "calculating…"
-        return "\(percent)% · \(Self.formatBytes(receivedSize)) / \(Self.formatBytes(expectedSize)) · \(Self.formatBytes(Int64(smoothedBytesPerSecond)))/s · \(eta) left"
-    }
-
-    func cancel() {
-        try? handle.close()
-        try? FileManager.default.removeItem(at: partialURL)
-    }
-
-    /// M1: one clean line (no bidi or control characters hiding the extension), within NAME_MAX.
-    private static func sanitize(_ name: String) -> String {
-        PeerText.fileName(name)
-    }
-
-    private static func uniqueURL(_ requested: URL) -> URL {
-        guard FileManager.default.fileExists(atPath: requested.path) else { return requested }
-        let extensionPart = requested.pathExtension
-        let stem = requested.deletingPathExtension().lastPathComponent
-        for number in 2...10_000 {
-            let name = extensionPart.isEmpty ? "\(stem) \(number)" : "\(stem) \(number).\(extensionPart)"
-            let candidate = requested.deletingLastPathComponent().appendingPathComponent(name)
-            if !FileManager.default.fileExists(atPath: candidate.path) { return candidate }
-        }
-        return requested.deletingLastPathComponent().appendingPathComponent(UUID().uuidString)
-    }
-
-    private static func formatBytes(_ bytes: Int64) -> String {
-        ByteCountFormatter.string(fromByteCount: bytes, countStyle: .file)
-    }
-
-    private static func formatDuration(_ seconds: Int64) -> String {
-        if seconds < 1 { return "<1 sec" }
-        if seconds < 60 { return "\(seconds) sec" }
-        if seconds < 3_600 { return "\(seconds / 60) min \(seconds % 60) sec" }
-        return "\(seconds / 3_600) h \((seconds % 3_600) / 60) min"
-    }
 }
 
 /// This Mac's long-term identity key. R1: the identity must never silently change because of a

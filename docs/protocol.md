@@ -81,6 +81,33 @@ newline transport intentionally applies a stricter 65,536-byte frame limit
 before UTF-8/JSON decoding. A malformed, oversized, or unterminated frame closes
 the session before plugin dispatch. File chunks remain bounded independently.
 
+### A message that fails its checks
+
+On an authenticated session a message that fails a check is **dropped and counted in diagnostics; the session stays**.
+This covers a payload that does not decode or is out of range, an unknown `version`, and a local failure while handling it (a full disk). A repeated message id
+(a retransmission), a message without a usable id and a message for another session or from an unidentified sender are
+ignored and not counted against the peer. Only the transport ends a session: a
+malformed, oversized or unterminated frame (above), the heartbeat timeout, and one side forgetting the other.
+
+What the message belonged to ends with it, nothing else: an offer that cannot be prepared (the receive folder is gone,
+the disk is full) is answered with `files.cancel` for that transfer; a `files.chunk` that cannot be written, or a `files.complete`
+whose hash does not match, cancels that one transfer and the receiver sends `files.cancel` to its peer; clipboard,
+notifications, telemetry and calls on the same session go on. An unknown message kind is ignored.
+
+One exception: **`features.update` is negotiation**, and a session cannot do without it. A `features.update` that is not
+JSON, has no `features` object, lacks a feature every legacy peer sends, or carries a known feature that is not a boolean
+**ends the session**. A `features.update` with another `version` than 1 is ignored: a newer peer still talks with what it
+negotiated before. Until a `features.update` is accepted, the peer's features are the legacy defaults
+(`featureEnabledByLegacyPeer`), not "all off". The Mac classifies it in `FeatureStateMessage`, Android in
+`receiveFeatureState`; both give the same answer.
+
+A peer that keeps sending such messages is broken or hostile: more than 16 dropped messages within 60 seconds end the
+session (`InvalidMessageBudget`). A slow trickle never does.
+
+Before 2026-12-19 the Mac ended the whole session on such a message. Android's feature router already dropped it, but
+Android's older handlers still end the session where they call `failSession`: this rule is the target for them
+and they are converted separately.
+
 ## Session negotiation
 
 The first authenticated application message is `core.hello`:

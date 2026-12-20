@@ -149,7 +149,7 @@ class TlsResidualHardeningTest {
 
     // ---------- K12: the test-only API is a compile-time boundary
 
-    private val mainSources: List<File> by lazy { File(System.getProperty("user.dir"), "src/main/java").walkTopDown().filter { it.isFile && it.extension == "kt" }.toList() }
+    private val mainSources: List<File> get() = AppSources.files
 
     @Test fun everyTestOnlyEntryPointIsAnnotatedWithTheErrorLevelOptIn() {
         val text = mainSources.joinToString("\n") { it.readText() }

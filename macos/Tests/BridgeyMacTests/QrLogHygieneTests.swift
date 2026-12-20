@@ -5,8 +5,6 @@ import XCTest
 /// their call names and looks at the identifiers inside them. It cannot see a secret that reaches a log through a
 /// helper, a `description` or an error message; it guards the direct mistake of writing one into a statement.
 final class QrLogHygieneTests: XCTestCase {
-    private let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().appendingPathComponent("../../..").standardized
-    private var sources: URL { root.appendingPathComponent("macos/Sources/BridgeyMac") }
 
     private let logCall = try! NSRegularExpression(pattern: #"(NSLog\(|diagnostics\.record\(|print\(|os_log\(|Logger\()"#)
     private let forbidden = try! NSRegularExpression(
@@ -74,15 +72,15 @@ final class QrLogHygieneTests: XCTestCase {
     }
 
     private func region(of file: String, from start: String, to end: String) throws -> String {
-        let text = try String(contentsOf: sources.appendingPathComponent(file), encoding: .utf8)
+        let text = try AppSources.text(of: file)
         let from = try XCTUnwrap(text.range(of: start), "\(start) not found")
         let to = try XCTUnwrap(text.range(of: end, range: from.upperBound..<text.endIndex), "\(end) not found")
         return String(text[from.lowerBound..<to.lowerBound])
     }
 
-    private func qrFiles() throws -> [URL] {
-        try FileManager.default.contentsOfDirectory(at: sources, includingPropertiesForKeys: nil)
-            .filter { $0.lastPathComponent.hasPrefix("QrPairing") && $0.pathExtension == "swift" }
+    private func qrFiles() -> [URL] {
+        AppSources.all
+            .filter { $0.lastPathComponent.hasPrefix("QrPairing") }
             .sorted { $0.lastPathComponent < $1.lastPathComponent }
     }
 
@@ -110,7 +108,7 @@ final class QrLogHygieneTests: XCTestCase {
         // Since TLS step 5 the pairing itself runs in the pair-v1 region.
         let pairV1 = try region(of: "Pairing.swift", from: "// MARK: TLS STEP 4", to: "private static func remoteHostString")
         all += statements(pairV1).map { ("the coordinator's QR region", $0) }
-        for url in try qrFiles() {
+        for url in qrFiles() {
             let text = try String(contentsOf: url, encoding: .utf8)
             all += statements(text).map { (url.lastPathComponent, $0) }
         }
@@ -124,7 +122,7 @@ final class QrLogHygieneTests: XCTestCase {
     func testThePairV1CoreAndTheTransportLogNothingSecret() throws {
         var all: [(String, String)] = []
         for file in ["PairTls.swift", "TlsControlTransport.swift"] {
-            let text = try String(contentsOf: sources.appendingPathComponent(file), encoding: .utf8)
+            let text = try AppSources.text(of: file)
             all += statements(text).map { (file, $0) }
         }
         let bad = all.filter { !leaks($0.1).isEmpty }
@@ -134,7 +132,7 @@ final class QrLogHygieneTests: XCTestCase {
 
     func testThePureQrFilesDoNotLogAtAll() throws {
         // The responder, the codec and the completion helpers have no logging today; adding one needs a review.
-        let files = try qrFiles()
+        let files = qrFiles()
         XCTAssertFalse(files.isEmpty)
         var withLogs: [String] = []
         for url in files where !statements(try String(contentsOf: url, encoding: .utf8)).isEmpty { withLogs.append(url.lastPathComponent) }

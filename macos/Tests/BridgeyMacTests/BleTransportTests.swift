@@ -34,14 +34,14 @@ final class BleTransportTests: XCTestCase {
                   let macEph = offer["publicKey"] as? String, trusted[macID] != nil else { return nil }
             let ephemeral = P256.KeyAgreement.PrivateKey()
             let eph = ephemeral.publicKey.x963Representation.base64EncodedString()
-            guard let material = try? pairingMaterial(privateKey: ephemeral, remoteKey: macEph, sessionID: linkID) else { return nil }
+            guard let material = try? ProtocolCrypto.material(privateKey: ephemeral, remoteKey: macEph, sessionID: linkID) else { return nil }
             let t = BleWire.transcript(linkID: linkID, initiatorID: macID, responderID: local.id, initiatorEph: macEph, responderEph: eph)
             key = material.key
             transcript = t
             let sign = signer ?? local.identity.sign
             return ["k": "ble.answer", "v": 1, "linkId": linkID, "deviceId": local.id, "publicKey": eph,
                     "identityKey": local.identityKey,
-                    "proof": confirmationProof(key: material.key, sessionID: linkID, deviceID: local.id, identityKey: local.identityKey),
+                    "proof": ProtocolCrypto.proof(key: material.key, sessionID: linkID, deviceID: local.id, identityKey: local.identityKey),
                     "signature": sign(t) ?? ""]
         }
 
@@ -50,7 +50,7 @@ final class BleTransportTests: XCTestCase {
             guard let key, let transcript, let linkID = message["linkId"] as? String,
                   let identityKey = message["identityKey"] as? String, identityKey == trusted[macID],
                   let proof = message["proof"] as? String, let signature = message["signature"] as? String,
-                  verifyConfirmationProof(proof, key: key, sessionID: linkID, deviceID: macID, identityKey: identityKey),
+                  ProtocolCrypto.isValid(proof: proof, key: key, sessionID: linkID, deviceID: macID, identityKey: identityKey),
                   bleVerifySignature(signature, identityKey: identityKey, data: transcript) else { return nil }
             return BleLinkCipher.forResponder(key: key, linkID: linkID)
         }
