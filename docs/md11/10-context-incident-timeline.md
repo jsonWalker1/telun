@@ -19,7 +19,7 @@ Ring buffer: `BridgeyDiagnostics`, 200 events in memory, lost on restart, export
 | Network | `net/link_changed` (default network lost) | — |
 | Discovery / presence | — (presence is only an in-memory snapshot) | — |
 | Transport | `transport/listener_started`, `transport/disconnected`, `link/listener_down` | same + `transport/local_network_denied` |
-| Session / link | `pairing/connection_started`, `pairing/connected`, `protocol/session_failed`, `link/outage_started`, `link/connect_failed` (1st / changed / every 10th), `link/recovered` (`durationMs`, `attempts`) | same; `protocol/message_rejected` instead of `session_failed` |
+| Session / link | `pairing/connection_started`, `pairing/connected`, `protocol/session_failed`, `link/outage_started`, `link/connect_failed` (1st / changed / every 10th), `link/recovered` (`durationMs`, `attempts`) | same; on the Mac `protocol/message_dropped` (one message dropped, the session stays) and `protocol/message_flood` (too many, session closed) instead of `session_failed` |
 | Identity / trust | none (an identity mismatch shows only as reason `auth_error` in an outage) | same |
 | Reconnect decisions | `reconnect/scheduled`, `reconnect/attempt` | same |
 | Features | `feature/resynced` (notifications / media — **request sent**), notification / media / calls / transfer / routing events | notification / media / calls / clipboard / transfer events; no `feature/resynced` |

@@ -26,7 +26,7 @@ ručně.
 | Síť | `net/link_changed` (ztráta výchozí sítě) | — |
 | Discovery / přítomnost | — (presence je jen snímek v paměti) | — |
 | Transport | `transport/listener_started`, `transport/disconnected`, `link/listener_down` | totéž + `transport/local_network_denied` |
-| Relace / spojení | `pairing/connection_started`, `pairing/connected`, `protocol/session_failed`, `link/outage_started`, `link/connect_failed` (první / změna / každé desáté), `link/recovered` (`durationMs`, `attempts`) | totéž; místo `session_failed` je `protocol/message_rejected` |
+| Relace / spojení | `pairing/connection_started`, `pairing/connected`, `protocol/session_failed`, `link/outage_started`, `link/connect_failed` (první / změna / každé desáté), `link/recovered` (`durationMs`, `attempts`) | totéž; na Macu místo `session_failed` je `protocol/message_dropped` (jedna zpráva zahozena, session zůstává) a `protocol/message_flood` (příliš mnoho, session zavřena) |
 | Identita / důvěra | nic (nesoulad identity se projeví jen jako důvod `auth_error` ve výpadku) | totéž |
 | Rozhodnutí o reconnectu | `reconnect/scheduled`, `reconnect/attempt` | totéž |
 | Funkce | `feature/resynced` (notifikace / média, **žádost odeslána**), události notifikací / médií / hovorů / přenosů / routingu | události notifikací / médií / hovorů / schránky / přenosů; `feature/resynced` chybí |

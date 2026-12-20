@@ -34,3 +34,4 @@ Topic lookup:
 | Sequence numbers, nonces, request ids | C7 counter consumption |
 | `selected`, `preferred`, `activePeer`, `activeSession` | C8 multi-device addressing |
 | A test file changed together with a guard | T3 test weakening |
+| A new or changed file, a new type in an old file, a file whose name no longer says what it holds | A12/A13 file responsibility (`ARCHITECTURE_CONFORMANCE.md`) |
