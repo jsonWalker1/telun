@@ -511,9 +511,7 @@ final class TlsResidualHardeningTests: XCTestCase {
     // MARK: K12 the test-only API does not exist in a release build
 
     private var registrySource: String {
-        var url = URL(fileURLWithPath: #filePath)
-        while url.lastPathComponent != "macos" && url.path != "/" { url.deleteLastPathComponent() }
-        return (try? String(contentsOf: url.appendingPathComponent("Sources/BridgeyMac/TlsConnectionRegistry.swift"), encoding: .utf8)) ?? ""
+        (try? AppSources.text(of: "TlsConnectionRegistry.swift")) ?? ""
     }
 
     func testEveryTestOnlyEntryPointIsInsideIfDebug() {

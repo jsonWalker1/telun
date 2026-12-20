@@ -13,8 +13,8 @@ import Foundation
 //   phone (responder)-> ble.answer  {linkId, deviceId, publicKey, identityKey, proof, signature}
 //   Mac              -> ble.confirm {linkId, deviceId, identityKey, proof, signature}
 //   phone            -> sealed {"t":"ready"}  (key confirmation; the Mac uses the link only after it)
-// key       = pairingMaterial(ephemeral ECDH, sessionID = linkId)  ("bridgey-pairing-v1")
-// proof     = confirmationProof(key, linkId, ownDeviceId, ownIdentityKey)
+// key       = ProtocolCrypto.material(ephemeral ECDH, sessionID = linkId)  ("bridgey-pairing-v1")
+// proof     = ProtocolCrypto.proof(key, linkId, ownDeviceId, ownIdentityKey)
 // signature = identity signature over "bridgey-ble-auth-v1" \0 linkId \0 macId \0 phoneId \0 macEph \0 phoneEph
 //             (production "bridgey-auth-v1" transcript shape, own label: never valid for a TCP session)
 // keys      = ChannelSecurity.deriveChannelKey(key, linkId, "ble", "i2r" | "r2i")
@@ -212,10 +212,10 @@ final class BleInitiatorHandshake {
               let signature = answer["signature"] as? String else { throw BleHandshakeError(reason: "bad_answer") }
         guard let pinned = trustedKey(remoteID) else { throw BleHandshakeError(reason: "not_trusted") }
         guard identityKey == pinned else { throw BleHandshakeError(reason: "identity_mismatch") }
-        guard let material = try? pairingMaterial(privateKey: privateKey, remoteKey: remoteEph, sessionID: linkID) else {
+        guard let material = try? ProtocolCrypto.material(privateKey: privateKey, remoteKey: remoteEph, sessionID: linkID) else {
             throw BleHandshakeError(reason: "bad_answer")
         }
-        guard verifyConfirmationProof(proof, key: material.key, sessionID: linkID, deviceID: remoteID, identityKey: identityKey) else {
+        guard ProtocolCrypto.isValid(proof: proof, key: material.key, sessionID: linkID, deviceID: remoteID, identityKey: identityKey) else {
             throw BleHandshakeError(reason: "bad_proof")
         }
         let transcript = BleWire.transcript(linkID: linkID, initiatorID: local.deviceID, responderID: remoteID,
@@ -226,7 +226,7 @@ final class BleInitiatorHandshake {
         }
         let confirm: [String: Any] = [
             "k": "ble.confirm", "linkId": linkID, "deviceId": local.deviceID, "identityKey": ownKey,
-            "proof": confirmationProof(key: material.key, sessionID: linkID, deviceID: local.deviceID, identityKey: ownKey),
+            "proof": ProtocolCrypto.proof(key: material.key, sessionID: linkID, deviceID: local.deviceID, identityKey: ownKey),
             "signature": ownSignature,
         ]
         return (remoteID, confirm, BleLinkCipher.forInitiator(key: material.key, linkID: linkID))

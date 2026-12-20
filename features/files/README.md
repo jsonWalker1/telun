@@ -16,7 +16,8 @@ photos feature uses to send media (`sendSyncAsset`).
 | `android/` | `ReceivedFileNotifier` |
 | `macos/FileTransfers.swift`, `android/FileTransfers.kt` | per-peer keys, tables, target resolution, Mac <-> Mac policy (MD-6) |
 | `macos/FileSendService.swift` | Finder "Send to Bridgey…" service |
-| still elsewhere | the transfer engines (`OutgoingFileTransfer`, `IncomingFileTransfer`, progress) and `files.*` handlers in `Pairing.swift` / `PairingCoordinator.kt`; `recoverInterruptedTransfers` in `Reliability.*` |
+| macos | `IncomingFileTransfer` (receiving one file: partial file, hash, rename), `TransferProgress` (the progress line) |
+| still elsewhere | the sending engine (`OutgoingFileTransfer`), Android's `IncomingFileTransfer`, and the `files.*` handlers in `Pairing.swift` / `PairingCoordinator.kt` |
 
 Payloads: `files.v1` in [docs/protocol.md](../../docs/protocol.md).
 

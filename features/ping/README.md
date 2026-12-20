@@ -21,7 +21,7 @@ request's `messageId`). See [docs/protocol.md](../../docs/protocol.md).
 |---|---|
 | `macos/` | `PingRequests` |
 | `android/` | `PingRequests` |
-| still in the coordinators | `sendPing(to:)`, `receivePing`, `receivePingAcknowledgement`, status text |
+| still in the coordinators | `sendPing(to:)` and the status text; receiving is registered as the `ping.request` / `ping.ack` routes (`makeFeatureRouter` / `registerDeviceAddressedRoutes`) |
 
 ## Tests
 `tests/macos/PingRequestsTests.swift`, `tests/android/PingRequestsTest.kt`.

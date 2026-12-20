@@ -88,6 +88,15 @@ final class MacTrustRegistry {
     private var trustEpoch: UInt64 = 1
     private var trustChangedAt: [String: UInt64] = [:]
 
+    /// A pin only ever holds a UUID device id and a base64 identity key; anything else is not a pin.
+    private static func isStorable(id: String, identityKey: String) -> Bool {
+        UUID(uuidString: id) != nil && Data(base64Encoded: identityKey) != nil
+    }
+
+    /// The pre-Keychain layout in UserDefaults: one id list, and `trusted.<id>.<field>` per device.
+    private static let legacyIDList = "trustedDeviceIDs"
+    private static func legacyField(_ id: String, _ field: String) -> String { "trusted.\(id).\(field)" }
+
     func trustGeneration(of deviceID: String) -> UInt64 { max(trustEpoch, trustChangedAt[deviceID.lowercased()] ?? 0) }
 
     private func noteTrustChange(_ deviceID: String) {
@@ -190,7 +199,7 @@ final class MacTrustRegistry {
             ids.formUnion(raw.keys.filter { UUID(uuidString: $0) != nil })
         }
         for defaults in legacyStores {
-            ids.formUnion((defaults.stringArray(forKey: "trustedDeviceIDs") ?? []).filter { UUID(uuidString: $0) != nil })
+            ids.formUnion((defaults.stringArray(forKey: Self.legacyIDList) ?? []).filter { UUID(uuidString: $0) != nil })
             for key in defaults.dictionaryRepresentation().keys where key.hasPrefix("trusted.") {
                 let id = String(key.dropFirst("trusted.".count).prefix { $0 != "." })
                 if UUID(uuidString: id) != nil { ids.insert(id) }
@@ -203,10 +212,10 @@ final class MacTrustRegistry {
     private func removeAllLegacyCopies() -> Bool {
         for defaults in legacyStores {
             for key in defaults.dictionaryRepresentation().keys where key.hasPrefix("trusted.") { defaults.removeObject(forKey: key) }
-            defaults.removeObject(forKey: "trustedDeviceIDs")
+            defaults.removeObject(forKey: Self.legacyIDList)
         }
         return legacyStores.allSatisfy { defaults in
-            defaults.stringArray(forKey: "trustedDeviceIDs") == nil && !defaults.dictionaryRepresentation().keys.contains { $0.hasPrefix("trusted.") }
+            defaults.stringArray(forKey: Self.legacyIDList) == nil && !defaults.dictionaryRepresentation().keys.contains { $0.hasPrefix("trusted.") }
         }
     }
 
@@ -236,9 +245,7 @@ final class MacTrustRegistry {
                 lock = .trustUnreadable // present but not decodable: never treated as empty, never overwritten
                 return
             }
-            devicesByID = decoded.filter { id, device in
-                id == device.id && UUID(uuidString: id) != nil && Data(base64Encoded: device.identityKey) != nil
-            }
+            devicesByID = decoded.filter { id, device in id == device.id && Self.isStorable(id: id, identityKey: device.identityKey) }
         }
         // F2: the revocation record is read ONCE per load. Every later step uses this snapshot, so a transient
         // failure of a second read can never turn a pending revocation into "nothing pending".
@@ -311,9 +318,7 @@ final class MacTrustRegistry {
 
     @discardableResult
     func remember(deviceID: String, name: String, identityKey: String) -> Bool {
-        guard UUID(uuidString: deviceID) != nil,
-              !name.isEmpty,
-              Data(base64Encoded: identityKey) != nil else { return false }
+        guard !name.isEmpty, Self.isStorable(id: deviceID, identityKey: identityKey) else { return false }
         guard lock == nil, !isRevocationPending(deviceID) else { return false } // finish the Forget first (N4)
         let previous = devicesByID[deviceID]
         if var existing = previous, existing.identityKey == identityKey {
@@ -323,8 +328,13 @@ final class MacTrustRegistry {
             devicesByID[deviceID] = MacTrustedDevice(id: deviceID, name: name, identityKey: identityKey)
             noteTrustChange(deviceID)
         }
+        return saveOrRestore(deviceID, previous: previous)
+    }
+
+    /// Writes the registry; when that fails the record goes back to what it was, so memory never claims more than the Keychain holds.
+    private func saveOrRestore(_ id: String, previous: MacTrustedDevice?) -> Bool {
         guard save() else {
-            devicesByID[deviceID] = previous
+            devicesByID[id] = previous
             return false
         }
         return true
@@ -342,11 +352,7 @@ final class MacTrustRegistry {
         updated.protocolVersion = protocolVersion ?? previous.protocolVersion
         updated.lastSeen = lastSeen
         devicesByID[deviceID] = updated
-        guard save() else {
-            devicesByID[deviceID] = previous
-            return false
-        }
-        return true
+        return saveOrRestore(deviceID, previous: previous)
     }
 
     /// The Forgets that began and are still not verified complete (empty when the record is unreadable: then
@@ -403,9 +409,9 @@ final class MacTrustRegistry {
                 let id = key.dropFirst("trusted.".count).prefix { $0 != "." }
                 if Self.sameDevice(String(id), deviceID) { defaults.removeObject(forKey: key) }
             }
-            if let ids = defaults.stringArray(forKey: "trustedDeviceIDs") {
+            if let ids = defaults.stringArray(forKey: Self.legacyIDList) {
                 let kept = ids.filter { !Self.sameDevice($0, deviceID) }
-                if kept.count != ids.count { defaults.set(kept, forKey: "trustedDeviceIDs") }
+                if kept.count != ids.count { defaults.set(kept, forKey: Self.legacyIDList) }
             }
         }
     }
@@ -417,36 +423,28 @@ final class MacTrustRegistry {
         return x == y
     }
 
+    /// Moves the pins a release before the Keychain left in UserDefaults into the registry, then deletes those copies. A device
+    /// whose Forget is pending, a record that is not a pin and an unreadable trust state import nothing.
     private func migrateDefaults(_ defaults: UserDefaults, revoked: Set<String>) {
-        let ids = defaults.stringArray(forKey: "trustedDeviceIDs") ?? []
-        var importedKeys: [String] = []
-        var changed = false
-        guard lock == nil else { return } // never import into, or write over, a trust state that is unreadable
-        for id in ids where UUID(uuidString: id) != nil && !revoked.contains(where: { Self.sameDevice($0, id) }) {
-            let identityKeyName = "trusted.\(id).identityKey"
-            let nameKey = "trusted.\(id).name"
-            guard let identityKey = defaults.string(forKey: identityKeyName),
-                  Data(base64Encoded: identityKey) != nil else { continue }
-            let name = defaults.string(forKey: nameKey)?.trimmingCharacters(in: .whitespacesAndNewlines)
-            devicesByID[id] = MacTrustedDevice(
-                id: id,
-                name: name?.isEmpty == false ? name! : "Unknown device",
-                identityKey: identityKey
-            )
+        guard lock == nil else { return }
+        var imported: [String] = []
+        for id in defaults.stringArray(forKey: Self.legacyIDList) ?? [] where !revoked.contains(where: { Self.sameDevice($0, id) }) {
+            let keyField = Self.legacyField(id, "identityKey"), nameField = Self.legacyField(id, "name")
+            guard let identityKey = defaults.string(forKey: keyField), Self.isStorable(id: id, identityKey: identityKey) else { continue }
+            let name = defaults.string(forKey: nameField)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            devicesByID[id] = MacTrustedDevice(id: id, name: name.isEmpty ? "Unknown device" : name, identityKey: identityKey)
             noteTrustChange(id)
-            importedKeys.append(contentsOf: [identityKeyName, nameKey])
-            changed = true
+            imported += [keyField, nameField]
         }
-        guard changed, save() else { return }
-        importedKeys.forEach(defaults.removeObject(forKey:))
-        defaults.removeObject(forKey: "trustedDeviceIDs")
+        guard !imported.isEmpty, save() else { return }
+        imported.forEach(defaults.removeObject(forKey:))
+        defaults.removeObject(forKey: Self.legacyIDList)
     }
 
     private func save() -> Bool {
-        guard lock == nil else { return false } // an unreadable trust state is never overwritten
-        guard let data = try? JSONEncoder().encode(devicesByID) else { return false }
-        if let persist { return persist(data) }
-        return keychain.write(service: service, account: account, data: data)
+        // An unreadable trust state is never overwritten.
+        guard lock == nil, let data = try? JSONEncoder().encode(devicesByID) else { return false }
+        return persist?(data) ?? keychain.write(service: service, account: account, data: data)
     }
 
     func deleteStorageForTesting() {

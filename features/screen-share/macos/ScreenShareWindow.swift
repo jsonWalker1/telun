@@ -34,7 +34,7 @@ final class ScreenShareWindowController: NSWindowController, NSWindowDelegate {
     /// monitor lives on the controller, not the SwiftUI view tree.
     private let onKeyboardEvent: (InputEvent) -> Void
     /// BRIDGEY KVM KEYBOARD V1 (switch shortcut): Command+K asks Android to toggle its active keyboard
-    /// to/from Bridgey's KVM Keyboard - see PairingCoordinator.receiveSwitchKeyboard on the phone side.
+    /// to/from Bridgey's KVM Keyboard - see PairingCoordinator.registerMacCommandRoutes (kvm.switchKeyboard) on the phone side.
     /// A plain control request, not an InputEvent, so it's a separate closure from `onKeyboardEvent`.
     private let onSwitchKeyboardRequested: () -> Void
     /// BRIDGEY KVM COPY/PASTE INTEGRATION: Command+V during KVM needs Bridgey's existing (unmodified)
@@ -238,7 +238,7 @@ final class ScreenShareWindowController: NSWindowController, NSWindowDelegate {
                     return nil
                 }
                 // BRIDGEY KVM KEYBOARD V1 (switch shortcut): Command+K toggles the phone's active
-                // keyboard to/from Bridgey's KVM Keyboard - see PairingCoordinator.receiveSwitchKeyboard.
+                // keyboard to/from Bridgey's KVM Keyboard - see PairingCoordinator.registerMacCommandRoutes (kvm.switchKeyboard).
                 let isSwitchKeyboardShortcut = event.charactersIgnoringModifiers?.lowercased() == "k"
                     && event.modifierFlags.intersection([.command, .shift, .option, .control]) == [.command]
                 if isSwitchKeyboardShortcut {

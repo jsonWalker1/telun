@@ -135,12 +135,10 @@ class AndroidKeystoreIdentityKey private constructor(
         Base64.encodeToString(x963(store.getCertificate(alias).publicKey as ECPublicKey), Base64.NO_WRAP)
 
     override fun sign(data: ByteArray): String {
-        val privateKey = store.getKey(alias, null) as PrivateKey
-        val signature = Signature.getInstance("SHA256withECDSA").apply {
-            initSign(privateKey)
-            update(data)
-        }.sign()
-        return Base64.encodeToString(signature, Base64.NO_WRAP)
+        val signer = Signature.getInstance("SHA256withECDSA")
+        signer.initSign(store.getKey(alias, null) as PrivateKey)
+        signer.update(data)
+        return Base64.encodeToString(signer.sign(), Base64.NO_WRAP)
     }
 
     override fun securityLevel(): IdentitySecurityLevel = runCatching {
@@ -176,30 +174,24 @@ class AndroidKeystoreIdentityKey private constructor(
         private fun keyStore(): KeyStore = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
 
         private fun generate(store: KeyStore): AndroidKeystoreIdentityKey {
-            KeyPairGenerator.getInstance(KeyProperties.KEY_ALGORITHM_EC, "AndroidKeyStore").apply {
-                initialize(
-                    KeyGenParameterSpec.Builder(
-                        ALIAS,
-                        KeyProperties.PURPOSE_SIGN or KeyProperties.PURPOSE_VERIFY,
-                    )
-                        .setAlgorithmParameterSpec(ECGenParameterSpec("secp256r1"))
-                        .setDigests(KeyProperties.DIGEST_SHA256)
-                        .build(),
-                )
-            }.generateKeyPair()
+            // The parameters of the first release: an existing identity must stay valid next to a new one.
+            val spec = KeyGenParameterSpec.Builder(ALIAS, KeyProperties.PURPOSE_SIGN or KeyProperties.PURPOSE_VERIFY)
+                .setAlgorithmParameterSpec(ECGenParameterSpec("secp256r1"))
+                .setDigests(KeyProperties.DIGEST_SHA256)
+                .build()
+            val generator = KeyPairGenerator.getInstance(KeyProperties.KEY_ALGORITHM_EC, "AndroidKeyStore")
+            generator.initialize(spec)
+            generator.generateKeyPair()
             return AndroidKeystoreIdentityKey(store, created = true)
         }
 
         /** X9.63 uncompressed encoding: 0x04 ‖ X ‖ Y, each coordinate exactly 32 bytes. */
-        fun x963(key: ECPublicKey): ByteArray = byteArrayOf(4) + fixed(key.w.affineX) + fixed(key.w.affineY)
-
-        private fun fixed(value: BigInteger): ByteArray {
-            val raw = value.toByteArray()
-            return when {
-                raw.size == 32 -> raw
-                raw.size > 32 -> raw.copyOfRange(raw.size - 32, raw.size)
-                else -> ByteArray(32 - raw.size) + raw
-            }
-        }
+        fun x963(key: ECPublicKey): ByteArray = byteArrayOf(4) + key.w.affineX.toFixedBytes(32) + key.w.affineY.toFixedBytes(32)
     }
+}
+
+/** This non-negative number as exactly [width] big-endian bytes: [BigInteger.toByteArray] adds a sign byte or drops leading zeros. */
+internal fun BigInteger.toFixedBytes(width: Int): ByteArray {
+    val raw = toByteArray().let { if (it.size > width) it.copyOfRange(it.size - width, it.size) else it }
+    return ByteArray(width - raw.size) + raw
 }

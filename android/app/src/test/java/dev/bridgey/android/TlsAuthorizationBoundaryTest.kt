@@ -202,11 +202,7 @@ class TlsAuthorizationBoundaryTest {
 
     // ---------- L3: no side entrance
 
-    private val mainSources: List<File> by lazy {
-        val root = File(System.getProperty("user.dir"), "src/main/java")
-        assertTrue("source root found: $root", root.isDirectory)
-        root.walkTopDown().filter { it.isFile && it.extension == "kt" }.toList()
-    }
+    private val mainSources: List<File> get() = AppSources.files
 
     @Test fun onlyTheCoreAdapterImplementsTheChannelInterfaceInProduction() {
         val implementers = mainSources.flatMap { f -> f.readLines().filter { Regex("""(class|object)\s+\w+.*:.*\bTlsAuthenticatedChannel\b""").containsMatchIn(it) }.map { f.name + ": " + it.trim() } }

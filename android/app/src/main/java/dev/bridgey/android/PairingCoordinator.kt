@@ -200,6 +200,7 @@ class PairingCoordinator(
     private inner class RouterSession(val current: Session) : FeatureRouter.SessionView {
         override val id get() = current.id
         override val connected get() = mutableState.value is PairingState.Connected
+        override val peerConnected get() = peers.phase(current) == PeerSessionPhase.CONNECTED
         override val routed get() = current === activeSession
         override val senderDeviceId get() = peers.connectedDeviceId(current)
         override fun acceptMessageId(id: String) = current.acceptMessageId(id)
@@ -218,6 +219,186 @@ class PairingCoordinator(
         features.register("phone.request", "sms.send", maxBytes = 16_384, anyPeer = true, handle = ::receivePhoneAppsMessage)
         // MMS from the Mac: the header, then the attachment in pieces (base64), over the session only.
         features.register("mms.send", "mms.chunk", maxBytes = 48_000, anyPeer = true, handle = ::receivePhoneAppsMessage)
+        registerDeviceAddressedRoutes()
+    }
+
+    /** The session a routed message came on (R1: handlers never re-read the routed one). */
+    private val FeatureRouter.Inbound.current: Session get() = (session as RouterSession).current
+
+    /** MD-9: the Mac that is this phone's notification target may dismiss its notifications or act on them; the feature
+     *  must be on (else the Mac is told our feature state), and nobody else is answered. */
+    private fun registerNotificationCommandRoutes() {
+        val mayCommand: (FeatureRouter.SessionView) -> Boolean = { view ->
+            val current = (view as RouterSession).current
+            if (!settings.isEnabled(BridgeyFeature.NOTIFICATIONS, current.remoteDeviceId)) {
+                sendFeatureState()
+                false
+            } else {
+                acceptsNotificationCommandFrom(current)
+            }
+        }
+        features.register("notifications.dismiss", anyPeer = true, requireVersion = false, gate = mayCommand) { inbound ->
+            val notificationId = inbound.payload.optString("notificationId").takeIf { it.isNotBlank() && it.length <= 512 }
+                ?: throw FeatureRouter.Rejected("notification command")
+            BridgeyNotificationListenerService.dismiss(notificationId)
+            diagnostics.record("notification", "dismiss_requested")
+        }
+        // BRIDGEY NOTIFICATION++ macOS CLEAR ALL (docs/protocol.md): the Mac inferred that the user cleared the whole
+        // Bridgey stack in Notification Center (macOS reports no per-notification callbacks for that). Each id goes
+        // through the single-dismiss path, so every Android key of a logical notification is cancelled and the
+        // resulting removals are not echoed back. Unknown ids are ignored; ids forwarded within the last minute are
+        // kept. 256 ids of 64 characters: about 18 KB (parseNotificationDismissManyPayload bounds the rest).
+        features.register("notifications.dismissMany", maxBytes = 24_576, anyPeer = true, gate = mayCommand) { inbound ->
+            val ids = parseNotificationDismissManyPayload(inbound.raw.toString(Charsets.UTF_8))
+                ?: throw FeatureRouter.Rejected("notification command")
+            val outcomes = ids.map(BridgeyNotificationListenerService::dismissFromMacClearAll)
+            android.util.Log.i(
+                "${ProductName.DISPLAY}",
+                "PLUGIN notification dismissMany received=${ids.size} " +
+                    "dismissed=${outcomes.count { it == MacClearAllDismissOutcome.DISMISSED }} " +
+                    "unknown=${outcomes.count { it == MacClearAllDismissOutcome.UNKNOWN }} " +
+                    "tooRecent=${outcomes.count { it == MacClearAllDismissOutcome.TOO_RECENT }}",
+            )
+            diagnostics.record("notification", "dismiss_many_received")
+        }
+        // A reply carries up to 4,096 characters, escaped: the frame bound is the limit.
+        features.register("notifications.action", maxBytes = 65_536, anyPeer = true, requireVersion = false, gate = mayCommand) { inbound ->
+            val payload = inbound.payload
+            val notificationId = payload.optString("notificationId")
+            val actionToken = payload.optString("actionToken")
+            val replyText = payload.optString("replyText").takeIf { payload.has("replyText") }
+            val route = payload.optString("route").takeIf { payload.has("route") }
+            if (!isValidNotificationActionPayload(notificationId, actionToken, replyText) || !isValidAudioRoute(route)) {
+                throw FeatureRouter.Rejected("notification action")
+            }
+            BridgeyNotificationListenerService.perform(notificationId, actionToken, replyText, route)
+            diagnostics.record("notification", if (replyText == null) "action_requested" else "reply_requested")
+        }
+    }
+
+    /** What the target Mac may ask this phone to do besides notifications: answer a call, drive the media player,
+     *  switch the keyboard. Each from the one Mac it is meant for, with the feature on. */
+    private fun registerMacCommandRoutes() {
+        // BCS-2: like every notification command, a call command only from the MD-9 target Mac - another paired Mac
+        // must not answer, decline or hang up this phone's call.
+        features.register("calls.action", requireVersion = false,
+            gate = { view ->
+                val current = (view as RouterSession).current
+                acceptsNotificationCommandFrom(current) &&
+                    (settings.isEnabled(BridgeyFeature.CALLS, current.remoteDeviceId) || run { sendFeatureState(); false })
+            }) { inbound ->
+            val current = inbound.current
+            val payload = inbound.payload
+            val callId = payload.optString("callId")
+            val action = payload.optString("action")
+            val route = payload.optString("route").takeIf { payload.has("route") }
+            if (runCatching { UUID.fromString(callId) }.isFailure || action !in setOf("answer", "decline", "hangup") || !isValidAudioRoute(route)) {
+                throw FeatureRouter.Rejected("call action")
+            }
+            // There is no per-call tracking without InCallService (see sendCallState's doc comment),
+            // so this always acts on whatever call is currently ringing or active rather than
+            // looking up this specific callId.
+            val accepted = BridgeyNotificationListenerService.performCallAction(action, route)
+            val ackPayload = JSONObject()
+                .put("version", 1)
+                .put("callId", callId)
+                .put("action", action)
+                .put("accepted", accepted)
+                .toString()
+                .toByteArray()
+            current.send(featureMessage(current, "calls.action.ack", ackPayload) ?: return@register)
+            diagnostics.record("calls", "action_received", outcome = "$action:${if (accepted) "accepted" else "rejected"}")
+        }
+
+        // MD-10: Media Continuity commands, accepted only from the media target Mac, the feature on for it.
+        features.register("media.remote.action", maxBytes = MEDIA_REMOTE_ACTION_MAX_BYTES, anyPeer = true, requireVersion = false,
+            gate = { view ->
+                val current = (view as RouterSession).current
+                val sender = peers.connectedDeviceId(current)
+                when {
+                    sender == null || !acceptsMediaRemoteAction(sender, mediaTargets.target) -> {
+                        android.util.Log.i("Bridgey", "MEDIA action ignored: sender is not the media target Mac")
+                        false
+                    }
+                    !settings.isEnabled(BridgeyFeature.MEDIA, sender) -> { sendFeatureState(); false }
+                    else -> true
+                }
+            }) { inbound ->
+            val (payload, requestId) = parseMediaRemoteAction(inbound.raw) ?: throw FeatureRouter.Rejected("media action")
+            val sender = inbound.sender
+            executeMediaRemoteAction(sender, payload, requestId) { ack ->
+                // MD-10: the ack goes back to the session the action came from, never to another peer.
+                if (peers.connectedSession(sender) === inbound.current) {
+                    send(sender, "media.remote.action.ack", ack, deliveryClass = DeliveryClass.SMALL_CONTROL)
+                }
+            }
+        }
+
+        features.register("kvm.switchKeyboard", maxBytes = 4_096) { inbound ->
+            android.util.Log.i("Bridgey", "KVM switchKeyboard request received from trusted peer=${inbound.current.peerName}")
+            KvmKeyboardSwitcher.toggle(appContext)
+        }
+    }
+
+    /** MD-3 / MD-4c: ping, find and telemetry address a device explicitly, so they come from any connected peer. */
+    private fun registerDeviceAddressedRoutes() {
+        features.register("ping.request", anyPeer = true,
+            gate = { view ->
+                val current = (view as RouterSession).current
+                featureEnabled(BridgeyFeature.PING, current).also { if (!it) sendFeatureState() }
+            }) { inbound ->
+            val current = inbound.current
+            Handler(Looper.getMainLooper()).post {
+                android.widget.Toast.makeText(appContext, "Ping from ${current.peerName}", android.widget.Toast.LENGTH_SHORT).show()
+                RingtoneManager.getRingtone(appContext, RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION))?.play()
+            }
+            current.send(Message(kind = "ping.ack", sessionId = current.id, messageId = inbound.messageId))
+            android.util.Log.i("Bridgey", "PLUGIN ping received")
+            userActedOn(inbound.sender, current) // a Ping is a user action on that Mac
+        }
+        features.register("ping.ack", anyPeer = true, delivery = FeatureRouter.Delivery.SIGNAL) { inbound ->
+            if (inbound.messageId.isNotEmpty() && pings.acknowledge(inbound.messageId, inbound.sender)) {
+                mutablePingStatus.value = "Ping delivered to ${displayName(inbound.sender)}"
+            }
+        }
+
+        val findAllowed: (FeatureRouter.SessionView) -> Boolean =
+            { settings.isEnabled(BridgeyFeature.FIND_DEVICE, (it as RouterSession).current.remoteDeviceId) }
+        features.register("find.start", anyPeer = true, requireVersion = false, gate = findAllowed) { inbound ->
+            findAlertId(inbound.raw) ?: throw FeatureRouter.Rejected("find-device alertId")
+            handleFindCommand(inbound.sender, inbound.raw, start = true, session = inbound.current)
+        }
+        features.register("find.stop", anyPeer = true, requireVersion = false) { inbound ->
+            findAlertId(inbound.raw) ?: throw FeatureRouter.Rejected("find-device alertId")
+            handleFindCommand(inbound.sender, inbound.raw, start = false, session = inbound.current)
+        }
+        features.register("find.started", "find.stopped", anyPeer = true, requireVersion = false) { inbound ->
+            if (inbound.payload.optString("alertId") != "active") throw FeatureRouter.Rejected("find-device acknowledgement")
+            val sender = inbound.sender
+            synchronized(findLock) {
+                if (peers.connectedSession(sender) !== inbound.current) return@register
+                find.remoteReported(sender, inbound.kind == "find.started")
+                mutableRemoteRinging.value = find.remoteRinging()
+            }
+        }
+
+        features.register("battery.update", anyPeer = true, requireVersion = false,
+            gate = { featureEnabled(BridgeyFeature.BATTERY, (it as RouterSession).current) }) { inbound ->
+            val level = inbound.payload.optInt("level", -1)
+            if (level !in 0..100 || inbound.payload.opt("isCharging") !is Boolean) throw FeatureRouter.Rejected("battery status")
+            val battery = RemoteBatteryStatus(level, inbound.payload.getBoolean("isCharging"))
+            mutableTelemetry.update { DeviceTelemetryStore.update(it, inbound.sender) { values -> values.copy(battery = battery) } }
+            android.util.Log.i("Bridgey", "PLUGIN battery received level=$level")
+        }
+        // Not gated by one telemetry feature: each field block checks its own toggle (MD-4c: values belong to the sender).
+        features.register("telemetry.update", maxBytes = 65_536, anyPeer = true, requireVersion = false) { inbound ->
+            val current = inbound.current
+            if (!applyTelemetryUpdate(inbound.sender, inbound.raw) { featureEnabled(it, current) }) throw FeatureRouter.Rejected("telemetry status")
+        }
+        registerNotificationCommandRoutes()
+        registerMacCommandRoutes()
+        features.register("telemetry.subscribe", anyPeer = true, delivery = FeatureRouter.Delivery.SIGNAL) { telemetrySubscribed(it.sender) }
+        features.register("telemetry.unsubscribe", anyPeer = true, delivery = FeatureRouter.Delivery.SIGNAL) { removeTelemetrySubscriber(it.sender) }
     }
 
     /**
@@ -1177,6 +1358,8 @@ class PairingCoordinator(
             if (expectedPeer != null) {
                 diagnostics.record("tls", "attempt_ended", end.end.name, peer = expectedPeer)
                 if (end.end == TlsEnd.AUTHENTICATION_FAILED) dialRefused(expectedPeer)
+                // TLN-0018: a dial that never reached the peer may have used an old address (the Mac rejoined Wi-Fi): resolve it again.
+                if (end.end == TlsEnd.TRANSPORT_FAILED && expectedPeer in registry.trustedDeviceIds()) onDialFailed?.invoke()
                 // Transient: try again with the usual backoff. Permanent (no pin, revoked, pin changed): never a retry loop.
                 if (end.failureClass == TlsFailureClass.TRANSIENT && peers.connectedSession(expectedPeer) == null) scheduleReconnect(expectedPeer)
             }
@@ -1770,12 +1953,6 @@ class PairingCoordinator(
         }
     }
 
-    /** A peer opened its panel on this phone: start (or join) the sampling loop, send values now. */
-    private fun receiveTelemetrySubscribe(current: Session, message: Message) {
-        val sender = peers.connectedDeviceId(current) ?: return
-        if (message.sessionId != current.id) return
-        telemetrySubscribed(sender)
-    }
 
     /** [sender] (over its session or its BLE link) shows this phone: join the sampling loop, send values now. */
     private fun telemetrySubscribed(sender: String) {
@@ -1785,11 +1962,6 @@ class PairingCoordinator(
         publishLocalMemory(force = true)
     }
 
-    private fun receiveTelemetryUnsubscribe(current: Session, message: Message) {
-        val sender = peers.connectedDeviceId(current) ?: return
-        if (message.sessionId != current.id) return
-        removeTelemetrySubscriber(sender)
-    }
 
     /** BLE CONTROL PLANE: a subscriber reachable only over its BLE link is sampled every 15 s, not every 3 s. */
     private fun telemetryDue(deviceId: String, linkDue: Boolean): Boolean = linkDue || peers.connectedSession(deviceId) != null
@@ -1867,33 +2039,7 @@ class PairingCoordinator(
         }
     }
 
-    private fun receivePingAcknowledgement(current: Session, message: Message) {
-        val sender = peers.connectedDeviceId(current) ?: return
-        if (message.sessionId != current.id) return
-        val requestId = message.messageId ?: return
-        if (pings.acknowledge(requestId, sender)) mutablePingStatus.value = "Ping delivered to ${displayName(sender)}"
-    }
 
-    private fun receivePing(current: Session, message: Message) {
-        if (!featureEnabled(BridgeyFeature.PING, current)) {
-            sendFeatureState()
-            return
-        }
-        if (peers.connectedDeviceId(current) == null || message.sessionId != current.id) return
-        val messageId = message.messageId ?: return
-        if (!current.acceptMessageId(messageId)) return
-        val plaintext = openPayload(current, message) ?: return failSession(current, "Invalid ping")
-        if (runCatching { JSONObject(plaintext.toString(Charsets.UTF_8)).getInt("version") }.getOrNull() != 1) {
-            return failSession(current, "Invalid ping")
-        }
-        Handler(Looper.getMainLooper()).post {
-            android.widget.Toast.makeText(appContext, "Ping from ${current.peerName}", android.widget.Toast.LENGTH_SHORT).show()
-            RingtoneManager.getRingtone(appContext, RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION))?.play()
-        }
-        current.send(Message(kind = "ping.ack", sessionId = current.id, messageId = messageId))
-        android.util.Log.i("Bridgey", "PLUGIN ping received")
-        peers.connectedDeviceId(current)?.let { userActedOn(it, current) } // a Ping is a user action on that Mac
-    }
 
     /** Advanced Screen Continuity - Remote Start (Case A/B). `current` only ever reaches here on a session whose Mac proved
      *  its pinned identity in tls.auth (PairingState.Connected); the whole message travels inside that TLS session, so a LAN
@@ -1932,22 +2078,6 @@ class PairingCoordinator(
         clearRemoteScreenShareRequest()
     }
 
-    /** BRIDGEY KVM KEYBOARD V1 (switch shortcut): the Mac's Command+K asking this phone to toggle its
-     *  active keyboard to/from Bridgey's KVM Keyboard (see KvmKeyboardSwitcher.kt for the actual
-     *  Settings.Secure write / picker fallback). No feature-negotiation gate (unlike Remote Screen
-     *  Share above) and no reply sent back - fire-and-forget, authenticated by the TLS session like every
-     *  other command. */
-    private fun receiveSwitchKeyboard(current: Session, message: Message) {
-        if (mutableState.value !is PairingState.Connected || message.sessionId != current.id) return
-        val messageId = message.messageId ?: return
-        if (!current.acceptMessageId(messageId)) return
-        val plaintext = openPayload(current, message) ?: return failSession(current, "Invalid switch-keyboard request")
-        if (runCatching { JSONObject(plaintext.toString(Charsets.UTF_8)).getInt("version") }.getOrNull() != 1) {
-            return failSession(current, "Invalid switch-keyboard request")
-        }
-        android.util.Log.i("Bridgey", "KVM switchKeyboard request received from trusted peer=${current.peerName}")
-        KvmKeyboardSwitcher.toggle(appContext)
-    }
 
     /** Called once the pending request has been resolved one way or another - the user acted on the
      *  notification (see MainActivity's EXTRA_REMOTE_START handling), the request went stale, or a
@@ -2459,16 +2589,6 @@ class PairingCoordinator(
 
     private fun displayName(deviceId: String): String = device(deviceId)?.name ?: "The device"
 
-    private fun receiveFindCommand(current: Session, message: Message, start: Boolean) {
-        if (start && !settings.isEnabled(BridgeyFeature.FIND_DEVICE, current.remoteDeviceId)) return
-        val sender = peers.connectedDeviceId(current) ?: return
-        if (message.sessionId != current.id) return
-        val messageId = message.messageId ?: return
-        if (!current.acceptMessageId(messageId)) return
-        val plaintext = openPayload(current, message) ?: return failSession(current, "Invalid find-device message")
-        if (findAlertId(plaintext) == null) return failSession(current, "Invalid find-device message")
-        handleFindCommand(sender, plaintext, start, session = current)
-    }
 
     /** find.start / find.stop from [sender], over its [session] or (null) its BLE link. */
     private fun handleFindCommand(sender: String, plaintext: ByteArray, start: Boolean, session: Session?) {
@@ -2635,142 +2755,61 @@ class PairingCoordinator(
         var succeeded = false
         // TLN-0026: one transfer per Mac at a time, in the order they were started (Mutex is fair).
         val turn = sendTurns.getOrPut(deviceId) { kotlinx.coroutines.sync.Mutex() }
-        var holdsTurn = false
         // Registered before it runs, so a disconnect in between still finds and cancels it.
         val job = scope.launch(start = CoroutineStart.LAZY) {
-            val resolver = appContext.contentResolver
-            val metadata = runCatching {
-                var name = "file"
-                var size = -1L
-                if (uri.scheme == "file") uri.path?.let(::File)?.let { name = it.name; size = it.length() }
-                resolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME, OpenableColumns.SIZE), null, null, null)?.use { cursor ->
-                    if (cursor.moveToFirst()) {
-                        cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME).takeIf { it >= 0 }?.let { name = cursor.getString(it) ?: name }
-                        cursor.getColumnIndex(OpenableColumns.SIZE).takeIf { it >= 0 && !cursor.isNull(it) }?.let { size = cursor.getLong(it) }
-                    }
-                }
-                Triple(name.take(255), resolver.getType(uri) ?: "application/octet-stream", size)
-            }.getOrElse {
-                updateFileTransfer(key, "Selected file", "Could not read the selected file", false, outgoing = true)
-                return@launch
-            }
-            if (metadata.third < 0) {
-                mutableFileTransferStatus.value = "This file provider did not report a file size"
-                updateFileTransfer(key, metadata.first, mutableFileTransferStatus.value!!, false, outgoing = true)
-                return@launch
-            }
-            if (metadata.third > MAX_FILE_SIZE) {
-                mutableFileTransferStatus.value = "File is larger than 10 GB"
-                updateFileTransfer(key, metadata.first, mutableFileTransferStatus.value!!, false, outgoing = true)
-                return@launch
-            }
-            // TLN-0026: all at once split the link (one photo took minutes); the rest wait here, cancellable.
-            if (turn.isLocked) updateFileTransfer(key, metadata.first, FileTransferText.queuedFor(peerName), true, outgoing = true)
-            turn.lock(key)
-            holdsTurn = true
-
-            updateFileTransfer(key, metadata.first, "Preparing ${metadata.first} for $peerName…", true, outgoing = true)
-            val digest = MessageDigest.getInstance("SHA-256")
-            val hash = runCatching {
-                resolver.openInputStream(uri)?.use { input ->
-                    val buffer = ByteArray(FILE_CHUNK_SIZE)
-                    while (true) {
-                        coroutineContext.ensureActive()
-                        val count = input.read(buffer)
-                        if (count < 0) break
-                        digest.update(buffer, 0, count)
-                    }
-                } ?: error("File unavailable")
-                Base64.encodeToString(digest.digest(), Base64.NO_WRAP)
-            }.getOrElse {
-                if (it is CancellationException) throw it // cancelled or disconnected, not unreadable
-                mutableFileTransferStatus.value = "Could not read the selected file"
-                updateFileTransfer(key, metadata.first, mutableFileTransferStatus.value!!, false, outgoing = true)
-                return@launch
-            }
-
-            val offerPayload = JSONObject()
-                .put("transferId", transferId)
-                .put("name", metadata.first)
-                .put("mimeType", metadata.second)
-                .put("size", metadata.third)
-                .put("sha256", hash)
-                .apply { if (assetKey != null) put("assetKey", assetKey) }
-                .toString().toByteArray()
-            // BRIDGEY CONNECTIVITY CRASH FIX (2026-09-25): see sendBattery's identical guard for why -
-            // unlike the chunk-send/completion encrypts further below (already inside a runCatching
-            // that turns a failure into a clean "transfer failed" outcome), this one was unguarded and
-            // could crash the whole process exactly like sendBattery did.
-            val offer = featureMessage(connectedSession, "files.offer", offerPayload, transferId = transferId) ?: run {
-                updateFileTransfer(key, metadata.first, "Connection lost — file was not sent", false, outgoing = true)
-                return@launch
-            }
-            val accepted = CompletableDeferred<Boolean>()
-            pendingFileAccepts.put(key, accepted)
-            if (!connectedSession.send(offer)) {
-                pendingFileAccepts.remove(key)
-                mutableFileTransferStatus.value = "Connection lost — file was not sent"
-                updateFileTransfer(key, metadata.first, mutableFileTransferStatus.value!!, false, outgoing = true)
-                return@launch
-            }
-            updateFileTransfer(key, metadata.first, FileTransferText.waiting(peerName), true, outgoing = true)
-            if (withTimeoutOrNull(10_000) { accepted.await() } != true) {
-                pendingFileAccepts.remove(key)
-                if (key in cancelledFileTransfers || outgoingFileJobs[key] == null) return@launch
-                updateFileTransfer(key, metadata.first, FileTransferText.notAccepted(peerName), false, outgoing = true)
-                return@launch
-            }
-
-            val completed = CompletableDeferred<Boolean>()
-            pendingFileCompletions.put(key, completed)
-            val sent = runCatching {
-                resolver.openInputStream(uri)?.use { input ->
-                    val buffer = ByteArray(FILE_CHUNK_SIZE)
-                    var total = 0L
-                    var sequence = 0L
-                    val progress = TransferProgress(metadata.third)
-                    while (true) {
-                        coroutineContext.ensureActive()
-                        val count = input.read(buffer)
-                        if (count < 0) break
-                        val chunk = checkNotNull(featureMessage(connectedSession, "files.chunk", buffer.copyOf(count), transferId = transferId, sequence = sequence++))
-                        check(connectedSession.send(chunk))
-                        total += count
-                        progress.status(total)?.let {
-                            updateFileTransfer(key, metadata.first, FileTransferText.sending(metadata.first, peerName, it), true, outgoing = true)
-                        }
-                    }
-                    updateFileTransfer(key, metadata.first, FileTransferText.verifying(metadata.first, peerName), true, outgoing = true)
-                } ?: error("File unavailable")
-                val completion = checkNotNull(featureMessage(connectedSession, "files.complete",
-                    JSONObject().put("transferId", transferId).put("sha256", hash).toString().toByteArray()))
-                check(connectedSession.send(completion))
-            }.isSuccess
-            if (!sent) {
-                pendingFileCompletions.remove(key)
-                if (key in cancelledFileTransfers || outgoingFileJobs[key] == null) return@launch
-                updateFileTransfer(key, metadata.first, "File transfer to $peerName failed", false, outgoing = true)
-                return@launch
-            }
-            if (withTimeoutOrNull(15_000) { completed.await() } == true) {
-                outgoingFileSources.remove(key)
-                updateFileTransfer(key, metadata.first, FileTransferText.saved(metadata.first, peerName), false, outgoing = true, succeeded = true)
-                diagnostics.record("transfer", "send_completed")
-                android.util.Log.i("Bridgey", "PLUGIN file sent name=${metadata.first} to=${deviceId.take(8)}")
-                succeeded = true
-            } else {
-                pendingFileCompletions.remove(key)
-                if (key in cancelledFileTransfers || outgoingFileJobs[key] == null) return@launch
-                updateFileTransfer(key, metadata.first, FileTransferText.notConfirmed(peerName), false, outgoing = true)
-            }
+            succeeded = OutgoingFileSender(SessionFileSend(key, uri, connectedSession), connectedSession.id, transferId, peerName,
+                assetKey, turn, turnOwner = key).run()
         }
         outgoingFileJobs.put(key, job)
         job.invokeOnCompletion {
-            if (holdsTurn) turn.unlock(key)
             outgoingFileJobs.remove(key, job)
             onResult?.invoke(succeeded)
         }
         job.start()
+    }
+
+    /** What one outgoing file does to this coordinator's state (rows, pending answers, the session). */
+    private inner class SessionFileSend(private val key: FileTransferKey, private val uri: Uri, private val session: Session) : FileSendEffects {
+        private val resolver = appContext.contentResolver
+
+        override fun describe(): FileDescription {
+            var name = "file"
+            var size = -1L
+            if (uri.scheme == "file") uri.path?.let(::File)?.let { name = it.name; size = it.length() }
+            resolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME, OpenableColumns.SIZE), null, null, null)?.use { cursor ->
+                if (!cursor.moveToFirst()) return@use
+                cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME).takeIf { it >= 0 }?.let { name = cursor.getString(it) ?: name }
+                cursor.getColumnIndex(OpenableColumns.SIZE).takeIf { it >= 0 && !cursor.isNull(it) }?.let { size = cursor.getLong(it) }
+            }
+            return FileDescription(name.take(255), resolver.getType(uri) ?: "application/octet-stream", size)
+        }
+
+        override fun openStream() = resolver.openInputStream(uri)
+
+        override fun row(name: String, status: String, active: Boolean, succeeded: Boolean) =
+            updateFileTransfer(key, name, status, active, outgoing = true, succeeded = succeeded)
+
+        override fun refused(name: String, status: String) {
+            mutableFileTransferStatus.value = status
+            row(name, status, active = false, succeeded = false)
+        }
+
+        override fun offer(payload: ByteArray) = featureMessage(session, "files.offer", payload, transferId = key.transferId)
+        override fun completion(payload: ByteArray) = featureMessage(session, "files.complete", payload)
+        override fun send(message: Message) = session.send(message)
+
+        override fun expectAccept() = CompletableDeferred<Boolean>().also { pendingFileAccepts.put(key, it) }
+        override fun stopExpectingAccept() { pendingFileAccepts.remove(key) }
+        override fun expectConfirmation() = CompletableDeferred<Boolean>().also { pendingFileCompletions.put(key, it) }
+        override fun stopExpectingConfirmation() { pendingFileCompletions.remove(key) }
+
+        override fun cancelled() = key in cancelledFileTransfers || outgoingFileJobs[key] == null
+
+        override fun delivered(name: String) {
+            outgoingFileSources.remove(key)
+            diagnostics.record("transfer", "send_completed")
+            android.util.Log.i("Bridgey", "PLUGIN file sent name=$name to=${key.deviceId.take(8)}")
+        }
     }
 
     /** TLN-0026: the per-Mac send turn (one outgoing transfer at a time per Mac). */
@@ -3315,6 +3354,11 @@ class PairingCoordinator(
                 android.util.Log.i("Bridgey", "ROUTER dropped ${message.kind}: ${outcome.reason}")
                 return
             }
+            is FeatureRouter.Outcome.Invalid -> {
+                android.util.Log.i("Bridgey", "ROUTER invalid ${message.kind}: ${outcome.reason}")
+                messageDropped(current, outcome.reason)
+                return
+            }
             is FeatureRouter.Outcome.EndSession -> return failSession(current, "Invalid ${message.kind}")
         }
         when (message.kind) {
@@ -3350,23 +3394,7 @@ class PairingCoordinator(
                     clipboardSends.reject(messageId, from = sender)
                 }
             }
-            "notifications.dismiss" -> receiveNotificationDismiss(current, message)
-            "notifications.dismissMany" -> receiveNotificationDismissMany(current, message)
-            "notifications.action" -> receiveNotificationAction(current, message)
             "calls.request" -> receiveCallRequest(current, message)
-            "calls.action" -> receiveCallAction(current, message)
-            "media.remote.action" -> receiveMediaRemoteAction(current, message)
-            "find.start" -> receiveFindCommand(current, message, start = true)
-            "find.stop" -> receiveFindCommand(current, message, start = false)
-            "find.started" -> receiveFindAcknowledgement(current, message, started = true)
-            "find.stopped" -> receiveFindAcknowledgement(current, message, started = false)
-            "kvm.switchKeyboard" -> receiveSwitchKeyboard(current, message)
-            "ping.request" -> receivePing(current, message)
-            "ping.ack" -> receivePingAcknowledgement(current, message)
-            "battery.update" -> receiveBattery(current, message)
-            "telemetry.update" -> receiveStorageTelemetry(current, message)
-            "telemetry.subscribe" -> receiveTelemetrySubscribe(current, message)
-            "telemetry.unsubscribe" -> receiveTelemetryUnsubscribe(current, message)
             // MD-6: files.* is accepted from any connected peer; every transfer is (sender, transferId),
             // never looked up by transferId alone and never via the routed peer.
             "files.accept" -> fileKey(current, message.transferId)?.let { pendingFileAccepts.remove(it)?.complete(true) }
@@ -3404,51 +3432,7 @@ class PairingCoordinator(
         return accepted
     }
 
-    private fun receiveNotificationDismiss(current: Session, message: Message) {
-        if (!settings.isEnabled(BridgeyFeature.NOTIFICATIONS, current.remoteDeviceId)) {
-            sendFeatureState()
-            return
-        }
-        if (!acceptsNotificationCommandFrom(current) || message.sessionId != current.id) return
-        val messageId = message.messageId ?: return
-        if (!current.acceptMessageId(messageId)) return
-        val plaintext = openPayload(current, message) ?: return failSession(current, "Invalid notification command")
-        val notificationId = runCatching {
-            JSONObject(plaintext.toString(Charsets.UTF_8)).getString("notificationId")
-        }.getOrNull()?.takeIf { it.isNotBlank() && it.length <= 512 }
-            ?: return failSession(current, "Invalid notification command")
-        BridgeyNotificationListenerService.dismiss(notificationId)
-        diagnostics.record("notification", "dismiss_requested")
-    }
 
-    /**
-     * BRIDGEY NOTIFICATION++ macOS CLEAR ALL (`notifications.dismissMany`, docs/protocol.md). The Mac
-     * inferred that the user cleared the whole Bridgey stack in Notification Center (macOS reports no
-     * per-notification callbacks for that). Each id goes through the single-dismiss path, so every
-     * Android key of a logical notification is cancelled and the resulting removals are not echoed
-     * back. Unknown ids are ignored; ids forwarded within the last minute are kept.
-     */
-    private fun receiveNotificationDismissMany(current: Session, message: Message) {
-        if (!settings.isEnabled(BridgeyFeature.NOTIFICATIONS, current.remoteDeviceId)) {
-            sendFeatureState()
-            return
-        }
-        if (!acceptsNotificationCommandFrom(current) || message.sessionId != current.id) return
-        val messageId = message.messageId ?: return
-        if (!current.acceptMessageId(messageId)) return
-        val plaintext = openPayload(current, message) ?: return failSession(current, "Invalid notification command")
-        val ids = parseNotificationDismissManyPayload(plaintext.toString(Charsets.UTF_8))
-            ?: return failSession(current, "Invalid notification command")
-        val outcomes = ids.map(BridgeyNotificationListenerService::dismissFromMacClearAll)
-        android.util.Log.i(
-            "${ProductName.DISPLAY}",
-            "PLUGIN notification dismissMany received=${ids.size} " +
-                "dismissed=${outcomes.count { it == MacClearAllDismissOutcome.DISMISSED }} " +
-                "unknown=${outcomes.count { it == MacClearAllDismissOutcome.UNKNOWN }} " +
-                "tooRecent=${outcomes.count { it == MacClearAllDismissOutcome.TOO_RECENT }}",
-        )
-        diagnostics.record("notification", "dismiss_many_received")
-    }
 
     private fun receiveCallRequest(current: Session, message: Message) {
         val messageId = message.messageId ?: return
@@ -3492,70 +3476,7 @@ class PairingCoordinator(
         diagnostics.record("calls", "request", outcome = result.name.lowercase(), peer = sender)
     }
 
-    /** Handles a Mac-initiated answer/decline/hangup for a call tracked via Telecom. */
-    private fun receiveCallAction(current: Session, message: Message) {
-        val messageId = message.messageId ?: return
-        if (mutableState.value !is PairingState.Connected || message.sessionId != current.id ||
-            !current.acceptMessageId(messageId)
-        ) return
-        // BCS-2: like every notification command, a call command only from the MD-9 target Mac -
-        // another paired Mac must not answer, decline or hang up this phone's call.
-        if (!acceptsNotificationCommandFrom(current)) return
-        if (!settings.isEnabled(BridgeyFeature.CALLS, current.remoteDeviceId)) {
-            sendFeatureState()
-            return
-        }
-        val plaintext = openPayload(current, message) ?: return failSession(current, "Invalid call action")
-        val payload = runCatching { JSONObject(plaintext.toString(Charsets.UTF_8)) }.getOrNull()
-            ?: return failSession(current, "Invalid call action")
-        val callId = payload.optString("callId")
-        val action = payload.optString("action")
-        val route = payload.optString("route").takeIf { payload.has("route") }
-        if (runCatching { UUID.fromString(callId) }.isFailure ||
-            action !in setOf("answer", "decline", "hangup") ||
-            !isValidAudioRoute(route)
-        ) {
-            return failSession(current, "Invalid call action")
-        }
-        // There is no per-call tracking without InCallService (see sendCallState's doc comment),
-        // so this always acts on whatever call is currently ringing or active rather than
-        // looking up this specific callId.
-        val accepted = BridgeyNotificationListenerService.performCallAction(action, route)
-        val ackPayload = JSONObject()
-            .put("version", 1)
-            .put("callId", callId)
-            .put("action", action)
-            .put("accepted", accepted)
-            .toString()
-            .toByteArray()
-        current.send(featureMessage(current, "calls.action.ack", ackPayload) ?: return)
-        diagnostics.record("calls", "action_received", outcome = "$action:${if (accepted) "accepted" else "rejected"}")
-    }
 
-    /** Handles a Mac-initiated media.remote.action (play/pause/toggle/next/previous/seek)
-     * targeting whatever MediaSession MediaContinuityManager currently considers primary. */
-    private fun receiveMediaRemoteAction(current: Session, message: Message) {
-        val messageId = message.messageId ?: return
-        val sender = peers.connectedDeviceId(current)
-        if (sender == null || !acceptsMediaRemoteAction(sender, mediaTargets.target)) {
-            android.util.Log.i("Bridgey", "MEDIA action ignored: sender is not the media target Mac")
-            return
-        }
-        if (message.sessionId != current.id || !current.acceptMessageId(messageId)) return
-        if (!settings.isEnabled(BridgeyFeature.MEDIA, sender)) {
-            sendFeatureState()
-            return
-        }
-        val plaintext = openPayload(current, message) ?: return failSession(current, "Invalid media action")
-        if (plaintext.size > MEDIA_REMOTE_ACTION_MAX_BYTES) return failSession(current, "Media action payload too large")
-        val (payload, requestId) = parseMediaRemoteAction(plaintext) ?: return failSession(current, "Invalid media action")
-        executeMediaRemoteAction(sender, payload, requestId) { ack ->
-            // MD-10: the ack goes back to the session the action came from, never to another peer.
-            if (peers.connectedSession(sender) === current) {
-                send(sender, "media.remote.action.ack", ack, deliveryClass = DeliveryClass.SMALL_CONTROL)
-            }
-        }
-    }
 
     /**
      * P5: a media.remote.action that arrived over the authenticated BLE link of [sender] - the same
@@ -3738,7 +3659,7 @@ class PairingCoordinator(
 
     /**
      * D3 (HW 2026-11-17): a dismissal or Clear All from the target Mac over its BLE link - the checks of
-     * [receiveNotificationDismiss] / [receiveNotificationDismissMany] without the session envelope.
+     * the `notifications.dismiss` / `notifications.dismissMany` routes (registerNotificationCommandRoutes) without the session envelope.
      */
     private fun receiveLinkNotificationDismiss(sender: String, plaintext: ByteArray, many: Boolean) {
         fun ignored(reason: String) {
@@ -3807,27 +3728,6 @@ class PairingCoordinator(
 
     // endregion
 
-    private fun receiveNotificationAction(current: Session, message: Message) {
-        if (!settings.isEnabled(BridgeyFeature.NOTIFICATIONS, current.remoteDeviceId)) {
-            sendFeatureState()
-            return
-        }
-        if (!acceptsNotificationCommandFrom(current) || message.sessionId != current.id) return
-        val messageId = message.messageId ?: return
-        if (!current.acceptMessageId(messageId)) return
-        val plaintext = openPayload(current, message) ?: return failSession(current, "Invalid notification action")
-        val payload = runCatching { JSONObject(plaintext.toString(Charsets.UTF_8)) }.getOrNull()
-            ?: return failSession(current, "Invalid notification action")
-        val notificationId = payload.optString("notificationId")
-        val actionToken = payload.optString("actionToken")
-        val replyText = payload.optString("replyText").takeIf { payload.has("replyText") }
-        val route = payload.optString("route").takeIf { payload.has("route") }
-        if (!isValidNotificationActionPayload(notificationId, actionToken, replyText) || !isValidAudioRoute(route)) {
-            return failSession(current, "Invalid notification action")
-        }
-        BridgeyNotificationListenerService.perform(notificationId, actionToken, replyText, route)
-        diagnostics.record("notification", if (replyText == null) "action_requested" else "reply_requested")
-    }
 
     private fun receiveClipboard(current: Session, message: Message, rich: Boolean) {
         // MD-5: accepted from any connected peer the clipboard is offered with (direction and its own
@@ -3866,21 +3766,6 @@ class PairingCoordinator(
         userActedOn(senderId, current) // a clipboard sent from that Mac is a user action there
     }
 
-    private fun receiveFindAcknowledgement(current: Session, message: Message, started: Boolean) {
-        val sender = peers.connectedDeviceId(current) ?: return
-        if (message.sessionId != current.id) return
-        val messageId = message.messageId ?: return
-        if (!current.acceptMessageId(messageId)) return
-        val plaintext = openPayload(current, message) ?: return failSession(current, "Invalid find-device acknowledgement")
-        if (runCatching { JSONObject(plaintext.toString(Charsets.UTF_8)).getString("alertId") }.getOrNull() != "active") {
-            return failSession(current, "Invalid find-device acknowledgement")
-        }
-        synchronized(findLock) {
-            if (peers.connectedSession(sender) !== current) return
-            find.remoteReported(sender, started)
-            mutableRemoteRinging.value = find.remoteRinging()
-        }
-    }
 
     /** MD-6: the transfer a files.* message refers to - always the authenticated sender's own. */
     private fun fileKey(current: Session, transferId: String?): FileTransferKey? {
@@ -3888,23 +3773,32 @@ class PairingCoordinator(
         return FileTransferKey(sender, transferId ?: return null)
     }
 
+    /** Counts a message that failed its checks; a burst of them is a broken or hostile peer (InvalidMessageBudget, as on the Mac). */
+    private fun messageDropped(current: Session, reason: String) {
+        diagnostics.record("protocol", "message_dropped", reason)
+        if (current.invalidMessages.spend()) {
+            diagnostics.record("protocol", "message_flood", "session_closed")
+            failSession(current, "Too many invalid messages")
+        }
+    }
+
     private fun receiveFileOffer(current: Session, message: Message, sender: String) {
         // Per session only: the app-wide state (another device pairing, routing) is irrelevant here.
         if (message.sessionId != current.id) return
         val messageId = message.messageId ?: return
         if (!current.acceptMessageId(messageId)) return
-        val plaintext = openPayload(current, message) ?: return failSession(current, "Invalid file offer")
+        val plaintext = openPayload(current, message) ?: return messageDropped(current, "files.offer: no payload")
         val payload = runCatching { JSONObject(plaintext.toString(Charsets.UTF_8)) }.getOrNull()
-            ?: return failSession(current, "Invalid file offer")
+            ?: return messageDropped(current, "files.offer: not JSON")
         val transferId = payload.optString("transferId")
         val name = payload.optString("name")
         val mimeType = payload.optString("mimeType", "application/octet-stream")
         val size = payload.optLong("size", -1)
         val hash = payload.optString("sha256")
-        if (runCatching { UUID.fromString(transferId) }.isFailure || name.isBlank() || size !in 0..MAX_FILE_SIZE ||
+        if (runCatching { UUID.fromString(transferId) }.isFailure || name.isBlank() || size !in 0..OutgoingFile.MAX_SIZE ||
             runCatching { Base64.decode(hash, Base64.DEFAULT).size == 32 }.getOrDefault(false).not() ||
             incomingFiles.contains(FileTransferKey(sender, transferId))
-        ) return failSession(current, "Invalid file offer")
+        ) return messageDropped(current, "files.offer: invalid")
         // A file from a sent folder: its checked path, the top folder renamed once per batch if a
         // folder of that name is already there ("Holiday (2)"), never merged.
         val folderBatch = payload.optString("folderBatch").takeIf { runCatching { UUID.fromString(it) }.isSuccess }
@@ -3918,16 +3812,20 @@ class PairingCoordinator(
             val top = folderRoots.getOrPut("$sender:$folderBatch:${parts[0]}") {
                 // Also a name another batch is still filling (its rows are pending, MediaStore hides them).
                 FolderPaths.unique(parts[0]) { candidate ->
-                    candidate in folderRoots.values || IncomingFileTransfer.folderExists(appContext, candidate)
+                    candidate in folderRoots.values || MediaStoreDownload.folderExists(appContext, candidate)
                 }
             }
             (listOf(top) + parts.drop(1)).joinToString("/")
         }
         val transfer = runCatching {
-            IncomingFileTransfer(appContext, transferId, name, mimeType, size, hash, folder, folderBatch)
+            val offer = IncomingFileOffer(transferId, name, mimeType, size, hash, folder, folderBatch)
+            IncomingFileTransfer(offer, MediaStoreDownload(appContext, offer.displayName, mimeType, folder))
         }.getOrElse {
+            // A local failure ends this offer only: the sender is told at once, the session goes on.
             android.util.Log.w("Bridgey", "PLUGIN file could not be created in Downloads: ${it.javaClass.simpleName}")
-            return failSession(current, "Could not create file in Downloads", LinkReason.LOCAL_ERROR)
+            diagnostics.record("transfer", "receive_failed", "local_error")
+            current.send(Message(kind = "files.cancel", sessionId = current.id, transferId = transferId))
+            return
         }
         val key = FileTransferKey(sender, transferId)
         incomingFiles.insert(key, transfer)
@@ -3951,6 +3849,17 @@ class PairingCoordinator(
         return false
     }
 
+    /** A chunk that does not fit its transfer ends that transfer only: the partial file goes, the sender is told, the session stays. */
+    private fun abandonIncoming(current: Session, key: FileTransferKey, transfer: IncomingFileTransfer, reason: String) {
+        incomingFiles.remove(key, transfer)
+        transfer.cancel()
+        cancelledFileTransfers.add(key)
+        current.send(Message(kind = "files.cancel", sessionId = current.id, transferId = key.transferId))
+        mutableFileTransferStatus.value = "File could not be received"
+        removeFileTransfer(key.rowId, "File could not be received")
+        messageDropped(current, reason)
+    }
+
     private fun receiveFileChunk(current: Session, message: Message) {
         if (message.sessionId != current.id) return
         val messageId = message.messageId ?: return
@@ -3959,12 +3868,11 @@ class PairingCoordinator(
         val transferId = key.transferId
         val transfer = incomingFiles[key] ?: run {
             if (key in cancelledFileTransfers) return
-            return failSession(current, "Unknown file transfer")
+            return messageDropped(current, "files.chunk: unknown transfer")
         }
-        val chunk = openPayload(current, message) ?: return failSession(current, "Invalid file chunk")
+        val chunk = openPayload(current, message) ?: return abandonIncoming(current, key, transfer, "files.chunk: no payload")
         if (!runCatching { transfer.append(chunk, message.sequence ?: -1) }.isSuccess) {
-            incomingFiles.remove(key)?.cancel()
-            return failSession(current, "Invalid file data")
+            return abandonIncoming(current, key, transfer, "files.chunk: rejected")
         }
         transfer.progress.status(transfer.receivedSize)?.let {
             updateFileTransfer(key, transfer.displayName, FileTransferText.receiving(transfer.displayName, displayName(key.deviceId), it), true, outgoing = false)
@@ -3984,21 +3892,22 @@ class PairingCoordinator(
         if (message.sessionId != current.id) return
         val messageId = message.messageId ?: return
         if (!current.acceptMessageId(messageId)) return
-        val plaintext = openPayload(current, message) ?: return failSession(current, "Invalid file completion")
+        val plaintext = openPayload(current, message) ?: return messageDropped(current, "files.complete: no payload")
         val payload = runCatching { JSONObject(plaintext.toString(Charsets.UTF_8)) }.getOrNull()
-            ?: return failSession(current, "Invalid file completion")
+            ?: return messageDropped(current, "files.complete: not JSON")
         val transferId = payload.optString("transferId")
         val key = FileTransferKey(sender, transferId)
         val transfer = incomingFiles.remove(key) ?: run {
             if (key in cancelledFileTransfers) return
-            return failSession(current, "Unknown file transfer")
+            return messageDropped(current, "files.complete: unknown transfer")
         }
-        val savedUri = runCatching { transfer.finish(payload.optString("sha256")) }.getOrNull()
+        val savedUri = runCatching { Uri.parse(transfer.finish(payload.optString("sha256"))) }.getOrNull()
         if (savedUri == null) {
-            transfer.cancel()
+            cancelledFileTransfers.add(key)
+            current.send(Message(kind = "files.cancel", sessionId = current.id, transferId = transferId))
             mutableFileTransferStatus.value = "File verification failed"
             removeFileTransfer(key.rowId, "File verification failed")
-            return failSession(current, "File verification failed")
+            return messageDropped(current, "files.complete: verification failed")
         }
         val peerName = displayName(sender)
         updateFileTransfer(key, transfer.displayName, FileTransferText.received(transfer.displayName, peerName), false, outgoing = false, succeeded = true)
@@ -4622,33 +4531,7 @@ class PairingCoordinator(
         refreshAttention()
     }
 
-    private fun receiveBattery(current: Session, message: Message) {
-        if (!featureEnabled(BridgeyFeature.BATTERY, current)) return
-        val sender = peers.connectedDeviceId(current) ?: return
-        if (message.sessionId != current.id) return
-        val messageId = message.messageId ?: return
-        if (!current.acceptMessageId(messageId)) return
-        val plaintext = openPayload(current, message) ?: return failSession(current, "Invalid battery status")
-        val payload = runCatching { JSONObject(plaintext.toString(Charsets.UTF_8)) }.getOrNull()
-            ?: return failSession(current, "Invalid battery status")
-        val level = payload.optInt("level", -1)
-        if (level !in 0..100 || payload.opt("isCharging") !is Boolean) return failSession(current, "Invalid battery status")
-        val battery = RemoteBatteryStatus(level, payload.getBoolean("isCharging"))
-        mutableTelemetry.update { DeviceTelemetryStore.update(it, sender) { values -> values.copy(battery = battery) } }
-        android.util.Log.i("Bridgey", "PLUGIN battery received level=$level")
-    }
 
-    /** Not gated by a single telemetry feature at the top - each field block below independently
-     *  checks its own Settings toggle, since Storage/Memory/CPU/Temperature are now independent. */
-    private fun receiveStorageTelemetry(current: Session, message: Message) {
-        // MD-4c: values belong to the sender.
-        val sender = peers.connectedDeviceId(current) ?: return
-        if (message.sessionId != current.id) return
-        val messageId = message.messageId ?: return
-        if (!current.acceptMessageId(messageId)) return
-        val plaintext = openPayload(current, message) ?: return failSession(current, "Invalid storage status")
-        if (!applyTelemetryUpdate(sender, plaintext) { featureEnabled(it, current) }) failSession(current, "Invalid telemetry status")
-    }
 
     /**
      * Applies one telemetry.update from [sender] (its session or, BLE CONTROL PLANE, its link) for the
@@ -4766,8 +4649,6 @@ class PairingCoordinator(
 
     private companion object {
         fun defaultFeatureState(): Map<BridgeyFeature, Boolean> = BridgeyFeature.entries.associateWith(::featureEnabledByLegacyPeer)
-        const val FILE_CHUNK_SIZE = 24 * 1024
-        const val MAX_FILE_SIZE = 10L * 1024 * 1024 * 1024
         const val MAX_NOTIFICATION_ICON_BASE64_LENGTH = 28 * 1024
         const val HEARTBEAT_INTERVAL_MILLIS = 10_000L
         // QR Pairing v1 timers (§6.5), on socket timeouts and coroutine delays.
@@ -4825,6 +4706,7 @@ class PairingCoordinator(
         var expectedDeviceId: String? = null
         val createdAtMillis = SystemClock.elapsedRealtime()
         var unconsumedFeatureMessages = 0
+        val invalidMessages = InvalidMessageBudget()
         private val seenMessageIds = LinkedHashSet<String>()
 
         fun deviceIdForLog(): String = remoteDeviceId.ifEmpty { expectedDeviceId ?: "unknown" }.take(8)
@@ -4851,267 +4733,9 @@ class PairingCoordinator(
     }
 }
 
-private class TransferProgress(private val totalBytes: Long) {
-    private var lastUpdateAt = SystemClock.elapsedRealtime()
-    private var lastBytes = 0L
-    private var smoothedBytesPerSecond = 0.0
-
-    fun status(transferred: Long, force: Boolean = false): String? {
-        val now = SystemClock.elapsedRealtime()
-        val elapsedMs = now - lastUpdateAt
-        if (!force && elapsedMs < 250 && transferred < totalBytes) return null
-        if (elapsedMs > 0) {
-            val sample = (transferred - lastBytes).coerceAtLeast(0) * 1000.0 / elapsedMs
-            smoothedBytesPerSecond = if (smoothedBytesPerSecond == 0.0) sample else smoothedBytesPerSecond * 0.7 + sample * 0.3
-        }
-        lastUpdateAt = now
-        lastBytes = transferred
-        val percent = if (totalBytes == 0L) 100 else ((transferred * 100) / totalBytes).coerceIn(0, 100)
-        val remaining = (totalBytes - transferred).coerceAtLeast(0)
-        val eta = if (smoothedBytesPerSecond >= 1 && remaining > 0) formatDuration((remaining / smoothedBytesPerSecond).toLong()) else "calculating…"
-        return "$percent% · ${formatBytes(transferred)} / ${formatBytes(totalBytes)} · ${formatBytes(smoothedBytesPerSecond.toLong())}/s · $eta left"
-    }
-
-    private fun formatBytes(bytes: Long): String {
-        if (bytes < 1024) return "$bytes B"
-        val units = arrayOf("KB", "MB", "GB", "TB")
-        var value = bytes.toDouble()
-        var unit = -1
-        while (value >= 1024 && unit < units.lastIndex) {
-            value /= 1024
-            unit++
-        }
-        return if (value >= 10) "%.0f %s".format(java.util.Locale.US, value, units[unit])
-        else "%.1f %s".format(java.util.Locale.US, value, units[unit])
-    }
-
-    private fun formatDuration(seconds: Long): String = when {
-        seconds < 1 -> "<1 sec"
-        seconds < 60 -> "$seconds sec"
-        seconds < 3600 -> "${seconds / 60} min ${seconds % 60} sec"
-        else -> "${seconds / 3600} h ${(seconds % 3600) / 60} min"
-    }
-}
-
-/** Received files are written through MediaStore.Downloads. */
-private class IncomingFileTransfer(
-    private val context: Context,
-    val transferId: String,
-    offeredName: String,
-    val mimeType: String,
-    val expectedSize: Long,
-    private val expectedHash: String,
-    /** The checked folder path under Download/Telun ("Holiday (2)/Day 1"), for a folder send. */
-    val folder: String? = null,
-    val folderBatch: String? = null,
-) {
-    val displayName = sanitize(offeredName)
-    val progress = TransferProgress(expectedSize)
-    private val resolver = context.contentResolver
-    private val uri: Uri
-    private val output: OutputStream
-    private val digest = MessageDigest.getInstance("SHA-256")
-    var receivedSize = 0L
-        private set
-    private var nextSequence = 0L
-
-    companion object {
-        /** Whether Download/Telun/<name>/ already holds something (a folder send never merges). */
-        fun folderExists(context: Context, name: String): Boolean = runCatching {
-            val base = "${Environment.DIRECTORY_DOWNLOADS}/${ProductName.DISPLAY}/$name/"
-            context.contentResolver.query(
-                MediaStore.Downloads.EXTERNAL_CONTENT_URI, arrayOf(MediaStore.Downloads._ID),
-                "${MediaStore.Downloads.RELATIVE_PATH} = ? OR ${MediaStore.Downloads.RELATIVE_PATH} LIKE ?",
-                arrayOf(base, "$base%"), null,
-            )?.use { it.count > 0 } ?: false
-        }.getOrDefault(false)
-    }
-
-    init {
-        val values = ContentValues().apply {
-            put(MediaStore.Downloads.DISPLAY_NAME, displayName)
-            put(MediaStore.Downloads.MIME_TYPE, mimeType.take(255))
-            put(MediaStore.Downloads.RELATIVE_PATH,
-                "${Environment.DIRECTORY_DOWNLOADS}/${ProductName.DISPLAY}" + (folder?.let { "/$it" } ?: ""))
-            put(MediaStore.Downloads.IS_PENDING, 1)
-        }
-        uri = resolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values)
-            ?: error("Could not allocate download")
-        output = resolver.openOutputStream(uri, "w") ?: run {
-            resolver.delete(uri, null, null)
-            error("Could not open download")
-        }
-    }
-
-    @Synchronized fun append(bytes: ByteArray, sequence: Long) {
-        check(sequence == nextSequence)
-        check(bytes.size <= 24 * 1024)
-        check(receivedSize + bytes.size <= expectedSize)
-        output.write(bytes)
-        digest.update(bytes)
-        receivedSize += bytes.size
-        nextSequence++
-    }
-
-    @Synchronized fun finish(completionHash: String): Uri? {
-        output.flush()
-        output.close()
-        val actual = Base64.encodeToString(digest.digest(), Base64.NO_WRAP)
-        if (receivedSize != expectedSize || completionHash != expectedHash || actual != expectedHash) {
-            delete()
-            return null
-        }
-        resolver.update(uri, ContentValues().apply { put(MediaStore.Downloads.IS_PENDING, 0) }, null, null)
-        return uri
-    }
-
-    @Synchronized fun cancel() {
-        runCatching { output.close() }
-        delete()
-    }
-
-    private fun delete() {
-        resolver.delete(uri, null, null)
-    }
-
-    private fun sanitize(name: String): String {
-        val leaf = name.substringAfterLast('/').substringAfterLast('\\')
-            .replace(Regex("[\\u0000-\\u001f:]"), "_")
-            .take(255)
-        return leaf.ifBlank { "file" }
-    }
-}
-
-/** An outgoing feature payload as a message: carried as is (TLS protects it). */
-internal fun plainFeatureMessage(kind: String, payload: ByteArray, sessionId: String, messageId: String = UUID.randomUUID().toString(),
-                                 transferId: String? = null, sequence: Long? = null): Message =
-    Message(kind = kind, sessionId = sessionId, messageId = messageId, transferId = transferId, sequence = sequence,
-            payload = java.util.Base64.getEncoder().encodeToString(payload))
-
-/** TLS STEP 3: the payload of a message received on an authenticated TLS session; null without a valid `payload`. */
-internal fun openPlainPayload(message: Message): ByteArray? =
-    message.payload?.let { runCatching { java.util.Base64.getDecoder().decode(it) }.getOrNull() }
-
-internal data class Message(
-    val kind: String,
-    val sessionId: String,
-    val deviceId: String? = null,
-    val deviceName: String? = null,
-    val messageId: String? = null,
-    val transferId: String? = null,
-    val sequence: Long? = null,
-    val status: String? = null,
-    /** The feature payload, base64, carried as is: the TLS session protects it (the V1 per-message AES-GCM is gone, TLS step 5). */
-    val payload: String? = null,
-) {
-    fun encode(): String = JSONObject().apply {
-        put("kind", kind)
-        put("sessionId", sessionId)
-        deviceId?.let { put("deviceId", it) }
-        deviceName?.let { put("deviceName", it) }
-        messageId?.let { put("messageId", it) }
-        transferId?.let { put("transferId", it) }
-        sequence?.let { put("sequence", it) }
-        status?.let { put("status", it) }
-        payload?.let { put("payload", it) }
-    }.toString()
-
-    companion object {
-        fun decode(value: String): Message = JSONObject(value).let {
-            Message(
-                kind = it.getString("kind"),
-                sessionId = it.getString("sessionId"),
-                deviceId = it.optString("deviceId").takeIf(String::isNotEmpty),
-                deviceName = it.optString("deviceName").takeIf(String::isNotEmpty),
-                messageId = it.optString("messageId").takeIf(String::isNotEmpty),
-                transferId = it.optString("transferId").takeIf(String::isNotEmpty),
-                sequence = if (it.has("sequence")) it.getLong("sequence") else null,
-                status = it.optString("status").takeIf(String::isNotEmpty),
-                payload = it.optString("payload").takeIf(String::isNotEmpty),
-            )
-        }
-    }
-}
-
 /**
  * S-2: finishing the Forgets that began and were not verified complete runs under the trust lock, like a user's Forget. Without it this could complete (and remove) the ledger entry
  * a user's Forget has just begun for the same device, and a crash after that would leave the device trusted although Forget was pressed. Extracted so a JVM test can drive it.
  */
 internal fun resumePendingForgets(trust: TrustTransactions, deviceForget: DeviceForget): Map<String, DeviceForget.Result> =
     trust.underLock { deviceForget.resumePending() }
-
-internal object Crypto {
-    data class PairingMaterial(val code: String, val key: ByteArray)
-
-    fun generateKeyPair(): KeyPair = KeyPairGenerator.getInstance("EC").apply {
-        initialize(ECGenParameterSpec("secp256r1"))
-    }.generateKeyPair()
-
-    fun encodePublicKey(pair: KeyPair): String {
-        val public = pair.public as java.security.interfaces.ECPublicKey
-        val raw = byteArrayOf(4) + fixed(public.w.affineX) + fixed(public.w.affineY)
-        return java.util.Base64.getEncoder().encodeToString(raw)
-    }
-
-    fun pairingMaterial(pair: KeyPair, remoteBase64: String, sessionId: String): PairingMaterial {
-        val agreement = KeyAgreement.getInstance("ECDH")
-        agreement.init(pair.private)
-        agreement.doPhase(decodePublicKey(java.util.Base64.getDecoder().decode(remoteBase64)), true)
-        val sharedSecret = agreement.generateSecret()
-        val salt = MessageDigest.getInstance("SHA-256").digest(sessionId.toByteArray())
-        val extract = Mac.getInstance("HmacSHA256").apply { init(SecretKeySpec(salt, "HmacSHA256")) }
-        val prk = extract.doFinal(sharedSecret)
-        val expand = Mac.getInstance("HmacSHA256").apply { init(SecretKeySpec(prk, "HmacSHA256")) }
-        val output = expand.doFinal("bridgey-pairing-v1".toByteArray() + byteArrayOf(1))
-        val number = ((output[0].toLong() and 0xff) shl 24) or
-            ((output[1].toLong() and 0xff) shl 16) or
-            ((output[2].toLong() and 0xff) shl 8) or (output[3].toLong() and 0xff)
-        return PairingMaterial((number % 1_000_000).toString().padStart(6, '0'), output)
-    }
-
-    fun confirmationProof(key: ByteArray, sessionId: String, deviceId: String, identityKey: String): String {
-        val data = "bridgey-confirm-v1\u0000$sessionId\u0000$deviceId\u0000$identityKey".toByteArray()
-        val proof = Mac.getInstance("HmacSHA256").apply {
-            init(SecretKeySpec(key, "HmacSHA256"))
-        }.doFinal(data)
-        return java.util.Base64.getEncoder().encodeToString(proof)
-    }
-
-    fun verifyConfirmationProof(
-        key: ByteArray,
-        sessionId: String,
-        deviceId: String,
-        identityKey: String,
-        proof: String,
-    ): Boolean = runCatching {
-        MessageDigest.isEqual(
-            java.util.Base64.getDecoder().decode(proof),
-            java.util.Base64.getDecoder().decode(confirmationProof(key, sessionId, deviceId, identityKey)),
-        )
-    }.getOrDefault(false)
-
-    fun verifySignature(identityKey: String, data: ByteArray, signature: String): Boolean = runCatching {
-        Signature.getInstance("SHA256withECDSA").apply {
-            initVerify(decodePublicKey(java.util.Base64.getDecoder().decode(identityKey)))
-            update(data)
-        }.verify(java.util.Base64.getDecoder().decode(signature))
-    }.getOrDefault(false)
-
-    private fun decodePublicKey(raw: ByteArray): java.security.PublicKey {
-        require(raw.size == 65 && raw[0] == 4.toByte())
-        val parameters = AlgorithmParameters.getInstance("EC").apply {
-            init(ECGenParameterSpec("secp256r1"))
-        }.getParameterSpec(ECParameterSpec::class.java)
-        val point = ECPoint(BigInteger(1, raw.copyOfRange(1, 33)), BigInteger(1, raw.copyOfRange(33, 65)))
-        return KeyFactory.getInstance("EC").generatePublic(ECPublicKeySpec(point, parameters))
-    }
-
-    private fun fixed(value: BigInteger): ByteArray {
-        val raw = value.toByteArray()
-        return when {
-            raw.size == 32 -> raw
-            raw.size > 32 -> raw.copyOfRange(raw.size - 32, raw.size)
-            else -> ByteArray(32 - raw.size) + raw
-        }
-    }
-}

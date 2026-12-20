@@ -1,89 +1,28 @@
 import Foundation
 
-enum LegacyPreferences {
-    static func migrateIfNeeded() {
-        let current = UserDefaults.standard
-        guard !current.bool(forKey: "legacyPreferencesMigrated"),
-              let legacy = UserDefaults(suiteName: "BridgeyMac") else { return }
-        if let deviceID = legacy.string(forKey: "deviceID"), UUID(uuidString: deviceID) != nil {
-            current.set(deviceID, forKey: "deviceID")
-        }
-        let trustedIDs = legacy.stringArray(forKey: "trustedDeviceIDs") ?? []
-        if !trustedIDs.isEmpty {
-            _ = MacTrustRegistry(migrating: [legacy])
-        }
-        current.set(true, forKey: "legacyPreferencesMigrated")
-    }
-}
-
-struct DiscoveredPeer: Identifiable, Equatable {
-    let serviceName: String
-    let deviceIDHint: String?
-    let deviceNameHint: String
-    let platformHint: String?
-    /// Additive TXT `type` hint (computer/phone/tablet/...). Descriptive only, never identity.
-    let deviceTypeHint: String?
-    let protocolVersionHint: Int?
-    var host: String?
-    var port: Int?
-
-    var id: String { serviceName }
-}
-
-enum DiscoveryTXTRecord {
-    static func parse(serviceName: String, attributes: [String: Data]) -> DiscoveredPeer {
-        let id = decode(attributes["id"], limit: 36).flatMap {
-            UUID(uuidString: $0) == nil ? nil : $0.lowercased()
-        }
-        let decodedName = decode(attributes["name"], limit: 64)
-        let name = decodedName?.isEmpty == false ? decodedName! : String(serviceName.prefix(64))
-        let platform = decode(attributes["platform"], limit: 16).flatMap {
-            $0.range(of: "^[a-z][a-z0-9-]{0,15}$", options: .regularExpression) == nil ? nil : $0
-        }
-        let type = decode(attributes["type"], limit: 16).flatMap {
-            $0.range(of: "^[a-z][a-z0-9-]{0,15}$", options: .regularExpression) == nil ? nil : $0
-        }
-        let version = decode(attributes["version"], limit: 8)
-            .flatMap(Int.init)
-            .flatMap { $0 > 0 ? $0 : nil }
-        return DiscoveredPeer(
-            serviceName: serviceName,
-            deviceIDHint: id,
-            deviceNameHint: name,
-            platformHint: platform,
-            deviceTypeHint: type,
-            protocolVersionHint: version,
-            host: nil,
-            port: nil
-        )
-    }
-
-    private static func decode(_ data: Data?, limit: Int) -> String? {
-        guard let data, !data.isEmpty, data.count <= limit else { return nil }
-        return String(data: data, encoding: .utf8)
-    }
-}
-
+/// Advertises this Mac as a `_bridgey._tcp` service and browses for the others, with Bonjour.
 @MainActor
 final class BonjourDiscovery: NSObject, ObservableObject {
     static let serviceType = "_bridgey._tcp."
     static let defaultPort: Int32 = 42_458
+    /// A service is re-resolved on request at most this often.
+    private static let refreshInterval: TimeInterval = 2
 
     @Published private(set) var peers: [DiscoveredPeer] = []
 
     private let browser = NetServiceBrowser()
     private var publishedService: NetService?
     private var services: [String: NetService] = [:]
-    /// When each service was last re-resolved on request (bounds refresh(serviceName:)).
     private var refreshedAt: [String: Date] = [:]
     private var isRunning = false
     private let deviceID: String
     private var deviceName: String
     private let platform: String
     private let deviceType: String
+    private lazy var ownServiceName = "Bridgey-\(deviceID.prefix(8))"
+
     var localDeviceID: String { deviceID }
     var localDeviceName: String { deviceName }
-    private lazy var ownServiceName = "Bridgey-\(deviceID.prefix(8))"
 
     /// The advert belongs to the LocalDevice: its deviceId is the identity hint peers match on.
     init(local: LocalDevice) {
@@ -96,13 +35,14 @@ final class BonjourDiscovery: NSObject, ObservableObject {
         start()
     }
 
+    /// Renames the advert: stops, and starts again shortly after so the old name is withdrawn first.
     func updateDeviceName(_ value: String) {
         let name = String(value.trimmingCharacters(in: .whitespacesAndNewlines).prefix(64))
         guard !name.isEmpty, name != deviceName else { return }
-        let restart = isRunning
-        if restart { stop() }
+        let wasRunning = isRunning
+        if wasRunning { stop() }
         deviceName = name
-        if restart { DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { [weak self] in self?.start() } }
+        if wasRunning { DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { [weak self] in self?.start() } }
     }
 
     func start() {
@@ -125,16 +65,11 @@ final class BonjourDiscovery: NSObject, ObservableObject {
     }
 
     private func publish() {
-        let service = NetService(
-            domain: "local.",
-            type: Self.serviceType,
-            name: ownServiceName,
-            port: Self.defaultPort
-        )
+        let service = NetService(domain: "local.", type: Self.serviceType, name: ownServiceName, port: Self.defaultPort)
         service.delegate = self
         service.setTXTRecord(NetService.data(fromTXTRecord: [
             "id": Data(deviceID.utf8),
-            "name": Data(String(deviceName.prefix(64)).utf8),
+            "name": Data(deviceName.prefix(64).utf8),
             "version": Data("1".utf8),
             "platform": Data(platform.utf8),
             "type": Data(deviceType.utf8), // additive hint; older peers ignore unknown keys
@@ -143,14 +78,14 @@ final class BonjourDiscovery: NSObject, ObservableObject {
         publishedService = service
     }
 
-    /// Resolves an already discovered service again. A resolved NetService keeps the host it had
-    /// when it was found; when the peer comes back with a new mDNS hostname under the same service
-    /// name (Android picks a new random hostname after a network change) the browser reports
-    /// nothing, so a caller whose connect attempt failed asks for a fresh resolution. At most once
-    /// per service every 2 s; a no-op for a service that is not currently browsed.
+    /// Resolves an already discovered service again. A resolved NetService keeps the host it had when it was found;
+    /// when the peer comes back with a new mDNS hostname under the same service name (Android picks a new random
+    /// hostname after a network change) the browser reports nothing, so a caller whose connect attempt failed asks
+    /// for a fresh resolution. A no-op for a service that is not currently browsed, and at most once per service
+    /// every `refreshInterval`.
     func refresh(serviceName: String) {
         guard let service = services[serviceName] else { return }
-        if let last = refreshedAt[serviceName], Date().timeIntervalSince(last) < 2 { return }
+        if let last = refreshedAt[serviceName], Date().timeIntervalSince(last) < Self.refreshInterval { return }
         refreshedAt[serviceName] = Date()
         service.stop()
         service.resolve(withTimeout: 5)
@@ -165,8 +100,8 @@ final class BonjourDiscovery: NSObject, ObservableObject {
         guard peer.deviceIDHint != deviceID.lowercased() else { return }
         peer.host = service.hostName
         peer.port = service.port > 0 ? service.port : nil
-        let otherPeers = peers.filter { $0.id != peer.id }
-        peers = (otherPeers + [peer]).sorted { $0.deviceNameHint.localizedCaseInsensitiveCompare($1.deviceNameHint) == .orderedAscending }
+        peers = (peers.filter { $0.id != peer.id } + [peer])
+            .sorted { $0.deviceNameHint.localizedCaseInsensitiveCompare($1.deviceNameHint) == .orderedAscending }
         BridgeyLog.discovery("peer discovered service=\(service.name)")
     }
 }
@@ -210,8 +145,8 @@ extension BonjourDiscovery: NetServiceDelegate {
 }
 
 enum BridgeyLog {
+    /// Discovery service names are untrusted hints; no payload or secret is logged.
     static func discovery(_ message: String) {
-        // Discovery service names are untrusted hints; no payload or secret is logged.
         NSLog("DISCOVERY %@", message)
     }
 }

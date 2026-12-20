@@ -106,8 +106,8 @@ class QrLogHygieneTest {
     fun noLogStatementOfTheQrCodeNamesASecret() {
         val sources = listOf(
             "the coordinator's QR region" to region("PairingCoordinator.kt", "// region QR PAIRING V1 PHASE 2", "// endregion"),
-        ) + main.listFiles { f -> f.name.startsWith("QrPairing") && f.name.endsWith(".kt") }!!.sortedBy { it.name }
-            .map { it.name to it.readText() } + ("TrustTransactions.kt" to File(main, "TrustTransactions.kt").readText())
+        ) + AppSources.files.filter { it.name.startsWith("QrPairing") }.sortedBy { it.name }
+            .map { it.name to it.readText() } + ("TrustTransactions.kt" to AppSources.file("TrustTransactions.kt").readText())
         val all = sources.flatMap { (name, text) -> statements(text).map { name to it } }
         val bad = all.map { (name, statement) -> Triple(name, statement, leaks(statement)) }.filter { it.third.isNotEmpty() }
         assertTrue(
@@ -120,7 +120,7 @@ class QrLogHygieneTest {
     @Test
     fun thePureQrFilesDoNotLogAtAll() {
         // The phone's state machine, codec and screen helpers have no logging today; adding one needs a review.
-        val files = main.listFiles { f -> f.name.startsWith("QrPairing") && f.name.endsWith(".kt") }!!.sortedBy { it.name }
+        val files = AppSources.files.filter { it.name.startsWith("QrPairing") }.sortedBy { it.name }
         assertFalse(files.isEmpty())
         val withLogs = files.filter { statements(it.readText()).isNotEmpty() }.map { it.name }
         assertEquals("pure QR files with a log statement: $withLogs", emptyList<String>(), withLogs)

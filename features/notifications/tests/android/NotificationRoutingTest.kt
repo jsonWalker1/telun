@@ -17,7 +17,7 @@ class NotificationRoutingTest {
         assertFalse(acceptsNotificationCommand(sender = null, target = null))
     }
 
-    // BCS-2: calls.action uses the same target check (PairingCoordinator.receiveCallAction).
+    // BCS-2: calls.action uses the same target check (PairingCoordinator.registerMacCommandRoutes (calls.action)).
     @Test fun callActionsAreAcceptedOnlyFromTheTargetMac() {
         assertTrue(acceptsNotificationCommand(sender = m4, target = m4))
         assertFalse(acceptsNotificationCommand(sender = work, target = m4))

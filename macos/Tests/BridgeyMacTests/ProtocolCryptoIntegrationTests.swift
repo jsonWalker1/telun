@@ -3,78 +3,93 @@ import Foundation
 import XCTest
 @testable import BridgeyMac
 
-/// The V1 pairing material and confirmation proof against protocol/test-vectors/crypto-v1.properties: still used by the BLE link
-/// (BleTransport). The per-message AES-GCM of the V1 TCP session is gone (TLS step 5).
+/// `ProtocolCrypto` against `protocol/test-vectors/crypto-v1.properties`, the file Android checks too: the BLE link handshake only
+/// works while both sides derive the same bytes from it.
 final class ProtocolCryptoIntegrationTests: XCTestCase {
-    private lazy var vector: [String: String] = loadVector()
+    private struct Vector {
+        let properties: [String: String]
 
-    func testMacMatchesSharedPairingVectorInBothDirections() throws {
-        let a = try P256.KeyAgreement.PrivateKey(rawRepresentation: data("privateKeyA"))
-        let b = try P256.KeyAgreement.PrivateKey(rawRepresentation: data("privateKeyB"))
-        let fromA = try pairingMaterial(
-            privateKey: a,
-            remoteKey: required("publicKeyB"),
-            sessionID: required("sessionId")
-        )
-        let fromB = try pairingMaterial(
-            privateKey: b,
-            remoteKey: required("publicKeyA"),
-            sessionID: required("sessionId")
-        )
-
-        XCTAssertEqual(fromA.code, required("expectedCode"))
-        XCTAssertEqual(fromA.code, fromB.code)
-        XCTAssertEqual(fromA.key, data("expectedKey"))
-        XCTAssertEqual(fromA.key, fromB.key)
-    }
-
-    func testMacMatchesSharedProofVector() throws {
-        let key = data("expectedKey")
-        let proof = confirmationProof(
-            key: key,
-            sessionID: required("sessionId"),
-            deviceID: required("deviceId"),
-            identityKey: required("identityKey")
-        )
-        XCTAssertEqual(proof, required("expectedConfirmationProof"))
-        XCTAssertTrue(verifyConfirmationProof(
-            proof,
-            key: key,
-            sessionID: required("sessionId"),
-            deviceID: required("deviceId"),
-            identityKey: required("identityKey")
-        ))
-        XCTAssertFalse(verifyConfirmationProof(
-            proof,
-            key: key,
-            sessionID: required("sessionId") + "-tampered",
-            deviceID: required("deviceId"),
-            identityKey: required("identityKey")
-        ))
-    }
-
-    private func loadVector() -> [String: String] {
-        let url = URL(fileURLWithPath: #filePath)
-            .deletingLastPathComponent()
-            .appendingPathComponent("../../../protocol/test-vectors/crypto-v1.properties")
-            .standardizedFileURL
-        let content = try! String(contentsOf: url, encoding: .utf8)
-        return Dictionary(uniqueKeysWithValues: content.split(whereSeparator: { $0.isNewline }).map { line in
-            let pair = line.split(separator: "=", maxSplits: 1, omittingEmptySubsequences: false)
-            return (String(pair[0]), String(pair[1]))
-        })
-    }
-
-    private func required(_ key: String) -> String {
-        guard let value = vector[key] else { XCTFail("Missing test vector property: \(key)"); return "" }
-        return value
-    }
-
-    private func data(_ key: String) -> Data {
-        guard let value = Data(base64Encoded: required(key)) else {
-            XCTFail("Invalid base64 test vector property: \(key)")
-            return Data()
+        init() throws {
+            let url = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
+                .appendingPathComponent("../../../protocol/test-vectors/crypto-v1.properties").standardizedFileURL
+            var parsed: [String: String] = [:]
+            for line in try String(contentsOf: url, encoding: .utf8).split(whereSeparator: \.isNewline) {
+                let parts = line.split(separator: "=", maxSplits: 1, omittingEmptySubsequences: false)
+                parsed[String(parts[0])] = String(parts[1])
+            }
+            properties = parsed
         }
-        return value
+
+        func text(_ name: String) -> String { properties[name] ?? "" }
+        func bytes(_ name: String) -> Data { Data(base64Encoded: text(name)) ?? Data() }
+        func privateKey(_ name: String) throws -> P256.KeyAgreement.PrivateKey {
+            try P256.KeyAgreement.PrivateKey(rawRepresentation: bytes(name))
+        }
+    }
+
+    private func vector() throws -> Vector {
+        let vector = try Vector()
+        XCTAssertFalse(vector.text("expectedKey").isEmpty, "the vector file did not load")
+        return vector
+    }
+
+    func testBothSidesDeriveTheVectorKeyAndCode() throws {
+        let v = try vector()
+        let session = v.text("sessionId")
+        let fromA = try ProtocolCrypto.material(privateKey: v.privateKey("privateKeyA"), remoteKey: v.text("publicKeyB"), sessionID: session)
+        let fromB = try ProtocolCrypto.material(privateKey: v.privateKey("privateKeyB"), remoteKey: v.text("publicKeyA"), sessionID: session)
+        for material in [fromA, fromB] {
+            XCTAssertEqual(material.key, v.bytes("expectedKey"))
+            XCTAssertEqual(material.code, v.text("expectedCode"))
+        }
+    }
+
+    func testAnotherSessionDerivesAnotherKey() throws {
+        let v = try vector()
+        let other = try ProtocolCrypto.material(privateKey: v.privateKey("privateKeyA"), remoteKey: v.text("publicKeyB"), sessionID: "elsewhere")
+        XCTAssertNotEqual(other.key, v.bytes("expectedKey"))
+    }
+
+    func testAPeerKeyThatIsNotAPointIsRefused() throws {
+        let v = try vector()
+        let key = try v.privateKey("privateKeyA")
+        XCTAssertThrowsError(try ProtocolCrypto.material(privateKey: key, remoteKey: "not base64!", sessionID: "s"))
+        XCTAssertThrowsError(try ProtocolCrypto.material(privateKey: key, remoteKey: Data(repeating: 4, count: 65).base64EncodedString(), sessionID: "s"))
+        XCTAssertThrowsError(try ProtocolCrypto.material(privateKey: key, remoteKey: Data(v.bytes("publicKeyB").prefix(40)).base64EncodedString(), sessionID: "s"))
+    }
+
+    func testTheCodeIsSixDigitsWithLeadingZeros() {
+        XCTAssertEqual(ProtocolCrypto.shortCode(of: Data([0, 0, 0, 7, 9, 9])), "000007")
+        XCTAssertEqual(ProtocolCrypto.shortCode(of: Data([0xff, 0xff, 0xff, 0xff])), String(format: "%06d", UInt32.max % 1_000_000))
+    }
+
+    func testTheProofMatchesTheVector() throws {
+        let v = try vector()
+        let proof = ProtocolCrypto.proof(key: v.bytes("expectedKey"), sessionID: v.text("sessionId"), deviceID: v.text("deviceId"), identityKey: v.text("identityKey"))
+        XCTAssertEqual(proof, v.text("expectedConfirmationProof"))
+    }
+
+    func testAProofHoldsOnlyForTheInputsItWasMadeFrom() throws {
+        let v = try vector()
+        let key = v.bytes("expectedKey")
+        let (session, device, identity) = (v.text("sessionId"), v.text("deviceId"), v.text("identityKey"))
+        let proof = v.text("expectedConfirmationProof")
+        XCTAssertTrue(ProtocolCrypto.isValid(proof: proof, key: key, sessionID: session, deviceID: device, identityKey: identity))
+        XCTAssertFalse(ProtocolCrypto.isValid(proof: proof, key: key, sessionID: session + "x", deviceID: device, identityKey: identity))
+        XCTAssertFalse(ProtocolCrypto.isValid(proof: proof, key: key, sessionID: session, deviceID: device + "x", identityKey: identity))
+        XCTAssertFalse(ProtocolCrypto.isValid(proof: proof, key: key, sessionID: session, deviceID: device, identityKey: identity + "x"))
+        XCTAssertFalse(ProtocolCrypto.isValid(proof: proof, key: Data(key.reversed()), sessionID: session, deviceID: device, identityKey: identity))
+    }
+
+    func testTheIdentifiersCannotBeShiftedAcrossTheirSeparators() throws {
+        let v = try vector()
+        let key = v.bytes("expectedKey")
+        let proof = ProtocolCrypto.proof(key: key, sessionID: "a", deviceID: "b", identityKey: "c")
+        XCTAssertFalse(ProtocolCrypto.isValid(proof: proof, key: key, sessionID: "a\0b", deviceID: "", identityKey: "c"))
+    }
+
+    func testAProofThatIsNotBase64NeverMatches() throws {
+        let v = try vector()
+        XCTAssertFalse(ProtocolCrypto.isValid(proof: "***", key: v.bytes("expectedKey"), sessionID: "s", deviceID: "d", identityKey: "i"))
     }
 }

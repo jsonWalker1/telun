@@ -15,7 +15,7 @@ private const val BRIDGEY_IME_ID = "dev.bridgey.android/.TelunInputMethodService
 /**
  * BRIDGEY KVM KEYBOARD V1 (switch shortcut). Toggles the phone's active input method to/from
  * Bridgey's KVM Keyboard, triggered remotely by the Mac's Command+K shortcut (see
- * PairingCoordinator.receiveSwitchKeyboard / ScreenShareWindow.swift's Command+K handling) - avoids
+ * PairingCoordinator.registerMacCommandRoutes (kvm.switchKeyboard) / ScreenShareWindow.swift's Command+K handling) - avoids
  * the manual Settings > Manage keyboards trip every time Screen Share starts.
  *
  * Directly writing [Settings.Secure.DEFAULT_INPUT_METHOD] (rather than any [InputMethodManager] API)

@@ -7,10 +7,8 @@ import UserNotifications
 // plus the incoming-call presentation state machine (turning a forwarded Android call
 // notification into `remoteCall` and driving the floating call overlay).
 //
-// The outbound "place a call from Mac" request pipeline (sendCall/sendCallWhenConnected/
-// flushPendingCallIfPossible/clearCallStatus/setTransientCallStatus) stays in Pairing.swift:
-// it needs direct access to the private transport Session, which is not exposed outside
-// that file. Behavior here is unchanged from the pre-extraction implementation.
+// The outbound "place a call from Mac" side (status line, queued number, wait for the phone's answer) is CallDialer.swift;
+// Pairing.swift only sends the request.
 
 // MARK: - Call domain types
 
