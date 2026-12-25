@@ -21,8 +21,7 @@ import java.security.MessageDigest
 
 class BridgeyNotificationListenerService : NotificationListenerService() {
     private val forwardedNotifications = ForwardedNotificationRegistry()
-    private val storedActions = linkedMapOf<String, StoredNotificationAction>()
-    private val actionTokensByNotificationId = mutableMapOf<String, List<String>>()
+    private val forwardedActions = ForwardedActionStore<StoredNotificationAction>(MAX_STORED_ACTIONS)
     private val applicationIcons = linkedMapOf<String, String>()
     private val mainHandler = Handler(Looper.getMainLooper())
     private val pendingCallPosts = mutableMapOf<String, Runnable>()
@@ -403,31 +402,23 @@ class BridgeyNotificationListenerService : NotificationListenerService() {
         notificationId: String,
         actions: List<NotificationActionCandidate>,
     ): List<ForwardedNotificationAction> {
-        removeActions(notificationId)
+        val kept = mutableListOf<Pair<String, StoredNotificationAction>>()
         val forwarded = actions.take(MAX_FORWARDED_ACTIONS).mapIndexedNotNull { index, action ->
             val title = action.title.trim().take(64)
-            val pendingIntent = action.pendingIntent
             if (title.isEmpty()) return@mapIndexedNotNull null
             val remoteInputs = action.remoteInputs.filter(RemoteInput::getAllowFreeFormInput).toTypedArray()
             val token = notificationActionToken(notificationId, index, title)
-            storedActions[token] = StoredNotificationAction(
-                notificationId = notificationId,
-                pendingIntent = pendingIntent,
-                remoteInputs = remoteInputs,
-                systemCallAction = action.systemCallAction,
-                opensApp = action.opensApp,
-            )
+            kept += token to StoredNotificationAction(action.pendingIntent, remoteInputs, action.systemCallAction, action.opensApp)
             ForwardedNotificationAction(token = token, title = title, allowsReply = remoteInputs.isNotEmpty())
         }
-        actionTokensByNotificationId[notificationId] = forwarded.map(ForwardedNotificationAction::token)
-        while (storedActions.size > MAX_STORED_ACTIONS) storedActions.remove(storedActions.keys.first())
+        forwardedActions.replace(notificationId, kept)
         return forwarded
     }
 
     @Synchronized
     private fun removeActions(notificationId: String) {
         forwardedCallIds -= notificationId
-        actionTokensByNotificationId.remove(notificationId).orEmpty().forEach(storedActions::remove)
+        forwardedActions.remove(notificationId)
     }
 
     @Synchronized
@@ -478,28 +469,26 @@ class BridgeyNotificationListenerService : NotificationListenerService() {
 
     @Synchronized
     private fun performAction(notificationId: String, actionToken: String, replyText: String?, route: String? = null): Boolean {
-        val action = storedActions[actionToken]?.takeIf { it.notificationId == notificationId } ?: return false
-        if (replyText != null && action.remoteInputs.isEmpty()) return false
+        val action = forwardedActions.find(notificationId, actionToken) ?: return false
+        val plan = planAction(action.systemCallAction != null, action.remoteInputs.isNotEmpty(), replyText)
+        if (plan == ActionPlan.REFUSED) return false
         return runCatching {
-            val succeeded = if (action.systemCallAction != null) {
-                val answered = callsController.performSystemCallAction(action.systemCallAction)
-                if (answered && action.systemCallAction == SystemCallAction.ANSWER && route != null) {
-                    applyAudioRouteWithSettleRetry(route)
+            val succeeded = when (plan) {
+                ActionPlan.SYSTEM_CALL -> performCallAction(checkNotNull(action.systemCallAction), route)
+                ActionPlan.REPLY -> {
+                    val fillIn = Intent()
+                    val typed = Bundle()
+                    action.remoteInputs.forEach { typed.putCharSequence(it.resultKey, checkNotNull(replyText).take(MAX_REPLY_LENGTH)) }
+                    RemoteInput.addResultsToIntent(action.remoteInputs, fillIn, typed)
+                    action.pendingIntent?.send(this, 0, fillIn, null, null, null, null)
+                    true
                 }
-                answered
-            } else if (replyText != null && action.remoteInputs.isNotEmpty()) {
-                val results = Bundle().apply {
-                    action.remoteInputs.forEach { putCharSequence(it.resultKey, replyText.take(MAX_REPLY_LENGTH)) }
+                else -> {
+                    action.pendingIntent?.send(this, 0, null, null, null, null, backgroundStartOptions(action))
+                    true
                 }
-                val fillInIntent = Intent()
-                RemoteInput.addResultsToIntent(action.remoteInputs, fillInIntent, results)
-                action.pendingIntent?.send(this, 0, fillInIntent, null, null, null, null)
-                true
-            } else {
-                action.pendingIntent?.send(this, 0, null, null, null, null, backgroundStartOptions(action))
-                true
             }
-            if (succeeded) storedActions.remove(actionToken)
+            if (succeeded) forwardedActions.used(actionToken)
             android.util.Log.i(
                 "${ProductName.DISPLAY}",
                 "PLUGIN notification action performed system=${action.systemCallAction != null} success=$succeeded",
@@ -509,6 +498,13 @@ class BridgeyNotificationListenerService : NotificationListenerService() {
             android.util.Log.w("Bridgey", "PLUGIN notification action failed", it)
             false
         }
+    }
+
+    /** Answers, declines or hangs up; after an answer the audio goes to [route] when the Mac asked for one. */
+    private fun performCallAction(action: SystemCallAction, route: String?): Boolean {
+        val done = callsController.performSystemCallAction(action)
+        if (done && action == SystemCallAction.ANSWER && route != null) applyAudioRouteWithSettleRetry(route)
+        return done
     }
 
     /**
@@ -636,7 +632,6 @@ data class ForwardedNotificationAction(
 )
 
 private data class StoredNotificationAction(
-    val notificationId: String,
     val pendingIntent: PendingIntent?,
     val remoteInputs: Array<RemoteInput>,
     val systemCallAction: SystemCallAction?,
