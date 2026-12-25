@@ -671,7 +671,8 @@ final class PairingCoordinator: ObservableObject {
         refreshNotificationAuthorization()
         diagnostics.recordStart(
             appVersion: Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "development",
-            platformVersion: "macos_\(ProcessInfo.processInfo.operatingSystemVersion.majorVersion)_\(ProcessInfo.processInfo.operatingSystemVersion.minorVersion)"
+            platformVersion: "macos_\(ProcessInfo.processInfo.operatingSystemVersion.majorVersion)_\(ProcessInfo.processInfo.operatingSystemVersion.minorVersion)",
+            extra: AppStateSnapshot.device().merging(AppStateSnapshot.facts()) { a, _ in a }
         )
         startDiagnosticObservers()
         rollbackPinUnconfirmedBeforeRestart()
@@ -958,7 +959,7 @@ final class PairingCoordinator: ObservableObject {
         // cannot push the real address out of the rotation.
         if !fromHotspot { lastEndpoints[expectedDeviceID] = (host, port, peerName) }
         diagnostics.record(category: "connect", event: "attempt_started", outcome: trigger.rawValue, peer: expectedDeviceID,
-                           data: ["endpointKind": classifyEndpoint(host)])
+                           data: ["endpointKind": classifyEndpoint(host), "n": reconnectAttempts[expectedDeviceID] ?? 0])
         NSLog("CONNECT tls attempting %@ peer=%@", host, peerName)
         // Review S-2: marked only for a dial that started, so the next attempt end is this dial's (one in flight per device).
         if tlsControl.dial(host: host, deviceID: expectedDeviceID), fromHotspot { hotspotDialsInFlight.insert(expectedDeviceID) }
@@ -3852,7 +3853,7 @@ final class PairingCoordinator: ObservableObject {
                 "direction": current.initiatedLocally ? "outgoing" : "incoming",
                 "sinceLastReceivedMs": Int64(Date().timeIntervalSince(current.lastReceivedAt) * 1000),
                 "reconnect": scheduleReconnect ? "backoff" : "none",
-            ]
+            ].merging(AppStateSnapshot.facts()) { a, _ in a }
         )
         // CONNECTIVITY DIAGNOSTICS V1: only ends that reconnect are outages (pause/forget are not).
         if scheduleReconnect {
@@ -5068,7 +5069,7 @@ final class PairingCoordinator: ObservableObject {
                                         session: sessionPseudonym(current.id), data: [
                                             "sinceLastReceivedMs": Int64(sinceLastReceived * 1000),
                                             "heartbeatSupported": current.heartbeatSupported,
-                                        ])
+                                        ].merging(AppStateSnapshot.facts()) { a, _ in a })
                 current.closeReason = .heartbeat
                 current.close()
                 return

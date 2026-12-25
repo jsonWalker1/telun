@@ -166,3 +166,21 @@ only: nothing here changes connections, reconnects, retry policy or the wire pro
   continues through the existing backoff. Otherwise `fallback_skipped` with the reason it no longer
   applies (`connected`, `handshake_in_progress`, `backoff_pending`, `not_discovered`, ...).
 
+
+## Report diagnostics (2026-12-26, REL-27)
+Added so that a report from a user can be read without adb. Categories and numbers only; no addresses, SSID, BSSID or content.
+
+- **App state** (`AppStateSnapshot`, both platforms) on `session/lost`, `session/ended_before_auth`, `heartbeat/timeout` and `app/started`.
+  Android: `importance` (foreground / foreground_service / visible / service / cached), `batteryExempt`, `doze`, `powerSave`,
+  `standbyBucket`, `notificationsEnabled`. macOS: `lowPowerMode`, `thermal`, `processUptimeMs`.
+- **Who went quiet first** (Android): `sinceLastSentMs` next to `sinceLastReceivedMs`, and `processUptimeMs`. macOS does not record the last send yet.
+- **Start event**: Android `manufacturer`, `model`, `osRelease`, `buildSha`, `locale`, `previousExit` (system exit reason of the previous
+  process: `low_memory`, `user_requested`, `crash`, `signaled`, ...); macOS `model`, `osVersion`, `buildSha` (Info.plist `TelunBuildSha`,
+  written by `build-app.sh`), `locale`.
+- **Dial failures** (`tls/dial_failed`, `tls/pairing_dial_failed`, Android): `stage` (tcp / tls / alpn / facts), `family`
+  (ipv4 / ipv6 / ipv6_link_local / hostname), `durationMs`, `timeout`.
+- **Wi-Fi context** (Android, on `connect/attempt_started`, `tls/attempt_ended`, `session/lost`, `heartbeat/timeout`): `wifi`, `wifiBand`
+  (2.4 / 5 / 6), `wifiSignal` (strong / medium / weak), `validated`. Roaming between access points on one SSID is not detected (no BSSID).
+- **Attempt number**: `connect/attempt_started` carries `n` (consecutive reconnect attempts of that peer).
+- **Discovery candidates** (Android): `discovery/candidates` with `adverts`, `sharingEndpoint` (adverts that point at one address and
+  port: old registrations of a reset device), `endpoints`; written only when the numbers change.

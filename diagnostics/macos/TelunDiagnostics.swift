@@ -178,7 +178,7 @@ final class TelunDiagnostics {
     }
 
     /// App start: records this run and how the previous one ended (its last persisted event).
-    func recordStart(appVersion: String, platformVersion: String) {
+    func recordStart(appVersion: String, platformVersion: String, extra: [String: Any?] = [:]) {
         let previous = log?.previousRun
         let end: String
         if log == nil { end = "unknown" }
@@ -192,7 +192,7 @@ final class TelunDiagnostics {
             "previousRunEnd": end,
             "previousRunLastEventAtMs": (previous?["ts"] as? String).flatMap { formatter.date(from: $0) }
                 .map { Int64($0.timeIntervalSince1970 * 1000) },
-        ])
+        ].merging(extra) { current, _ in current })
     }
 
     /// App termination: the last event of a clean run, written before the process exits (bounded wait).
