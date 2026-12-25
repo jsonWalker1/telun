@@ -78,6 +78,8 @@ final class MacSetupStepsTests: XCTestCase {
     func testAccessibilityStepIsANumberedHowToAndDoesNotOverclaim() {
         let c = MacSetupSteps.copy(.accessibility, none)
         XCTAssertEqual(c.instructions.count, 4)
+        XCTAssertTrue(c.instructions[1].contains("already"), "says it is usually listed already")
+        XCTAssertTrue(c.note?.contains("Music or Spotify") == true, "names the per-app question that follows")
         XCTAssertTrue(c.instructions[1].contains("Click + at the bottom"), "says what to do when the app is not listed")
         XCTAssertTrue(c.instructions[3].contains("Quit & Reopen"), "says what to do when macOS offers a restart")
         XCTAssertFalse(c.body.contains("only for the features"))

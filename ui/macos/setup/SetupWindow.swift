@@ -138,6 +138,14 @@ struct SetupWizardView: View {
                 .frame(maxWidth: 480, alignment: .leading)
                 .padding(.top, 14)
             }
+            if let note = copy.note {
+                Text(note)
+                    .font(.callout)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .frame(maxWidth: 480, alignment: .leading)
+                    .padding(.top, 12)
+            }
             if step == .accessibility, !s.accessibility {
                 Button("Show \(ProductName.display) in Finder") {
                     NSWorkspace.shared.activateFileViewerSelecting([Bundle.main.bundleURL])

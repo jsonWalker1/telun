@@ -32,6 +32,8 @@ struct MacSetupCopy: Equatable {
     var status: String? = nil
     /// Numbered things to do, shown as a list under the text (empty for most steps).
     var instructions: [String] = []
+    /// A closing note in smaller type under the list.
+    var note: String? = nil
 }
 
 enum MacSetupSteps {
@@ -127,10 +129,11 @@ enum MacSetupSteps {
                 status: s.accessibility ? "Accessibility is on" : "Waiting for you to switch \(app) on\u{2026}",
                 instructions: [
                     "Click \u{201C}Open Accessibility settings\u{201D} below. macOS opens Privacy & Security \u{2192} Accessibility.",
-                    "Switch \(app) on in the list. Not listed? Click + at the bottom, choose \(app) in Applications, and switch it on.",
+                    "\(app) is usually in the list already, because it asked for this: just switch it on. Not there? Click + at the bottom, choose \(app) in Applications, and switch it on.",
                     "If macOS asks for your password or Touch ID, enter it.",
                     "If macOS offers to Quit & Reopen \(app), accept: this guide comes back to this step. Otherwise come back here; this step finishes by itself.",
-                ])
+                ],
+                note: "Later, the first time you control a music player (Music or Spotify) from your phone, macOS asks whether \(app) may control that app. It asks separately for each app, and the answer is yours; if you say no, only that feature does not work.")
         case .notch:
             return MacSetupCopy(
                 title: "The notch island",
