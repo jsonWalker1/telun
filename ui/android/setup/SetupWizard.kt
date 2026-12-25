@@ -39,7 +39,7 @@ internal fun SetupWizard(
     var acted by remember(step) { mutableStateOf(false) }
     val satisfied = SetupSteps.isSatisfied(step, status)
     // Back from the system dialog or settings page with the permission granted: carry on.
-    LaunchedEffect(step, satisfied, acted) { if (acted && satisfied) onStep(SetupSteps.next(step, status)) }
+    LaunchedEffect(step, satisfied) { if (SetupSteps.movesOnBySelf(step, status)) onStep(SetupSteps.next(step, status)) }
 
     Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
         Column(

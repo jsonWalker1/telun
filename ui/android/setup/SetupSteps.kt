@@ -39,6 +39,13 @@ internal object SetupSteps {
     private fun applies(step: SetupStep, status: SetupStatus) =
         status.paired || (step != SetupStep.PHONE_APPS && step != SetupStep.BACKGROUND && step != SetupStep.NOTIFICATION_FORWARDING)
 
+    /**
+     * A step that is satisfied while it is on screen moves on by itself, whether or not its button was tapped here: the
+     * screen can be gone meanwhile (the QR scanner covers it) and must not ask again for what just happened.
+     */
+    fun movesOnBySelf(step: SetupStep, status: SetupStatus): Boolean =
+        step != SetupStep.WELCOME && step != SetupStep.DONE && isSatisfied(step, status)
+
     /** The step after [from]; a step whose permission is already in place is not shown again. */
     fun next(from: SetupStep, status: SetupStatus): SetupStep {
         var i = order.indexOf(from) + 1

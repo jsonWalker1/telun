@@ -96,4 +96,13 @@ class SetupStepsTest {
         val body = SetupSteps.copy(SetupStep.DONE, none.copy(notifications = true)).body
         assertTrue(body.contains("Bluetooth") && body.contains("pairing") && !body.contains("notifications,"))
     }
+
+    @Test
+    fun aStepThatBecomesSatisfiedWhileShownMovesOnWithoutAnotherTap() {
+        // Pairing: the QR scanner covers the wizard, the scan succeeds, the wizard is back and must not ask to scan again.
+        assertTrue(SetupSteps.movesOnBySelf(SetupStep.PAIR, none.copy(paired = true)))
+        assertFalse(SetupSteps.movesOnBySelf(SetupStep.PAIR, none))
+        assertFalse("Welcome and Done wait for the user", SetupSteps.movesOnBySelf(SetupStep.WELCOME, SetupStatus(true, true, true, true, true, phoneApps = true)))
+        assertFalse(SetupSteps.movesOnBySelf(SetupStep.DONE, SetupStatus(true, true, true, true, true, phoneApps = true)))
+    }
 }
