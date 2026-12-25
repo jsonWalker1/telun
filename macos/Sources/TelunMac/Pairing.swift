@@ -4697,16 +4697,26 @@ final class PairingCoordinator: ObservableObject {
         return result
     }
 
+    /// The reconnect rotation of [deviceID] now: discovered endpoints (or the last one) and, from its own subnet, its hotspot.
+    private func reconnectTargets(_ deviceID: String) -> [(host: String, port: Int)] {
+        let announced = hotspotAddresses[deviceID] ?? []
+        return reconnectCandidates(discovered: registry.endpoints(for: deviceID).map { (host: $0.host, port: $0.port) },
+                                   last: lastEndpoints[deviceID].map { (host: $0.host, port: $0.port) },
+                                   announced: announced, localIPv4: announced.isEmpty ? [] : localIPv4Addresses(),
+                                   port: Int(TlsControlTransport.port))
+    }
+
+    /// A dial target that only the phone's announcement gave (not also discovery or the last endpoint): review F2 applies to it.
+    private func isHotspotTarget(_ deviceID: String, _ host: String) -> Bool {
+        hotspotAddresses[deviceID]?.contains(host) == true && lastEndpoints[deviceID]?.host != host
+            && !registry.endpoints(for: deviceID).contains { $0.host == host }
+    }
+
     /// Per-device reconnect backoff. One device's retries never affect another device.
     private func scheduleReconnect(_ deviceID: String) {
         let attempt = reconnectAttempts[deviceID, default: 0]
-        let known = registry.endpoints(for: deviceID)
-        // Retries rotate through a device's endpoints, so a stale advert cannot pin every attempt; with none, the last one and the gateways.
-        let announced = hotspotAddresses[deviceID] ?? []
-        let candidates = reconnectCandidates(discovered: known.map { (host: $0.host, port: $0.port) },
-                                             last: lastEndpoints[deviceID].map { (host: $0.host, port: $0.port) },
-                                             announced: announced, localIPv4: announced.isEmpty ? [] : localIPv4Addresses(),
-                                             port: Int(TlsControlTransport.port))
+        // Retries rotate through a device's endpoints, so a stale advert cannot pin every attempt (HOTSPOT: and its hotspot).
+        let candidates = reconnectTargets(deviceID)
         guard !candidates.isEmpty else {
             NSLog("RECONNECT skipped: no known endpoint for peer=%@", String(deviceID.prefix(8)))
             // Nothing else retries this peer until discovery sees it again.
@@ -4715,7 +4725,7 @@ final class PairingCoordinator: ObservableObject {
             return
         }
         let endpoint = candidates[attempt % candidates.count]
-        let viaHotspot = known.isEmpty && announced.contains(endpoint.host)
+        let viaHotspot = isHotspotTarget(deviceID, endpoint.host)
         reconnectWork[deviceID]?.cancel()
         // Jitter is added here (not inside reconnectDelay, which stays a pure, tested function)
         // so two devices racing to reconnect at the same moment don't stay in lockstep and keep
@@ -4735,12 +4745,13 @@ final class PairingCoordinator: ObservableObject {
                                         data: ["trigger": RetryTrigger.backoff.rawValue, "reconnectAttempts": attempt])
                 return
             }
-            let current = self.registry.endpoints(for: deviceID)
-            let target = (current.isEmpty ? nil : current[attempt % current.count]).map { (host: $0.host, port: $0.port) } ?? endpoint
+            // Picked again now: discovery or the announced hotspot may have changed while this waited.
+            let current = self.reconnectTargets(deviceID)
+            let target = current.isEmpty ? endpoint : current[attempt % current.count]
             NSLog("RECONNECT attempting peer=%@ %@:%d", String(deviceID.prefix(8)), target.host, target.port)
             self.diagnostics.record(category: "reconnect", event: "attempt", peer: deviceID, attempts: attempt)
             self.dial(host: target.host, port: target.port, peerName: name, expectedDeviceID: deviceID, trigger: .backoff,
-                      fromHotspot: current.isEmpty && viaHotspot)
+                      fromHotspot: self.isHotspotTarget(deviceID, target.host))
         }
         reconnectWork[deviceID] = work
         DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: work)

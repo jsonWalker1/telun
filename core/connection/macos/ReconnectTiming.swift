@@ -22,13 +22,14 @@ func shouldRetryEndedSession(end: TlsAttemptEnd, closeReason: LinkReason?) -> Bo
 let dialDeadline: TimeInterval = 15
 
 /// HOTSPOT (hardware 2026-12-25): Android does not advertise the service into the phone's own hotspot, so a Mac on that hotspot
-/// never discovers the phone. The phone says where its hotspot is over the authenticated BLE link (`net.hotspot`); with no
-/// discovered endpoint, retries also try those addresses, but only one in a subnet this Mac is in itself: a Mac on another network
-/// never dials them, so it does not show its ids to whatever answers there (security review 2026-12-25, F1).
+/// never discovers the phone. The phone says where its hotspot is over the authenticated BLE link (`net.hotspot`); retries rotate
+/// through the discovered endpoints (or, with none, the last one) and those addresses, but only one in a subnet this Mac is in
+/// itself: a Mac on another network never dials them, so it does not show its ids to whatever answers there (security review
+/// 2026-12-25, F1). They are in the rotation even with a discovered endpoint: on the hotspot the advert's hostname can name the
+/// phone's address on another network (hardware 2026-12-25: 12 minutes of dials to it, the hotspot never tried).
 func reconnectCandidates(discovered: [(host: String, port: Int)], last: (host: String, port: Int)?, announced: [String],
                          localIPv4: [String], port: Int) -> [(host: String, port: Int)] {
-    if !discovered.isEmpty { return discovered }
-    var candidates: [(host: String, port: Int)] = last.map { [$0] } ?? []
+    var candidates: [(host: String, port: Int)] = discovered.isEmpty ? (last.map { [$0] } ?? []) : discovered
     for address in announced where localIPv4.contains(where: { sameIPv4Subnet24($0, address) })
         && !candidates.contains(where: { $0.host == address }) {
         candidates.append((address, port))

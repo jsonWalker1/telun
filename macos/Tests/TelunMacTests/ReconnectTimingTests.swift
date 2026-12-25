@@ -17,10 +17,11 @@ final class ReconnectTimingTests: XCTestCase {
         XCTAssertGreaterThan(dialDeadline, 5) // longer than the TCP connect timeout
     }
 
-    func testAnAnnouncedHotspotIsDialledOnlyFromItsOwnSubnetAndOnlyWithoutDiscovery() {
-        let found = reconnectCandidates(discovered: [("phone.local", 42458)], last: nil, announced: ["10.211.63.10"],
+    func testAnAnnouncedHotspotIsDialledOnlyFromItsOwnSubnet() {
+        // With a discovered endpoint the hotspot is still in the rotation (its hostname can name an unreachable address).
+        let found = reconnectCandidates(discovered: [("phone.local", 42458)], last: ("192.168.0.72", 42458), announced: ["10.211.63.10"],
                                         localIPv4: ["10.211.63.131"], port: 42458)
-        XCTAssertEqual(found.map(\.host), ["phone.local"])
+        XCTAssertEqual(found.map(\.host), ["phone.local", "10.211.63.10"])
         let onHotspot = reconnectCandidates(discovered: [], last: ("192.168.0.72", 42458), announced: ["10.211.63.10"],
                                             localIPv4: ["10.211.63.131"], port: 42458)
         XCTAssertEqual(onHotspot.map(\.host), ["192.168.0.72", "10.211.63.10"])
