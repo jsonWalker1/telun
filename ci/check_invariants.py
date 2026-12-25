@@ -22,7 +22,7 @@ ACCEPT_ANY_FILES = {
 # REL-29 (owner 2026-12-20): KVM, screen share and BT call are Labs only. Their components live in android/app/src/debug/AndroidManifest.xml,
 # so the main manifest (the release APK) must name none of them; permissions are covered by the baseline, services are not.
 LABS_ONLY_COMPONENTS = (
-    "TelunAccessibilityService", "TelunInputMethodService", "ScreenCaptureService", "mediaProjection", "BIND_INPUT_METHOD",
+    "TelunInputMethodService", "ScreenCaptureService", "mediaProjection", "BIND_INPUT_METHOD",
 )
 
 

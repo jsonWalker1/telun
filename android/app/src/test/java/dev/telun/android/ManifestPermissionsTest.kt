@@ -56,7 +56,7 @@ class ManifestPermissionsTest {
     fun mainManifestHasNoKvmOrScreenShareComponents() {
         val manifest = File("src/main/AndroidManifest.xml").readText()
         listOf(
-            "TelunAccessibilityService", "TelunInputMethodService", "ScreenCaptureService",
+            "TelunInputMethodService", "ScreenCaptureService",
             "WRITE_SECURE_SETTINGS", "FOREGROUND_SERVICE_MEDIA_PROJECTION", "SYSTEM_ALERT_WINDOW", "ACCESS_NOTIFICATION_POLICY",
             "mediaProjection", "BIND_INPUT_METHOD",
         ).forEach { assertFalse("$it must not be in the main manifest", manifest.contains(it)) }

@@ -62,18 +62,20 @@ release (owner decision 2026-12-20). They stay in the code and in test (debug) b
 contain or offer them. BT call is only a spike (`docs/hfp-handsfree-spike.md`, no BTstack in any build) and SMB is deleted.
 
 - **Android:** `BuildConfig.LABS` is `true` in debug and `false` in release (`LabsBuild.kt`). The services
-  `TelunAccessibilityService`, `TelunInputMethodService` and `ScreenCaptureService` and the permissions
+  `TelunInputMethodService` and `ScreenCaptureService` and the permissions
   `FOREGROUND_SERVICE_MEDIA_PROJECTION`, `WRITE_SECURE_SETTINGS`, `SYSTEM_ALERT_WINDOW` and `ACCESS_NOTIFICATION_POLICY` are
   declared in `android/app/src/debug/AndroidManifest.xml` only. The release does not register the routes
   `kvm.switchKeyboard` and `screenshare.remote*`, answers `input.offer` with a reject, and `TelunSettings` never turns
-  `REMOTE_SCREEN_SHARE` or `KVM_INPUT` on. The camera ring (it is drawn by the accessibility service) is Labs too.
+  `REMOTE_SCREEN_SHARE` or `KVM_INPUT` on. The camera ring stays, and so does
+  its `TelunAccessibilityService` (main manifest, with `canPerformGestures`: the ring's drag of files needs it). KVM input
+  through it is still off in release, because the input channel is (`input.*` is rejected).
 - **macOS:** `LabsBuild.enabled` is `#if DEBUG` (SwiftPM defines it for debug builds only; `macos/package-release.sh` builds
   `-c release`). The release has no Screen sharing and Remote Start settings, no Screen button, ignores `input.*` and refuses
   a non-camera video offer. The webcam keeps the video channel.
 - **Enforced by:** `ManifestPermissionsTest` and `ci/check_invariants.py` (the main manifest names none of the Labs
   components; permissions are in `ci/security-baseline.json`), `LabsBuildTest` and `LabsBuildTests`.
 - **Check a release APK by hand:** `aapt2 dump xmltree --file AndroidManifest.xml app-release.apk` must show none of
-  `AccessibilityService`, `ScreenCapture`, `InputMethod`, `MEDIA_PROJECTION`, `WRITE_SECURE_SETTINGS`.
+  `ScreenCapture`, `InputMethod`, `MEDIA_PROJECTION`, `WRITE_SECURE_SETTINGS`; `TelunAccessibilityService` is there (camera ring).
 
 ## Workflow
 

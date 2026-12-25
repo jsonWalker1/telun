@@ -35,10 +35,10 @@ class ManifestTest(unittest.TestCase):
         self.assertEqual(1, len(invariants.manifest_problems(MANIFEST, baseline)))
 
     def test_labs_only_component_in_the_main_manifest_fails(self):
-        text = MANIFEST.replace("</application>", '<service android:name=".TelunAccessibilityService" android:exported="false" /></application>')
+        text = MANIFEST.replace("</application>", '<service android:name=".TelunInputMethodService" android:exported="false" /></application>')
         problems = invariants.manifest_problems(text, BASELINE)
         self.assertEqual(1, len(problems))
-        self.assertIn("TelunAccessibilityService is Labs only", problems[0])
+        self.assertIn("TelunInputMethodService is Labs only", problems[0])
 
     def test_backup_cleartext_and_debuggable_fail(self):
         self.assertEqual(1, len(invariants.manifest_problems(with_application('android:allowBackup="true"'), BASELINE)))

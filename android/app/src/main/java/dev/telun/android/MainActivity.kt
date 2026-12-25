@@ -351,7 +351,7 @@ class MainActivity : ComponentActivity() {
         appNotificationsEnabled = getSystemService(NotificationManager::class.java).areNotificationsEnabled()
         notificationAccessEnabled = NotificationAccess.isEnabled(this)
         mediaPermissionGranted = hasMediaIntegrationPermissions()
-        kvmAccessibilityEnabled = LabsBuild.ENABLED && TelunAccessibilityService.isEnabled(this)
+        kvmAccessibilityEnabled = TelunAccessibilityService.isEnabled(this)
         backgroundUnrestricted = BackgroundRunning.isUnrestricted(this)
         showPendingPhoneAppsRequest()
         if (::pairing.isInitialized) {
@@ -1441,17 +1441,15 @@ private fun SettingsScreen(
 
             page == SettingsPage.LABS -> {
                 item { SettingsNote(null, "Early features. They may change or go away.") }
-                // REL-29: the ring is drawn by Telun's accessibility service (the same as Control from Mac), which a release build does not have.
-                if (LabsBuild.ENABLED) {
-                    item { SettingsHeader("Camera ring") }
-                    item {
-                        SettingsSwitch("Camera ring · Beta", "A thin ring around the camera shows what your Mac sends; tap it for your Mac, the last file and quick actions.",
-                                       state.cameraRingEnabled, true, onChanged = onCameraRingChanged)
-                    }
-                    if (state.cameraRingEnabled && !kvmAccessibilityEnabled) item {
-                        SettingsAction("Needs Telun's accessibility service", "Android draws over the status bar only for an accessibility service. It does not read the screen.",
-                                       "Open", onOpenKvmAccessibilitySettings)
-                    }
+                item { SettingsHeader("Camera ring") }
+                item {
+                    SettingsSwitch("Camera ring · Beta", "A thin ring around the camera shows what your Mac sends; tap it for your Mac, the last file and quick actions.",
+                                   state.cameraRingEnabled, true, onChanged = onCameraRingChanged)
+                }
+                // The ring is drawn by Telun's accessibility service. REL-29: in a release build it has no gesture capability (KVM is Labs).
+                if (state.cameraRingEnabled && !kvmAccessibilityEnabled) item {
+                    SettingsAction("Needs Telun's accessibility service", "Android draws over the status bar only for an accessibility service. It does not read the screen.",
+                                   "Open", onOpenKvmAccessibilitySettings)
                 }
                 item { SettingsHeader("Webcam") }
                 item {

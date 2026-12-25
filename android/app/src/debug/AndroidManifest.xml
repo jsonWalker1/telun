@@ -2,7 +2,7 @@
 <!-- DEBUG-ONLY additions: shell-only test receivers. Merged into debug builds only; a
      release build has neither the receiver nor the POC code (the Bluetooth permissions are in the main manifest).
      REL-29 (owner 2026-12-20): KVM, screen share and BT call are Labs only, so their permissions and
-     services live here too. The release APK has no accessibility service for KVM, no MediaProjection
+     services live here too. The release APK has no KVM input method, no MediaProjection
      service and no WRITE_SECURE_SETTINGS; ci/check_invariants.py fails if the main manifest gets them back. -->
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:tools="http://schemas.android.com/tools">
@@ -64,22 +64,6 @@
             android:name=".ScreenCaptureService"
             android:exported="false"
             android:foregroundServiceType="mediaProjection" />
-        <!-- Part 3 KVM POC input-injection layer - see TelunAccessibilityService's doc comment.
-             Requires explicit, revocable user enablement under Settings > Accessibility; only ever
-             dispatches gestures, never inspects window/content (see canRetrieveWindowContent below
-             and the config's minimal eventTypes). -->
-        <service
-            android:name=".TelunAccessibilityService"
-            android:exported="false"
-            android:label="@string/kvm_accessibility_service_label"
-            android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE">
-            <intent-filter>
-                <action android:name="android.accessibilityservice.AccessibilityService" />
-            </intent-filter>
-            <meta-data
-                android:name="android.accessibilityservice"
-                android:resource="@xml/kvm_accessibility_service_config" />
-        </service>
         <!-- Part 3 KVM POC #2 keyboard-injection test. Requires the user to explicitly enable and
              switch to this keyboard under Settings > System > Languages & input > Manage keyboards -
              the same standard mechanism any third-party keyboard app uses. -->
