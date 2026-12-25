@@ -16,7 +16,7 @@ final class SetupWindowController: NSWindowController, NSWindowDelegate {
         let view = SetupWizardView(appState: appState, settings: settings, actions: actions) { holder.window?.close() }
         let window = NSWindow(contentViewController: NSHostingController(rootView: view))
         window.title = "\(ProductName.display) Setup"
-        window.styleMask = [.titled, .closable]
+        window.styleMask = [.titled, .closable, .miniaturizable]
         window.setContentSize(NSSize(width: 580, height: 720))
         window.isReleasedWhenClosed = false
         window.center()
