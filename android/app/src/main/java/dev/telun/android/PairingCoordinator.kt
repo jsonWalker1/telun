@@ -1076,9 +1076,44 @@ class PairingCoordinator(
                     diagnostics.record("power", "device_idle", if (powerManager?.isDeviceIdleMode == true) "on" else "off")
                 PowerManager.ACTION_POWER_SAVE_MODE_CHANGED ->
                     diagnostics.record("power", "power_save", if (powerManager?.isPowerSaveMode == true) "on" else "off")
+                // HOTSPOT: the hotspot's address may come a moment after the state change, so look again shortly after.
+                TETHER_STATE_CHANGED -> scope.launch {
+                    announceHotspotToLinks()
+                    delay(3_000)
+                    announceHotspotToLinks()
+                }
             }
         }
     }
+
+    /** HOTSPOT: what the last `net.hotspot` told each linked Mac; an unchanged hotspot is not resent. */
+    private val hotspotAnnounced = java.util.concurrent.ConcurrentHashMap<String, List<String>>()
+
+    /** This phone's hotspot addresses now (HotspotAnnounce.addresses): up interfaces that are no Android Network. */
+    private fun currentHotspotAddresses(): List<String> = runCatching {
+        val networkInterfaces = connectivityManager?.allNetworks.orEmpty()
+            .mapNotNull { connectivityManager?.getLinkProperties(it)?.interfaceName }.toSet()
+        val interfaces = java.net.NetworkInterface.getNetworkInterfaces().toList()
+            .filter { it.isUp && !it.isLoopback }
+            .associate { iface -> iface.name to iface.inetAddresses.toList().filterIsInstance<java.net.Inet4Address>().mapNotNull { it.hostAddress } }
+        HotspotAnnounce.addresses(interfaces, networkInterfaces)
+    }.getOrDefault(emptyList())
+
+    /**
+     * HOTSPOT: tells [deviceId] over its authenticated link where this phone's hotspot is (an empty list: off). Sent whatever
+     * the session does; the Mac only keeps it and dials it while discovery has nothing and the Mac is in that subnet.
+     */
+    private fun announceHotspot(deviceId: String, force: Boolean = false) {
+        if (deviceId !in registry.trustedDeviceIds()) return
+        val addresses = currentHotspotAddresses()
+        if (!force && hotspotAnnounced[deviceId] == addresses) return
+        if (synchronized(bleLock) { blePeripheral }?.sendMessage(deviceId, HotspotAnnounce.KIND, HotspotAnnounce.payload(addresses)) == true) {
+            hotspotAnnounced[deviceId] = addresses
+            diagnostics.record("net", "hotspot_announced", if (addresses.isEmpty()) "off" else "on", peer = deviceId)
+        }
+    }
+
+    private fun announceHotspotToLinks() = lastLinkDevices.forEach { announceHotspot(it) }
 
     private fun registerPowerReceiver() {
         if (powerReceiverRegistered) return
@@ -1087,6 +1122,7 @@ class PairingCoordinator(
             addAction(android.content.Intent.ACTION_SCREEN_OFF)
             addAction(PowerManager.ACTION_DEVICE_IDLE_MODE_CHANGED)
             addAction(PowerManager.ACTION_POWER_SAVE_MODE_CHANGED)
+            addAction(TETHER_STATE_CHANGED)
         }
         runCatching {
             if (Build.VERSION.SDK_INT >= 33) {
@@ -2833,7 +2869,8 @@ class PairingCoordinator(
         val previous = lastLinkDevices
         lastLinkDevices = now
         mutableBluetoothLinkedDeviceIds.value = now
-        (previous - now).forEach { sessionSuspect.remove(it) } // the link that showed the session dead is gone
+        (previous - now).forEach { sessionSuspect.remove(it); hotspotAnnounced.remove(it) } // the link that showed the session dead is gone
+        (now - previous).forEach { announceHotspot(it, force = true) } // HOTSPOT: a new link learns where the hotspot is
         (previous - now).filter { peers.connectedSession(it) == null }.forEach(::deviceUnreachable)
         (now - previous).filter { peers.connectedSession(it) == null }.forEach {
             sendLinkFeatureState(it) // PROD-36: what this phone takes, before anything else over the link
@@ -4989,6 +5026,8 @@ class PairingCoordinator(
     }
 
     private companion object {
+        /** HOTSPOT: the (hidden) system broadcast for a tethering change, received by its documented action string. */
+        const val TETHER_STATE_CHANGED = "android.net.conn.TETHER_STATE_CHANGED"
         /** A call lock never outlives this, whatever ended the call (a ringing one, an ongoing one). */
         const val CALL_LOCK_RINGING_MAX_MS = 2 * 60_000L
         const val CALL_LOCK_ONGOING_MAX_MS = 3 * 60 * 60_000L

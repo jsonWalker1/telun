@@ -146,7 +146,7 @@ class PeerDeliveryTest {
                 "find.start", "find.stop", "find.started", "find.stopped",
                 "attention.state",
                 "phone.page", "phone.changed", "sms.sent",
-                "calls.started", "calls.confirmation_required", "calls.rejected", "features.link"),
+                "calls.started", "calls.confirmation_required", "calls.rejected", "features.link", "net.hotspot"),
             PeerDelivery.BLE_KINDS_PHONE_TO_MAC,
         )
         // BLE CONTROL PLANE: never sync; large data never (dismissals: D3, Mac -> phone only).

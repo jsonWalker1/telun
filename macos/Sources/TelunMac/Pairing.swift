@@ -560,8 +560,11 @@ final class PairingCoordinator: ObservableObject {
     /// Observation only (never drives connections): network path and sleep/wake for diagnostics.
     private var pathMonitor: NWPathMonitor?
     private var lastPathSignature: String?
-    /// The current network's gateways, a reconnect candidate when discovery has nothing (HOTSPOT, `reconnectCandidates`).
+    /// The current network's gateways: only a signal that the network changed (HOTSPOT), never dialled.
     private var pathGateways: [String] = []
+    /// HOTSPOT: the hotspot addresses each phone announced over its link (`net.hotspot`), and the dials made to one of them.
+    private var hotspotAddresses: [String: [String]] = [:]
+    private var hotspotDialsInFlight: Set<String> = []
     private var lifecycleObservers: [NSObjectProtocol] = []
     private var attentionObservers: [NSObjectProtocol] = []
     private var attentionTimer: Timer?
@@ -930,7 +933,7 @@ final class PairingCoordinator: ObservableObject {
     }
 
     /// Opens one outgoing session. Never touches any other device's session.
-    private func dial(host: String, port: Int, peerName: String, expectedDeviceID: String?, trigger: RetryTrigger) {
+    private func dial(host: String, port: Int, peerName: String, expectedDeviceID: String?, trigger: RetryTrigger, fromHotspot: Bool = false) {
         // Without its own key this Mac cannot connect to anyone (the recovery card explains).
         guard identity.recoveryReason == nil else {
             NSLog("CONNECT skipped: this Mac's identity needs recovery")
@@ -948,7 +951,9 @@ final class PairingCoordinator: ObservableObject {
         }
         reconnectWork.removeValue(forKey: expectedDeviceID)?.cancel()
         guard let tlsControl else { return }
-        lastEndpoints[expectedDeviceID] = (host, port, peerName)
+        // HOTSPOT (review F2): an announced address is never remembered as the device's last one, so whatever answers there
+        // cannot push the real address out of the rotation.
+        if fromHotspot { hotspotDialsInFlight.insert(expectedDeviceID) } else { lastEndpoints[expectedDeviceID] = (host, port, peerName) }
         diagnostics.record(category: "connect", event: "attempt_started", outcome: trigger.rawValue, peer: expectedDeviceID,
                            data: ["endpointKind": classifyEndpoint(host)])
         NSLog("CONNECT tls attempting %@ peer=%@", host, peerName)
@@ -1077,6 +1082,8 @@ final class PairingCoordinator: ObservableObject {
         reconnectWork.removeValue(forKey: deviceID)?.cancel()
         reconnectAttempts[deviceID] = nil
         lastEndpoints[deviceID] = nil
+        hotspotAddresses[deviceID] = nil
+        hotspotDialsInFlight.remove(deviceID)
         blockedDeviceIDs.remove(deviceID)
         forgottenThere.clear(deviceID)
         peerIdentityLostDeviceIDs.remove(deviceID)
@@ -3260,6 +3267,10 @@ final class PairingCoordinator: ObservableObject {
             receiveLinkFeatureState(deviceID: deviceID, plaintext: plaintext, linkSession: linkSession)
             return
         }
+        if kind == "net.hotspot" { // sent whatever the session does: never evidence that the session is dead
+            receiveHotspotAnnouncement(deviceID: deviceID, plaintext: plaintext)
+            return
+        }
         if kind.hasPrefix("notifications.") {
             receiveBleNotification(deviceID: deviceID, kind: kind, plaintext: plaintext)
             return
@@ -3494,7 +3505,7 @@ final class PairingCoordinator: ObservableObject {
     }
 
     /// Network path, sleep/wake and termination, for the persistent log. The one thing here that drives connections: a new
-    /// gateway (HOTSPOT) starts a retry of each paired device that is not connected.
+    /// network (its gateways changed) retries each idle paired phone that announced a hotspot (HOTSPOT).
     private func startDiagnosticObservers() {
         let monitor = NWPathMonitor()
         monitor.pathUpdateHandler = { [weak self] path in
@@ -3511,10 +3522,7 @@ final class PairingCoordinator: ObservableObject {
                 if gateways != self.pathGateways {
                     self.pathGateways = gateways
                     if !gateways.isEmpty {
-                        for id in self.registry.trustedDeviceIDs
-                        where self.peers.connectedSession(for: id) == nil && self.reconnectWork[id] == nil && !self.peers.isBusy(id) {
-                            self.scheduleReconnect(id)
-                        }
+                        for id in self.registry.trustedDeviceIDs where self.hotspotAddresses[id]?.isEmpty == false { self.retryIfIdle(id) }
                     }
                 }
                 guard signature != self.lastPathSignature else { return }
@@ -3571,9 +3579,12 @@ final class PairingCoordinator: ObservableObject {
         control.onAttemptEnded = { [weak self] expectedPeer, end in
             guard let self, let expectedPeer else { return }
             diagnostics.record(category: "tls", event: "attempt_ended", outcome: String(describing: end.end), peer: expectedPeer)
-            if end.end == .authenticationFailed { dialRefused(expectedPeer) }
+            // HOTSPOT (review F2): a refusal from an announced address proves nothing about the phone (anything may answer there):
+            // it is not counted as "forgotten there" and the retries go on.
+            let fromHotspot = hotspotDialsInFlight.remove(expectedPeer) != nil
+            if end.end == .authenticationFailed, !fromHotspot { dialRefused(expectedPeer) }
             // Transient: try again with the usual backoff. Permanent (no pin, revoked, pin changed): never a retry loop.
-            if end.failureClass == .transient, peers.connectedSession(for: expectedPeer) == nil { scheduleReconnect(expectedPeer) }
+            if end.failureClass == .transient || fromHotspot, peers.connectedSession(for: expectedPeer) == nil { scheduleReconnect(expectedPeer) }
         }
         tlsControl = control
         tlsSessions = control.registry
@@ -4636,14 +4647,51 @@ final class PairingCoordinator: ObservableObject {
         }
     }
 
+    /// HOTSPOT: a paired phone says where its own hotspot is (an empty list: off). Kept for the reconnect candidates only.
+    private func receiveHotspotAnnouncement(deviceID: String, plaintext: Data) {
+        guard registry.trustedDeviceIDs.contains(deviceID), let addresses = parseHotspotAnnouncement(plaintext) else {
+            diagnostics.record(category: "net", event: "hotspot_ignored", peer: deviceID)
+            return
+        }
+        hotspotAddresses[deviceID] = addresses.isEmpty ? nil : addresses
+        diagnostics.record(category: "net", event: "hotspot_received", outcome: addresses.isEmpty ? "off" : "on", peer: deviceID)
+        if !addresses.isEmpty { retryIfIdle(deviceID) }
+    }
+
+    /// A retry of a paired device that has no session, no dial and no retry pending; the backoff state is kept.
+    private func retryIfIdle(_ deviceID: String) {
+        guard peers.connectedSession(for: deviceID) == nil, reconnectWork[deviceID] == nil, !peers.isBusy(deviceID) else { return }
+        scheduleReconnect(deviceID)
+    }
+
+    /// This Mac's IPv4 addresses on its up interfaces (HOTSPOT: a hotspot address is dialled only from its own subnet).
+    private func localIPv4Addresses() -> [String] {
+        var head: UnsafeMutablePointer<ifaddrs>?
+        guard getifaddrs(&head) == 0, let first = head else { return [] }
+        defer { freeifaddrs(head) }
+        var result: [String] = []
+        for pointer in sequence(first: first, next: { $0.pointee.ifa_next }) {
+            let entry = pointer.pointee
+            guard let address = entry.ifa_addr, address.pointee.sa_family == UInt8(AF_INET), (entry.ifa_flags & UInt32(IFF_UP)) != 0,
+                  (entry.ifa_flags & UInt32(IFF_LOOPBACK)) == 0 else { continue }
+            var host = [CChar](repeating: 0, count: Int(NI_MAXHOST))
+            if getnameinfo(address, socklen_t(address.pointee.sa_len), &host, socklen_t(host.count), nil, 0, NI_NUMERICHOST) == 0 {
+                result.append(String(cString: host))
+            }
+        }
+        return result
+    }
+
     /// Per-device reconnect backoff. One device's retries never affect another device.
     private func scheduleReconnect(_ deviceID: String) {
         let attempt = reconnectAttempts[deviceID, default: 0]
         let known = registry.endpoints(for: deviceID)
         // Retries rotate through a device's endpoints, so a stale advert cannot pin every attempt; with none, the last one and the gateways.
+        let announced = hotspotAddresses[deviceID] ?? []
         let candidates = reconnectCandidates(discovered: known.map { (host: $0.host, port: $0.port) },
                                              last: lastEndpoints[deviceID].map { (host: $0.host, port: $0.port) },
-                                             gateways: pathGateways, port: Int(TlsControlTransport.port))
+                                             announced: announced, localIPv4: announced.isEmpty ? [] : localIPv4Addresses(),
+                                             port: Int(TlsControlTransport.port))
         guard !candidates.isEmpty else {
             NSLog("RECONNECT skipped: no known endpoint for peer=%@", String(deviceID.prefix(8)))
             // Nothing else retries this peer until discovery sees it again.
@@ -4652,7 +4700,7 @@ final class PairingCoordinator: ObservableObject {
             return
         }
         let endpoint = candidates[attempt % candidates.count]
-        let viaGateway = known.isEmpty && pathGateways.contains(endpoint.host)
+        let viaHotspot = known.isEmpty && announced.contains(endpoint.host)
         reconnectWork[deviceID]?.cancel()
         // Jitter is added here (not inside reconnectDelay, which stays a pure, tested function)
         // so two devices racing to reconnect at the same moment don't stay in lockstep and keep
@@ -4662,7 +4710,7 @@ final class PairingCoordinator: ObservableObject {
         let name = registry.device(deviceID)?.name ?? lastEndpoints[deviceID]?.name ?? "\(ProductName.display) device"
         NSLog("RECONNECT scheduling attempt to peer=%@ %@:%d in %.1fs", String(deviceID.prefix(8)), endpoint.host, endpoint.port, delay)
         diagnostics.record(category: "reconnect", event: "scheduled", peer: deviceID, attempts: attempt,
-                           data: ["delayMs": Int64(delay * 1000), "endpointKind": classifyEndpoint(endpoint.host), "gateway": viaGateway])
+                           data: ["delayMs": Int64(delay * 1000), "endpointKind": classifyEndpoint(endpoint.host), "hotspot": viaHotspot])
         let work = DispatchWorkItem { [weak self] in
             guard let self else { return }
             self.reconnectWork[deviceID] = nil
@@ -4676,7 +4724,8 @@ final class PairingCoordinator: ObservableObject {
             let target = (current.isEmpty ? nil : current[attempt % current.count]).map { (host: $0.host, port: $0.port) } ?? endpoint
             NSLog("RECONNECT attempting peer=%@ %@:%d", String(deviceID.prefix(8)), target.host, target.port)
             self.diagnostics.record(category: "reconnect", event: "attempt", peer: deviceID, attempts: attempt)
-            self.dial(host: target.host, port: target.port, peerName: name, expectedDeviceID: deviceID, trigger: .backoff)
+            self.dial(host: target.host, port: target.port, peerName: name, expectedDeviceID: deviceID, trigger: .backoff,
+                      fromHotspot: current.isEmpty && viaHotspot)
         }
         reconnectWork[deviceID] = work
         DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: work)

@@ -79,6 +79,8 @@ internal object PeerDelivery {
         "calls.started", "calls.confirmation_required", "calls.rejected",
         // PROD-36: this phone's feature state for the Mac over the link (as features.update).
         "features.link",
+        // HOTSPOT: where this phone's own hotspot is (HotspotAnnounce.kt), phone to Mac only.
+        "net.hotspot",
     )
 
     /**

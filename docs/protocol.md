@@ -1072,6 +1072,14 @@ before BLE is offered more widely. Code: `BleControlPlane.kt` / `BleControlPlane
   written to `LinkCapabilities` like a session's. A session's `features.update` always wins. Before
   this a link knew only the last session's state: none after a fresh pairing on another network, and
   a grant changed while only the link was up never arrived. `features.update` itself stays TCP-only.
+- **Hotspot address over the link** (`net.hotspot`, phone to Mac only, HOTSPOT 2026-12-25): `{"addresses":[…]}`, at most 4
+  private IPv4 addresses of the phone's own hotspot (interfaces that are up and belong to no Android Network); an empty list
+  says it is off. Sent when a link comes up and when tethering changes, whatever the session does, so it is never taken as
+  evidence that a session is dead. The Mac keeps it per trusted phone and, only while discovery has no endpoint, adds an
+  announced address to the reconnect candidates when this Mac has an IPv4 address in the same /24. A dial to one is never
+  remembered as the last endpoint, and its refusal neither counts as "forgotten there" nor stops the retries: anything may
+  answer at that address, and tls.auth admits only the paired phone. Android does not advertise the service into its own
+  hotspot, which is why this exists.
 - **Suspect session (both platforms):** a peer whose message arrives over its link while a session to
   it still exists marks that session suspect; link kinds then skip it (no ack into a half-dead TCP).
   Anything over the session, the session ending or the link going clears it.

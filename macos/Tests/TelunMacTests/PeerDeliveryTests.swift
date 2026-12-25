@@ -130,7 +130,7 @@ final class PeerDeliveryTests: XCTestCase {
                        "clipboard.update", "clipboard.rich", "clipboard.ack", "clipboard.rejected", "battery.update",
                        "telemetry.update", "telemetry.subscribe", "telemetry.unsubscribe",
                        "find.start", "find.stop", "find.started", "find.stopped", "attention.state", "phone.page", "phone.changed", "sms.sent",
-                        "calls.started", "calls.confirmation_required", "calls.rejected", "features.link"])
+                        "calls.started", "calls.confirmation_required", "calls.rejected", "features.link", "net.hotspot"])
         // BLE CONTROL PLANE: never sync, large data or session control (dismissals: D3, Mac -> phone only).
         for kind in ["notifications.sync", "files.offer", "files.chunk",
                      "video.offer", "input.offer", "calls.action", "calls.state", "features.update", "ping.request"] {

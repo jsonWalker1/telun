@@ -21,15 +21,39 @@ func shouldRetryEndedSession(end: TlsAttemptEnd, closeReason: LinkReason?) -> Bo
 /// handshake or tls.auth that never ends would hold the per-device dial for good: seen on hardware, 9 minutes and 2 minutes).
 let dialDeadline: TimeInterval = 15
 
-/// HOTSPOT (hardware 2026-12-25): a phone that shares its connection is this Mac's gateway, and Android does not advertise the
-/// service into its own hotspot, so discovery never sees it there. With no discovered endpoint, retries also try the network's
-/// gateways on the Telun port; TLS and tls.auth admit only the paired phone, so any other gateway just refuses one connection.
-func reconnectCandidates(discovered: [(host: String, port: Int)], last: (host: String, port: Int)?, gateways: [String],
-                         port: Int) -> [(host: String, port: Int)] {
+/// HOTSPOT (hardware 2026-12-25): Android does not advertise the service into the phone's own hotspot, so a Mac on that hotspot
+/// never discovers the phone. The phone says where its hotspot is over the authenticated BLE link (`net.hotspot`); with no
+/// discovered endpoint, retries also try those addresses, but only one in a subnet this Mac is in itself: a Mac on another network
+/// never dials them, so it does not show its ids to whatever answers there (security review 2026-12-25, F1).
+func reconnectCandidates(discovered: [(host: String, port: Int)], last: (host: String, port: Int)?, announced: [String],
+                         localIPv4: [String], port: Int) -> [(host: String, port: Int)] {
     if !discovered.isEmpty { return discovered }
     var candidates: [(host: String, port: Int)] = last.map { [$0] } ?? []
-    for gateway in gateways where !candidates.contains(where: { $0.host == gateway }) { candidates.append((gateway, port)) }
+    for address in announced where localIPv4.contains(where: { sameIPv4Subnet24($0, address) })
+        && !candidates.contains(where: { $0.host == address }) {
+        candidates.append((address, port))
+    }
     return candidates
+}
+
+/// Android's hotspot is a /24; two addresses in the same /24 (an address equal to ours is not a peer).
+func sameIPv4Subnet24(_ a: String, _ b: String) -> Bool {
+    let x = a.split(separator: ".").compactMap { UInt8($0) }, y = b.split(separator: ".").compactMap { UInt8($0) }
+    return x.count == 4 && y.count == 4 && x.prefix(3) == y.prefix(3) && x[3] != y[3]
+}
+
+/// The addresses of `net.hotspot` (`{"addresses":[…]}`): at most 4 private IPv4 addresses; anything else is dropped. nil: not valid.
+func parseHotspotAnnouncement(_ data: Data) -> [String]? {
+    guard data.count <= 512, let json = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],
+          let list = json["addresses"] as? [String], list.count <= 4 else { return nil }
+    return list.filter(isPrivateIPv4)
+}
+
+func isPrivateIPv4(_ address: String) -> Bool {
+    let parts = address.split(separator: ".", omittingEmptySubsequences: false)
+    let octets = parts.compactMap { UInt8($0) }
+    guard parts.count == 4, octets.count == 4 else { return false }
+    return octets[0] == 10 || (octets[0] == 172 && (16...31).contains(octets[1])) || (octets[0] == 192 && octets[1] == 168)
 }
 
 /// ENDPOINT REFRESH: a dial of ours that ended before TCP connected, and will be retried, asks discovery to resolve the

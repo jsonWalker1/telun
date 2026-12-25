@@ -79,6 +79,8 @@ enum PeerDelivery {
         "calls.started", "calls.confirmation_required", "calls.rejected",
         // PROD-36: the phone's feature state over the link (as features.update).
         "features.link",
+        // HOTSPOT: where the phone's own hotspot is (ReconnectTiming.swift reconnectCandidates), phone to Mac only.
+        "net.hotspot",
     ]
 
     /// What this Mac itself may send over a BLE link: only the phone-bound direction. `send(to:)` in

@@ -17,13 +17,27 @@ final class ReconnectTimingTests: XCTestCase {
         XCTAssertGreaterThan(dialDeadline, 5) // longer than the TCP connect timeout
     }
 
-    func testAGatewayIsACandidateOnlyWhenDiscoveryHasNothing() {
-        let found = reconnectCandidates(discovered: [("phone.local", 42458)], last: ("192.168.0.72", 42458), gateways: ["10.211.63.10"], port: 42458)
+    func testAnAnnouncedHotspotIsDialledOnlyFromItsOwnSubnetAndOnlyWithoutDiscovery() {
+        let found = reconnectCandidates(discovered: [("phone.local", 42458)], last: nil, announced: ["10.211.63.10"],
+                                        localIPv4: ["10.211.63.131"], port: 42458)
         XCTAssertEqual(found.map(\.host), ["phone.local"])
-        let hotspot = reconnectCandidates(discovered: [], last: ("192.168.0.72", 42458), gateways: ["10.211.63.10", "192.168.0.72"], port: 42458)
-        XCTAssertEqual(hotspot.map(\.host), ["192.168.0.72", "10.211.63.10"])
-        XCTAssertEqual(hotspot.map(\.port), [42458, 42458])
-        XCTAssertTrue(reconnectCandidates(discovered: [], last: nil, gateways: [], port: 42458).isEmpty)
+        let onHotspot = reconnectCandidates(discovered: [], last: ("192.168.0.72", 42458), announced: ["10.211.63.10"],
+                                            localIPv4: ["10.211.63.131"], port: 42458)
+        XCTAssertEqual(onHotspot.map(\.host), ["192.168.0.72", "10.211.63.10"])
+        // A Mac on another network (a hotel) never dials the announced address (review F1).
+        let elsewhere = reconnectCandidates(discovered: [], last: ("192.168.0.72", 42458), announced: ["10.211.63.10"],
+                                            localIPv4: ["172.20.4.9"], port: 42458)
+        XCTAssertEqual(elsewhere.map(\.host), ["192.168.0.72"])
+        XCTAssertFalse(sameIPv4Subnet24("10.211.63.10", "10.211.63.10"))
+    }
+
+    func testAHotspotAnnouncementKeepsOnlyPrivateIPv4() {
+        XCTAssertEqual(parseHotspotAnnouncement(Data(#"{"addresses":["10.211.63.10","8.8.8.8","x"]}"#.utf8)), ["10.211.63.10"])
+        XCTAssertEqual(parseHotspotAnnouncement(Data(#"{"addresses":[]}"#.utf8)), [])
+        XCTAssertNil(parseHotspotAnnouncement(Data(#"{"addresses":["10.0.0.1","10.0.0.2","10.0.0.3","10.0.0.4","10.0.0.5"]}"#.utf8)))
+        XCTAssertNil(parseHotspotAnnouncement(Data("nope".utf8)))
+        XCTAssertFalse(isPrivateIPv4("172.32.0.1"))
+        XCTAssertFalse(isPrivateIPv4("10.0.0"))
     }
 
     func testHeartbeatsAreOnlyDueFromPeersThatAgreedToThem() {

@@ -171,7 +171,7 @@ final class BleTransportTests: XCTestCase {
                        "clipboard.update", "clipboard.rich", "clipboard.ack", "clipboard.rejected", "battery.update",
                        "telemetry.update", "telemetry.subscribe", "telemetry.unsubscribe",
                        "find.start", "find.stop", "find.started", "find.stopped", "attention.state", "phone.page", "phone.changed", "sms.sent",
-                        "calls.started", "calls.confirmation_required", "calls.rejected", "features.link"])
+                        "calls.started", "calls.confirmation_required", "calls.rejected", "features.link", "net.hotspot"])
         XCTAssertNotNil(BleWire.parseAppMessage(["t": "msg", "kind": "media.remote.state", "p": "{}"],
                                                 accepted: BleWire.macAcceptedMessageKinds))
         for kind in ["input.offer", "video.offer", "files.offer", "files.chunk", "ping.request", "notifications.action", "calls.request"] {
