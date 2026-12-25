@@ -54,6 +54,8 @@ enum PeerDelivery {
         "find.start", "find.stop", "find.started", "find.stopped",
         // Phase 2 attention (A4): this Mac's own state and claims go this way only.
         "attention.report",
+        // OD-29: a request to change automatic switching or to send alerts to this Mac; the phone confirms.
+        "attention.setting",
         // Phone & Messages (Labs): requests and texts to a phone that allows this Mac, and the Phone
         // window's calls (user 2026-11-25; the phone checks them as over the session).
         "phone.request", "sms.send", "calls.request",

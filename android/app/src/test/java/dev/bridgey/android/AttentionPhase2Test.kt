@@ -312,4 +312,37 @@ class AttentionPhase2Test {
         t.forget(b)
         assertEquals(null, t.target)
     }
+
+    // OD-29 / security review S-2, S-7: "Send alerts here" from a Mac
+
+    @Test fun aMacRequestMovesAttentionWithoutTheUsersChoiceLabelOrTheLimits() {
+        val t = holding(a)
+        assertTrue(t.switchOnRequest(b, both(), 100_000))
+        assertEquals(b, t.target)
+        assertFalse("not chosen by the user", t.manual)
+    }
+
+    @Test fun aMacRequestIsIgnoredWhileAutomaticSwitchingIsOff() {
+        val t = holding(a)
+        t.setAutoSwitching(false, 0)
+        assertFalse(t.switchOnRequest(b, both(), 100_000))
+        assertEquals(a, t.target)
+    }
+
+    @Test fun aMacRequestNeverOverridesTheUsersChoiceDuringItsProtection() {
+        val t = holding(a)
+        assertTrue(t.chooseManually(a, both(), 100_000))
+        assertFalse(t.switchOnRequest(b, both(), 100_001))
+        assertEquals(a, t.target)
+    }
+
+    @Test fun aMacRequestNeedsAnUnlockedEligibleMacOutsideACallThatIsNotTheHolder() {
+        val t = holding(a)
+        assertFalse("locked", t.switchOnRequest(b, both(stateB = MacState.LOCKED), 100_000))
+        assertFalse("away", t.switchOnRequest(b, both(stateB = MacState.AWAY), 100_000))
+        assertFalse("the holder", t.switchOnRequest(a, both(), 100_000))
+        t.setCallLock(CallLock(a, ongoing = false))
+        assertFalse("a call", t.switchOnRequest(b, both(), 100_000))
+        assertEquals(a, t.target)
+    }
 }

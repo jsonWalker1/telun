@@ -67,6 +67,16 @@ internal sealed interface PairingFlow {
 internal data class StillPairedDevice(val deviceId: String, val name: String)
 
 /** A paired device as Settings lists it. */
+/** Which Mac phone alerts go to and how the user steers it (Settings > Devices > [Mac]). */
+internal data class PhoneAlertsControl(
+    val auto: Boolean,
+    val targetDeviceId: String?,
+    val chosenByUser: Boolean,
+    val onCall: Boolean,
+    /** The Macs waiting for the user to allow turning automatic switching off (never offered during a call). */
+    val requests: List<String>,
+)
+
 internal data class PairedDevice(
     val id: String,
     val name: String,
@@ -120,6 +130,8 @@ internal data class AppState(
     val webHandoffTargets: Set<String> = emptySet(),
     /** This phone's screen is being shared now. */
     val screenSharing: Boolean = false,
+    /** Phone alerts control (OD-29); null while fewer than two Macs are paired. */
+    val phoneAlerts: PhoneAlertsControl? = null,
 ) {
     val transferActive: Boolean get() = transfers.any { it.active }
 
@@ -135,6 +147,11 @@ internal data class CoreSnapshot(
     val directory: List<DeviceDirectoryEntry> = emptyList(),
     /** Multi-Mac attention: the Mac phone alerts go to now (PairingCoordinator.attentionDeviceId). */
     val attentionDeviceId: String? = null,
+    val attentionAuto: Boolean = true,
+    val attentionManual: Boolean = false,
+    val attentionOnCall: Boolean = false,
+    /** Macs that asked to turn automatic switching off and wait for this phone's user (R-SET1). */
+    val attentionRequests: Set<String> = emptySet(),
     /** Paired devices this phone sends no phone alerts to (their notifications grant is off). */
     val alertsOff: Set<String> = emptySet(),
     val bluetoothLinked: Set<String> = emptySet(),
@@ -218,6 +235,18 @@ internal object AppStateProjector {
             textTargets = core.textTargets,
             webHandoffTargets = core.webHandoffTargets,
             screenSharing = core.screenSharing,
+            phoneAlerts = phoneAlerts(core),
+        )
+    }
+
+    private fun phoneAlerts(core: CoreSnapshot): PhoneAlertsControl? {
+        if (core.directory.count { it.isTrusted && it.platform == DevicePlatform.MACOS } < 2) return null
+        return PhoneAlertsControl(
+            auto = core.attentionAuto,
+            targetDeviceId = core.attentionDeviceId,
+            chosenByUser = core.attentionManual,
+            onCall = core.attentionOnCall,
+            requests = if (core.attentionOnCall) emptyList() else core.attentionRequests.sorted(),
         )
     }
 
@@ -348,6 +377,15 @@ internal interface AppActions {
     /** Stops Find on one Mac, or on every Mac (null) when Find is turned off. */
     fun stopFinding(deviceId: String?)
 
+    /** Phone alerts: automatic switching on or off (Settings > Devices > [Mac]). */
+    fun setAttentionAuto(enabled: Boolean)
+
+    /** Phone alerts: send them to [deviceId]; false when the core refused (asleep, gone, on a call). */
+    fun chooseAttentionMac(deviceId: String): Boolean
+
+    /** The user's answer to a Mac's request to turn automatic switching off. */
+    fun answerAttentionRequest(deviceId: String, allow: Boolean)
+
     fun pair(peer: DiscoveredPeer)
 
     fun resetIdentity()
@@ -406,6 +444,12 @@ internal class PairingActions(private val pairing: PairingCoordinator) : AppActi
     override fun stopFinding(deviceId: String?) {
         if (deviceId == null) pairing.stopFinding() else pairing.stopFinding(deviceId)
     }
+
+    override fun setAttentionAuto(enabled: Boolean) = pairing.setAttentionAutoSwitching(enabled)
+
+    override fun chooseAttentionMac(deviceId: String): Boolean = pairing.chooseAttentionMac(deviceId)
+
+    override fun answerAttentionRequest(deviceId: String, allow: Boolean) = pairing.resolveAttentionSettingRequest(deviceId, allow)
 
     override fun pair(peer: DiscoveredPeer) {
         peer.host?.let { pairing.pair(it, peer.port ?: 42_458, peer.deviceNameHint, peer.deviceIdHint) }

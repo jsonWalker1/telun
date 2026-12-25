@@ -53,6 +53,8 @@ internal object PeerDelivery {
         "find.start", "find.stop", "find.started", "find.stopped",
         // Phase 2 attention (A4): the Mac's own state and claims go this way only.
         "attention.report",
+        // OD-29: a request to change automatic switching or to send alerts to this Mac; the phone confirms.
+        "attention.setting",
         // Phone & Messages (Labs): an allowed Mac's requests and texts over its link (PhoneAppsProtocol.kt),
         // and its Phone window's calls (user 2026-11-25; the same checks as over the session).
         "phone.request", "sms.send", "calls.request",

@@ -230,6 +230,27 @@ internal class AttentionTracker(
         return true
     }
 
+    /**
+     * OD-29, security review S-2/S-7: a Mac asked to be the attention Mac ("Send alerts here"). Unlike the user's own
+     * choice on the phone it is only honoured while automatic switching is on, from an unlocked eligible Mac that does
+     * not hold attention, outside a call and outside the protection of a choice already made (N3). It is not "chosen by
+     * the user" (no label) and it does not count toward the claim limits.
+     */
+    @Synchronized
+    fun switchOnRequest(deviceId: String, candidates: List<AttentionCandidate>, nowMs: Long): Boolean {
+        if (!autoSwitching || callLock != null || target == deviceId) return false
+        val requester = candidates.firstOrNull { it.deviceId == deviceId } ?: return false
+        if (!requester.eligible || requester.state != MacState.UNLOCKED) return false
+        if (target != null && nowMs < protectUntilMs) return false
+        holderChanged(deviceId, nowMs)
+        target = deviceId
+        lostAtMs = null
+        byClaim = true
+        protectUntilMs = nowMs + dwellMs
+        quietBaseMs[deviceId] = nowMs
+        return true
+    }
+
     /** R-T1: automatic switching on or off. Turning it back on protects the holder like a manual choice (N3). */
     @Synchronized
     fun setAutoSwitching(enabled: Boolean, nowMs: Long) {

@@ -146,6 +146,17 @@ struct ClipboardArrival: Equatable {
     let deviceName: String
 }
 
+/// What a phone said about its alerts (`attention.state`) and where this Mac's request to it stands (OD-29).
+struct PhoneAlertsInfo: Equatable {
+    /// The phone's alerts go to this Mac.
+    var here: Bool
+    /// Why, only while they are here: using, fallback, call.
+    var reason: String?
+    /// The phone's setting; nil while it has not said.
+    var auto: Bool?
+    var request: AttentionRequestStatus?
+}
+
 struct AppState: Equatable {
     /// Set while this Mac's own key is lost or unusable (Reset Identity is the way out).
     var identityRecovery: MacIdentity.Status?
@@ -187,6 +198,8 @@ struct AppState: Equatable {
     var notificationHistory: [NotificationHistoryItem] = []
     /// The BLE transport is on in this Mac's settings.
     var bluetoothRunning = false
+    /// Per phone that reports phone alerts (Phase 2): where they go and the setting.
+    var phoneAlerts: [String: PhoneAlertsInfo] = [:]
     var summary = AppSummary(isConnected: false, headerSubtitle: "Ready on your local network", menuBarSymbol: "link.circle")
 
     var connectedDevices: [DeviceState] { devices.filter { $0.item.isConnected } }
@@ -222,6 +235,7 @@ struct CoreSnapshot {
     /// deviceID -> metrics this Mac may show for it (PairingCoordinator.isTelemetryAvailable).
     var telemetryAllowed: [String: Set<TelemetryMetric>] = [:]
     var bleTransportRunning = false
+    var phoneAlerts: [String: PhoneAlertsInfo] = [:]
     /// deviceID -> PairingCoordinator.connectionStatus(for:), taken only while BLE runs.
     var transport: [String: DeviceConnectionStatus] = [:]
     var fileTransferActive = false
@@ -306,6 +320,7 @@ enum AppStateProjector {
         state.notificationPermissionDetermined = core.notificationPermissionDetermined
         state.notificationHistory = core.notificationHistory
         state.bluetoothRunning = core.bleTransportRunning
+        state.phoneAlerts = core.phoneAlerts
         // The remote grants are those of today's single connected session (as Settings showed them).
         let sessionDeviceID: String? = if case let .connected(deviceID, _) = core.pairingState { deviceID } else { nil }
         state.pairedDevices = core.trustedDevices.map { device in
@@ -465,6 +480,10 @@ final class AppStateStore: ObservableObject {
 /// What the UI may ask of the core (docs/ui-state-model.md "Actions"). Step 2: the card's commands.
 @MainActor
 protocol AppActions {
+    /// Asks the phone to turn automatic switching on or off; it applies a "on" at once and asks its user about "off".
+    func setPhoneAutoSwitching(_ on: Bool, phone deviceID: String)
+    /// Asks the phone to send its alerts to this Mac.
+    func sendAlertsHere(phone deviceID: String)
     func perform(_ command: DeviceCommand, on deviceID: String)
     /// Files dropped on a Telun drop target (corner drop, notch): sent to this device as they are.
     func sendFiles(_ urls: [URL], to deviceID: String)
@@ -510,6 +529,10 @@ protocol AppActions {
 @MainActor
 struct PairingActions: AppActions {
     let pairing: PairingCoordinator
+
+    func setPhoneAutoSwitching(_ on: Bool, phone deviceID: String) { pairing.requestPhoneAutoSwitching(on, of: deviceID) }
+
+    func sendAlertsHere(phone deviceID: String) { pairing.requestAlertsHere(of: deviceID) }
 
     func perform(_ command: DeviceCommand, on deviceID: String) {
         switch command {
@@ -576,4 +599,27 @@ struct PairingActions: AppActions {
     func exportDiagnostics() { pairing.exportDiagnostics() }
     func revealDiagnostics() { pairing.revealDiagnosticsFolder() }
     func testBleLinks() { pairing.testBleLinks() }
+}
+
+/// The words of the phone alerts control (ux-designer 2026-12-25, spec OD-29). A declined request and an expired one read the same (R-T1).
+enum PhoneAlertsText {
+    static let elsewhere = "Phone alerts are on another Mac."
+    static let autoCaption = "Alerts and calls go to the Mac you're using. Turn off to keep them on one Mac."
+
+    static func here(reason: String?) -> String {
+        switch reason {
+        case "call": "Phone alerts come to this Mac. On a call here."
+        case "using": "Phone alerts come to this Mac. You're using it."
+        case "fallback": "Phone alerts come to this Mac. No Mac is in use, so this one is the default."
+        default: "Phone alerts come to this Mac."
+        }
+    }
+
+    static func status(_ request: AttentionRequestStatus?) -> String? {
+        switch request {
+        case .waiting: "Waiting for your phone to confirm."
+        case .kept: "Your phone kept this setting."
+        case nil: nil
+        }
+    }
 }

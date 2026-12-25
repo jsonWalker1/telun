@@ -2883,6 +2883,22 @@ final class PairingCoordinator: ObservableObject {
         return flags
     }
 
+    /// What [deviceID] last said about phone alerts (nil: it has not, so it does not speak Phase 2) and where this Mac's request stands.
+    func phoneAlerts(for deviceID: String) -> PhoneAlertsInfo? {
+        guard let state = attentionReporter.phoneState[deviceID] else { return nil }
+        return PhoneAlertsInfo(here: state.here, reason: state.r, auto: state.auto, request: attentionReporter.requestStatus(for: deviceID))
+    }
+
+    /// UI: asks the phone to turn automatic switching of the alert Mac on or off. The phone decides (OD-29).
+    func requestPhoneAutoSwitching(_ on: Bool, of deviceID: String) {
+        attentionReporter.requestAutoSwitching(on, of: deviceID)
+    }
+
+    /// UI: asks the phone to send its alerts to this Mac now.
+    func requestAlertsHere(of deviceID: String) {
+        attentionReporter.requestAlertsHere(of: deviceID)
+    }
+
     private func makeAttentionReporter() -> AttentionReporter {
         let reporter = AttentionReporter(flags: Self.currentAttentionFlags())
         reporter.connectedPhones = { [weak self] in
@@ -2891,6 +2907,10 @@ final class PairingCoordinator: ObservableObject {
         }
         reporter.send = { [weak self] deviceID, payload in
             self?.send(to: deviceID, kind: "attention.report", payload: payload, deliveryClass: .smallControl) ?? false
+        }
+        reporter.changed = { [weak self] in self?.objectWillChange.send() }
+        reporter.sendSetting = { [weak self] deviceID, payload in
+            self?.send(to: deviceID, kind: "attention.setting", payload: payload, deliveryClass: .smallControl) ?? false
         }
         reporter.idleSeconds = {
             CGEventSource.secondsSinceLastEventType(.combinedSessionState, eventType: CGEventType(rawValue: ~0)!)

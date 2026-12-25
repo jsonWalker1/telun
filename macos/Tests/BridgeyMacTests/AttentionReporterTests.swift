@@ -288,4 +288,118 @@ final class AttentionReporterTests: XCTestCase {
         XCTAssertTrue(PeerDelivery.bleKindsPhoneToMac.contains("attention.state"))
         XCTAssertFalse(PeerDelivery.bleKindsMacToPhone.contains("attention.state"))
     }
+
+    // Requests to the phone (OD-29, R-SET1)
+
+    private func settingReporter() -> (AttentionReporter, () -> [[String: Any]]) {
+        let reporter = makeReporter()
+        var requests: [[String: Any]] = []
+        reporter.sendSetting = { _, data in
+            requests.append((try? JSONSerialization.jsonObject(with: data)) as? [String: Any] ?? [:])
+            return true
+        }
+        return (reporter, { requests })
+    }
+
+    private func state(auto: Bool, here: Bool = false) -> AttentionStatePayload {
+        AttentionStatePayload(v: 1, k: "attention.state", here: here, r: nil, auto: auto, ch: nil)
+    }
+
+    func testARequestCarriesTheEpochAndAFreshSequenceAndExactlyOneSetting() throws {
+        let (reporter, requests) = settingReporter()
+        reporter.peerReachable("phone-a")
+        let reportN = try XCTUnwrap(sent.last?.json["n"] as? Int)
+        XCTAssertTrue(reporter.requestAutoSwitching(false, of: "phone-a"))
+        XCTAssertTrue(reporter.requestAlertsHere(of: "phone-a"))
+        let first = try XCTUnwrap(requests().first)
+        XCTAssertEqual(first["k"] as? String, "attention.setting")
+        XCTAssertEqual(first["e"] as? String, "00000000000000a1")
+        XCTAssertEqual(first["n"] as? Int, reportN + 1, "the sequence is shared with the reports")
+        XCTAssertEqual(first["auto"] as? Bool, false)
+        XCTAssertNil(first["use"])
+        let second = try XCTUnwrap(requests().last)
+        XCTAssertEqual(second["n"] as? Int, reportN + 2)
+        XCTAssertEqual(second["use"] as? Bool, true)
+        XCTAssertNil(second["auto"])
+        XCTAssertEqual(Set(first.keys), ["v", "k", "e", "n", "auto"])
+    }
+
+    func testTheMacChangesNothingItselfAndWaitsForThePhonesAnswer() {
+        let (reporter, _) = settingReporter()
+        reporter.requestAutoSwitching(false, of: "phone-a")
+        XCTAssertEqual(reporter.requestStatus(for: "phone-a"), .waiting)
+        reporter.receive(state(auto: true), from: "phone-a")
+        XCTAssertEqual(reporter.requestStatus(for: "phone-a"), .waiting, "the phone still has it on")
+        reporter.receive(state(auto: false), from: "phone-a")
+        XCTAssertNil(reporter.requestStatus(for: "phone-a"), "taken")
+    }
+
+    func testARequestThatIsNotTakenEndsAsKeptWithoutSayingWhy() {
+        let (reporter, _) = settingReporter()
+        reporter.requestAutoSwitching(false, of: "phone-a")
+        advance(AttentionReporter.settingWait - 1)
+        reporter.tick()
+        XCTAssertEqual(reporter.requestStatus(for: "phone-a"), .waiting)
+        advance(1)
+        reporter.tick()
+        XCTAssertEqual(reporter.requestStatus(for: "phone-a"), .kept)
+        reporter.requestAutoSwitching(false, of: "phone-a")
+        XCTAssertEqual(reporter.requestStatus(for: "phone-a"), .waiting, "a new request starts over")
+    }
+
+    func testSendAlertsHereIsDoneWhenTheAlertsAreHereOrKeptAfterAShortWait() {
+        let (reporter, _) = settingReporter()
+        reporter.requestAlertsHere(of: "phone-a")
+        reporter.receive(state(auto: true, here: true), from: "phone-a")
+        XCTAssertNil(reporter.requestStatus(for: "phone-a"))
+        reporter.requestAlertsHere(of: "phone-a")
+        advance(AttentionReporter.useWait)
+        reporter.tick()
+        XCTAssertEqual(reporter.requestStatus(for: "phone-a"), .kept)
+    }
+
+    func testAForgottenPhoneKeepsNoRequest() {
+        let (reporter, _) = settingReporter()
+        reporter.requestAutoSwitching(false, of: "phone-a")
+        reporter.forget("phone-a")
+        XCTAssertNil(reporter.requestStatus(for: "phone-a"))
+    }
+
+    func testAnUnsentRequestIsNotWaiting() {
+        let reporter = makeReporter()
+        XCTAssertFalse(reporter.requestAutoSwitching(true, of: "phone-a"), "no sender wired: nothing leaves")
+        XCTAssertNil(reporter.requestStatus(for: "phone-a"))
+    }
+
+    func testSettingTravelsMacToPhoneOnly() {
+        XCTAssertTrue(PeerDelivery.bleKindsMacToPhone.contains("attention.setting"))
+        XCTAssertFalse(PeerDelivery.bleKindsPhoneToMac.contains("attention.setting"))
+    }
+
+    func testTheUIIsToldWhenAPhoneSpeaksOrARequestChanges() {
+        let (reporter, _) = settingReporter()
+        var changes = 0
+        reporter.changed = { changes += 1 }
+        reporter.receive(state(auto: true), from: "phone-a")
+        XCTAssertEqual(changes, 1)
+        reporter.receive(state(auto: true), from: "phone-a")
+        XCTAssertEqual(changes, 1, "the same state again is nothing new")
+        reporter.requestAutoSwitching(false, of: "phone-a")
+        XCTAssertEqual(changes, 2)
+        advance(AttentionReporter.settingWait)
+        reporter.tick()
+        XCTAssertEqual(changes, 3, "the wait ended")
+    }
+
+    func testTheWordsDoNotSayWhyARequestWasNotTaken() {
+        XCTAssertEqual(PhoneAlertsText.status(.kept), "Your phone kept this setting.")
+        XCTAssertEqual(PhoneAlertsText.status(.waiting), "Waiting for your phone to confirm.")
+        XCTAssertNil(PhoneAlertsText.status(nil))
+        XCTAssertEqual(PhoneAlertsText.elsewhere, "Phone alerts are on another Mac.")
+        XCTAssertTrue(PhoneAlertsText.here(reason: "call").contains("On a call"))
+        for text in [PhoneAlertsText.elsewhere, PhoneAlertsText.autoCaption, PhoneAlertsText.here(reason: nil)] {
+            XCTAssertFalse(text.lowercased().contains("attention"))
+            XCTAssertFalse(text.lowercased().contains("primary"))
+        }
+    }
 }

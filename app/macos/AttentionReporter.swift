@@ -76,6 +76,22 @@ private struct AttentionReportPayload: Encodable {
     let ch: String?
 }
 
+/// The wire form of `attention.setting` (Mac to phone, R-SET1, OD-29): exactly one of `auto` and `use`.
+private struct AttentionSettingPayload: Encodable {
+    let v = 1
+    let k = "attention.setting"
+    let e: String
+    let n: Int
+    let auto: Bool?
+    let use: Bool?
+}
+
+/// What a request to a phone came to: waiting for its answer, or not taken (declined or expired; the Mac cannot tell which).
+enum AttentionRequestStatus: Equatable {
+    case waiting
+    case kept
+}
+
 /// The phone's `attention.state` (phone to Mac): whether alerts are here, why, the setting, a challenge.
 struct AttentionStatePayload: Decodable, Equatable {
     let v: Int
@@ -109,12 +125,19 @@ final class AttentionReporter {
 
     /// Delivers one report to one phone (a session, else its BLE link). False when it could not be sent.
     var send: (_ deviceID: String, _ payload: Data) -> Bool = { _, _ in false }
+    /// Delivers one `attention.setting` request to one phone. False when it could not be sent.
+    var sendSetting: (_ deviceID: String, _ payload: Data) -> Bool = { _, _ in false }
+    /// How long a request to turn automatic switching off waits for the user (R-SET1: 60 s on the phone), and a "send alerts here" one.
+    static let settingWait = 60.0
+    static let useWait = 5.0
     /// The phones that can be reached now (a session or a link).
     var connectedPhones: () -> [String] = { [] }
     var now: () -> TimeInterval = { ProcessInfo.processInfo.systemUptime }
     /// Seconds since the last keyboard, mouse or scroll event (S-1); a large number when unknown.
     var idleSeconds: () -> Double = { 1_000_000 }
     var diagnostics: (_ event: String, _ outcome: String) -> Void = { _, _ in }
+    /// What the settings UI shows changed: a phone's state, or the status of a request.
+    var changed: () -> Void = {}
 
     let epoch: String
     private var sequence = 0
@@ -132,6 +155,15 @@ final class AttentionReporter {
     }
 
     private var pending: [String: Pending] = [:]
+
+    private struct SettingRequest {
+        var auto: Bool?
+        var sentAt: TimeInterval
+    }
+
+    private var settingRequests: [String: SettingRequest] = [:]
+    /// A request that was not taken, until the next request or until the phone's state shows what is true (memory only).
+    private var keptRequests: Set<String> = []
     /// What each phone last said (memory only, A7).
     private(set) var phoneState: [String: AttentionStatePayload] = [:]
 
@@ -175,7 +207,10 @@ final class AttentionReporter {
 
     func forget(_ deviceID: String) {
         pending[deviceID] = nil
+        settingRequests[deviceID] = nil
+        keptRequests.remove(deviceID)
         phoneState[deviceID] = nil
+        changed()
     }
 
     // MARK: Claims
@@ -189,6 +224,7 @@ final class AttentionReporter {
     /// One tick per second: input detection, the unlock window, repeats and expiry.
     func tick() {
         let time = now()
+        expireRequests(at: time)
         let idle = idleSeconds()
         let fired = detector.tick(idleSeconds: idle)
         let inputNow = idle < AttentionInputDetector.inputWithin
@@ -231,12 +267,70 @@ final class AttentionReporter {
         }
     }
 
+    // MARK: Requests to the phone (OD-29)
+
+    /// Where the last request to [deviceID] stands; nil when there is none to show.
+    func requestStatus(for deviceID: String) -> AttentionRequestStatus? {
+        if settingRequests[deviceID] != nil { return .waiting }
+        return keptRequests.contains(deviceID) ? .kept : nil
+    }
+
+    /// Asks the phone to turn automatic switching [on] or off. The Mac changes nothing itself: the phone answers
+    /// with `attention.state` (turning it on applies at once, turning it off needs the user on the phone). False when it was not sent.
+    @discardableResult
+    func requestAutoSwitching(_ on: Bool, of deviceID: String) -> Bool {
+        sendSettingRequest(to: deviceID, auto: on, use: nil)
+    }
+
+    /// Asks the phone to send its alerts to this Mac now ("Send alerts here").
+    @discardableResult
+    func requestAlertsHere(of deviceID: String) -> Bool {
+        sendSettingRequest(to: deviceID, auto: nil, use: true)
+    }
+
+    private func sendSettingRequest(to deviceID: String, auto: Bool?, use: Bool?) -> Bool {
+        sequence += 1
+        let payload = AttentionSettingPayload(e: epoch, n: sequence, auto: auto, use: use)
+        guard let data = try? JSONEncoder().encode(payload), sendSetting(deviceID, data) else {
+            diagnostics("setting_request_sent", "not_sent")
+            return false
+        }
+        diagnostics("setting_request_sent", "ok")
+        keptRequests.remove(deviceID)
+        settingRequests[deviceID] = SettingRequest(auto: auto, sentAt: now())
+        changed()
+        return true
+    }
+
+    /// A request stands until the phone's state shows it happened, or its wait is over: then it was not taken.
+    private func settleRequests(with state: AttentionStatePayload, from deviceID: String) {
+        guard let request = settingRequests[deviceID] else { return }
+        let done = request.auto.map { state.auto == $0 } ?? state.here
+        if done {
+            settingRequests[deviceID] = nil
+        }
+    }
+
+    private func expireRequests(at time: TimeInterval) {
+        for (phone, request) in settingRequests {
+            let wait = request.auto == nil ? Self.useWait : Self.settingWait
+            if time - request.sentAt >= wait {
+                settingRequests[phone] = nil
+                keptRequests.insert(phone)
+                changed()
+            }
+        }
+    }
+
     // MARK: The phone's answer
 
     /// `attention.state` from [deviceID]. A challenge answers a claim intent; it is answered only while the
     /// claim's condition still holds (F3): unlocked and the user acted within the last few seconds.
     func receive(_ state: AttentionStatePayload, from deviceID: String) {
+        let before = phoneState[deviceID]
         phoneState[deviceID] = state
+        settleRequests(with: state, from: deviceID)
+        if before != state { changed() }
         guard let challenge = state.ch else { return }
         guard let claim = pending[deviceID] else {
             diagnostics("challenge_ignored", "no_claim")

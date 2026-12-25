@@ -147,8 +147,13 @@ class PairingCoordinator(
     // MULTI-MAC ATTENTION (Attention.kt): the one Mac notifications, calls and Now Playing go to.
     // Notification and media targets are derived from it in refreshAttention().
     private val attention = AttentionTracker().also { it.setAutoSwitching(settings.attentionAutoSwitching, 0) }
+    /** The notification of the call that holds the attention lock (spec 4.4); its removal ends the lock. */
+    @Volatile private var callNotificationId: String? = null
+    @Volatile private var callLockGeneration = 0
     /** Phase 2: what each Mac reports about itself, its epoch ledger and the challenges (AttentionReports.kt). Memory only. */
     private val attentionReports = AttentionReports()
+    /** Macs waiting for this phone to confirm turning automatic switching off (R-SET1, OD-29). */
+    private val attentionSettingRequests = AttentionSettingRequests()
     private val attentionRandom = java.security.SecureRandom()
     @Volatile private var attentionGraceRefresh: Job? = null
     // MD-10: the same one-target bookkeeping for Media Continuity (reconcile = fresh state to the
@@ -243,6 +248,7 @@ class PairingCoordinator(
         features.register("notifications.dismiss", anyPeer = true, requireVersion = false, gate = mayCommand) { inbound ->
             val notificationId = inbound.payload.optString("notificationId").takeIf { it.isNotBlank() && it.length <= 512 }
                 ?: throw FeatureRouter.Rejected("notification command")
+            releaseAttentionCallLock(notificationId)
             BridgeyNotificationListenerService.dismiss(notificationId)
             diagnostics.record("notification", "dismiss_requested")
         }
@@ -254,6 +260,7 @@ class PairingCoordinator(
         features.register("notifications.dismissMany", maxBytes = 24_576, anyPeer = true, gate = mayCommand) { inbound ->
             val ids = parseNotificationDismissManyPayload(inbound.raw.toString(Charsets.UTF_8))
                 ?: throw FeatureRouter.Rejected("notification command")
+            ids.forEach(::releaseAttentionCallLock)
             val outcomes = ids.map(BridgeyNotificationListenerService::dismissFromMacClearAll)
             android.util.Log.i(
                 "${ProductName.DISPLAY}",
@@ -348,6 +355,9 @@ class PairingCoordinator(
         // Phase 2 attention: a Mac reports its state and, when the user acts on it, a claim (spec 6.1, OD-1).
         features.register("attention.report", anyPeer = true, maxBytes = 512, requireVersion = false) { inbound ->
             receiveAttentionReport(inbound.sender, inbound.payload, inbound.current)
+        }
+        features.register("attention.setting", anyPeer = true, maxBytes = 512, requireVersion = false) { inbound ->
+            receiveAttentionSetting(inbound.sender, inbound.payload, inbound.current)
         }
         features.register("ping.request", anyPeer = true,
             gate = { view ->
@@ -1702,6 +1712,7 @@ class PairingCoordinator(
         retryShadow.forget(deviceId)
         attention.forget(deviceId)
         attentionReports.forget(deviceId)
+        attentionSettingRequests.forget(deviceId)
         settings.removeDevice(deviceId)
         reconnectJobs.remove(deviceId)?.cancel()
         reconnectAttempts.remove(deviceId)
@@ -2161,6 +2172,7 @@ class PairingCoordinator(
         deviceId: String? = null,
     ) {
         val target = notificationRouteTarget(deviceId) ?: return
+        callType?.let { lockAttentionForCall(notificationId, it, target) }
         scope.launch(notificationSendDispatcher) {
             if (notificationTargetId() != target) return@launch
             val payload = JSONObject()
@@ -2215,7 +2227,38 @@ class PairingCoordinator(
         return target.takeIf { deviceId == null || deviceId == it }
     }
 
+    /**
+     * Spec 4.4 / OD-11: a call freezes the attention Mac it was posted to, from the first `incoming` or
+     * `screening` (ringing) to the end of the call. `ongoing` is never moved; `unknown` holds nothing.
+     */
+    private fun lockAttentionForCall(notificationId: String, callType: String, target: String) {
+        val ongoing = when (callType) {
+            "incoming", "screening" -> false
+            "ongoing" -> true
+            else -> return
+        }
+        callNotificationId = notificationId
+        attention.setCallLock(CallLock(target, ongoing))
+        broadcastAttentionState()
+        // Backstop (security review S-1): whatever path ended the call, the lock never outlives this.
+        val generation = ++callLockGeneration
+        scope.launch {
+            delay(if (ongoing) CALL_LOCK_ONGOING_MAX_MS else CALL_LOCK_RINGING_MAX_MS)
+            if (callLockGeneration == generation) releaseAttentionCallLock(notificationId)
+        }
+    }
+
+    private fun releaseAttentionCallLock(notificationId: String) {
+        if (callNotificationId != notificationId) return
+        callNotificationId = null
+        callLockGeneration++
+        attention.setCallLock(null)
+        refreshAttention()
+        broadcastAttentionState()
+    }
+
     fun sendNotificationRemoved(notificationId: String) {
+        releaseAttentionCallLock(notificationId)
         sendNotificationReference("notifications.remove", notificationId)
     }
 
@@ -2315,7 +2358,10 @@ class PairingCoordinator(
     private fun refreshAttention() {
         val candidates = attentionCandidates()
         // A grant turned off or a capability gone: nothing of that Mac stays (A3).
-        attentionReports.knownDevices().filter { id -> candidates.none { it.deviceId == id } }.forEach(attentionReports::forget)
+        attentionReports.knownDevices().filter { id -> candidates.none { it.deviceId == id } }.forEach {
+            attentionReports.forget(it)
+            attentionSettingRequests.forget(it)
+        }
         val step = attention.evaluate(candidates, SystemClock.elapsedRealtime())
         attentionGraceRefresh?.cancel()
         attentionGraceRefresh = step.recheckAtMs?.let { at ->
@@ -2413,6 +2459,87 @@ class PairingCoordinator(
         }
     }
 
+    private fun receiveAttentionSettingOverLink(sender: String, plaintext: ByteArray) {
+        val payload = runCatching { JSONObject(String(plaintext, Charsets.UTF_8)) }.getOrNull()
+        if (payload == null) {
+            diagnostics.record("attention", "setting_dropped", outcome = "invalid", peer = sender)
+            return
+        }
+        receiveAttentionSetting(sender, payload, session = null)
+    }
+
+    /**
+     * A Mac's `attention.setting` (R-SET1, OD-29): a request, never a command. Same checks as a report
+     * (schema, candidate, current session or live link, ledger without adopting an epoch). Turning
+     * automatic switching on and choosing the Mac apply at once (the same rules as on the phone); turning
+     * it off waits for the user on this phone. The answer is always `attention.state`.
+     */
+    private fun receiveAttentionSetting(sender: String, payload: JSONObject, session: Session?) {
+        fun dropped(reason: String) = diagnostics.record("attention", "setting_dropped", outcome = reason, peer = sender)
+        if (session != null && peers.connectedSession(sender) !== session) return dropped("not_current_session")
+        if (session == null && !transportState(sender).linkReady) return dropped("link_not_ready")
+        val request = parseAttentionSetting(payload) ?: return dropped("invalid")
+        if (attentionCandidates().none { it.deviceId == sender }) return dropped("not_a_candidate")
+        attentionReports.acceptRequest(sender, request.epoch, request.sequence)?.let { return dropped(it.name.lowercase()) }
+        val now = SystemClock.elapsedRealtime()
+        when {
+            request.use -> {
+                // Only while automatic switching is on, and never the user's own choice (security review S-2, user decision 25. 12.).
+                if (!attention.autoSwitching) dropped("use_auto_off")
+                else if (attention.target == sender) dropped("use_holder")
+                else if (!attentionSettingRequests.allowApply(sender, now)) dropped("request_limit")
+                else {
+                    val moved = attention.switchOnRequest(sender, attentionCandidates(), now)
+                    diagnostics.record("attention", "setting_request", outcome = if (moved) "use" else "use_refused")
+                    if (moved) {
+                        attentionChanged("requested")
+                        refreshAttention()
+                    }
+                }
+            }
+            request.auto == true -> {
+                attentionSettingRequests.cancel(sender)
+                if (!attention.autoSwitching) {
+                    if (attentionSettingRequests.allowApply(sender, now)) {
+                        diagnostics.record("attention", "setting_request", outcome = "auto_on")
+                        setAttentionAutoSwitching(true)
+                    } else {
+                        dropped("request_limit")
+                    }
+                }
+            }
+            attention.autoSwitching -> {
+                if (attentionSettingRequests.submit(sender, now)) {
+                    diagnostics.record("attention", "setting_request", outcome = "auto_off_waiting")
+                    mutableDeviceDirectoryRevision.update { it + 1 }
+                    // The Mac learns the outcome only from the state: a "Keep" and an expiry both answer when the request's time is up (R-T1 oracle).
+                    scope.launch {
+                        delay(AttentionSettingRequests.TTL_MS + 500)
+                        sendAttentionState(sender)
+                    }
+                } else {
+                    dropped("request_limit")
+                }
+            }
+        }
+        sendAttentionState(sender)
+    }
+
+    /** UI: the Macs that asked to turn automatic switching off and wait for the user (R-SET1); expired ones are gone. */
+    internal fun pendingAttentionSettingRequests(): Set<String> = attentionSettingRequests.pending(SystemClock.elapsedRealtime())
+
+    /** UI: the user's answer to [deviceId]'s request. Only a request still waiting counts; the Mac learns the result from `attention.state`. */
+    internal fun resolveAttentionSettingRequest(deviceId: String, allow: Boolean) {
+        val valid = attentionSettingRequests.resolve(deviceId, SystemClock.elapsedRealtime())
+        diagnostics.record("attention", "setting_answer", outcome = if (valid && allow) "allowed" else if (valid) "kept" else "expired")
+        if (valid && allow) {
+            setAttentionAutoSwitching(false)
+        } else {
+            // "Keep" says nothing yet: the requester's answer comes when the request's time is up, exactly as for an expiry.
+            mutableDeviceDirectoryRevision.update { it + 1 }
+        }
+    }
+
     /** UI: automatic switching of the attention Mac by claims (Phase 2, R-T1); on by default. */
     internal fun attentionAutoSwitching(): Boolean = attention.autoSwitching
 
@@ -2423,6 +2550,7 @@ class PairingCoordinator(
         attention.setAutoSwitching(enabled, SystemClock.elapsedRealtime())
         diagnostics.record("attention", "auto_switching", outcome = if (enabled) "on" else "off")
         mutableDeviceDirectoryRevision.update { it + 1 }
+        broadcastAttentionState()
     }
 
     /**
@@ -2435,6 +2563,9 @@ class PairingCoordinator(
         refreshAttention()
         return true
     }
+
+    /** UI: the attention Mac is frozen by a call (spec 4.4): no switch, no prompt now. */
+    internal fun attentionOnCall(): Boolean = attention.target?.let(attention::callLockedFor) == true
 
     /** UI: whether the attention Mac was chosen by the user (R-M2), for the "Chosen by you" label. */
     internal fun attentionChosenManually(): Boolean = attention.manual
@@ -3414,7 +3545,7 @@ class PairingCoordinator(
     /** MD-3: features that address devices explicitly; consumed from every connected session. */
     private val deviceAddressedMessageKinds = setOf(
         "ping.request", "ping.ack", "find.start", "find.stop", "find.started", "find.stopped",
-        "attention.report",
+        "attention.report", "attention.setting",
         // MD-4c: telemetry is per peer in both directions.
         "battery.update", "telemetry.update", "telemetry.subscribe", "telemetry.unsubscribe",
         // MD-5: clipboard is sent to and accepted from an explicit peer.
@@ -3743,6 +3874,7 @@ class PairingCoordinator(
             "telemetry.unsubscribe" -> removeTelemetrySubscriber(sender)
             "find.start", "find.stop" -> handleFindCommand(sender, plaintext, start = kind == "find.start", session = null)
             "attention.report" -> receiveAttentionReportOverLink(sender, plaintext)
+            "attention.setting" -> receiveAttentionSettingOverLink(sender, plaintext)
             "find.started", "find.stopped" -> {
                 if (findAlertId(plaintext) != "active") return
                 synchronized(findLock) {
@@ -3790,6 +3922,7 @@ class PairingCoordinator(
         val text = plaintext.toString(Charsets.UTF_8)
         if (many) {
             val ids = parseNotificationDismissManyPayload(text) ?: return ignored("invalid")
+            ids.forEach(::releaseAttentionCallLock)
             val outcomes = ids.map(BridgeyNotificationListenerService::dismissFromMacClearAll)
             android.util.Log.i(
                 "${ProductName.DISPLAY}",
@@ -3800,6 +3933,7 @@ class PairingCoordinator(
         } else {
             val notificationId = runCatching { JSONObject(text).getString("notificationId") }.getOrNull()
                 ?.takeIf { it.isNotBlank() && it.length <= 512 } ?: return ignored("invalid")
+            releaseAttentionCallLock(notificationId)
             BridgeyNotificationListenerService.dismiss(notificationId)
             android.util.Log.i("Bridgey", "PLUGIN notification dismiss over BLE peer=${sender.take(8)}")
             diagnostics.record("notification", "dismiss_requested", outcome = "ble", peer = sender)
@@ -4767,6 +4901,10 @@ class PairingCoordinator(
     }
 
     private companion object {
+        /** A call lock never outlives this, whatever ended the call (a ringing one, an ongoing one). */
+        const val CALL_LOCK_RINGING_MAX_MS = 2 * 60_000L
+        const val CALL_LOCK_ONGOING_MAX_MS = 3 * 60 * 60_000L
+
         fun defaultFeatureState(): Map<BridgeyFeature, Boolean> = BridgeyFeature.entries.associateWith(::featureEnabledByLegacyPeer)
         const val MAX_NOTIFICATION_ICON_BASE64_LENGTH = 28 * 1024
         const val HEARTBEAT_INTERVAL_MILLIS = 10_000L

@@ -11,6 +11,10 @@ internal fun PairingCoordinator.appStateSnapshot(discovered: List<DiscoveredPeer
     return CoreSnapshot(
         directory = directory,
         attentionDeviceId = attentionDeviceId(),
+        attentionAuto = attentionAutoSwitching(),
+        attentionManual = attentionChosenManually(),
+        attentionOnCall = attentionOnCall(),
+        attentionRequests = pendingAttentionSettingRequests(),
         alertsOff = ids.filterNot(::phoneAlertsAllowed).toSet(),
         bluetoothLinked = bluetoothLinkedDeviceIds.value,
         blocked = blockedDeviceIds.value,

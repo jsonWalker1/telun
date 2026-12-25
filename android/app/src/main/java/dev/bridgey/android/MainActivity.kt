@@ -637,6 +637,13 @@ private fun BridgeyApp(
                 deviceStatus = { id -> appState.device(id)?.let(DeviceBand::statusLine) ?: "Not connected" },
                 state = settingsState,
                 pairedDevices = appState.pairedDevices,
+                phoneAlerts = appState.phoneAlerts,
+                onAttentionAuto = actions::setAttentionAuto,
+                onSendAlertsHere = { deviceId ->
+                    if (!actions.chooseAttentionMac(deviceId)) {
+                        messages.launch { snackbar.showSnackbar("Can't switch now. That Mac is asleep, disconnected or on a call.") }
+                    }
+                },
                 onDeviceNameChanged = onDeviceNameChanged,
                 onGlobalFeatureChanged = { feature, enabled ->
                     if (feature == BridgeyFeature.PHOTO_SYNC && enabled && !mediaPermissionGranted) {
@@ -769,6 +776,19 @@ private fun BridgeyApp(
             confirmButton = { Button(onClick = actions::dismissFailure) { Text("OK") } },
         )
         else -> Unit
+    }
+
+    // A Mac asked to turn automatic switching off (R-SET1): only this phone's user may allow it; never during a call.
+    appState.phoneAlerts?.requests?.firstOrNull()?.let { macId ->
+        // The name is the one the Mac gave when it paired: shortened, with the start of its ID, so a look-alike name is no proof (security review S-6).
+        val name = (appState.knownDeviceNames[macId] ?: "A Mac").take(40) + " (${macId.take(4)})"
+        AlertDialog(
+            onDismissRequest = { actions.answerAttentionRequest(macId, false) },
+            title = { Text("Turn off automatic switching?") },
+            text = { Text("$name asked to stop moving phone alerts between Macs.") },
+            confirmButton = { Button(onClick = { actions.answerAttentionRequest(macId, true) }) { Text("Turn off") } },
+            dismissButton = { TextButton(onClick = { actions.answerAttentionRequest(macId, false) }) { Text("Keep") } },
+        )
     }
 
     permissionPrompt?.let { prompt ->
@@ -967,6 +987,9 @@ private fun SettingsScreen(
     deviceStatus: (String) -> String,
     state: BridgeySettingsState,
     pairedDevices: List<PairedDevice>,
+    phoneAlerts: PhoneAlertsControl?,
+    onAttentionAuto: (Boolean) -> Unit,
+    onSendAlertsHere: (String) -> Unit,
     onDeviceNameChanged: (String) -> Unit,
     onGlobalFeatureChanged: (BridgeyFeature, Boolean) -> Unit,
     onDeviceFeatureChanged: (String, BridgeyFeature, Boolean) -> Unit,
@@ -1113,6 +1136,38 @@ private fun SettingsScreen(
                     item { SettingsNote("Not paired", "This device is no longer paired.") }
                 } else {
                     item { SettingsNote(deviceStatus(device.id), "Choose what this phone may use with ${device.name}.") }
+                    if (phoneAlerts != null) {
+                        val target = phoneAlerts.targetDeviceId
+                        val here = target == device.id
+                        item(key = "alerts.where") {
+                            SettingsNote(
+                                "Phone alerts",
+                                when {
+                                    target == null -> "No Mac is receiving phone alerts now."
+                                    here -> "Alerts go to this Mac. " + when {
+                                        phoneAlerts.onCall -> "On a call here."
+                                        phoneAlerts.chosenByUser -> "Chosen by you."
+                                        else -> "You're using this Mac, or no Mac is in use and this one is the default."
+                                    }
+                                    else -> "Alerts go to ${pairedDevices.firstOrNull { it.id == target }?.name ?: "another Mac"}."
+                                },
+                            )
+                        }
+                        item(key = "alerts.auto") {
+                            SettingsSwitch(
+                                title = "Choose Mac automatically",
+                                subtitle = "Alerts and calls go to the Mac you're using. Turn off to keep them on one Mac.",
+                                checked = phoneAlerts.auto,
+                                enabled = true,
+                                onChanged = onAttentionAuto,
+                            )
+                        }
+                        if (!here) item(key = "alerts.here") {
+                            TextButton(onClick = { onSendAlertsHere(device.id) }, modifier = Modifier.padding(horizontal = 8.dp)) {
+                                Text("Send alerts here")
+                            }
+                        }
+                    }
                     items(BridgeyFeature.entries.toList(), key = { "device.${it.key}" }) { feature ->
                         val globallyOn = global(feature)
                         val remotelyOff = feature in device.offRemotely

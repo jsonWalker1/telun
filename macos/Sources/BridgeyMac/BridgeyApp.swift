@@ -1101,6 +1101,31 @@ private struct SettingsView: View {
         }
     }
 
+    /// Which Mac the phone's alerts go to, and the setting the phone owns (OD-29): changes are requests the phone answers.
+    private func phoneAlertsSection(_ alerts: PhoneAlertsInfo, device: PairedDevice) -> some View {
+        Section("Phone alerts") {
+            Text(alerts.here ? PhoneAlertsText.here(reason: alerts.reason) : PhoneAlertsText.elsewhere)
+                .font(.caption).foregroundStyle(.secondary)
+            Toggle(isOn: Binding(
+                get: { alerts.auto ?? true },
+                set: { actions.setPhoneAutoSwitching($0, phone: device.id) }
+            )) {
+                VStack(alignment: .leading, spacing: 1) {
+                    Text("Choose Mac automatically")
+                    Text(PhoneAlertsText.autoCaption).font(.caption).foregroundStyle(.secondary)
+                }
+            }
+            .disabled(alerts.request == .waiting)
+            if let status = PhoneAlertsText.status(alerts.request) {
+                Text(status).font(.caption).foregroundStyle(.secondary)
+            }
+            if !alerts.here {
+                Button("Send alerts here") { actions.sendAlertsHere(phone: device.id) }
+                    .disabled(alerts.request == .waiting)
+            }
+        }
+    }
+
     private func deviceDetail(_ device: PairedDevice) -> some View {
         Form {
             Section {
@@ -1110,6 +1135,7 @@ private struct SettingsView: View {
             } header: {
                 Text(device.name)
             }
+            if let alerts = state.phoneAlerts[device.id] { phoneAlertsSection(alerts, device: device) }
             Section {
                 if device.canRepair {
                     Button("Re-pair \(device.name)…") { actions.showQrPairing(repair: device.id) }

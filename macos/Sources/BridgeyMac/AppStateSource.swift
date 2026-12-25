@@ -27,6 +27,7 @@ extension PairingCoordinator {
             (id, Set(TelemetryMetric.allCases.filter { isTelemetryAvailable($0, for: id) }))
         }, uniquingKeysWith: { first, _ in first })
         core.bleTransportRunning = bleTransportRunning
+        core.phoneAlerts = Dictionary(ids.compactMap { id in phoneAlerts(for: id).map { (id, $0) } }, uniquingKeysWith: { first, _ in first })
         if bleTransportRunning {
             core.transport = Dictionary(ids.map { ($0, connectionStatus(for: $0)) }, uniquingKeysWith: { first, _ in first })
         }

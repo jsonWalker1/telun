@@ -226,4 +226,25 @@ class AppStateProjectorTest {
         assertTrue(state.screenSharing)
         assertNull("no session", state.sessionDeviceId)
     }
+
+    @Test
+    fun phoneAlertsControlNeedsTwoMacsAndHidesRequestsDuringACall() {
+        val one = CoreSnapshot(directory = listOf(entry(mac, "Mac")), attentionDeviceId = mac)
+        assertNull("one Mac: nothing to steer", AppStateProjector.project(one).phoneAlerts)
+
+        val two = CoreSnapshot(
+            directory = listOf(entry(mac, "Mac"), entry(air, "Air")),
+            attentionDeviceId = mac, attentionAuto = false, attentionManual = true,
+            attentionRequests = setOf(air),
+        )
+        val control = AppStateProjector.project(two).phoneAlerts!!
+        assertEquals(mac, control.targetDeviceId)
+        assertFalse(control.auto)
+        assertTrue(control.chosenByUser)
+        assertEquals(listOf(air), control.requests)
+
+        val onCall = AppStateProjector.project(two.copy(attentionOnCall = true)).phoneAlerts!!
+        assertTrue(onCall.onCall)
+        assertEquals("no prompt in the middle of a call", emptyList<String>(), onCall.requests)
+    }
 }
