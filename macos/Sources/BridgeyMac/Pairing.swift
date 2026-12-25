@@ -2831,6 +2831,7 @@ final class PairingCoordinator: ObservableObject {
             changeCount: pasteboard.changeCount,
             enabled: settings.autoSendClipboard,
             refuseConcealed: settings.refuseSensitiveClipboard,
+            remote: { ClipboardAutoSendGate.isRemote(pasteboard.types ?? []) },
             concealed: { ClipboardSensitivity.isConcealed(pasteboard.types ?? []) },
             text: { pasteboard.string(forType: .string) }
         ) else { return }

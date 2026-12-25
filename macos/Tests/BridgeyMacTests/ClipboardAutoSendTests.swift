@@ -43,6 +43,14 @@ final class ClipboardAutoSendTests: XCTestCase {
         XCTAssertTrue(decide(&gate, 4, text: "ok"))
     }
 
+    func testAClipboardDeliveredByUniversalClipboardIsNotACopyHere() {
+        var gate = ClipboardAutoSendGate(changeCount: 0)
+        XCTAssertFalse(gate.shouldSend(changeCount: 1, enabled: true, refuseConcealed: true, remote: { true }, concealed: { false }, text: { "from the other Mac" }))
+        XCTAssertTrue(gate.shouldSend(changeCount: 2, enabled: true, refuseConcealed: true, remote: { false }, concealed: { false }, text: { "typed here" }))
+        XCTAssertTrue(ClipboardAutoSendGate.isRemote([.string, NSPasteboard.PasteboardType("com.apple.is-remote-clipboard")]))
+        XCTAssertFalse(ClipboardAutoSendGate.isRemote([.string]))
+    }
+
     func testThePasteboardIsNotReadWhileNothingChanged() {
         var gate = ClipboardAutoSendGate(changeCount: 5)
         var reads = 0
