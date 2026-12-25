@@ -32,6 +32,18 @@ final class ReconnectTimingTests: XCTestCase {
         XCTAssertFalse(sameIPv4Subnet24("10.211.63.10", "10.211.63.10"))
     }
 
+    func testARefusalAtTheHotspotIsNeverForgottenThereAndTheRotationGoesOn() {
+        // From the hotspot: not counted, retried; the third permanent one drops it and the retry still goes on.
+        XCTAssertEqual(hotspotAttemptVerdict(fromHotspot: true, authenticationFailed: true, failureClass: .permanent, refusalsBefore: 0),
+                       HotspotAttemptVerdict(countAsRefused: false, refusals: 1, dropHotspot: false, retry: true))
+        XCTAssertEqual(hotspotAttemptVerdict(fromHotspot: true, authenticationFailed: true, failureClass: .permanent, refusalsBefore: 2),
+                       HotspotAttemptVerdict(countAsRefused: false, refusals: 3, dropHotspot: true, retry: true))
+        // Elsewhere: a refusal counts (forgotten there) and a permanent failure is not retried.
+        XCTAssertEqual(hotspotAttemptVerdict(fromHotspot: false, authenticationFailed: true, failureClass: .permanent, refusalsBefore: 2),
+                       HotspotAttemptVerdict(countAsRefused: true, refusals: 2, dropHotspot: false, retry: false))
+        XCTAssertTrue(hotspotAttemptVerdict(fromHotspot: false, authenticationFailed: false, failureClass: .transient, refusalsBefore: 0).retry)
+    }
+
     func testAHotspotAnnouncementKeepsOnlyPrivateIPv4() {
         XCTAssertEqual(parseHotspotAnnouncement(Data(#"{"addresses":["10.211.63.10","8.8.8.8","x"]}"#.utf8)), ["10.211.63.10"])
         XCTAssertEqual(parseHotspotAnnouncement(Data(#"{"addresses":[]}"#.utf8)), [])

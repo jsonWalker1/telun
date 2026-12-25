@@ -70,6 +70,25 @@ func ipv4Octets(_ address: String) -> [UInt8]? {
     return octets
 }
 
+/// HOTSPOT: what one ended dial means for the retry. A refusal at an announced address proves nothing about the phone (anything may
+/// answer there): it is not counted as "forgotten there" (review F2) and the rotation goes on; after `hotspotRefusalLimit`
+/// permanent ones the address is dropped (S-4), and the retry still goes on to the remaining endpoints (re-review: it used to stop
+/// there and wait for discovery or the link).
+struct HotspotAttemptVerdict: Equatable {
+    let countAsRefused: Bool
+    let refusals: Int
+    let dropHotspot: Bool
+    let retry: Bool
+}
+
+func hotspotAttemptVerdict(fromHotspot: Bool, authenticationFailed: Bool, failureClass: TlsFailureClass,
+                           refusalsBefore: Int) -> HotspotAttemptVerdict {
+    let refusals = fromHotspot && failureClass == .permanent ? refusalsBefore + 1 : refusalsBefore
+    return HotspotAttemptVerdict(countAsRefused: authenticationFailed && !fromHotspot, refusals: refusals,
+                                 dropHotspot: fromHotspot && refusals >= hotspotRefusalLimit,
+                                 retry: failureClass == .transient || fromHotspot)
+}
+
 /// HOTSPOT (review S-3): an announcement outlives the phone's link this long; after that it is dropped (the phone resends it on a
 /// new link), so a missed "off" does not leave an old subnet in the rotation for the whole run.
 let hotspotLinkGrace: TimeInterval = 600

@@ -1080,7 +1080,8 @@ before BLE is offered more widely. Code: `BleControlPlane.kt` / `BleControlPlane
   what it checked. The Mac keeps it per trusted phone and puts an announced address FIRST in the reconnect rotation (before the
   discovered endpoints, which on the hotspot can name the phone's address on another network) when this Mac has an IPv4 address
   in the same /24 on a non-tunnel interface; a new address, or joining that subnet, is tried at once. It is dropped 10 minutes
-  after the phone's link went away and after 3 permanent refusals there, until the phone announces again. A dial to one is never
+  after the phone's link went away and after 3 permanent refusals there, until the phone announces again; the retries then go on to the
+  remaining endpoints. A dial to one is never
   remembered as the last endpoint, and its refusal neither counts as "forgotten there" nor stops the retries: anything may
   answer at that address, and tls.auth admits only the paired phone. Android does not advertise the service into its own
   hotspot, which is why this exists.

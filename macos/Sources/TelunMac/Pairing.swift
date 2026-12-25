@@ -3591,20 +3591,17 @@ final class PairingCoordinator: ObservableObject {
             // HOTSPOT (review F2): a refusal from an announced address proves nothing about the phone (anything may answer there):
             // it is not counted as "forgotten there" and the retries go on.
             let fromHotspot = hotspotDialsInFlight.remove(expectedPeer) != nil
-            if end.end == .authenticationFailed, !fromHotspot { dialRefused(expectedPeer) }
-            // Review S-4: still not "forgotten there", but a permanent refusal there repeated drops the address until the
-            // phone announces again, so a real permanent failure does not retry every 30 s for the whole run.
-            if fromHotspot, end.failureClass == .permanent {
-                hotspotRefusals[expectedPeer, default: 0] += 1
-                if hotspotRefusals[expectedPeer, default: 0] >= hotspotRefusalLimit {
-                    hotspotAddresses[expectedPeer] = nil
-                    hotspotRefusals[expectedPeer] = nil
-                    diagnostics.record(category: "net", event: "hotspot_dropped", outcome: "refused", peer: expectedPeer)
-                }
+            let verdict = hotspotAttemptVerdict(fromHotspot: fromHotspot, authenticationFailed: end.end == .authenticationFailed,
+                                                failureClass: end.failureClass, refusalsBefore: hotspotRefusals[expectedPeer, default: 0])
+            if verdict.countAsRefused { dialRefused(expectedPeer) }
+            hotspotRefusals[expectedPeer] = verdict.refusals == 0 || verdict.dropHotspot ? nil : verdict.refusals
+            if verdict.dropHotspot {
+                hotspotAddresses[expectedPeer] = nil
+                diagnostics.record(category: "net", event: "hotspot_dropped", outcome: "refused", peer: expectedPeer)
             }
-            // Transient: try again with the usual backoff. Permanent (no pin, revoked, pin changed): never a retry loop.
-            let retryHotspot = fromHotspot && hotspotAddresses[expectedPeer] != nil
-            if end.failureClass == .transient || retryHotspot, peers.connectedSession(for: expectedPeer) == nil { scheduleReconnect(expectedPeer) }
+            // Transient: try again with the usual backoff. Permanent (no pin, revoked, pin changed): never a retry loop, except
+            // from a hotspot address, which says nothing about the phone (with it dropped, the rotation goes on without it).
+            if verdict.retry, peers.connectedSession(for: expectedPeer) == nil { scheduleReconnect(expectedPeer) }
         }
         tlsControl = control
         tlsSessions = control.registry
@@ -3618,7 +3615,10 @@ final class PairingCoordinator: ObservableObject {
         let tls = adopted.session
         let id = tls.peerDeviceID
         guard let device = registry.device(id) else { tls.close(); return }
+        // Review S-6: a dial that became a session never reports an attempt end, so its hotspot mark ends here, not with the
+        // next dial's end (which would then pass as a hotspot one: not counted as forgotten there, retried though permanent).
         hotspotRefusals[id] = nil
+        hotspotDialsInFlight.remove(id)
         let current = Session(connection: adopted.connection, peerName: device.name, tls: tls)
         current.id = tls.connectionID.map { String(format: "%02x", $0) }.joined()
         current.initiatedLocally = adopted.initiatedLocally
