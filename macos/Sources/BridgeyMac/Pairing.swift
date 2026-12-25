@@ -561,6 +561,10 @@ final class PairingCoordinator: ObservableObject {
     private var pathMonitor: NWPathMonitor?
     private var lastPathSignature: String?
     private var lifecycleObservers: [NSObjectProtocol] = []
+    private var attentionObservers: [NSObjectProtocol] = []
+    private var attentionTimer: Timer?
+    /// Phase 2: what this Mac reports about itself and its claims (AttentionReporter.swift). Memory only.
+    private lazy var attentionReporter: AttentionReporter = makeAttentionReporter()
     private let presenceTracker = PresenceTracker()
     private let presenceDebouncer = PresenceDebouncer()
     private var presenceFlushArmed = false
@@ -660,6 +664,7 @@ final class PairingCoordinator: ObservableObject {
         startDiagnosticObservers()
         rollbackPinUnconfirmedBeforeRestart()
         startQrObservers()
+        startAttentionReporting()
         startBleTransportIfEnabled()
         startTlsControl()
         // F-B4: a Forget that a restart could not finish is shown again, derived from the revocation ledger.
@@ -746,6 +751,7 @@ final class PairingCoordinator: ObservableObject {
                 // BLE-link subscription was kept (BLE CONTROL PLANE); a repeated subscribe is idempotent.
                 self.telemetrySubscription.sessionEnded(deviceID)
                 self.applyTelemetrySubscription(self.telemetrySubscription.sessionStarted(deviceID))
+                self.attentionReporter.peerReachable(deviceID) // Phase 2: the snapshot of this Mac, never a claim
             },
             ended: { [weak self] deviceID in self?.deviceSessionEnded(deviceID) },
             authorizationChanged: { [weak self] deviceID in self?.deviceAuthorizationChanged(deviceID) }
@@ -1049,6 +1055,7 @@ final class PairingCoordinator: ObservableObject {
         }
         phoneApps.forgetDrafts(of: deviceID) // S6: also a phone that was not the one shown
         bleLinkedDeviceIDs.remove(deviceID)
+        attentionReporter.forget(deviceID)
         bleCentral?.closeDevice(deviceID)
         linkCapabilities.forget(deviceID)
         linkClipboardIDs.forget(deviceID)
@@ -2804,6 +2811,66 @@ final class PairingCoordinator: ObservableObject {
     }
 
     /// Sleep, screen sleep and screen lock invalidate a shown offer and fail a locked one (§6.1, N9).
+    // MARK: Phase 2 attention: this Mac as a sensor (AttentionReporter.swift)
+
+    /// Messages that are the user acting on this Mac and already reach the phone (OD-28).
+    private static let implicitClaimKinds: Set<String> = ["clipboard.update", "clipboard.rich", "find.start", "ping.request"]
+
+    /// The state at start (OD-17): locked when the screen is locked, away only when another user's session is on the
+    /// console; never away because something is not known yet.
+    private static func currentAttentionFlags() -> AttentionSystemFlags {
+        var flags = AttentionSystemFlags()
+        if let session = CGSessionCopyCurrentDictionary() as? [String: Any] {
+            flags.screenLocked = (session["CGSSessionScreenIsLocked"] as? Bool) ?? false
+            if let onConsole = session["kCGSSessionOnConsoleKey"] as? Bool, !onConsole { flags.sessionInactive = true }
+        }
+        return flags
+    }
+
+    private func makeAttentionReporter() -> AttentionReporter {
+        let reporter = AttentionReporter(flags: Self.currentAttentionFlags())
+        reporter.connectedPhones = { [weak self] in
+            guard let self else { return [] }
+            return Array(Set(peers.connectedInOrder.map(\.deviceID)).union(bleLinkedDeviceIDs)).sorted()
+        }
+        reporter.send = { [weak self] deviceID, payload in
+            self?.send(to: deviceID, kind: "attention.report", payload: payload, deliveryClass: .smallControl) ?? false
+        }
+        reporter.idleSeconds = {
+            CGEventSource.secondsSinceLastEventType(.combinedSessionState, eventType: CGEventType(rawValue: ~0)!)
+        }
+        reporter.diagnostics = { [weak self] event, outcome in
+            self?.diagnostics.record(category: "attention", event: event, outcome: outcome)
+        }
+        return reporter
+    }
+
+    /// The system signals that make the state (OD-3), and the one-second tick that looks for input.
+    private func startAttentionReporting() {
+        let workspace = NSWorkspace.shared.notificationCenter
+        let signals: [(Notification.Name, (inout AttentionSystemFlags) -> Void)] = [
+            (NSWorkspace.willSleepNotification, { $0.systemAsleep = true }),
+            (NSWorkspace.didWakeNotification, { $0.systemAsleep = false }),
+            (NSWorkspace.screensDidSleepNotification, { $0.screensAsleep = true }),
+            (NSWorkspace.screensDidWakeNotification, { $0.screensAsleep = false }),
+            (NSWorkspace.sessionDidResignActiveNotification, { $0.sessionInactive = true }),
+            (NSWorkspace.sessionDidBecomeActiveNotification, { $0.sessionInactive = false }),
+        ]
+        for (name, change) in signals {
+            attentionObservers.append(workspace.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
+                MainActor.assumeIsolated { self?.attentionReporter.update(change) }
+            })
+        }
+        for (name, locked) in [("com.apple.screenIsLocked", true), ("com.apple.screenIsUnlocked", false)] {
+            attentionObservers.append(DistributedNotificationCenter.default().addObserver(
+                forName: Notification.Name(name), object: nil, queue: .main
+            ) { [weak self] _ in MainActor.assumeIsolated { self?.attentionReporter.update { $0.screenLocked = locked } } })
+        }
+        attentionTimer = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in
+            MainActor.assumeIsolated { self?.attentionReporter.tick() }
+        }
+    }
+
     private func startQrObservers() {
         let workspace = NSWorkspace.shared.notificationCenter
         for (name, reason) in [(NSWorkspace.willSleepNotification, QrPairingResponder.Invalidation.sleep),
@@ -3203,6 +3270,12 @@ final class PairingCoordinator: ObservableObject {
         case "find.started", "find.stopped":
             guard let payload = try? JSONDecoder().decode(FindDevicePayload.self, from: plaintext), payload.alertId == "active" else { return }
             find.remoteReported(deviceID, ringing: kind == "find.started")
+        case "attention.state":
+            guard let state = AttentionStatePayload.parse(plaintext) else {
+                diagnostics.record(category: "attention", event: "ble_message_ignored", outcome: "invalid", peer: deviceID)
+                return
+            }
+            attentionReporter.receive(state, from: deviceID)
         default:
             diagnostics.record(category: "transport", event: "ble_message_ignored", outcome: "no_handler", peer: deviceID)
         }
@@ -3227,6 +3300,7 @@ final class PairingCoordinator: ObservableObject {
             // BLE CONTROL PLANE: a phone reachable only over its link gets this Mac's battery.
             if peers.connectedSession(for: deviceID) == nil {
                 sendLinkFeatureState(to: deviceID) // PROD-36: what this Mac takes, before anything else
+                attentionReporter.peerReachable(deviceID) // Phase 2: the snapshot over the link
                 // D3: Clear All over the link, re-seeded after settling like a new session.
                 clearAllDetector.reset()
                 clearAllSettlingStartedAt = Date()
@@ -3742,6 +3816,7 @@ final class PairingCoordinator: ObservableObject {
     /// MD-3: features that address devices explicitly; consumed from every connected session.
     private static let deviceAddressedMessageKinds: Set<String> = [
         "ping.request", "ping.ack", "find.start", "find.stop", "find.started", "find.stopped",
+        "attention.state",
         // MD-4c: telemetry is per peer in both directions.
         "battery.update", "telemetry.update", "telemetry.subscribe", "telemetry.unsubscribe",
         // MD-5: clipboard is sent to and accepted from an explicit peer.
@@ -3775,6 +3850,11 @@ final class PairingCoordinator: ObservableObject {
             connectedSender: { [weak self] in self?.peers.connectedDeviceID(of: $0) },
             acceptMessageID: { $0.acceptMessageID($1) })
 
+        // Phase 2 attention: the phone tells this Mac whether alerts are here, the setting, and a claim's challenge.
+        router.register("attention.state") { [weak self] inbound in
+            guard let self, let state = AttentionStatePayload.parse(inbound.payload) else { throw PairingError.invalidMessage }
+            attentionReporter.receive(state, from: inbound.sender)
+        }
         router.register("ping.request",
                         gate: { [weak self] session in
                             guard let self else { return false }
@@ -4158,7 +4238,9 @@ final class PairingCoordinator: ObservableObject {
     @discardableResult
     func send(to deviceID: String, kind: String, payload: Data, messageID: String = UUID().uuidString.lowercased(),
               deliveryClass: DeliveryClass = .sessionOnly) -> Bool {
-        PeerDelivery.deliver(
+        // Phase 2 (OD-28): a clipboard sent, Find or Ping is the user acting on this Mac: a claim goes through its challenge.
+        if Self.implicitClaimKinds.contains(kind) { attentionReporter.userActed() }
+        return PeerDelivery.deliver(
             to: deviceID, kind: kind, deliveryClass: deliveryClass, peers: peers,
             transport: transportState(for: deviceID),
             viaSessionIndependent: { [weak self] in
