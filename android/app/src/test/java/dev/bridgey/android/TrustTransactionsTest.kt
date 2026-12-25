@@ -137,20 +137,19 @@ class TrustTransactionsTest {
         val inCommit = CountDownLatch(1)
         val release = CountDownLatch(1)
         val forgetDone = CountDownLatch(1)
-        val commitResult = AtomicBoolean()
         val first = AtomicBoolean(true)
         prefs.onCommit = {
             if (first.getAndSet(false)) { inCommit.countDown(); release.await(5, TimeUnit.SECONDS) }
         }
         val pool = Executors.newFixedThreadPool(2)
         try {
-            pool.submit { commitResult.set(f.tx.commitQrPin(write(null), 10L, Recorder())) }
+            val commit = pool.submit<Boolean> { f.tx.commitQrPin(write(null), 10L, Recorder()) }
             assertTrue(inCommit.await(2, TimeUnit.SECONDS))
             pool.submit { f.forget(mac); forgetDone.countDown() }
             assertFalse("forget waits while the write holds the lock", forgetDone.await(300, TimeUnit.MILLISECONDS))
             release.countDown()
             assertTrue(forgetDone.await(2, TimeUnit.SECONDS))
-            assertTrue(commitResult.get())
+            assertTrue(commit.get(2, TimeUnit.SECONDS))
             assertNull("forget after the commit leaves no pin", f.trust.identityKey(mac))
         } finally {
             pool.shutdownNow()
