@@ -12,8 +12,9 @@ before Android rebinds the app). Without the exemption the app froze, and the Ma
 every 10–20 s and never settled (observed on a Galaxy S23 Ultra, 2026-10-03).
 
 ## Ownership / non-responsibilities
-Owns: `isUnrestricted()`, the system request (falls back to the settings list), and asking at most
-once (`telun_background` / `asked_ignore_battery_optimizations`); afterwards only the
+Owns: `isUnrestricted()`, the system request (falls back to the settings list), and deciding to ask at most
+once (`shouldAskOnce()`; the caller first shows an explanation: what it is for, that without it the connection may
+drop and Telun may not work reliably, that it may use a little more battery, and that the choice is the user's; the system dialog follows only on "Allow") (`telun_background` / `asked_ignore_battery_optimizations`); afterwards only the
 "Background running" card in `MainActivity` offers it again.
 Does **not** start or keep the foreground service (`TelunConnectionService`, started by the app
 and by the accessibility service — only while Telun is on).

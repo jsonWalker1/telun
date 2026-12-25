@@ -27,11 +27,14 @@ internal object BackgroundRunning {
         runCatching { context.startActivity(direct) }.recoverCatching { context.startActivity(fallback) }
     }
 
-    /** Shows the dialog at most once; afterwards only the "Background running" card offers it. */
-    fun askOnce(context: Context) {
+    /**
+     * True at most once, while the exemption is missing: the caller then explains the trade-off and
+     * only on "Allow" calls [request]. Afterwards only the "Background running" card offers it.
+     */
+    fun shouldAskOnce(context: Context): Boolean {
         val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
-        if (prefs.getBoolean(ASKED, false) || isUnrestricted(context)) return
+        if (prefs.getBoolean(ASKED, false) || isUnrestricted(context)) return false
         prefs.edit().putBoolean(ASKED, true).apply()
-        request(context)
+        return true
     }
 }
