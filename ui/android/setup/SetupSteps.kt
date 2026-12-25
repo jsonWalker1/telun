@@ -4,7 +4,7 @@ package dev.telun.android
 // Pure logic and copy here (tested); the screen is SetupWizard.kt. Every step except pairing can be skipped
 // ("Not now"), a skipped step is never asked again by itself, and the wizard can be reopened from Settings.
 
-internal enum class SetupStep { WELCOME, NOTIFICATIONS, BLUETOOTH, BACKGROUND, PAIR, PHONE_APPS, NOTIFICATION_FORWARDING, CAMERA_RING, DONE }
+internal enum class SetupStep { WELCOME, NOTIFICATIONS, BLUETOOTH, BACKGROUND, PHOTOS, PAIR, PHONE_APPS, NOTIFICATION_FORWARDING, CAMERA_RING, DONE }
 
 /** What is true now, read live (never cached): a permission can be revoked at any time. */
 internal data class SetupStatus(
@@ -15,6 +15,8 @@ internal data class SetupStatus(
     val forwarding: Boolean,
     /** A Mac is allowed to use Phone & Messages on this phone. */
     val phoneApps: Boolean = false,
+    /** Telun may read all photos and videos (dropping from a gallery, Photo sync). */
+    val photos: Boolean = false,
     /** This build has the camera ring at all (a Labs feature: debug builds only after REL-29). */
     val cameraRingOffered: Boolean = false,
     /** The ring is switched on and Telun's accessibility service, which draws it, is on. */
@@ -38,6 +40,7 @@ internal object SetupSteps {
         SetupStep.NOTIFICATION_FORWARDING -> status.forwarding
         SetupStep.PHONE_APPS -> status.phoneApps
         SetupStep.CAMERA_RING -> status.cameraRing
+        SetupStep.PHOTOS -> status.photos
     }
 
     /**
@@ -118,6 +121,12 @@ internal object SetupSteps {
                 "You have several Macs paired, so you choose which ones in Settings \u2192 Phone & Messages. Android asks for contacts, the call log and texts when you allow the first one.",
             "Continue", null,
         )
+        SetupStep.PHOTOS -> SetupCopy(
+            "Let ${ProductName.DISPLAY} read your photos",
+            "Needed to send a photo you drag from your gallery and for Photo sync. Without it, ${ProductName.DISPLAY} cannot read what you drop and says so. " +
+                "Choose \"Allow all\" in Android's dialog: \"Select photos\" is not enough. Photos are only sent to your paired Mac, and only when you drop them or turn Photo sync on.",
+            "Allow photos and videos", "Not now",
+        )
         SetupStep.BACKGROUND -> SetupCopy(
             "Stay connected with the screen off",
             "Android stops apps it thinks are idle. When you look at your Mac to finish pairing, this app is in the background, and if Android stops it the connection drops. " +
@@ -162,6 +171,7 @@ internal object SetupSteps {
         SetupStep.BACKGROUND -> "background running"
         SetupStep.NOTIFICATION_FORWARDING -> "notification forwarding"
         SetupStep.CAMERA_RING -> "camera ring"
+        SetupStep.PHOTOS -> "photos and videos"
         else -> ""
     }
 }

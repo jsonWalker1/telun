@@ -155,6 +155,8 @@ class MainActivity : ComponentActivity() {
             (application as TelunApplication).photoSync.requestScan()
         }
     }
+    /** The setup guide only asks for the access; it does not switch Photo sync on (that stays the user's choice). */
+    private val setupPhotosLauncher = registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { refreshPermissionState() }
     private val screenCaptureLauncher = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
         val data = result.data
         if (result.resultCode == RESULT_OK && data != null) {
@@ -338,6 +340,7 @@ class MainActivity : ComponentActivity() {
             SetupStep.PAIR -> pairing.startQrScan()
             SetupStep.PHONE_APPS -> pairing.trustedDevices.value.singleOrNull()?.let { requestPhoneApps(it.id) }
             SetupStep.BACKGROUND -> BackgroundRunning.request(this)
+            SetupStep.PHOTOS -> if (again) openAppSettings() else setupPhotosLauncher.launch(MEDIA_SYNC_PERMISSIONS)
             SetupStep.NOTIFICATION_FORWARDING -> startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS))
             SetupStep.CAMERA_RING -> { telunSettings.setCameraRingEnabled(true); openKvmAccessibilitySettings() }
             SetupStep.WELCOME, SetupStep.DONE -> Unit
@@ -487,6 +490,10 @@ class MainActivity : ComponentActivity() {
 
     private fun hasCallIntegrationPermissions(): Boolean =
         CALL_INTEGRATION_PERMISSIONS.all { checkSelfPermission(it) == PackageManager.PERMISSION_GRANTED }
+
+    private fun openAppSettings() {
+        startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.fromParts("package", packageName, null)))
+    }
 
     private fun openAppNotificationSettings() {
         startActivity(
@@ -869,6 +876,7 @@ private fun TelunApp(
                 background = backgroundUnrestricted,
                 forwarding = notificationAccessEnabled,
                 phoneApps = settingsState.phoneAppsEnabled,
+                photos = mediaPermissionGranted,
                 cameraRingOffered = true,
                 cameraRing = settingsState.cameraRingEnabled && kvmAccessibilityEnabled,
                 pairedCount = setupPaired.size,
