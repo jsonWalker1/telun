@@ -1,7 +1,6 @@
 {
   "permissions": [
     "android.permission.ACCESS_NETWORK_STATE",
-    "android.permission.ACCESS_NOTIFICATION_POLICY",
     "android.permission.ANSWER_PHONE_CALLS",
     "android.permission.BLUETOOTH_ADVERTISE",
     "android.permission.BLUETOOTH_CONNECT",
@@ -11,7 +10,6 @@
     "android.permission.FOREGROUND_SERVICE",
     "android.permission.FOREGROUND_SERVICE_CAMERA",
     "android.permission.FOREGROUND_SERVICE_CONNECTED_DEVICE",
-    "android.permission.FOREGROUND_SERVICE_MEDIA_PROJECTION",
     "android.permission.INTERNET",
     "android.permission.POST_NOTIFICATIONS",
     "android.permission.POST_PROMOTED_NOTIFICATIONS",
@@ -25,9 +23,7 @@
     "android.permission.RECEIVE_BOOT_COMPLETED",
     "android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS",
     "android.permission.SEND_SMS",
-    "android.permission.SYSTEM_ALERT_WINDOW",
-    "android.permission.WAKE_LOCK",
-    "android.permission.WRITE_SECURE_SETTINGS"
+    "android.permission.WAKE_LOCK"
   ],
   "exported": [
     "activity:.MainActivity",

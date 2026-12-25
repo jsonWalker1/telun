@@ -719,6 +719,9 @@ final class PairingCoordinator: ObservableObject {
                     // Webcam on in Labs here; anything else is refused (review 2026-11-23, W1).
                     guard self.webcam != nil || self.webcamLabsEnabled else { self.videoChannel.stopVideo(); return }
                     self.showWebcamWindow()
+                } else if !LabsBuild.enabled {
+                    // REL-29: a screen stream is not part of the release; only the webcam uses the video channel.
+                    self.videoChannel.stopVideo()
                 } else {
                     // Screen Share after a webcam: the picture is upright and not mirrored.
                     self.webcamOrientation = 0
@@ -1425,6 +1428,7 @@ final class PairingCoordinator: ObservableObject {
     /// (video.offer/accept/reject/stop, input.offer/accept/reject/stop) - decrypts and hands the
     /// plain JSON payload to VideoChannelController, which owns all negotiation/establishment logic.
     private func receiveVideoChannelMessage(_ message: PairingMessage, current: Session) {
+        guard LabsBuild.enabled || !LabsBuild.isInputKind(message.kind) else { return }   // REL-29: no KVM input channel in a release build
         guard case .connected = state, message.sessionId == current.id,
               let id = message.messageId,
               let data = openPayload(message, id: id, in: current), data.count <= 8192,
@@ -2615,7 +2619,7 @@ final class PairingCoordinator: ObservableObject {
     }
 
     func showScreenShareWindow() {
-        guard settings.screenShareEnabled else { return }
+        guard LabsBuild.enabled, settings.screenShareEnabled else { return }   // REL-29
         if screenShareWindow == nil {
             screenShareWindow = ScreenShareWindowController(
                 decoder: screenStreamDecoder,
@@ -2697,7 +2701,7 @@ final class PairingCoordinator: ObservableObject {
     /// No feature-negotiation gate (unlike Remote Screen Share): a peer that doesn't understand this
     /// command kind just ignores it, same fallback every other unrecognized `kind` already gets.
     private func sendSwitchKeyboard() {
-        guard let current = activeSession, case .connected = state else { return }
+        guard LabsBuild.enabled, let current = activeSession, case .connected = state else { return }
         guard let plaintext = try? JSONEncoder().encode(SwitchKeyboardPayload(version: 1)),
               let message = featureMessage("kvm.switchKeyboard", payload: plaintext, in: current) else { return }
         current.send(message)

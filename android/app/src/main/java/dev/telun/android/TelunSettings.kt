@@ -112,6 +112,7 @@ class TelunSettings internal constructor(private val preferences: SharedPreferen
     }
 
     fun setGlobal(feature: TelunFeature, enabled: Boolean) {
+        if (enabled && !LabsBuild.offers(feature)) return   // REL-29
         preferences.edit().putBoolean("global.${feature.key}", enabled).apply()
         mutableState.value = mutableState.value.copy(
             globalFeatures = mutableState.value.globalFeatures + (feature to enabled),
@@ -119,6 +120,7 @@ class TelunSettings internal constructor(private val preferences: SharedPreferen
     }
 
     fun setForDevice(deviceId: String, feature: TelunFeature, enabled: Boolean) {
+        if (enabled && !LabsBuild.offers(feature)) return   // REL-29
         preferences.edit().putBoolean("device.$deviceId.${feature.key}", enabled).apply()
         val current = mutableState.value.deviceFeatures[deviceId].orEmpty() + (feature to enabled)
         mutableState.value = mutableState.value.copy(
@@ -127,6 +129,7 @@ class TelunSettings internal constructor(private val preferences: SharedPreferen
     }
 
     fun isEnabled(feature: TelunFeature, deviceId: String?): Boolean {
+        if (!LabsBuild.offers(feature)) return false   // REL-29: a release build never turns KVM or Remote Start on, whatever an old setting says
         val snapshot = mutableState.value
         return effectiveFeatureEnabled(
             globalEnabled = snapshot.globalFeatures[feature] != false,

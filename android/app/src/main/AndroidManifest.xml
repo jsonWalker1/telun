@@ -19,21 +19,11 @@
     <!-- Ask (once, after pairing) to be exempt from battery optimization: otherwise Samsung's
          Freecess can freeze Telun in the background and the Mac connection drops repeatedly. -->
     <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />
-    <!-- TELUN KVM KEYBOARD V1 (switch shortcut): lets KvmKeyboardSwitcher write
-         Settings.Secure.DEFAULT_INPUT_METHOD directly (the same mechanism `adb shell ime set` uses) so
-         the Mac's Command+K shortcut can toggle the active keyboard with no manual Settings trip. A
-         signature/system permission - not grantable through the normal install flow or app Settings
-         UI - the user grants it once via `adb shell pm grant dev.telun.android
-         android.permission.WRITE_SECURE_SETTINGS`. Without it granted, KvmKeyboardSwitcher falls back
-         to the standard system keyboard picker (one tap) instead of failing silently. -->
-    <uses-permission android:name="android.permission.WRITE_SECURE_SETTINGS"
-        tools:ignore="ProtectedPermissions" />
     <!-- Android 16 Live Updates for file transfers (promoted ongoing notifications). -->
     <uses-permission android:name="android.permission.POST_PROMOTED_NOTIFICATIONS" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_CONNECTED_DEVICE" />
-    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PROJECTION" />
     <!-- Webcam POC: the camera service the stream runs in (started from a tap in Telun only). -->
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_CAMERA" />
     <uses-permission android:name="android.permission.CALL_PHONE" />
@@ -48,25 +38,11 @@
     <uses-permission android:name="android.permission.READ_MEDIA_VIDEO" />
     <uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE" android:maxSdkVersion="32" />
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
-    <!-- Pocket Mode's touch guard: a fully transparent, non-rendering overlay window that only
-         intercepts touches while Screen Share is active and the feature is explicitly opted in.
-         Standard "special app access" permission granted via Settings, not a hidden/hacky API. -->
-    <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
-    <!-- Lets a granted "Do Not Disturb access" (requested separately via Settings, see
-         requestRemoteScreenShare) actually bypass DND for the Remote Start notification channel -
-         the same standard mechanism alarm/call apps use, not a hidden or forced bypass. -->
-    <uses-permission android:name="android.permission.ACCESS_NOTIFICATION_POLICY" />
     <!-- BLE control plane: the authenticated BLE link to a paired Mac (BlePeripheral). Android 12+
          asks for "Nearby devices" at runtime (D2). -->
     <uses-permission android:name="android.permission.BLUETOOTH_ADVERTISE" />
     <uses-permission android:name="android.permission.BLUETOOTH_CONNECT" />
     <uses-feature android:name="android.hardware.telephony" android:required="false" />
-    <!-- Part 3 KVM: BIND_ACCESSIBILITY_SERVICE needs no <uses-permission> declaration here (it is
-         declared on the <service> below); the service only becomes active once the user explicitly
-         enables it under Settings > Accessibility, same as any accessibility/remote-support app
-         (TeamViewer, AnyDesk QuickSupport). The cursor overlay reuses Pocket Mode's already-declared
-         SYSTEM_ALERT_WINDOW permission above - no new permission needed for it either. -->
-
     <!-- Media Continuity resolves a human-readable app name (e.g. "YouTube", "Spotify") for
          whatever app owns the current MediaSession, so it can show that instead of a raw package
          name. Package visibility restrictions (API 30+) would otherwise silently fail that lookup
@@ -211,10 +187,6 @@
             android:name=".TelunConnectionService"
             android:exported="false"
             android:foregroundServiceType="connectedDevice" />
-        <service
-            android:name=".ScreenCaptureService"
-            android:exported="false"
-            android:foregroundServiceType="mediaProjection" />
         <receiver android:name=".BootCompletedReceiver" android:exported="false">
             <intent-filter>
                 <action android:name="android.intent.action.BOOT_COMPLETED" />
@@ -253,37 +225,6 @@
             <meta-data
                 android:name="android.accessibilityservice"
                 android:resource="@xml/web_handoff_poc_service_config" />
-        </service>
-        <!-- Part 3 KVM POC input-injection layer - see TelunAccessibilityService's doc comment.
-             Requires explicit, revocable user enablement under Settings > Accessibility; only ever
-             dispatches gestures, never inspects window/content (see canRetrieveWindowContent below
-             and the config's minimal eventTypes). -->
-        <service
-            android:name=".TelunAccessibilityService"
-            android:exported="false"
-            android:label="@string/kvm_accessibility_service_label"
-            android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE">
-            <intent-filter>
-                <action android:name="android.accessibilityservice.AccessibilityService" />
-            </intent-filter>
-            <meta-data
-                android:name="android.accessibilityservice"
-                android:resource="@xml/kvm_accessibility_service_config" />
-        </service>
-        <!-- Part 3 KVM POC #2 keyboard-injection test. Requires the user to explicitly enable and
-             switch to this keyboard under Settings > System > Languages & input > Manage keyboards -
-             the same standard mechanism any third-party keyboard app uses. -->
-        <service
-            android:name=".TelunInputMethodService"
-            android:exported="false"
-            android:label="@string/kvm_input_method_label"
-            android:permission="android.permission.BIND_INPUT_METHOD">
-            <intent-filter>
-                <action android:name="android.view.InputMethod" />
-            </intent-filter>
-            <meta-data
-                android:name="android.view.im"
-                android:resource="@xml/kvm_input_method" />
         </service>
     </application>
 </manifest>

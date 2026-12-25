@@ -1295,13 +1295,16 @@ private struct SettingsView: View {
             ForEach(TelunFeature.allCases.filter { ![.notifications, .calls, .media, .files].contains($0) && !Self.labsFeatures.contains($0) }) { feature in
                 globalToggle(feature)
             }
-            Toggle(isOn: Binding(get: { settings.screenShareEnabled }, set: { settings.setScreenShareEnabled($0) })) {
-                VStack(alignment: .leading, spacing: 1) {
-                    Text("Screen sharing")
-                    Text("Show your phone's screen on this Mac.").font(.caption).foregroundStyle(.secondary)
+            // REL-29: screen sharing is Labs only (a test build), not in the release.
+            if LabsBuild.enabled {
+                Toggle(isOn: Binding(get: { settings.screenShareEnabled }, set: { settings.setScreenShareEnabled($0) })) {
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text("Screen sharing")
+                        Text("Show your phone's screen on this Mac.").font(.caption).foregroundStyle(.secondary)
+                    }
                 }
+                .accessibilityElement(children: .combine)
             }
-            .accessibilityElement(children: .combine)
         }
     }
 
@@ -1536,17 +1539,19 @@ private struct SettingsView: View {
             }
             .disabled(!settings.notchIslandEnabled)
         }
-        Section {
-            Toggle(isOn: Binding(
-                get: { settings.globalFeatures[.remoteScreenShare] != false },
-                set: { settings.setGlobal(.remoteScreenShare, enabled: $0) }
-            )) {
-                VStack(alignment: .leading, spacing: 1) {
-                    Text("Remote Start · Beta")
-                    Text(TelunFeature.remoteScreenShare.settingsSubtitle).font(.caption).foregroundStyle(.secondary)
+        if LabsBuild.enabled {   // REL-29: Remote Start is Labs only
+            Section {
+                Toggle(isOn: Binding(
+                    get: { settings.globalFeatures[.remoteScreenShare] != false },
+                    set: { settings.setGlobal(.remoteScreenShare, enabled: $0) }
+                )) {
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text("Remote Start · Beta")
+                        Text(TelunFeature.remoteScreenShare.settingsSubtitle).font(.caption).foregroundStyle(.secondary)
+                    }
                 }
+                .accessibilityElement(children: .combine)
             }
-            .accessibilityElement(children: .combine)
         }
     }
 

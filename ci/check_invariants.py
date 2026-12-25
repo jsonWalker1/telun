@@ -19,6 +19,13 @@ ACCEPT_ANY_FILES = {
 }
 
 
+# REL-29 (owner 2026-12-20): KVM, screen share and BT call are Labs only. Their components live in android/app/src/debug/AndroidManifest.xml,
+# so the main manifest (the release APK) must name none of them; permissions are covered by the baseline, services are not.
+LABS_ONLY_COMPONENTS = (
+    "TelunAccessibilityService", "TelunInputMethodService", "ScreenCaptureService", "mediaProjection", "BIND_INPUT_METHOD",
+)
+
+
 def manifest_facts(text):
     root = ET.fromstring(text)
     app = root.find("application")
@@ -50,6 +57,7 @@ def manifest_problems(text, baseline):
         removed = sorted(set(baseline[key]) - set(facts[key]))
         problems += [f"new {label} not in ci/security-baseline.json: {item}" for item in added]
         problems += [f"{label} left the manifest, update ci/security-baseline.json: {item}" for item in removed]
+    problems += [f"{name} is Labs only (REL-29): declare it in android/app/src/debug/AndroidManifest.xml" for name in LABS_ONLY_COMPONENTS if name in text]
     return problems
 
 

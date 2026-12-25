@@ -1,7 +1,35 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!-- DEBUG-ONLY additions: shell-only test receivers. Merged into debug builds only; a
-     release build has neither the receiver nor the POC code (the Bluetooth permissions are in the main manifest). -->
-<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+     release build has neither the receiver nor the POC code (the Bluetooth permissions are in the main manifest).
+     REL-29 (owner 2026-12-20): KVM, screen share and BT call are Labs only, so their permissions and
+     services live here too. The release APK has no accessibility service for KVM, no MediaProjection
+     service and no WRITE_SECURE_SETTINGS; ci/check_invariants.py fails if the main manifest gets them back. -->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
+
+    <!-- TELUN KVM KEYBOARD V1 (switch shortcut): lets KvmKeyboardSwitcher write
+         Settings.Secure.DEFAULT_INPUT_METHOD directly (the same mechanism `adb shell ime set` uses) so
+         the Mac's Command+K shortcut can toggle the active keyboard with no manual Settings trip. A
+         signature/system permission - not grantable through the normal install flow or app Settings
+         UI - the user grants it once via `adb shell pm grant dev.telun.android
+         android.permission.WRITE_SECURE_SETTINGS`. Without it granted, KvmKeyboardSwitcher falls back
+         to the standard system keyboard picker (one tap) instead of failing silently. -->
+    <uses-permission android:name="android.permission.WRITE_SECURE_SETTINGS"
+        tools:ignore="ProtectedPermissions" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PROJECTION" />
+    <!-- Pocket Mode's touch guard: a fully transparent, non-rendering overlay window that only
+         intercepts touches while Screen Share is active and the feature is explicitly opted in.
+         Standard "special app access" permission granted via Settings, not a hidden/hacky API. -->
+    <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
+    <!-- Lets a granted "Do Not Disturb access" (requested separately via Settings, see
+         requestRemoteScreenShare) actually bypass DND for the Remote Start notification channel -
+         the same standard mechanism alarm/call apps use, not a hidden or forced bypass. -->
+    <uses-permission android:name="android.permission.ACCESS_NOTIFICATION_POLICY" />
+    <!-- Part 3 KVM: BIND_ACCESSIBILITY_SERVICE needs no <uses-permission> declaration here (it is
+         declared on the <service> below); the service only becomes active once the user explicitly
+         enables it under Settings > Accessibility, same as any accessibility/remote-support app
+         (TeamViewer, AnyDesk QuickSupport). The cursor overlay reuses Pocket Mode's SYSTEM_ALERT_WINDOW
+         permission above - no new permission needed for it either. -->
 
     <application>
         <!-- BLE transport (Phase B1) test path: toggles the off-by-default flag. Shell only (DUMP). -->
@@ -32,5 +60,40 @@
                 <action android:name="dev.telun.diag.POSTTIME_PROBE" />
             </intent-filter>
         </receiver>
+        <service
+            android:name=".ScreenCaptureService"
+            android:exported="false"
+            android:foregroundServiceType="mediaProjection" />
+        <!-- Part 3 KVM POC input-injection layer - see TelunAccessibilityService's doc comment.
+             Requires explicit, revocable user enablement under Settings > Accessibility; only ever
+             dispatches gestures, never inspects window/content (see canRetrieveWindowContent below
+             and the config's minimal eventTypes). -->
+        <service
+            android:name=".TelunAccessibilityService"
+            android:exported="false"
+            android:label="@string/kvm_accessibility_service_label"
+            android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE">
+            <intent-filter>
+                <action android:name="android.accessibilityservice.AccessibilityService" />
+            </intent-filter>
+            <meta-data
+                android:name="android.accessibilityservice"
+                android:resource="@xml/kvm_accessibility_service_config" />
+        </service>
+        <!-- Part 3 KVM POC #2 keyboard-injection test. Requires the user to explicitly enable and
+             switch to this keyboard under Settings > System > Languages & input > Manage keyboards -
+             the same standard mechanism any third-party keyboard app uses. -->
+        <service
+            android:name=".TelunInputMethodService"
+            android:exported="false"
+            android:label="@string/kvm_input_method_label"
+            android:permission="android.permission.BIND_INPUT_METHOD">
+            <intent-filter>
+                <action android:name="android.view.InputMethod" />
+            </intent-filter>
+            <meta-data
+                android:name="android.view.im"
+                android:resource="@xml/kvm_input_method" />
+        </service>
     </application>
 </manifest>

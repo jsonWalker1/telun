@@ -351,7 +351,7 @@ class MainActivity : ComponentActivity() {
         appNotificationsEnabled = getSystemService(NotificationManager::class.java).areNotificationsEnabled()
         notificationAccessEnabled = NotificationAccess.isEnabled(this)
         mediaPermissionGranted = hasMediaIntegrationPermissions()
-        kvmAccessibilityEnabled = TelunAccessibilityService.isEnabled(this)
+        kvmAccessibilityEnabled = LabsBuild.ENABLED && TelunAccessibilityService.isEnabled(this)
         backgroundUnrestricted = BackgroundRunning.isUnrestricted(this)
         showPendingPhoneAppsRequest()
         if (::pairing.isInitialized) {
@@ -421,11 +421,13 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun requestScreenShare() {
+        if (!LabsBuild.ENABLED) return   // REL-29: no screen share in a release build
         val manager = getSystemService(MediaProjectionManager::class.java)
         screenCaptureLauncher.launch(manager.createScreenCaptureIntent())
     }
 
     private fun stopScreenShare() {
+        if (!LabsBuild.ENABLED) return
         startService(Intent(this, ScreenCaptureService::class.java).setAction(ScreenCaptureService.ACTION_STOP))
     }
 
@@ -1439,15 +1441,17 @@ private fun SettingsScreen(
 
             page == SettingsPage.LABS -> {
                 item { SettingsNote(null, "Early features. They may change or go away.") }
-                item { SettingsHeader("Camera ring") }
-                item {
-                    SettingsSwitch("Camera ring · Beta", "A thin ring around the camera shows what your Mac sends; tap it for your Mac, the last file and quick actions.",
-                                   state.cameraRingEnabled, true, onChanged = onCameraRingChanged)
-                }
-                // The ring is drawn by Telun's accessibility service (the same as Control from Mac).
-                if (state.cameraRingEnabled && !kvmAccessibilityEnabled) item {
-                    SettingsAction("Needs Telun's accessibility service", "Android draws over the status bar only for an accessibility service. It does not read the screen.",
-                                   "Open", onOpenKvmAccessibilitySettings)
+                // REL-29: the ring is drawn by Telun's accessibility service (the same as Control from Mac), which a release build does not have.
+                if (LabsBuild.ENABLED) {
+                    item { SettingsHeader("Camera ring") }
+                    item {
+                        SettingsSwitch("Camera ring · Beta", "A thin ring around the camera shows what your Mac sends; tap it for your Mac, the last file and quick actions.",
+                                       state.cameraRingEnabled, true, onChanged = onCameraRingChanged)
+                    }
+                    if (state.cameraRingEnabled && !kvmAccessibilityEnabled) item {
+                        SettingsAction("Needs Telun's accessibility service", "Android draws over the status bar only for an accessibility service. It does not read the screen.",
+                                       "Open", onOpenKvmAccessibilitySettings)
+                    }
                 }
                 item { SettingsHeader("Webcam") }
                 item {
@@ -1483,35 +1487,38 @@ private fun SettingsScreen(
                         ) { onPhoneAppsMacChanged(mac.id, it) }
                     }
                 }
-                item { SettingsHeader("Screen") }
-                item {
-                    SettingsSwitch("Remote Start · Beta", "Let a trusted Mac start showing this phone's screen without opening ${ProductName.DISPLAY}.",
-                                   global(TelunFeature.REMOTE_SCREEN_SHARE), true) { onGlobalFeatureChanged(TelunFeature.REMOTE_SCREEN_SHARE, it) }
-                }
-                item {
-                    SettingsSwitch("Pocket Mode · Beta", "Blocks accidental touches while the screen is shown on your Mac. Unlock: swipe down with two fingers.",
-                                   state.pocketModeEnabled, true, onChanged = onPocketModeChanged)
-                }
-                if (state.pocketModeEnabled) item {
-                    SettingsSwitch("Automatic Pocket Detection", "Use the proximity sensor to enter Pocket Mode after a short delay.",
-                                   state.autoPocketDetectionEnabled, true, indent = true, onChanged = onAutoPocketDetectionChanged)
-                }
-                item {
-                    SettingsNote(null, "Showing the screen stops when the phone locks: Android ends screen sharing the moment the lock screen comes up.")
-                }
-                item { SettingsHeader("Control from Mac") }
-                item {
-                    SettingsSwitch("Control from Mac · Beta", "Let a trusted Mac move the pointer and tap on this phone, with or without showing the screen.",
-                                   global(TelunFeature.KVM_INPUT), true) { onGlobalFeatureChanged(TelunFeature.KVM_INPUT, it) }
-                }
-                if (global(TelunFeature.KVM_INPUT)) item {
-                    SettingsAction(
-                        if (kvmAccessibilityEnabled) "Accessibility service is on" else "Accessibility service is off",
-                        "Needed to move the pointer or tap. ${ProductName.DISPLAY} never reads what is on the screen.",
-                        "Open",
-                        onOpenKvmAccessibilitySettings,
-                        indent = true,
-                    )
+                // REL-29: screen share and Control from Mac are Labs only (not in a release build).
+                if (LabsBuild.ENABLED) {
+                    item { SettingsHeader("Screen") }
+                    item {
+                        SettingsSwitch("Remote Start · Beta", "Let a trusted Mac start showing this phone's screen without opening ${ProductName.DISPLAY}.",
+                                       global(TelunFeature.REMOTE_SCREEN_SHARE), true) { onGlobalFeatureChanged(TelunFeature.REMOTE_SCREEN_SHARE, it) }
+                    }
+                    item {
+                        SettingsSwitch("Pocket Mode · Beta", "Blocks accidental touches while the screen is shown on your Mac. Unlock: swipe down with two fingers.",
+                                       state.pocketModeEnabled, true, onChanged = onPocketModeChanged)
+                    }
+                    if (state.pocketModeEnabled) item {
+                        SettingsSwitch("Automatic Pocket Detection", "Use the proximity sensor to enter Pocket Mode after a short delay.",
+                                       state.autoPocketDetectionEnabled, true, indent = true, onChanged = onAutoPocketDetectionChanged)
+                    }
+                    item {
+                        SettingsNote(null, "Showing the screen stops when the phone locks: Android ends screen sharing the moment the lock screen comes up.")
+                    }
+                    item { SettingsHeader("Control from Mac") }
+                    item {
+                        SettingsSwitch("Control from Mac · Beta", "Let a trusted Mac move the pointer and tap on this phone, with or without showing the screen.",
+                                       global(TelunFeature.KVM_INPUT), true) { onGlobalFeatureChanged(TelunFeature.KVM_INPUT, it) }
+                    }
+                    if (global(TelunFeature.KVM_INPUT)) item {
+                        SettingsAction(
+                            if (kvmAccessibilityEnabled) "Accessibility service is on" else "Accessibility service is off",
+                            "Needed to move the pointer or tap. ${ProductName.DISPLAY} never reads what is on the screen.",
+                            "Open",
+                            onOpenKvmAccessibilitySettings,
+                            indent = true,
+                        )
+                    }
                 }
             }
         }
@@ -1802,7 +1809,7 @@ private fun DeviceScreen(
             if (linkTarget != null || mediaEnabled) {
                 item { QuickActionsCard(features.quickActions, linkTarget, mediaEnabled) }
             }
-            if (legacy) item {
+            if (legacy && LabsBuild.ENABLED) item {
                 ServiceCard(
                     enabled = screenSharing,
                     title = "Screen sharing",

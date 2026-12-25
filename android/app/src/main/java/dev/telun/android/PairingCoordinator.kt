@@ -221,8 +221,11 @@ class PairingCoordinator(
         features.register("webcam.request", "webcam.control", maxBytes = 4_096, handle = ::receiveWebcamMessage)
         features.register("video.offer", "video.accept", "video.reject", "video.stop",
                           "input.offer", "input.accept", "input.reject", "input.stop", handle = ::receiveVideoChannelMessage)
-        features.register("screenshare.remoteStart", invalid = FeatureRouter.Invalid.END_SESSION, handle = ::receiveRemoteScreenShareStart)
-        features.register("screenshare.remoteStop", invalid = FeatureRouter.Invalid.END_SESSION, handle = ::receiveRemoteScreenShareStop)
+        // REL-29: Remote Start is Labs only (not registered in a release build).
+        if (LabsBuild.ENABLED) {
+            features.register("screenshare.remoteStart", invalid = FeatureRouter.Invalid.END_SESSION, handle = ::receiveRemoteScreenShareStart)
+            features.register("screenshare.remoteStop", invalid = FeatureRouter.Invalid.END_SESSION, handle = ::receiveRemoteScreenShareStop)
+        }
         // Review 2026-11-24 (P1, F4): Phone & Messages answers every Mac the user allowed, routed or not;
         // the handler checks the grant. 16 KiB: a 2,000-unit text of 4-byte characters, escaped (F6).
         features.register("phone.request", "sms.send", maxBytes = 16_384, anyPeer = true, handle = ::receivePhoneAppsMessage)
@@ -352,7 +355,8 @@ class PairingCoordinator(
             }
         }
 
-        features.register("kvm.switchKeyboard", maxBytes = 4_096) { inbound ->
+        // REL-29: KVM is Labs only; a release build does not register the route, so the kind is unknown to it.
+        if (LabsBuild.ENABLED) features.register("kvm.switchKeyboard", maxBytes = 4_096) { inbound ->
             android.util.Log.i("Telun", "KVM switchKeyboard request received from trusted peer=${inbound.current.peerName}")
             KvmKeyboardSwitcher.toggle(appContext)
         }
@@ -3883,6 +3887,16 @@ class PairingCoordinator(
 
     private fun receiveVideoChannelMessage(inbound: FeatureRouter.Inbound) {
         val payload = inbound.payload
+        // REL-29: a release build has no input (KVM) channel, whatever the settings say; this does not rely on isEnabled alone.
+        if (!LabsBuild.ENABLED && inbound.kind.startsWith("input.")) {
+            if (inbound.kind == "input.offer") {
+                val channelId = payload.optString("channelId")
+                if (channelId.isNotEmpty()) {
+                    sendQuickPayload("input.reject", JSONObject().put("version", 1).put("channelId", channelId).put("reason", "unavailable"))
+                }
+            }
+            return
+        }
         // KVM PART 3: unlike video (only Android ever offers), Mac is the initiator of "input.offer"
         // - so unlike video's channel-level available() (connection-only), an incoming input.offer
         // must additionally be gated on the user having explicitly opted in to KVM_INPUT. A rejected

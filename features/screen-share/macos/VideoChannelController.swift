@@ -112,6 +112,11 @@ final class VideoChannelController {
             _ = send("\(purpose).reject", ["version": 1, "channelId": channelId, "reason": currentlyIdle ? "unavailable" : "busy"])
             return
         }
+        // REL-29: a release build takes a video stream from the phone's camera only (the webcam), never a screen; refuse before accepting.
+        if isVideo, !LabsBuild.enabled, (payload["source"] as? String) != "camera" {
+            _ = send("video.reject", ["version": 1, "channelId": channelId, "reason": "unavailable"])
+            return
+        }
         guard let channelSecret = channelKeyProvider(), let sessionId = sessionIdProvider(),
               let direction = payload["direction"] as? String else { return }
         let channelKey = ChannelSecurity.deriveChannelKey(pairingKey: channelSecret, sessionId: sessionId, purpose: purpose, direction: direction)

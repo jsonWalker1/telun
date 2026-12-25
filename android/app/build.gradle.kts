@@ -61,8 +61,11 @@ android {
     buildTypes {
         debug {
             versionNameSuffix = "+g$gitShortSha"
+            // REL-29: Labs (KVM, screen share) exist in test builds only; the manifest parts are in src/debug.
+            buildConfigField("boolean", "LABS", "true")
         }
         release {
+            buildConfigField("boolean", "LABS", "false")
             isMinifyEnabled = true
             isShrinkResources = true
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
@@ -75,7 +78,10 @@ android {
         getByName("test").kotlin.directories.addAll((featureDirectories("tests/android") + domainDirectories("tests/android")).map { it.path })
     }
 
-    buildFeatures { compose = true }
+    buildFeatures {
+        compose = true
+        buildConfig = true
+    }
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17

@@ -2,6 +2,7 @@ package dev.telun.android
 
 import java.io.File
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Test
 
 class ManifestPermissionsTest {
@@ -22,14 +23,12 @@ class ManifestPermissionsTest {
                 "android.permission.WAKE_LOCK",
                 // Asked once after pairing: keeps Samsung's Freecess from freezing the connection.
                 "android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS",
-                "android.permission.WRITE_SECURE_SETTINGS",
                 "android.permission.CHANGE_WIFI_MULTICAST_STATE",
                 "android.permission.POST_NOTIFICATIONS",
                 // Android 16 Live Updates for file transfers (normal permission, 2026-11-21).
                 "android.permission.POST_PROMOTED_NOTIFICATIONS",
                 "android.permission.FOREGROUND_SERVICE",
                 "android.permission.FOREGROUND_SERVICE_CONNECTED_DEVICE",
-                "android.permission.FOREGROUND_SERVICE_MEDIA_PROJECTION",
                 // Webcam POC (2026-11-22): the camera-type service, started from a tap only. In the security backlog.
                 "android.permission.FOREGROUND_SERVICE_CAMERA",
                 "android.permission.CALL_PHONE",
@@ -44,13 +43,22 @@ class ManifestPermissionsTest {
                 "android.permission.READ_MEDIA_VIDEO",
                 "android.permission.READ_EXTERNAL_STORAGE",
                 "android.permission.RECEIVE_BOOT_COMPLETED",
-                "android.permission.SYSTEM_ALERT_WINDOW",
-                "android.permission.ACCESS_NOTIFICATION_POLICY",
                 // BLE control plane: the authenticated BLE link to a paired Mac ("Nearby devices" on 12+, D2).
                 "android.permission.BLUETOOTH_ADVERTISE",
                 "android.permission.BLUETOOTH_CONNECT",
             ),
             declared,
         )
+    }
+
+    /** REL-29 (owner 2026-12-20): KVM and screen share are Labs only; their components live in src/debug/AndroidManifest.xml. */
+    @Test
+    fun mainManifestHasNoKvmOrScreenShareComponents() {
+        val manifest = File("src/main/AndroidManifest.xml").readText()
+        listOf(
+            "TelunAccessibilityService", "TelunInputMethodService", "ScreenCaptureService",
+            "WRITE_SECURE_SETTINGS", "FOREGROUND_SERVICE_MEDIA_PROJECTION", "SYSTEM_ALERT_WINDOW", "ACCESS_NOTIFICATION_POLICY",
+            "mediaProjection", "BIND_INPUT_METHOD",
+        ).forEach { assertFalse("$it must not be in the main manifest", manifest.contains(it)) }
     }
 }

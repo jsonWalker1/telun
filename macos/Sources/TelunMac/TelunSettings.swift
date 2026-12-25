@@ -198,7 +198,7 @@ final class TelunSettings: ObservableObject {
         webcamLens = storedDefaults.string(forKey: "settings.webcam.lens") ?? "1×"
         webcamEnabled = storedDefaults.bool(forKey: "settings.labs.webcam")
         phoneAppsPhones = Set(storedDefaults.stringArray(forKey: "settings.labs.phoneApps.phones") ?? [])
-        screenShareEnabled = storedDefaults.object(forKey: "settings.screenShare.enabled") as? Bool ?? true
+        screenShareEnabled = LabsBuild.enabled && (storedDefaults.object(forKey: "settings.screenShare.enabled") as? Bool ?? true)   // REL-29
         webcamQuality = storedDefaults.string(forKey: "settings.webcam.quality") ?? "1080p"
         suggestWorkingFile = storedDefaults.object(forKey: "settings.files.suggestWorking") as? Bool ?? true
         addReceivedToPhotos = storedDefaults.bool(forKey: "settings.files.addToPhotos")
@@ -269,6 +269,7 @@ final class TelunSettings: ObservableObject {
     }
 
     func setGlobal(_ feature: TelunFeature, enabled: Bool) {
+        guard enabled == false || LabsBuild.offers(feature) else { return }   // REL-29
         defaults.set(enabled, forKey: "settings.global.\(feature.rawValue)")
         globalFeatures[feature] = enabled
     }
@@ -316,6 +317,7 @@ final class TelunSettings: ObservableObject {
     }
 
     func setScreenShareEnabled(_ enabled: Bool) {
+        guard LabsBuild.enabled else { return }   // REL-29
         defaults.set(enabled, forKey: "settings.screenShare.enabled")
         screenShareEnabled = enabled
     }
@@ -366,7 +368,8 @@ final class TelunSettings: ObservableObject {
     }
 
     func isEnabled(_ feature: TelunFeature, for deviceID: String?) -> Bool {
-        effectiveFeatureEnabled(
+        guard LabsBuild.offers(feature) else { return false }   // REL-29: a release build never turns Remote Start on
+        return effectiveFeatureEnabled(
             globalEnabled: globalFeatures[feature] != false,
             deviceEnabled: deviceID.flatMap { deviceFeatures[$0]?[feature] }
         )
