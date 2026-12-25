@@ -1257,6 +1257,7 @@ class PairingCoordinator(
         diagnostics.recordStart(
             appVersion = runCatching { appContext.packageManager.getPackageInfo(appContext.packageName, 0).versionName }.getOrNull() ?: "unknown",
             platformVersion = "android_api_${Build.VERSION.SDK_INT}",
+            extra = AppStateSnapshot.device() + AppStateSnapshot.facts(appContext) + ("previousExit" to AppStateSnapshot.previousExit(appContext)),
         )
         // MD-3: device-addressed features drop a device's state only when that device's session ends.
         peerLifecycle.addObserver(object : PeerLifecycleObserver {
@@ -3377,7 +3378,7 @@ class PairingCoordinator(
                             diagnostics.record(
                                 "heartbeat", "timeout", peer = peers.deviceId(current), attempt = current.shadowAttempt,
                                 session = sessionPseudonym(current.id),
-                                data = mapOf("sinceLastReceivedMs" to sinceLastReceivedMs, "heartbeatSupported" to current.heartbeatSupported),
+                                data = mapOf("sinceLastReceivedMs" to sinceLastReceivedMs, "heartbeatSupported" to current.heartbeatSupported) + AppStateSnapshot.facts(appContext),
                             )
                             current.closeReason = LinkReason.HEARTBEAT
                             break
@@ -3459,7 +3460,7 @@ class PairingCoordinator(
                 "direction" to if (current.initiatedLocally) "outgoing" else "incoming",
                 "sinceLastReceivedMs" to now - current.lastReceivedAtMillis,
                 "reconnect" to reconnect.name,
-            ),
+            ) + AppStateSnapshot.facts(appContext),
         )
         // CONNECTIVITY DIAGNOSTICS V1: only ends that reconnect are outages (pause/forget are not).
         if (reconnect != Reconnect.NONE) {
