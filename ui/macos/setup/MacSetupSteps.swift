@@ -89,10 +89,10 @@ enum MacSetupSteps {
                 primary: "Allow notifications", secondary: "Not now")
         case .bluetooth:
             return MacSetupCopy(
-                title: "Keep \(app) working without Wi-Fi",
-                body: "Bluetooth keeps your phone and Mac connected without shared Wi-Fi. It uses the same pairing as Wi-Fi, "
+                title: "Let \(app) use Bluetooth",
+                body: "Keep Bluetooth on as usual: this only lets \(app) use it to reach your phone when there is no shared Wi-Fi. It uses the same pairing as Wi-Fi, "
                     + "but it is one more way for a nearby device to try to reach \(app). If you only use \(app) at home on Wi-Fi, you may not need it. It is your choice.",
-                primary: "Turn on Bluetooth", secondary: "Not now")
+                primary: "Allow \(app) to use Bluetooth", secondary: "Not now")
         case .pair:
             return MacSetupCopy(
                 title: "Pair with your phone",

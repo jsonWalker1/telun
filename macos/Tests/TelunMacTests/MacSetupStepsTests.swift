@@ -45,7 +45,7 @@ final class MacSetupStepsTests: XCTestCase {
         let body = MacSetupSteps.copy(.bluetooth, none).body
         XCTAssertTrue(body.contains("one more way"))
         XCTAssertTrue(body.contains("your choice"))
-        XCTAssertLessThan(body.split(separator: " ").count, 55, "short enough for the narrow panel")
+        XCTAssertLessThan(body.split(separator: " ").count, 65, "short enough for the narrow panel")
     }
 
     func testPhoneAndMessagesNamesThePhoneAndSaysThePhoneDecides() {

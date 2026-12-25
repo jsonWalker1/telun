@@ -71,11 +71,11 @@ internal object SetupSteps {
             "Allow notifications", "Not now",
         )
         SetupStep.BLUETOOTH -> SetupCopy(
-            "Keep ${ProductName.DISPLAY} working without Wi-Fi",
-            "Bluetooth lets your phone and Mac stay connected when there is no shared Wi-Fi, so notifications and controls keep working. " +
+            "Let ${ProductName.DISPLAY} use Bluetooth",
+            "Keep your phone's Bluetooth on as usual: this only lets ${ProductName.DISPLAY} use it to stay connected to your Mac when there is no shared Wi-Fi, so notifications and controls keep working. " +
                 "The link is authenticated with the same pairing as Wi-Fi. It is still one more way for a device within a few metres to try to reach ${ProductName.DISPLAY}. " +
                 "If you only use ${ProductName.DISPLAY} at home on Wi-Fi, you may not need it. It is your choice, and you can change it any time in Settings.",
-            "Turn on Bluetooth", "Not now",
+            "Allow ${ProductName.DISPLAY} to use Bluetooth", "Not now",
         )
         SetupStep.PAIR -> SetupCopy(
             "Pair with your Mac",
