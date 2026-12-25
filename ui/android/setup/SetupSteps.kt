@@ -4,7 +4,7 @@ package dev.telun.android
 // Pure logic and copy here (tested); the screen is SetupWizard.kt. Every step except pairing can be skipped
 // ("Not now"), a skipped step is never asked again by itself, and the wizard can be reopened from Settings.
 
-internal enum class SetupStep { WELCOME, NOTIFICATIONS, BLUETOOTH, PAIR, PHONE_APPS, BACKGROUND, NOTIFICATION_FORWARDING, DONE }
+internal enum class SetupStep { WELCOME, NOTIFICATIONS, BLUETOOTH, BACKGROUND, PAIR, PHONE_APPS, NOTIFICATION_FORWARDING, DONE }
 
 /** What is true now, read live (never cached): a permission can be revoked at any time. */
 internal data class SetupStatus(
@@ -35,9 +35,13 @@ internal object SetupSteps {
         SetupStep.PHONE_APPS -> status.phoneApps
     }
 
-    /** These only matter once a Mac is paired, so they are not asked before it (a phone opened first stops at pairing). */
+    /**
+     * These are about a paired Mac, so they are not asked before it (a phone opened first stops at pairing). Background running
+     * is asked BEFORE pairing on purpose: while the user looks at the Mac to finish pairing this app is in the background, and
+     * without the exemption Android may pause it and the new connection drops (seen on hardware 2026-12-25).
+     */
     private fun applies(step: SetupStep, status: SetupStatus) =
-        status.paired || (step != SetupStep.PHONE_APPS && step != SetupStep.BACKGROUND && step != SetupStep.NOTIFICATION_FORWARDING)
+        status.paired || (step != SetupStep.PHONE_APPS && step != SetupStep.NOTIFICATION_FORWARDING)
 
     /**
      * A step that is satisfied while it is on screen moves on by itself, whether or not its button was tapped here: the
@@ -106,7 +110,7 @@ internal object SetupSteps {
         )
         SetupStep.BACKGROUND -> SetupCopy(
             "Stay connected with the screen off",
-            "Android stops apps it thinks are idle. If it stops ${ProductName.DISPLAY}, your Mac loses the connection until you open the app. " +
+            "Android stops apps it thinks are idle. When you look at your Mac to finish pairing, this app is in the background, and if Android stops it the connection drops. " +
                 "Allowing ${ProductName.DISPLAY} to run in the background prevents that. It may use some extra battery. You can undo it in Android settings.",
             "Allow", "Not now",
         )

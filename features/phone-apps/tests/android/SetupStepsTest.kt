@@ -19,24 +19,24 @@ class SetupStepsTest {
     @Test
     fun aPhoneOpenedBeforeAnyMacIsPairedStopsAtPairing() {
         assertEquals(
-            listOf(SetupStep.WELCOME, SetupStep.NOTIFICATIONS, SetupStep.BLUETOOTH, SetupStep.PAIR, SetupStep.DONE),
+            listOf(SetupStep.WELCOME, SetupStep.NOTIFICATIONS, SetupStep.BLUETOOTH, SetupStep.BACKGROUND, SetupStep.PAIR, SetupStep.DONE),
             walk(none),
         )
     }
 
     @Test
     fun phoneAppsComesRightAfterPairingWhenAMacIsPairedAndIsSkippedOnceAllowed() {
-        val paired = none.copy(paired = true, notifications = true, bluetooth = true)
+        val paired = none.copy(paired = true, notifications = true, bluetooth = true, background = true)
         assertEquals(SetupStep.PHONE_APPS, SetupSteps.next(SetupStep.WELCOME, paired))
-        assertEquals(SetupStep.BACKGROUND, SetupSteps.next(SetupStep.WELCOME, paired.copy(phoneApps = true)))
+        assertEquals(SetupStep.NOTIFICATION_FORWARDING, SetupSteps.next(SetupStep.WELCOME, paired.copy(phoneApps = true)))
     }
 
     @Test
     fun afterPairingTheWalkIsLinearAndEndsBackAtTheMac() {
         val paired = none.copy(paired = true, pairedCount = 1, onlyMacName = "Tomas's MacBook")
         assertEquals(
-            listOf(SetupStep.WELCOME, SetupStep.NOTIFICATIONS, SetupStep.BLUETOOTH, SetupStep.PHONE_APPS,
-                   SetupStep.BACKGROUND, SetupStep.NOTIFICATION_FORWARDING, SetupStep.DONE),
+            listOf(SetupStep.WELCOME, SetupStep.NOTIFICATIONS, SetupStep.BLUETOOTH, SetupStep.BACKGROUND, SetupStep.PHONE_APPS,
+                   SetupStep.NOTIFICATION_FORWARDING, SetupStep.DONE),
             walk(paired),
         )
         val done = SetupSteps.copy(SetupStep.DONE, paired)
@@ -56,8 +56,8 @@ class SetupStepsTest {
     fun aStepAlreadyInPlaceIsSkipped() {
         val s = none.copy(notifications = true, paired = true)
         assertEquals(SetupStep.BLUETOOTH, SetupSteps.next(SetupStep.WELCOME, s))
-        assertEquals(SetupStep.PHONE_APPS, SetupSteps.next(SetupStep.BLUETOOTH, s))
-        assertEquals(SetupStep.BACKGROUND, SetupSteps.next(SetupStep.PHONE_APPS, s))
+        assertEquals(SetupStep.BACKGROUND, SetupSteps.next(SetupStep.BLUETOOTH, s))
+        assertEquals(SetupStep.PHONE_APPS, SetupSteps.next(SetupStep.BACKGROUND, s))
     }
 
     @Test
