@@ -13,8 +13,9 @@ internal object HotspotAnnounce {
     const val MAX_ADDRESSES = 4
 
     /**
-     * The private IPv4 addresses of interfaces that are up but belong to no Android Network: a tethering interface (the
-     * hotspot) is not a Network for apps, while Wi-Fi, mobile data and VPN are. Sorted, so an unchanged hotspot is not resent.
+     * The private IPv4 addresses of interfaces that are up and not in [networkInterfaces], the interfaces of Wi-Fi, mobile
+     * data and VPN networks (the caller leaves out a local network: Android 15+ registers the hotspot as one). Sorted, so an
+     * unchanged hotspot is not resent.
      */
     fun addresses(interfaces: Map<String, List<String>>, networkInterfaces: Set<String>): List<String> =
         interfaces.filterKeys { it !in networkInterfaces && it != "lo" }.values.flatten()

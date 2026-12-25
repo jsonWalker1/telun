@@ -1073,7 +1073,8 @@ before BLE is offered more widely. Code: `BleControlPlane.kt` / `BleControlPlane
   this a link knew only the last session's state: none after a fresh pairing on another network, and
   a grant changed while only the link was up never arrived. `features.update` itself stays TCP-only.
 - **Hotspot address over the link** (`net.hotspot`, phone to Mac only, HOTSPOT 2026-12-25): `{"addresses":[…]}`, at most 4
-  private IPv4 addresses of the phone's own hotspot (interfaces that are up and belong to no Android Network); an empty list
+  private IPv4 addresses of the phone's own hotspot (interfaces that are up and belong to no Android Network, or only to a
+  local one: Android 15+ registers the hotspot as a `LOCAL_NETWORK`); an empty list
   says it is off. Sent when a link comes up and when tethering changes, whatever the session does, so it is never taken as
   evidence that a session is dead. The Mac keeps it per trusted phone and, only while discovery has no endpoint, adds an
   announced address to the reconnect candidates when this Mac has an IPv4 address in the same /24. A dial to one is never
