@@ -17,7 +17,7 @@ final class SetupWindowController: NSWindowController, NSWindowDelegate {
         let window = NSWindow(contentViewController: NSHostingController(rootView: view))
         window.title = "\(ProductName.display) Setup"
         window.styleMask = [.titled, .closable]
-        window.setContentSize(NSSize(width: 580, height: 620))
+        window.setContentSize(NSSize(width: 580, height: 720))
         window.isReleasedWhenClosed = false
         window.center()
         holder.window = window
@@ -111,11 +111,8 @@ struct SetupWizardView: View {
         return VStack(spacing: 0) {
             progress
             Spacer(minLength: 16)
-            Image(systemName: symbol(step))
-                .font(.system(size: 56, weight: .regular))
-                .foregroundStyle(.tint)
-                .accessibilityHidden(true)
-                .padding(.bottom, 18)
+            SetupIllustration(step: step)
+                .padding(.bottom, 14)
             Text(copy.title)
                 .font(.largeTitle.weight(.semibold))
                 .multilineTextAlignment(.center)
@@ -165,7 +162,7 @@ struct SetupWizardView: View {
         }
         .padding(.horizontal, 40)
         .padding(.vertical, 28)
-        .frame(width: 580, height: 620)
+        .frame(width: 580, height: 720)
         .onReceive(Timer.publish(every: 1, on: .main, in: .common).autoconnect()) { _ in
             tick += 1
             // Back from System Settings, the QR window or the phone's answer: carry on once the thing is in place.
