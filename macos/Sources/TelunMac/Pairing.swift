@@ -3505,7 +3505,7 @@ final class PairingCoordinator: ObservableObject {
     }
 
     /// Network path, sleep/wake and termination, for the persistent log. The one thing here that drives connections: a new
-    /// network (its gateways changed) retries each idle paired phone that announced a hotspot (HOTSPOT).
+    /// network (its gateways changed) retries at once each paired phone without a session that announced a hotspot (HOTSPOT).
     private func startDiagnosticObservers() {
         let monitor = NWPathMonitor()
         monitor.pathUpdateHandler = { [weak self] path in
@@ -3522,7 +3522,7 @@ final class PairingCoordinator: ObservableObject {
                 if gateways != self.pathGateways {
                     self.pathGateways = gateways
                     if !gateways.isEmpty {
-                        for id in self.registry.trustedDeviceIDs where self.hotspotAddresses[id]?.isEmpty == false { self.retryIfIdle(id) }
+                        for id in self.registry.trustedDeviceIDs where self.hotspotAddresses[id]?.isEmpty == false { self.retryNow(id) }
                     }
                 }
                 guard signature != self.lastPathSignature else { return }
@@ -4653,9 +4653,24 @@ final class PairingCoordinator: ObservableObject {
             diagnostics.record(category: "net", event: "hotspot_ignored", peer: deviceID)
             return
         }
+        let changed = hotspotAddresses[deviceID] != (addresses.isEmpty ? nil : addresses)
         hotspotAddresses[deviceID] = addresses.isEmpty ? nil : addresses
         diagnostics.record(category: "net", event: "hotspot_received", outcome: addresses.isEmpty ? "off" : "on", peer: deviceID)
-        if !addresses.isEmpty { retryIfIdle(deviceID) }
+        // A new address is a new way in: try it now. The same one again (each new link resends it) keeps a pending retry.
+        if !addresses.isEmpty { if changed { retryNow(deviceID) } else { retryIfIdle(deviceID) } }
+    }
+
+    /**
+     * HOTSPOT: a retry right away, with the backoff reset and a pending retry replaced: a pending one was aimed before the new
+     * address or network was known and would first dial the old one (up to ~75 s before the hotspot was tried). Still at most one
+     * dial per device in flight (TlsControlTransport.dialing), so a flapping network gets one dial per device per change.
+     */
+    private func retryNow(_ deviceID: String) {
+        guard peers.connectedSession(for: deviceID) == nil, !peers.isBusy(deviceID) else { return }
+        reconnectWork.removeValue(forKey: deviceID)?.cancel()
+        reconnectAttempts[deviceID] = 0
+        diagnostics.record(category: "reconnect", event: "retry_now", outcome: "hotspot", peer: deviceID)
+        scheduleReconnect(deviceID)
     }
 
     /// A retry of a paired device that has no session, no dial and no retry pending; the backoff state is kept.
