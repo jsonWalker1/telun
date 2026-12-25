@@ -162,7 +162,10 @@ class MainActivity : ComponentActivity() {
     /** The camera ring takes files dropped from the Gallery; those are MediaStore items Telun may read only with the photo and video permission. */
     private val ringMediaPermissionLauncher = registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
         refreshPermissionState()
-        if (!mediaPermissionGranted) explainMediaPermissionDenied()
+        if (!mediaPermissionGranted) {
+            telunSettings.setCameraRingEnabled(false)   // a ring that cannot read what is dropped on it must not say it is on
+            explainMediaPermissionDenied()
+        }
     }
     private val screenCaptureLauncher = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
         val data = result.data
@@ -498,14 +501,17 @@ class MainActivity : ComponentActivity() {
     /** Photo sync and the camera ring need all photos and videos ("Select photos" is not enough). When the system will not ask again (denied twice, or only
      *  some photos chosen), say what is missing and open the app's own permission page; a silent switch that does not turn on looks broken. */
     private fun explainMediaPermissionDenied() {
+        // "Select photos" on Android 14+ grants only READ_MEDIA_VISUAL_USER_SELECTED; the system then asks no more, so go straight to the settings.
+        val partialGrant = Build.VERSION.SDK_INT >= 34 &&
+            checkSelfPermission(Manifest.permission.READ_MEDIA_VISUAL_USER_SELECTED) == PackageManager.PERMISSION_GRANTED
+        val opensSettings = partialGrant || MEDIA_SYNC_PERMISSIONS.none { shouldShowRequestPermissionRationale(it) }
         android.widget.Toast.makeText(
-            this, "${ProductName.DISPLAY} needs access to all photos and videos. Allow it under Permissions ▸ Photos and videos.",
+            this,
+            if (opensSettings) "${ProductName.DISPLAY} needs access to all photos and videos. Allow it under Permissions ▸ Photos and videos."
+            else "${ProductName.DISPLAY} needs access to all photos and videos.",
             android.widget.Toast.LENGTH_LONG,
         ).show()
-        val canAskAgain = MEDIA_SYNC_PERMISSIONS.any { shouldShowRequestPermissionRationale(it) }
-        if (!canAskAgain) {
-            startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:$packageName")))
-        }
+        if (opensSettings) startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:$packageName")))
     }
 
     /** Turning the ring on asks for the photo and video permission once, so a drop from the Gallery can be read (no Photo sync is switched on by it). */

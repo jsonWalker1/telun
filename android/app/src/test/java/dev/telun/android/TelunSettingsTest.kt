@@ -28,6 +28,16 @@ class TelunSettingsTest {
     }
 
     @Test
+    fun photoSyncIsOffOnAFreshInstallWhateverThePermission() {
+        // It sends the user's photos to a Mac: off until the user switches it on, not off only because a permission is missing.
+        val settings = TelunSettings(InMemoryPreferences(), "Phone")
+        assertFalse(settings.isEnabled(TelunFeature.PHOTO_SYNC, null))
+        assertFalse(settings.state.value.globalFeatures.getValue(TelunFeature.PHOTO_SYNC))
+        settings.setGlobal(TelunFeature.PHOTO_SYNC, true)
+        assertTrue(settings.isEnabled(TelunFeature.PHOTO_SYNC, null))
+    }
+
+    @Test
     fun newerFeaturesAreOffForLegacyPeers() {
         assertFalse(featureEnabledByLegacyPeer(TelunFeature.CALLS))
         assertFalse(featureEnabledByLegacyPeer(TelunFeature.PING))

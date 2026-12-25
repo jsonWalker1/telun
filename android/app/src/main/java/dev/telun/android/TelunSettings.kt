@@ -41,9 +41,9 @@ internal fun featureEnabledByLegacyPeer(feature: TelunFeature): Boolean =
     )
 
 /** Features that default to OFF (opt-in) rather than Telun's usual default-on convenience
- *  features - anything that lets a peer trigger local device behavior without the user first
- *  having explicitly turned it on. */
-private val OPT_IN_FEATURES = setOf(TelunFeature.REMOTE_SCREEN_SHARE, TelunFeature.KVM_INPUT)
+ *  features - anything that lets a peer trigger local device behavior, or sends the user's own data
+ *  (Photo sync), without the user first having explicitly turned it on. */
+private val OPT_IN_FEATURES = setOf(TelunFeature.REMOTE_SCREEN_SHARE, TelunFeature.KVM_INPUT, TelunFeature.PHOTO_SYNC)
 
 data class TelunSettingsState(
     val deviceName: String,
