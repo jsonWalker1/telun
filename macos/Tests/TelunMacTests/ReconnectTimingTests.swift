@@ -14,7 +14,7 @@ final class ReconnectTimingTests: XCTestCase {
         XCTAssertFalse(shouldRetryEndedSession(end: local, closeReason: nil))
         XCTAssertTrue(shouldRetryEndedSession(end: TlsAttemptEnd.of(TlsEnd.peerClosed), closeReason: nil))
         XCTAssertFalse(shouldRetryEndedSession(end: TlsAttemptEnd.of(TlsEnd.revoked), closeReason: nil))
-        XCTAssertGreaterThan(dialReadyDeadline, 5) // longer than the TCP connect timeout
+        XCTAssertGreaterThan(dialDeadline, 5) // longer than the TCP connect timeout
     }
 
     func testHeartbeatsAreOnlyDueFromPeersThatAgreedToThem() {

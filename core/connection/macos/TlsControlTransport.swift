@@ -185,10 +185,11 @@ final class TlsControlTransport {
         }
         connection.start(queue: queue)
         if initiatedLocally {
-            // No dial holds the per-device slot forever: still connecting (no TLS-ready) after the deadline, fail it so the owner retries.
-            DispatchQueue.main.asyncAfter(deadline: .now() + dialReadyDeadline) { [weak self] in
-                guard let self, self.registry.state(of: id) == .connecting else { return }
-                self.record("dial_deadline", "no_tls_ready", expectedPeer)
+            // No dial holds the per-device slot forever: not authenticated after the deadline (still connecting, or in tls.auth, which
+            // hung 2026-12-25 right after a reinstall), fail it so the owner retries.
+            DispatchQueue.main.asyncAfter(deadline: .now() + dialDeadline) { [weak self] in
+                guard let self, let state = self.registry.state(of: id), state == .connecting || state == .authenticating else { return }
+                self.record("dial_deadline", state == .connecting ? "connecting" : "authenticating", expectedPeer)
                 self.registry.attemptFailed(id, .transportFailed)
                 connection.cancel()
             }

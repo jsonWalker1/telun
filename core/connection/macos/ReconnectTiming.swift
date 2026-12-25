@@ -17,9 +17,9 @@ func shouldRetryEndedSession(end: TlsAttemptEnd, closeReason: LinkReason?) -> Bo
     end.failureClass == .transient || closeReason == .heartbeat
 }
 
-/// A dial that has not reached TLS-ready this long after it started is abandoned (TCP connectionTimeout covers only the connect,
-/// and a handshake the peer never answers would hold the per-device dial for good: seen on hardware, 9 minutes).
-let dialReadyDeadline: TimeInterval = 15
+/// A dial that is not authenticated this long after it started is abandoned (TCP connectionTimeout covers only the connect, and a
+/// handshake or tls.auth that never ends would hold the per-device dial for good: seen on hardware, 9 minutes and 2 minutes).
+let dialDeadline: TimeInterval = 15
 
 /// ENDPOINT REFRESH: a dial of ours that ended before TCP connected, and will be retried, asks discovery to resolve the
 /// peer's service again (its advertised host may have changed).
