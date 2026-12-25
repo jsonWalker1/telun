@@ -13,6 +13,8 @@ struct TelunApp: App {
     /// MD-4: which device the user selected in the panel's device list. UI state only.
     @StateObject private var deviceSelection: DeviceSelection
     private let settingsWindow: SettingsWindowController
+    /// First-run setup guide in its own window; it opens by itself until it is finished.
+    private let setupWindow: SetupWindowController
     /// NSServices: "Call with Telun" and Finder's "Send to Telun…".
     private let services: TelunServices
     private let globalMediaCommandCenter: GlobalMediaCommandCenter
@@ -38,6 +40,14 @@ struct TelunApp: App {
         let settingsWindow = SettingsWindowController(discovery: discovery, appState: appState, settings: settings,
                                                       actions: PairingActions(pairing: pairing), features: pairing.featureSurfaces)
         self.settingsWindow = settingsWindow
+        let setupWindow = SetupWindowController(appState: appState, settings: settings, actions: PairingActions(pairing: pairing))
+        self.setupWindow = setupWindow
+        NotificationCenter.default.addObserver(forName: .telunShowSetup, object: nil, queue: .main) { _ in
+            Task { @MainActor in setupWindow.show() }
+        }
+        if !settings.hasCompletedOnboarding {
+            DispatchQueue.main.async { setupWindow.show() }
+        }
         #if DEBUG
         // Opens Settings on a tab for checking it without the menu bar: post "dev.telun.settings.show"
         // with object "0"…"4" (debug builds only).
@@ -195,7 +205,7 @@ private struct TelunPanel: View {
                 .panelInset()
             }
             if !settings.hasCompletedOnboarding {
-                setupCard
+                setupPrompt
             } else {
                 if !attentionItems.isEmpty { attentionSection }
                 Group {
@@ -493,71 +503,18 @@ private struct TelunPanel: View {
         return nil
     }
 
-    /// First-run setup (and Settings > Setup guide): one step at a time, each explained before the system asks.
-    @State private var setupTick = 0
-
-    private var setupStatus: MacSetupStatus {
-        let phones = state.pairedDevices.filter { !$0.isMacPin }
-        let waiting: String? = phones.first(where: { phone in
-            if case .waiting? = settings.phoneAppsRequests[phone.id] { return true } else { return false }
-        })?.name
-        return MacSetupStatus(
-            notifications: state.notificationsAuthorized,
-            bluetooth: settings.bleTransportEnabled,
-            paired: !phones.isEmpty,
-            accessibility: AXIsProcessTrusted(),
-            phoneApps: settings.phoneAppsEnabled,
-            pairedPhoneCount: phones.count,
-            onlyPhoneName: phones.count == 1 ? phones.first?.name : nil,
-            waitingOnPhone: waiting)
-    }
-
-    private var setupCard: some View {
-        let status = setupStatus
-        _ = setupTick // re-read the live status (Accessibility has no callback)
-        let step = MacSetupStep(rawValue: settings.setupStep) ?? .welcome
-        let copy = MacSetupSteps.copy(step, status)
-        func advance() { settings.setSetupStep(MacSetupSteps.next(after: step, status)) }
-        return VStack(alignment: .leading, spacing: 12) {
-            if let (i, n) = MacSetupSteps.position(step) {
-                Text("Step \(i) of \(n)").font(.caption).foregroundStyle(.secondary)
-            }
-            Label(copy.title, systemImage: "link.circle.fill").font(.headline)
-            Text(copy.body).font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
-            Button(copy.primary) {
-                switch step {
-                case .welcome: advance()
-                case .done: settings.completeOnboarding()
-                case .notifications: actions.enableNotifications()
-                case .bluetooth: actions.setBleTransportEnabled(true)
-                case .pair: actions.showQrPairing(repair: nil)
-                case .accessibility:
-                    _ = AXIsProcessTrustedWithOptions([kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String: true] as CFDictionary)
-                case .notch: settings.setNotchIslandEnabled(true); advance()
-                case .phoneApps:
-                    if status.pairedPhoneCount == 1, status.waitingOnPhone == nil,
-                       let phone = state.pairedDevices.first(where: { !$0.isMacPin }) { actions.requestPhoneApps(phone.id) }
-                    else if status.pairedPhoneCount != 1 { advance() }
-                }
-            }
-            .buttonStyle(.borderedProminent)
-            .disabled(step == .phoneApps && status.waitingOnPhone != nil)
-            if let secondary = copy.secondary {
-                Button(secondary) {
-                    if step == .notch { settings.setNotchIslandEnabled(false) }
-                    advance()
-                }
-                .buttonStyle(.borderless)
-            }
+    /// The setup guide has its own window; the panel only points to it while it is unfinished.
+    private var setupPrompt: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Label("Finish setting up \(ProductName.display)", systemImage: "link.circle.fill").font(.headline)
+            Text("A few steps explain each permission and connect your phone.")
+                .font(.callout).foregroundStyle(.secondary)
+            Button("Continue setup") { NotificationCenter.default.post(name: .telunShowSetup, object: nil) }
+                .buttonStyle(.borderedProminent)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .panelInset()
         .padding(.vertical, 6)
-        .onReceive(Timer.publish(every: 1, on: .main, in: .common).autoconnect()) { _ in
-            setupTick += 1
-            // Back from System Settings or the phone's answer: carry on by itself once the thing is in place.
-            if step != .welcome, step != .done, step != .notch, MacSetupSteps.isSatisfied(step, setupStatus) { advance() }
-        }
     }
 
     private func commandLook(_ command: DeviceCommand, deviceName: String) -> (title: String, icon: String, help: String) {
@@ -1048,7 +1005,10 @@ private struct SettingsView: View {
                 }
             }
             LabeledContent {
-                Button("Open guide") { settings.reopenOnboarding() }
+                Button("Open guide") {
+                    settings.reopenOnboarding()
+                    NotificationCenter.default.post(name: .telunShowSetup, object: nil)
+                }
             } label: {
                 VStack(alignment: .leading, spacing: 1) {
                     Text("Setup guide")

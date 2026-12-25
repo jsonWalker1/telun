@@ -1,0 +1,170 @@
+import AppKit
+import SwiftUI
+
+extension Notification.Name {
+    /// Opens (or brings forward) the setup guide window: from the panel's "Continue setup" and Settings > Setup guide.
+    static let telunShowSetup = Notification.Name("dev.telun.setup.show")
+}
+
+/// The first-run setup guide in its own window (UX 2026-12-25): it opens by itself on the first launch, one step per
+/// screen, large type, a normal wizard footer (the skip link on the left, the main button on the right).
+final class SetupWindowController: NSWindowController, NSWindowDelegate {
+    private final class Holder { weak var window: NSWindow? }
+
+    init(appState: AppStateStore, settings: TelunSettings, actions: AppActions) {
+        let holder = Holder()
+        let view = SetupWizardView(appState: appState, settings: settings, actions: actions) { holder.window?.close() }
+        let window = NSWindow(contentViewController: NSHostingController(rootView: view))
+        window.title = "\(ProductName.display) Setup"
+        window.styleMask = [.titled, .closable]
+        window.setContentSize(NSSize(width: 580, height: 620))
+        window.isReleasedWhenClosed = false
+        window.center()
+        holder.window = window
+        super.init(window: window)
+        window.delegate = self
+    }
+
+    required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+
+    func show() {
+        NSApp.activate(ignoringOtherApps: true)
+        showWindow(nil)
+        window?.makeKeyAndOrderFront(nil)
+    }
+}
+
+struct SetupWizardView: View {
+    @ObservedObject var appState: AppStateStore
+    @ObservedObject var settings: TelunSettings
+    let actions: AppActions
+    let onFinish: () -> Void
+    /// Re-reads the live status each second: Accessibility has no callback, and the phone answers on its own time.
+    @State private var tick = 0
+
+    private var state: AppState { appState.state }
+
+    private var status: MacSetupStatus {
+        let phones = state.pairedDevices.filter { !$0.isMacPin }
+        let waiting: String? = phones.first(where: { phone in
+            if case .waiting? = settings.phoneAppsRequests[phone.id] { return true } else { return false }
+        })?.name
+        return MacSetupStatus(
+            notifications: state.notificationsAuthorized,
+            bluetooth: settings.bleTransportEnabled,
+            paired: !phones.isEmpty,
+            accessibility: AXIsProcessTrusted(),
+            phoneApps: settings.phoneAppsEnabled,
+            pairedPhoneCount: phones.count,
+            onlyPhoneName: phones.count == 1 ? phones.first?.name : nil,
+            waitingOnPhone: waiting)
+    }
+
+    private var step: MacSetupStep { MacSetupStep(rawValue: settings.setupStep) ?? .welcome }
+
+    private func symbol(_ step: MacSetupStep) -> String {
+        switch step {
+        case .welcome: return "link.circle.fill"
+        case .notifications: return "bell.badge.fill"
+        case .bluetooth: return "dot.radiowaves.left.and.right"
+        case .pair: return "qrcode"
+        case .phoneApps: return "message.fill"
+        case .notch: return "rectangle.topthird.inset.filled"
+        case .accessibility: return "hand.point.up.left.fill"
+        case .done: return "checkmark.circle.fill"
+        }
+    }
+
+    private func advance(_ s: MacSetupStatus) { settings.setSetupStep(MacSetupSteps.next(after: step, s)) }
+
+    private func primary(_ s: MacSetupStatus) {
+        switch step {
+        case .welcome: advance(s)
+        case .done:
+            settings.completeOnboarding()
+            onFinish()
+        case .notifications: actions.enableNotifications()
+        case .bluetooth: actions.setBleTransportEnabled(true)
+        case .pair: actions.showQrPairing(repair: nil)
+        case .accessibility:
+            _ = AXIsProcessTrustedWithOptions([kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String: true] as CFDictionary)
+        case .notch:
+            settings.setNotchIslandEnabled(true)
+            advance(s)
+        case .phoneApps:
+            if s.pairedPhoneCount == 1, s.waitingOnPhone == nil, let phone = state.pairedDevices.first(where: { !$0.isMacPin }) {
+                actions.requestPhoneApps(phone.id)
+            } else if s.pairedPhoneCount != 1 {
+                advance(s)
+            }
+        }
+    }
+
+    var body: some View {
+        let s = status
+        _ = tick
+        let copy = MacSetupSteps.copy(step, s)
+        return VStack(spacing: 0) {
+            progress
+            Spacer(minLength: 16)
+            Image(systemName: symbol(step))
+                .font(.system(size: 56, weight: .regular))
+                .foregroundStyle(.tint)
+                .accessibilityHidden(true)
+                .padding(.bottom, 18)
+            Text(copy.title)
+                .font(.largeTitle.weight(.semibold))
+                .multilineTextAlignment(.center)
+                .padding(.bottom, 14)
+            Text(copy.body)
+                .font(.title3)
+                .lineSpacing(4)
+                .multilineTextAlignment(.leading)
+                .fixedSize(horizontal: false, vertical: true)
+                .frame(maxWidth: 480, alignment: .leading)
+            Spacer(minLength: 16)
+            footer(copy, s)
+        }
+        .padding(.horizontal, 40)
+        .padding(.vertical, 28)
+        .frame(width: 580, height: 620)
+        .onReceive(Timer.publish(every: 1, on: .main, in: .common).autoconnect()) { _ in
+            tick += 1
+            // Back from System Settings, the QR window or the phone's answer: carry on once the thing is in place.
+            let live = status
+            if step != .welcome, step != .done, step != .notch, MacSetupSteps.isSatisfied(step, live) { advance(live) }
+        }
+    }
+
+    private var progress: some View {
+        HStack(spacing: 8) {
+            let middle = MacSetupStep.allCases.filter { $0 != .welcome && $0 != .done }
+            ForEach(middle, id: \.self) { item in
+                Circle()
+                    .fill(item == step ? Color.accentColor : Color.secondary.opacity(0.3))
+                    .frame(width: 8, height: 8)
+            }
+        }
+        .opacity(MacSetupSteps.position(step) == nil ? 0 : 1)
+        .accessibilityLabel(MacSetupSteps.position(step).map { "Step \($0.0) of \($0.1)" } ?? "")
+    }
+
+    private func footer(_ copy: MacSetupCopy, _ s: MacSetupStatus) -> some View {
+        HStack {
+            if let secondary = copy.secondary {
+                Button(secondary) {
+                    if step == .notch { settings.setNotchIslandEnabled(false) }
+                    advance(s)
+                }
+                .buttonStyle(.link)
+                .font(.body)
+            }
+            Spacer()
+            Button(copy.primary) { primary(s) }
+                .buttonStyle(.borderedProminent)
+                .controlSize(.large)
+                .keyboardShortcut(.defaultAction)
+                .disabled(step == .phoneApps && s.waitingOnPhone != nil)
+        }
+    }
+}
