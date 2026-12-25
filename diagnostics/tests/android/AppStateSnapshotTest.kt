@@ -16,4 +16,15 @@ class AppStateSnapshotTest {
     @Test fun anUnknownReasonIsUnknown() {
         assertEquals("unknown", AppStateSnapshot.exitToken(9999))
     }
+
+    @Test fun wifiBandAndSignalAreWords() {
+        assertEquals("2.4", wifiBand(2437))
+        assertEquals("5", wifiBand(5180))
+        assertEquals("6", wifiBand(5955))
+        assertEquals("unknown", wifiBand(null))
+        assertEquals("strong", rssiBucket(-50))
+        assertEquals("medium", rssiBucket(-70))
+        assertEquals("weak", rssiBucket(-74 - 2))
+        assertEquals("unknown", rssiBucket(null))
+    }
 }

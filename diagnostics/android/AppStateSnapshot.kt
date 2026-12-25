@@ -28,7 +28,10 @@ internal object AppStateSnapshot {
     }
 
     /** Device header for the start event; the model is hardware, not a person. */
-    fun device(): Map<String, Any?> = mapOf("manufacturer" to Build.MANUFACTURER.lowercase(), "model" to Build.MODEL, "osRelease" to Build.VERSION.RELEASE)
+    fun device(): Map<String, Any?> = mapOf(
+        "manufacturer" to Build.MANUFACTURER.lowercase(), "model" to Build.MODEL, "osRelease" to Build.VERSION.RELEASE,
+        "buildSha" to BuildConfig.GIT_SHA, "locale" to java.util.Locale.getDefault().toLanguageTag(),
+    )
 
     /** How the previous process ended, as the system recorded it (Android 11+; the release floor is 12). */
     fun previousExit(context: Context): String = runCatching {
