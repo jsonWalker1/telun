@@ -1474,7 +1474,7 @@ class PairingCoordinator(
     private fun startTlsControl() {
         if (tlsControl != null) return
         val control = TlsControlTransport(localDeviceId, trustStore, revocations, tlsIdentity, { identity }, trust)
-        control.record = { event, outcome, peer -> diagnostics.record("tls", event, outcome, peer = peer) }
+        control.record = { event, outcome, peer, data -> diagnostics.record("tls", event, outcome, peer = peer, data = data) }
         control.onAdopted = { adopted -> adoptTlsSession(adopted) }
         control.onEnded = { session, reason -> tlsSessionEnded(session, reason) }
         control.onAttemptEnded = { expectedPeer, end ->

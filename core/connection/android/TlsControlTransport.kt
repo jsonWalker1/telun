@@ -66,7 +66,24 @@ internal class TlsControlTransport(
     @Volatile var onAdopted: (Adopted) -> Unit = {}
     @Volatile var onEnded: (TlsSession, TlsEnd) -> Unit = { _, _ -> }
     @Volatile var onAttemptEnded: (expectedPeer: String?, end: TlsAttemptEnd) -> Unit = { _, _ -> }
-    @Volatile var record: (event: String, outcome: String, peer: String?) -> Unit = { _, _, _ -> }
+    @Volatile var record: (event: String, outcome: String, peer: String?, data: Map<String, Any?>) -> Unit = { _, _, _, _ -> }
+
+    private fun emit(event: String, outcome: String, peer: String?, data: Map<String, Any?> = emptyMap()) = record(event, outcome, peer, data)
+
+    /** Where a dial failed and how long it took: categories and numbers only, never the address (diagnostics.md "Not logged"). */
+    private fun dialFacts(stage: String, host: String, startedAt: Long, error: Throwable): Map<String, Any?> = mapOf(
+        "stage" to stage,
+        "family" to hostFamily(host),
+        "durationMs" to (System.nanoTime() - startedAt) / 1_000_000,
+        "timeout" to (error is java.net.SocketTimeoutException),
+    )
+
+    private fun hostFamily(host: String): String = when {
+        host.contains('%') || host.startsWith("fe80", ignoreCase = true) -> "ipv6_link_local"
+        host.contains(':') -> "ipv6"
+        host.matches(Regex("""\d{1,3}(\.\d{1,3}){3}""")) -> "ipv4"
+        else -> "hostname"
+    }
 
     init {
         registry.sink = object : TlsSessionSink {
@@ -95,11 +112,11 @@ internal class TlsControlTransport(
         if (server != null) return
         val context = sslContext() ?: return
         val listener = runCatching { context.serverSocketFactory.createServerSocket(PORT) as SSLServerSocket }.getOrElse {
-            record("listener_down", it.javaClass.simpleName, null)
+            emit("listener_down", it.javaClass.simpleName, null)
             return
         }
         server = listener
-        record("listener_started", "ok", null)
+        emit("listener_started", "ok", null)
         Thread({
             while (!listener.isClosed) {
                 val socket = runCatching { listener.accept() as SSLSocket }.getOrNull() ?: continue
@@ -117,15 +134,16 @@ internal class TlsControlTransport(
     /** One dial to [deviceId] at [host], on its own thread. Results arrive through [onAdopted] or [onAttemptEnded]. */
     fun dial(host: String, deviceId: String) {
         val context = sslContext() ?: return
-        if (!dialing.add(deviceId)) return record("dial_skipped", "in_flight", deviceId)
+        if (!dialing.add(deviceId)) return emit("dial_skipped", "in_flight", deviceId)
         Thread({
+            val startedAt = System.nanoTime()
             // Bounded like the V1 dial (hardware 2026-12-13: on mobile data an unbounded connect held the per-device dial for ~40 s).
             val socket = runCatching {
                 (context.socketFactory.createSocket() as SSLSocket).also { candidate ->
                     runCatching { candidate.connect(java.net.InetSocketAddress(host, PORT), CONNECT_TIMEOUT_MILLIS) }.onFailure { candidate.closeQuietly(); throw it }
                 }
             }.getOrElse {
-                record("dial_failed", it.javaClass.simpleName, deviceId)
+                emit("dial_failed", it.javaClass.simpleName, deviceId, dialFacts("tcp", host, startedAt, it))
                 dialing.remove(deviceId)
                 onAttemptEnded(deviceId, TlsAttemptEnd.of(TlsEnd.TRANSPORT_FAILED))
                 return@Thread
@@ -144,7 +162,7 @@ internal class TlsControlTransport(
         val key = identityKey()
         val signer = key?.let { TlsIdentitySigner.create(identity, it) }
         if (active == null || signer == null) {
-            record("attempt_refused", "identity_not_active", expectedPeer)
+            emit("attempt_refused", "identity_not_active", expectedPeer)
             expectedPeer?.let(dialing::remove)
             return socket.closeQuietly()
         }
@@ -170,7 +188,7 @@ internal class TlsControlTransport(
         }
         // ALPN is not enforcement: require ours, else close before any byte.
         if (socket.applicationProtocol != ALPN) {
-            record("alpn_refused", socket.applicationProtocol?.ifEmpty { "none" } ?: "none", expectedPeer)
+            emit("alpn_refused", socket.applicationProtocol?.ifEmpty { "none" } ?: "none", expectedPeer)
             registry.attemptFailed(id, TlsEnd.AUTHENTICATION_FAILED)
             return socket.closeQuietly()
         }
@@ -200,17 +218,22 @@ internal class TlsControlTransport(
         val context = sslContext() ?: return null
         val leaf = leaf ?: return null
         val socket = runCatching { context.socketFactory.createSocket() as SSLSocket }.getOrNull() ?: return null
+        val startedAt = System.nanoTime()
+        var stage = "tcp"
         return runCatching {
             socket.connect(java.net.InetSocketAddress(host, PORT), CONNECT_TIMEOUT_MILLIS)
+            stage = "tls"
             TlsContextFactory.configure(socket, server = false, platform = AndroidPlatformTls)
             socket.sslParameters = socket.sslParameters.apply { applicationProtocols = arrayOf(PairTls.ALPN) }
             socket.soTimeout = HANDSHAKE_TIMEOUT_MILLIS
             socket.startHandshake()
+            stage = "alpn"
             check(socket.applicationProtocol == PairTls.ALPN) { "no pair-v1" }
+            stage = "facts"
             val facts = (SslFacts.extract(socket, leaf.publicKey, AndroidPlatformTls, PairTls.EXPORTER_LABEL) as? FactsResult.Ok)?.facts ?: error("facts")
             PairingConnection(socket, facts.exporter, leaf.publicKey, facts.peerLeafPublicKey)
         }.getOrElse {
-            record("pairing_dial_failed", it.javaClass.simpleName, null)
+            emit("pairing_dial_failed", it.javaClass.simpleName, null, dialFacts(stage, host, startedAt, it))
             socket.closeQuietly()
             null
         }
@@ -220,7 +243,7 @@ internal class TlsControlTransport(
     @Synchronized private fun sslContext(): SSLContext? {
         context?.let { return it }
         val made = runCatching { TlsLeafIdentityFactory.create() }.getOrElse {
-            record("leaf_failed", it.javaClass.simpleName, null)
+            emit("leaf_failed", it.javaClass.simpleName, null)
             return null
         }
         leaf = made
