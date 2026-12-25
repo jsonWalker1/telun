@@ -165,6 +165,8 @@ final class TelunSettings: ObservableObject {
     @Published private(set) var bleTransportEnabled: Bool
     /// The setup guide's current step (raw value of `MacSetupStep`), so it resumes where the user left it.
     @Published private(set) var setupStep: String
+    /// The user said this is not their first Mac: the setup guide takes the short path (the phone is already set up).
+    @Published private(set) var setupSecondMac: Bool
 
     nonisolated static let bleTransportKey = "settings.transport.ble.enabled"
 
@@ -205,6 +207,7 @@ final class TelunSettings: ObservableObject {
         autoSendClipboard = storedDefaults.object(forKey: "settings.clipboard.autoSend") as? Bool ?? true
         bleTransportEnabled = Self.bleTransportEnabled(in: storedDefaults)
         setupStep = storedDefaults.string(forKey: "settings.onboarding.step") ?? MacSetupStep.welcome.rawValue
+        setupSecondMac = storedDefaults.bool(forKey: "settings.onboarding.secondMac")
         globalFeatures = Dictionary(uniqueKeysWithValues: TelunFeature.allCases.map {
             ($0, storedDefaults.object(forKey: "settings.global.\($0.rawValue)") as? Bool ?? !(([.media, .photoSync] as Set<TelunFeature>).union(TelunFeature.optIn).contains($0)))
         })
@@ -248,6 +251,11 @@ final class TelunSettings: ObservableObject {
         setSetupStep(.welcome)
         defaults.set(false, forKey: "settings.onboarding.completed")
         hasCompletedOnboarding = false
+    }
+
+    func setSetupSecondMac(_ second: Bool) {
+        defaults.set(second, forKey: "settings.onboarding.secondMac")
+        setupSecondMac = second
     }
 
     func setSetupStep(_ step: MacSetupStep) {

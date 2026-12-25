@@ -32,12 +32,12 @@ final class MacSetupStepsTests: XCTestCase {
         XCTAssertEqual(MacSetupSteps.position(.notch)?.0, MacSetupSteps.position(.notch)?.1)
     }
 
-    func testEveryStepExplainsItselfAndAllButWelcomeAndDoneCanBeSkipped() {
+    func testEveryStepExplainsItselfAndAllButDoneHasASecondChoice() {
         var s = none; s.paired = true; s.pairedPhoneCount = 1; s.onlyPhoneName = "Pixel"
         for step in MacSetupStep.allCases {
             let c = MacSetupSteps.copy(step, s)
             XCTAssertFalse(c.title.isEmpty || c.body.isEmpty || c.primary.isEmpty, "\(step)")
-            if step == .welcome || step == .done { XCTAssertNil(c.secondary) } else { XCTAssertNotNil(c.secondary, "\(step)") }
+            if step == .done { XCTAssertNil(c.secondary) } else { XCTAssertNotNil(c.secondary, "\(step)") }
         }
     }
 
@@ -95,5 +95,48 @@ final class MacSetupStepsTests: XCTestCase {
         XCTAssertFalse(TelunSettings.bleTransportEnabled(in: defaults))
         defaults.set(true, forKey: TelunSettings.bleTransportKey)
         XCTAssertTrue(TelunSettings.bleTransportEnabled(in: defaults))
+    }
+
+    // MARK: - A second Mac (the phone is already set up)
+
+    func testTheWelcomeScreenAsksWhetherThisIsTheFirstMac() {
+        let c = MacSetupSteps.copy(.welcome, none)
+        XCTAssertTrue(c.body.contains("Is this your first Mac with Telun?"))
+        XCTAssertEqual(c.primary, "Yes, set up Telun")
+        XCTAssertEqual(c.secondary, "No, I already use Telun on my phone")
+    }
+
+    func testASecondMacTakesTheShortPathWithoutBluetoothAndTheFirstHandOff() {
+        var s = none; s.secondMac = true; s.paired = true; s.pairedPhoneCount = 1; s.onlyPhoneName = "Pixel"
+        XCTAssertEqual(walk(s), [.welcome, .notifications, .phone, .accessibility, .notch, .done])
+        var unpaired = none; unpaired.secondMac = true
+        XCTAssertEqual(walk(unpaired), [.welcome, .notifications, .pair, .accessibility, .notch, .done])
+    }
+
+    func testTheSecondMacHandOffAsksThePhoneOnceAndMovesOnWhenItSaysYes() {
+        var s = none; s.secondMac = true; s.paired = true; s.pairedPhoneCount = 1; s.onlyPhoneName = "Pixel"
+        var c = MacSetupSteps.copy(.phone, s)
+        XCTAssertEqual(c.title, "Your phone is ready")
+        XCTAssertEqual(c.primary, "Ask Pixel")
+        XCTAssertEqual(c.status, "Not asked yet")
+        XCTAssertFalse(MacSetupSteps.isSatisfied(.phone, s))
+        s.waitingOnPhone = "Pixel"
+        c = MacSetupSteps.copy(.phone, s)
+        XCTAssertEqual(c.primary, "Ask again")
+        XCTAssertTrue(c.status?.contains("Waiting for Pixel") == true)
+        s.phoneApps = true
+        XCTAssertTrue(MacSetupSteps.isSatisfied(.phone, s), "a second Mac moves on by itself when the phone says yes")
+        XCTAssertEqual(MacSetupSteps.copy(.phone, s).status, "Connected")
+    }
+
+    func testAFirstMacStillWaitsForItsOwnTapAtTheHandOff() {
+        var s = none; s.paired = true; s.pairedPhoneCount = 1; s.phoneApps = true
+        XCTAssertFalse(MacSetupSteps.isSatisfied(.phone, s))
+    }
+
+    func testTheDoneScreenOfASecondMacMentionsBothMacs() {
+        var s = none; s.secondMac = true
+        XCTAssertTrue(MacSetupSteps.copy(.done, s).body.contains("may appear on both of your Macs"))
+        XCTAssertFalse(MacSetupSteps.copy(.done, none).body.contains("both of your Macs"))
     }
 }

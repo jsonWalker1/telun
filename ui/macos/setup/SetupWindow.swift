@@ -59,7 +59,8 @@ struct SetupWizardView: View {
             pairedPhoneCount: phones.count,
             onlyPhoneName: phones.count == 1 ? phones.first?.name : nil,
             waitingOnPhone: waiting,
-            qrShown: qrShown)
+            qrShown: qrShown,
+            secondMac: settings.setupSecondMac)
     }
 
     private var step: MacSetupStep { MacSetupStep(rawValue: settings.setupStep) ?? .welcome }
@@ -79,9 +80,17 @@ struct SetupWizardView: View {
 
     private func advance(_ s: MacSetupStatus) { settings.setSetupStep(MacSetupSteps.next(after: step, s)) }
 
+    /// The answer on the welcome screen only chooses which steps follow; it never blocks.
+    private func answerWelcome(secondMac: Bool, _ s: MacSetupStatus) {
+        settings.setSetupSecondMac(secondMac)
+        var answered = s
+        answered.secondMac = secondMac
+        settings.setSetupStep(MacSetupSteps.next(after: .welcome, answered))
+    }
+
     private func primary(_ s: MacSetupStatus) {
         switch step {
-        case .welcome: advance(s)
+        case .welcome: answerWelcome(secondMac: false, s)
         case .done:
             settings.completeOnboarding()
             onFinish()
@@ -100,7 +109,12 @@ struct SetupWizardView: View {
         case .notch:
             settings.setNotchIslandEnabled(true)
             advance(s)
-        case .phone: advance(s)
+        case .phone:
+            if s.secondMac {
+                if let phone = state.pairedDevices.first(where: { !$0.isMacPin }) { actions.requestPhoneApps(phone.id) }
+            } else {
+                advance(s)
+            }
         }
     }
 
@@ -158,6 +172,14 @@ struct SetupWizardView: View {
                 }
                 .padding(.top, 14)
             }
+            if step == .pair, settings.setupSecondMac {
+                Toggle("Use Bluetooth for a faster link on this Mac", isOn: Binding(
+                    get: { settings.bleTransportEnabled }, set: { actions.setBleTransportEnabled($0) }))
+                    .toggleStyle(.switch)
+                    .frame(maxWidth: 480, alignment: .leading).padding(.top, 12)
+                Text(SecurityInfoCopy.bluetoothLine).font(.callout).foregroundStyle(.secondary)
+                    .frame(maxWidth: 480, alignment: .leading)
+            }
             if step == .bluetooth {
                 Text(SecurityInfoCopy.bluetoothLine).font(.callout).foregroundStyle(.secondary)
                     .frame(maxWidth: 480, alignment: .leading).padding(.top, 10)
@@ -179,7 +201,7 @@ struct SetupWizardView: View {
             tick += 1
             // Back from System Settings, the QR window or the phone's answer: carry on once the thing is in place.
             let live = status
-            if step != .welcome, step != .done, step != .notch, step != .phone, MacSetupSteps.isSatisfied(step, live) { advance(live) }
+            if step != .welcome, step != .done, step != .notch, MacSetupSteps.isSatisfied(step, live) { advance(live) }
         }
     }
 
@@ -200,6 +222,7 @@ struct SetupWizardView: View {
         HStack {
             if let secondary = copy.secondary {
                 Button(secondary) {
+                    if step == .welcome { answerWelcome(secondMac: true, s); return }
                     if step == .notch { settings.setNotchIslandEnabled(false) }
                     advance(s)
                 }

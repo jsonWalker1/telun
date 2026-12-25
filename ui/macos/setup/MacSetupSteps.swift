@@ -21,6 +21,8 @@ struct MacSetupStatus: Equatable {
     var waitingOnPhone: String?
     /// The QR code was asked for in this guide (the pair step then reads "Pick up your phone").
     var qrShown: Bool = false
+    /// "No, I already use Telun on my phone": the short path, the phone is already set up.
+    var secondMac: Bool = false
 }
 
 struct MacSetupCopy: Equatable {
@@ -46,12 +48,16 @@ enum MacSetupSteps {
         case .bluetooth: return s.bluetooth
         case .pair: return s.paired
         case .accessibility: return s.accessibility
-        case .phone: return false // the user taps "Continue on this Mac" when the phone says it is done
+        case .phone: return s.secondMac && s.phoneApps // a first Mac waits for the user's tap; a second Mac moves on when the phone says yes
         }
     }
 
-    /// The hand-off to the phone only makes sense once a phone is paired.
-    static func applies(_ step: MacSetupStep, _ s: MacSetupStatus) -> Bool { step != .phone || s.paired }
+    /// The hand-off to the phone only makes sense once a phone is paired; a second Mac has no Bluetooth screen (one switch beside the QR code).
+    static func applies(_ step: MacSetupStep, _ s: MacSetupStatus) -> Bool {
+        if step == .phone && !s.paired { return false }
+        if step == .bluetooth && s.secondMac { return false }
+        return true
+    }
 
     static func next(after step: MacSetupStep, _ s: MacSetupStatus) -> MacSetupStep {
         var i = (order.firstIndex(of: step) ?? 0) + 1
@@ -87,8 +93,9 @@ enum MacSetupSteps {
             return MacSetupCopy(
                 title: "Welcome to \(app)",
                 body: "\(app) connects this Mac to your phone over your own network: notifications, clipboard, files, calls. Nothing goes through a server. "
-                    + "The next steps explain each permission before macOS asks for it. You can skip any step and change your mind later in Settings. Pairing is needed before anything works.",
-                primary: "Start", secondary: nil)
+                    + "The next steps explain each permission before macOS asks for it. You can skip any step and change your mind later in Settings. Pairing is needed before anything works.\n\n"
+                    + "Is this your first Mac with \(app)?",
+                primary: "Yes, set up \(app)", secondary: "No, I already use \(app) on my phone")
         case .notifications:
             return MacSetupCopy(
                 title: "Let \(app) alert you",
@@ -114,9 +121,16 @@ enum MacSetupSteps {
                 primary: "Show QR code", secondary: "Pair later")
         case .phone:
             let phone = s.onlyPhoneName ?? "your phone"
+            if s.secondMac {
+                return MacSetupCopy(
+                    title: "Your phone is ready",
+                    body: "Allow Phone & Messages for this Mac in the notification on \(phone). Nothing else to set up there.",
+                    primary: s.waitingOnPhone == nil ? "Ask \(phone)" : "Ask again", secondary: "Skip",
+                    status: s.phoneApps ? "Connected" : (s.waitingOnPhone == nil ? "Not asked yet" : "Waiting for \(phone)\u{2026} If you see no notification, open \(app) on the phone."))
+            }
             return MacSetupCopy(
                 title: "Finish on \(phone)",
-                body: "Your phone is asking for a few permissions: notifications, Phone & Messages, running in the background. Keep it in your hand and follow it. "
+                body: "Your phone is asking for a few permissions: notifications, running in the background, Phone & Messages. Keep it in your hand and follow it. "
                     + "When it says \"Back to your Mac\", continue here. Two steps are left on this Mac.",
                 primary: "Continue on this Mac", secondary: "Skip phone steps",
                 status: s.phoneApps ? "Phone & Messages: allowed on your phone" : "Phone & Messages: not allowed yet")
@@ -143,8 +157,9 @@ enum MacSetupSteps {
             let open = open(s)
             return MacSetupCopy(
                 title: "You're set",
-                body: open.isEmpty ? "Everything is on" + (s.phoneApps ? ", and Phone & Messages is allowed on your phone" : "") + ". You can reopen this guide any time in Settings."
-                    : "Still off: " + open.map(label).joined(separator: ", ") + ". Nothing will ask you again; turn them on in Settings whenever you like.",
+                body: (open.isEmpty ? "Everything is on" + (s.phoneApps ? ", and Phone & Messages is allowed on your phone" : "") + ". You can reopen this guide any time in Settings."
+                    : "Still off: " + open.map(label).joined(separator: ", ") + ". Nothing will ask you again; turn them on in Settings whenever you like.")
+                    + (s.secondMac ? "\n\nNotifications and calls may appear on both of your Macs. You can change this in Settings." : ""),
                 primary: "Done", secondary: nil)
         }
     }
