@@ -339,6 +339,7 @@ class MainActivity : ComponentActivity() {
             SetupStep.PHONE_APPS -> pairing.trustedDevices.value.singleOrNull()?.let { requestPhoneApps(it.id) }
             SetupStep.BACKGROUND -> BackgroundRunning.request(this)
             SetupStep.NOTIFICATION_FORWARDING -> startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS))
+            SetupStep.CAMERA_RING -> { telunSettings.setCameraRingEnabled(true); openKvmAccessibilitySettings() }
             SetupStep.WELCOME, SetupStep.DONE -> Unit
         }
     }
@@ -868,6 +869,8 @@ private fun TelunApp(
                 background = backgroundUnrestricted,
                 forwarding = notificationAccessEnabled,
                 phoneApps = settingsState.phoneAppsEnabled,
+                cameraRingOffered = true,
+                cameraRing = settingsState.cameraRingEnabled && kvmAccessibilityEnabled,
                 pairedCount = setupPaired.size,
                 onlyMacName = setupPaired.singleOrNull()?.name,
             ),

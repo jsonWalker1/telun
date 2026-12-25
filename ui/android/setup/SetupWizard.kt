@@ -47,7 +47,7 @@ internal fun SetupWizard(
             Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 24.dp, vertical = 32.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp),
         ) {
-            SetupSteps.position(step)?.let { (i, n) ->
+            SetupSteps.position(step, status)?.let { (i, n) ->
                 Text("Step $i of $n", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
             Text(copy.title, style = MaterialTheme.typography.headlineMedium)

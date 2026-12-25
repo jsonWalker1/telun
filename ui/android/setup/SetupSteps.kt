@@ -4,7 +4,7 @@ package dev.telun.android
 // Pure logic and copy here (tested); the screen is SetupWizard.kt. Every step except pairing can be skipped
 // ("Not now"), a skipped step is never asked again by itself, and the wizard can be reopened from Settings.
 
-internal enum class SetupStep { WELCOME, NOTIFICATIONS, BLUETOOTH, BACKGROUND, PAIR, PHONE_APPS, NOTIFICATION_FORWARDING, DONE }
+internal enum class SetupStep { WELCOME, NOTIFICATIONS, BLUETOOTH, BACKGROUND, PAIR, PHONE_APPS, NOTIFICATION_FORWARDING, CAMERA_RING, DONE }
 
 /** What is true now, read live (never cached): a permission can be revoked at any time. */
 internal data class SetupStatus(
@@ -15,6 +15,10 @@ internal data class SetupStatus(
     val forwarding: Boolean,
     /** A Mac is allowed to use Phone & Messages on this phone. */
     val phoneApps: Boolean = false,
+    /** This build has the camera ring at all (a Labs feature: debug builds only after REL-29). */
+    val cameraRingOffered: Boolean = false,
+    /** The ring is switched on and Telun's accessibility service, which draws it, is on. */
+    val cameraRing: Boolean = false,
     /** Paired Macs, and the name of the only one (null with none or several). */
     val pairedCount: Int = if (paired) 1 else 0,
     val onlyMacName: String? = null,
@@ -33,6 +37,7 @@ internal object SetupSteps {
         SetupStep.BACKGROUND -> status.background
         SetupStep.NOTIFICATION_FORWARDING -> status.forwarding
         SetupStep.PHONE_APPS -> status.phoneApps
+        SetupStep.CAMERA_RING -> status.cameraRing
     }
 
     /**
@@ -40,8 +45,11 @@ internal object SetupSteps {
      * is asked BEFORE pairing on purpose: while the user looks at the Mac to finish pairing this app is in the background, and
      * without the exemption Android may pause it and the new connection drops (seen on hardware 2026-12-25).
      */
-    private fun applies(step: SetupStep, status: SetupStatus) =
-        status.paired || (step != SetupStep.PHONE_APPS && step != SetupStep.NOTIFICATION_FORWARDING)
+    private fun applies(step: SetupStep, status: SetupStatus) = when (step) {
+        SetupStep.CAMERA_RING -> status.paired && status.cameraRingOffered
+        SetupStep.PHONE_APPS, SetupStep.NOTIFICATION_FORWARDING -> status.paired
+        else -> true
+    }
 
     /**
      * A step that is satisfied while it is on screen moves on by itself, whether or not its button was tapped here: the
@@ -58,8 +66,10 @@ internal object SetupSteps {
     }
 
     /** "Step 2 of 5" for the steps between Welcome and Done; null on those two. */
-    fun position(step: SetupStep): Pair<Int, Int>? {
-        val middle = order.filter { it != SetupStep.WELCOME && it != SetupStep.DONE }
+    fun position(step: SetupStep, status: SetupStatus? = null): Pair<Int, Int>? {
+        val middle = order.filter {
+            it != SetupStep.WELCOME && it != SetupStep.DONE && (it != SetupStep.CAMERA_RING || status?.cameraRingOffered == true)
+        }
         val i = middle.indexOf(step)
         return if (i < 0) null else (i + 1) to middle.size
     }
@@ -120,6 +130,13 @@ internal object SetupSteps {
                 "Android shows a settings page where you switch ${ProductName.DISPLAY} on yourself. It reads notifications to forward them to your paired Mac.",
             "Open settings", "Not now",
         )
+        SetupStep.CAMERA_RING -> SetupCopy(
+            "A ring around your camera",
+            "A thin ring around the front camera shows what your Mac sends to this phone; tap it for your Mac, the last file and quick actions. " +
+                "Android draws over the status bar only for an accessibility service, so ${ProductName.DISPLAY} asks you to switch its service on in Android settings. " +
+                "It draws the ring and does not read your screen. Beta: you can turn it off any time in Settings.",
+            "Open Android settings", "Not now",
+        )
         SetupStep.DONE -> {
             val open = open(status)
             val mac = status.onlyMacName ?: "your Mac"
@@ -144,6 +161,7 @@ internal object SetupSteps {
         SetupStep.PHONE_APPS -> "Phone & Messages"
         SetupStep.BACKGROUND -> "background running"
         SetupStep.NOTIFICATION_FORWARDING -> "notification forwarding"
+        SetupStep.CAMERA_RING -> "camera ring"
         else -> ""
     }
 }

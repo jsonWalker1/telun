@@ -105,4 +105,16 @@ class SetupStepsTest {
         assertFalse("Welcome and Done wait for the user", SetupSteps.movesOnBySelf(SetupStep.WELCOME, SetupStatus(true, true, true, true, true, phoneApps = true)))
         assertFalse(SetupSteps.movesOnBySelf(SetupStep.DONE, SetupStatus(true, true, true, true, true, phoneApps = true)))
     }
+
+    @Test
+    fun theCameraRingStepComesLastAfterPairingOnlyWhereTheBuildHasIt() {
+        val paired = none.copy(paired = true, pairedCount = 1, phoneApps = true, forwarding = true, notifications = true, bluetooth = true, background = true)
+        assertEquals(SetupStep.DONE, SetupSteps.next(SetupStep.WELCOME, paired))
+        val offered = paired.copy(cameraRingOffered = true)
+        assertEquals(SetupStep.CAMERA_RING, SetupSteps.next(SetupStep.WELCOME, offered))
+        assertEquals(SetupStep.DONE, SetupSteps.next(SetupStep.WELCOME, offered.copy(cameraRing = true)))
+        assertEquals(6 to 7, SetupSteps.position(SetupStep.NOTIFICATION_FORWARDING, offered))
+        assertEquals(6 to 6, SetupSteps.position(SetupStep.NOTIFICATION_FORWARDING, paired))
+        assertTrue(SetupSteps.copy(SetupStep.CAMERA_RING, offered).body.contains("does not read your screen"))
+    }
 }
