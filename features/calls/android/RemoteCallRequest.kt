@@ -36,6 +36,10 @@ internal class RemoteCallRequest(private val context: Context) {
     }
 
     private fun placeCall(number: String, account: PhoneAccountHandle?): RemoteCallResult = try {
+        // Checked again here, where the call happens: the user may have revoked it since execute() decided.
+        if (context.checkSelfPermission(Manifest.permission.CALL_PHONE) != PackageManager.PERMISSION_GRANTED) {
+            return RemoteCallResult.REJECTED
+        }
         val extras = Bundle().apply { account?.let { putParcelable(TelecomManager.EXTRA_PHONE_ACCOUNT_HANDLE, it) } }
         context.getSystemService(TelecomManager::class.java).placeCall(Uri.fromParts("tel", number, null), extras)
         RemoteCallResult.STARTED

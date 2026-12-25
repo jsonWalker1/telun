@@ -643,10 +643,10 @@ private struct BridgeyPanel: View {
         ByteCountFormatter.string(fromByteCount: bytes, countStyle: .file)
     }
 
-    @ViewBuilder
     /// Discovered devices that are neither connected nor listed under Needs attention.
     private var nearbyPeers: [DiscoveredPeer] { state.nearby }
 
+    @ViewBuilder
     private var nearbyDevices: some View {
         VStack(alignment: .leading, spacing: 0) {
             if !connectedItems.isEmpty { PanelSeparator() }
