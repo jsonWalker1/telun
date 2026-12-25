@@ -1387,7 +1387,7 @@ private struct SettingsView: View {
         let caption: String = {
             if granted { return "On" }
             switch request {
-            case .waiting?: return "Waiting for your OK on \(phone.name)… Tap the notification there."
+            case .waiting?: return "Waiting for your OK on \(phone.name)… Open Telun on the phone if you see no notification."
             case .declined?: return "\(phone.name) said no. Turn on to ask again."
             case .permissionNeeded?: return "\(phone.name) needs access to contacts, call log and texts. Open Telun on the phone."
             case .unreachable?: return "\(phone.name) is not connected. Connect it and try again."

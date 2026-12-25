@@ -70,6 +70,8 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.lifecycle.lifecycleScope
+import androidx.lifecycle.repeatOnLifecycle
 import kotlinx.coroutines.launch
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
@@ -184,6 +186,11 @@ class MainActivity : ComponentActivity() {
         telunSettings = telun.settings
         sharedContent = intent.toSharedContent()
         handleRemoteStartIfRequested(intent)
+        lifecycleScope.launch {
+            repeatOnLifecycle(androidx.lifecycle.Lifecycle.State.STARTED) {
+                pairing.phoneAppsRequests.pending.collect { showPendingPhoneAppsRequest() }
+            }
+        }
         startForegroundService(Intent(this, TelunConnectionService::class.java))
         setContent {
             TelunTheme {
@@ -301,17 +308,33 @@ class MainActivity : ComponentActivity() {
             getParcelableArrayListExtra<Uri>(Intent.EXTRA_STREAM).orEmpty()
         }
 
+    /** A Mac asked to use Phone & Messages: the dialog opens at once while Telun is open (the notification is only for when it is not). */
+    private fun showPendingPhoneAppsRequest() {
+        if (!::pairing.isInitialized || phoneAppsAsking != null) return
+        val trusted = pairing.trustedDevices.value.map { it.id }.toSet()
+        phoneAppsAsking = pairing.phoneAppsRequests.pending.value.keys.firstOrNull { it in trusted && pairing.phoneAppsRequests.isPending(it) }
+    }
+
+    /**
+     * Without notifications Android drops every alert (a Mac's request, a transfer, a call). Ask once, after the
+     * first Mac is paired; afterwards only the "Telun notifications" card offers it again.
+     */
+    private fun askForNotificationsOnce() {
+        if (!::pairing.isInitialized || pairing.trustedDevices.value.isEmpty() || appNotificationsEnabled) return
+        val prefs = getSharedPreferences("telun_onboarding", MODE_PRIVATE)
+        if (prefs.getBoolean("asked_notifications", false)) return
+        prefs.edit().putBoolean("asked_notifications", true).apply()
+        requestAppNotifications()
+    }
+
     private fun refreshPermissionState() {
         appNotificationsEnabled = getSystemService(NotificationManager::class.java).areNotificationsEnabled()
         notificationAccessEnabled = NotificationAccess.isEnabled(this)
         mediaPermissionGranted = hasMediaIntegrationPermissions()
         kvmAccessibilityEnabled = TelunAccessibilityService.isEnabled(this)
         backgroundUnrestricted = BackgroundRunning.isUnrestricted(this)
-        // A Mac asked to use Phone & Messages (also the fallback when the notification was blocked or missed).
-        if (::pairing.isInitialized && phoneAppsAsking == null) {
-            val trusted = pairing.trustedDevices.value.map { it.id }.toSet()
-            phoneAppsAsking = pairing.phoneAppsRequests.pending.value.keys.firstOrNull { it in trusted && pairing.phoneAppsRequests.isPending(it) }
-        }
+        showPendingPhoneAppsRequest()
+        askForNotificationsOnce()
         if (::pairing.isInitialized) {
             pairing.blePermissionsChanged()
             nearbyDevicesMissing = pairing.bleNeedsNearbyDevices()
