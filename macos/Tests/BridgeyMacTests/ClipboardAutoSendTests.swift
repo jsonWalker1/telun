@@ -1,60 +1,112 @@
 import XCTest
 @testable import BridgeyMac
 
-/// A copy on this Mac goes to the phone by itself (ClipboardAutoSend.swift), a clipboard from the phone does not bounce back.
+/// A copy on this Mac goes to the phone by itself (ClipboardAutoSend.swift), a clipboard from the phone does not bounce back,
+/// and a misbehaving app cannot flood the phone.
 final class ClipboardAutoSendTests: XCTestCase {
-    private func decide(_ gate: inout ClipboardAutoSendGate, _ count: Int, enabled: Bool = true, refuse: Bool = true,
-                        concealed: Bool = false, text: String? = "hello") -> Bool {
-        gate.shouldSend(changeCount: count, enabled: enabled, refuseConcealed: refuse, concealed: { concealed }, text: { text })
+    private var now = 100.0
+
+    /// One tick of the watcher for a pasteboard at [count]; the second call at the same count (0.5 s later) is the settled one.
+    private func tick(_ gate: inout ClipboardAutoSendGate, _ count: Int, enabled: Bool = true, refuse: Bool = true, ignored: Bool = false,
+                      concealed: Bool = false, text: String? = "hello", advance: Double = 0.5) -> Bool {
+        now += advance
+        return gate.shouldSend(changeCount: count, now: now, enabled: enabled, refuseConcealed: refuse,
+                               ignored: { ignored }, concealed: { concealed }, text: { text })
     }
 
-    func testACopyAfterStartIsSentOnce() {
-        var gate = ClipboardAutoSendGate(changeCount: 10)
-        XCTAssertFalse(decide(&gate, 10), "what was on the pasteboard at start is not a copy")
-        XCTAssertTrue(decide(&gate, 11))
-        XCTAssertFalse(decide(&gate, 11), "the same change is not sent again")
-        XCTAssertTrue(decide(&gate, 12), "the next copy is")
+    /// A change seen, then settled: the decision of a copy.
+    private func copy(_ gate: inout ClipboardAutoSendGate, _ count: Int, enabled: Bool = true, refuse: Bool = true, ignored: Bool = false,
+                      concealed: Bool = false, text: String? = "hello") -> Bool {
+        XCTAssertFalse(tick(&gate, count, enabled: enabled, refuse: refuse, ignored: ignored, concealed: concealed, text: text), "a change is judged only once it settled")
+        return tick(&gate, count, enabled: enabled, refuse: refuse, ignored: ignored, concealed: concealed, text: text)
+    }
+
+    func testACopyAfterStartIsSentOnceItSettled() {
+        var gate = ClipboardAutoSendGate(changeCount: 10, now: now)
+        XCTAssertFalse(tick(&gate, 10), "what was on the pasteboard at start is not a copy")
+        XCTAssertTrue(copy(&gate, 11))
+        XCTAssertFalse(tick(&gate, 11), "the same change is not sent again")
+        XCTAssertTrue(copy(&gate, 12, text: "next"), "the next copy is")
+    }
+
+    func testABurstOfChangesSendsOnlyTheLastOne() {
+        var gate = ClipboardAutoSendGate(changeCount: 0, now: now)
+        for count in 1...10 { XCTAssertFalse(tick(&gate, count, advance: 0.1)) }
+        XCTAssertTrue(tick(&gate, 10, text: "the last", advance: 0.6))
+        XCTAssertFalse(tick(&gate, 10))
     }
 
     func testAClipboardThatCameFromThePhoneDoesNotBounceBack() {
-        var gate = ClipboardAutoSendGate(changeCount: 10)
+        var gate = ClipboardAutoSendGate(changeCount: 10, now: now)
         gate.noteOwnWrite(changeCount: 11)
-        XCTAssertFalse(decide(&gate, 11))
-        XCTAssertTrue(decide(&gate, 12), "a copy by the user right after it still goes")
+        XCTAssertFalse(copy(&gate, 11))
+        XCTAssertTrue(copy(&gate, 12, text: "typed here"), "a copy by the user right after it still goes")
     }
 
     func testTheSettingOffSendsNothingAndDoesNotQueueTheOldCopy() {
-        var gate = ClipboardAutoSendGate(changeCount: 10)
-        XCTAssertFalse(decide(&gate, 11, enabled: false))
-        XCTAssertFalse(decide(&gate, 11, enabled: true), "turning it on later does not send what was copied meanwhile")
+        var gate = ClipboardAutoSendGate(changeCount: 10, now: now)
+        XCTAssertFalse(copy(&gate, 11, enabled: false))
+        XCTAssertFalse(tick(&gate, 11, enabled: true), "turning it on later does not send what was copied meanwhile")
     }
 
     func testAPasswordIsNeverSentUnlessTheUserAllowsIt() {
-        var gate = ClipboardAutoSendGate(changeCount: 0)
-        XCTAssertFalse(decide(&gate, 1, concealed: true))
-        XCTAssertTrue(decide(&gate, 2, refuse: false, concealed: true))
+        var gate = ClipboardAutoSendGate(changeCount: 0, now: now)
+        XCTAssertFalse(copy(&gate, 1, concealed: true))
+        XCTAssertTrue(copy(&gate, 2, refuse: false, concealed: true, text: "now allowed"))
     }
 
     func testEmptyMissingOrTooLargeTextIsNotSent() {
-        var gate = ClipboardAutoSendGate(changeCount: 0)
-        XCTAssertFalse(decide(&gate, 1, text: nil), "an image or a file has no text")
-        XCTAssertFalse(decide(&gate, 2, text: ""))
-        XCTAssertFalse(decide(&gate, 3, text: String(repeating: "a", count: 40_000)))
-        XCTAssertTrue(decide(&gate, 4, text: "ok"))
+        var gate = ClipboardAutoSendGate(changeCount: 0, now: now)
+        XCTAssertFalse(copy(&gate, 1, text: nil), "an image or a file has no text")
+        XCTAssertFalse(copy(&gate, 2, text: ""))
+        XCTAssertFalse(copy(&gate, 3, text: String(repeating: "a", count: 40_000)))
+        XCTAssertTrue(copy(&gate, 4, text: "ok"))
     }
 
-    func testAClipboardDeliveredByUniversalClipboardIsNotACopyHere() {
-        var gate = ClipboardAutoSendGate(changeCount: 0)
-        XCTAssertFalse(gate.shouldSend(changeCount: 1, enabled: true, refuseConcealed: true, remote: { true }, concealed: { false }, text: { "from the other Mac" }))
-        XCTAssertTrue(gate.shouldSend(changeCount: 2, enabled: true, refuseConcealed: true, remote: { false }, concealed: { false }, text: { "typed here" }))
+    func testAClipboardDeliveredByUniversalClipboardOrATransientSwapIsNotACopyHere() {
+        var gate = ClipboardAutoSendGate(changeCount: 0, now: now)
+        XCTAssertFalse(copy(&gate, 1, ignored: true, text: "from the other Mac"))
+        XCTAssertTrue(copy(&gate, 2, text: "typed here"))
         XCTAssertTrue(ClipboardAutoSendGate.isRemote([.string, NSPasteboard.PasteboardType("com.apple.is-remote-clipboard")]))
         XCTAssertFalse(ClipboardAutoSendGate.isRemote([.string]))
+        XCTAssertTrue(ClipboardAutoSendGate.isTransient([.string, NSPasteboard.PasteboardType("org.nspasteboard.TransientType")]))
+        XCTAssertTrue(ClipboardAutoSendGate.isTransient([NSPasteboard.PasteboardType("org.nspasteboard.AutoGeneratedType")]))
+        XCTAssertFalse(ClipboardAutoSendGate.isTransient([.string]))
     }
 
-    func testThePasteboardIsNotReadWhileNothingChanged() {
-        var gate = ClipboardAutoSendGate(changeCount: 5)
+    func testTheSameTextIsNotSentTwiceInAFewSeconds() {
+        var gate = ClipboardAutoSendGate(changeCount: 0, now: now)
+        XCTAssertTrue(copy(&gate, 1, text: "same"))
+        XCTAssertFalse(copy(&gate, 2, text: "same"), "copied again at once")
+        now += ClipboardAutoSendGate.sameTextWindow
+        XCTAssertTrue(copy(&gate, 3, text: "same"), "later it is a new copy")
+    }
+
+    func testALoopingAppCannotSendMoreThanTheBudgetPerMinute() {
+        var gate = ClipboardAutoSendGate(changeCount: 0, now: now)
+        var sent = 0
+        // an app that rewrites the pasteboard with new text every second for two minutes
+        for count in 1...120 {
+            if copy(&gate, count, text: "text \(count)") { sent += 1 }
+            now += 0.2
+        }
+        XCTAssertLessThanOrEqual(sent, ClipboardAutoSendGate.budget * 3, "bounded: the budget per minute holds over any window")
+        XCTAssertGreaterThan(sent, 0)
+        var inAnyMinute = 0
+        var gate2 = ClipboardAutoSendGate(changeCount: 0, now: now)
+        for count in 1...60 where copy(&gate2, count, text: "t \(count)") { inAnyMinute += 1 }
+        XCTAssertLessThanOrEqual(inAnyMinute, ClipboardAutoSendGate.budget)
+    }
+
+    func testThePasteboardIsNotReadWhileNothingChangedOrWhileItIsStillChanging() {
+        var gate = ClipboardAutoSendGate(changeCount: 5, now: now)
         var reads = 0
-        _ = gate.shouldSend(changeCount: 5, enabled: true, refuseConcealed: true, concealed: { reads += 1; return false }, text: { reads += 1; return "x" })
+        now += 1
+        _ = gate.shouldSend(changeCount: 5, now: now, enabled: true, refuseConcealed: true,
+                            ignored: { reads += 1; return false }, concealed: { reads += 1; return false }, text: { reads += 1; return "x" })
+        now += 1
+        _ = gate.shouldSend(changeCount: 6, now: now, enabled: true, refuseConcealed: true,
+                            ignored: { reads += 1; return false }, concealed: { reads += 1; return false }, text: { reads += 1; return "x" })
         XCTAssertEqual(reads, 0)
     }
 }

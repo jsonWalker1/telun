@@ -306,8 +306,14 @@ struct BooksAutomation {
             try clear()
             let pasteboard = NSPasteboard.general
             let saved = pasteboard.string(forType: .string)
+            // Both writes are marked transient: Telun's own clipboard watcher must not send this swap to the phone.
             pasteboard.clearContents(); pasteboard.setString(text, forType: .string)
-            defer { pasteboard.clearContents(); if let saved { pasteboard.setString(saved, forType: .string) } }
+            pasteboard.setData(Data(), forType: ClipboardAutoSendGate.transientType)
+            defer {
+                pasteboard.clearContents()
+                if let saved { pasteboard.setString(saved, forType: .string) }
+                pasteboard.setData(Data(), forType: ClipboardAutoSendGate.transientType)
+            }
             try keys("keystroke \"v\" using command down", "paste the quote")
             guard waitForValue(3, exact) else { throw Stop(result: .failed("could not enter the quote")) }
         }

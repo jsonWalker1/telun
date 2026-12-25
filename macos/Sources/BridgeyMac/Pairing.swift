@@ -564,7 +564,7 @@ final class PairingCoordinator: ObservableObject {
     private var attentionObservers: [NSObjectProtocol] = []
     private var attentionTimer: Timer?
     /// What the user copies goes to the phone by itself (ClipboardAutoSend.swift).
-    var clipboardAutoSendGate = ClipboardAutoSendGate(changeCount: NSPasteboard.general.changeCount)
+    var clipboardAutoSendGate = ClipboardAutoSendGate(changeCount: NSPasteboard.general.changeCount, now: ProcessInfo.processInfo.systemUptime)
     private var clipboardWatchTimer: Timer?
     /// Phase 2: what this Mac reports about itself and its claims (AttentionReporter.swift). Memory only.
     private lazy var attentionReporter: AttentionReporter = makeAttentionReporter()
@@ -2829,9 +2829,13 @@ final class PairingCoordinator: ObservableObject {
         let pasteboard = NSPasteboard.general
         guard clipboardAutoSendGate.shouldSend(
             changeCount: pasteboard.changeCount,
+            now: ProcessInfo.processInfo.systemUptime,
             enabled: settings.autoSendClipboard,
             refuseConcealed: settings.refuseSensitiveClipboard,
-            remote: { ClipboardAutoSendGate.isRemote(pasteboard.types ?? []) },
+            ignored: {
+                let types = pasteboard.types ?? []
+                return ClipboardAutoSendGate.isRemote(types) || ClipboardAutoSendGate.isTransient(types)
+            },
             concealed: { ClipboardSensitivity.isConcealed(pasteboard.types ?? []) },
             text: { pasteboard.string(forType: .string) }
         ) else { return }
