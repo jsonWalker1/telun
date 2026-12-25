@@ -5,7 +5,7 @@ import Foundation
 // again by itself; Settings > Setup guide reopens it.
 
 enum MacSetupStep: String, CaseIterable {
-    case welcome, notifications, bluetooth, pair, phoneApps, notch, accessibility, done
+    case welcome, notifications, bluetooth, pair, phone, accessibility, notch, done
 }
 
 /// What is true now, read live: a permission can be revoked at any time.
@@ -19,6 +19,8 @@ struct MacSetupStatus: Equatable {
     var onlyPhoneName: String?
     /// A request to the phone is open (Phone & Messages), with the phone's name.
     var waitingOnPhone: String?
+    /// The QR code was asked for in this guide (the pair step then reads "Pick up your phone").
+    var qrShown: Bool = false
 }
 
 struct MacSetupCopy: Equatable {
@@ -26,6 +28,8 @@ struct MacSetupCopy: Equatable {
     let body: String
     let primary: String
     let secondary: String?
+    /// A live line under the text ("Waiting for your phone", "Phone paired"), or nil.
+    var status: String? = nil
 }
 
 enum MacSetupSteps {
@@ -38,12 +42,12 @@ enum MacSetupSteps {
         case .bluetooth: return s.bluetooth
         case .pair: return s.paired
         case .accessibility: return s.accessibility
-        case .phoneApps: return s.phoneApps
+        case .phone: return false // the user taps "Continue on this Mac" when the phone says it is done
         }
     }
 
-    /// Phone & Messages is about a paired phone, so it is only offered once one is paired.
-    static func applies(_ step: MacSetupStep, _ s: MacSetupStatus) -> Bool { step != .phoneApps || s.paired }
+    /// The hand-off to the phone only makes sense once a phone is paired.
+    static func applies(_ step: MacSetupStep, _ s: MacSetupStatus) -> Bool { step != .phone || s.paired }
 
     static func next(after step: MacSetupStep, _ s: MacSetupStatus) -> MacSetupStep {
         var i = (order.firstIndex(of: step) ?? 0) + 1
@@ -68,7 +72,6 @@ enum MacSetupSteps {
         case .bluetooth: return "Bluetooth"
         case .pair: return "pairing"
         case .accessibility: return "remote control"
-        case .phoneApps: return "Phone & Messages"
         default: return ""
         }
     }
@@ -94,10 +97,25 @@ enum MacSetupSteps {
                     + "but it is one more way for a nearby device to try to reach \(app). If you only use \(app) at home on Wi-Fi, you may not need it. It is your choice.",
                 primary: "Allow \(app) to use Bluetooth", secondary: "Not now")
         case .pair:
+            if s.qrShown {
+                return MacSetupCopy(
+                    title: "Pick up your phone",
+                    body: "Open \(app) on your phone and scan the code on this Mac. This step finishes by itself once the phone is paired. The code is only for this scan.",
+                    primary: "Show the code again", secondary: "Pair later",
+                    status: s.paired ? "Phone paired" : "Waiting for your phone to connect\u{2026}")
+            }
             return MacSetupCopy(
                 title: "Pair with your phone",
                 body: "This shows a QR code. Open \(app) on your phone and scan it, and this step finishes by itself. Pairing makes the two devices trust each other.",
                 primary: "Show QR code", secondary: "Pair later")
+        case .phone:
+            let phone = s.onlyPhoneName ?? "your phone"
+            return MacSetupCopy(
+                title: "Finish on \(phone)",
+                body: "Your phone is asking for a few permissions: notifications, Phone & Messages, running in the background. Keep it in your hand and follow it. "
+                    + "When it says \"Back to your Mac\", continue here. Two steps are left on this Mac.",
+                primary: "Continue on this Mac", secondary: "Skip phone steps",
+                status: s.phoneApps ? "Phone & Messages: allowed on your phone" : "Phone & Messages: not allowed yet")
         case .accessibility:
             return MacSetupCopy(
                 title: "Control this Mac from your phone",
@@ -109,30 +127,11 @@ enum MacSetupSteps {
                 title: "The notch island",
                 body: "\(app) shows calls, music and transfers around the notch, or as a small drop at the top of the screen on a display without one. It is on now. You can turn it off here or later in Settings.",
                 primary: "Keep it on", secondary: "Turn it off")
-        case .phoneApps:
-            let phone = s.onlyPhoneName ?? "your phone"
-            if s.pairedPhoneCount > 1 {
-                return MacSetupCopy(
-                    title: "Phone & Messages",
-                    body: "This Mac can show a phone's contacts, recent calls and texts, and send texts through it. You have several phones paired, so you choose which one in Settings \u{2192} Labs. The phone then asks its owner to allow it.",
-                    primary: "Continue", secondary: nil)
-            }
-            if let waiting = s.waitingOnPhone {
-                return MacSetupCopy(
-                    title: "Waiting for \(waiting)",
-                    body: "Open \(app) on \(waiting) and tap Allow. If you see no notification there, open the app: the question is waiting inside.",
-                    primary: "Waiting\u{2026}", secondary: "Not now")
-            }
-            return MacSetupCopy(
-                title: "Phone & Messages with \(phone)",
-                body: "Shows \(phone)'s contacts, recent calls and texts in Phone and Messages windows on this Mac, and sends texts through it. "
-                    + "Your phone decides: it asks its owner to allow it, with one tap, and can turn it off any time.",
-                primary: "Ask \(phone)", secondary: "Not now")
         case .done:
             let open = open(s)
             return MacSetupCopy(
                 title: "You're set",
-                body: open.isEmpty ? "Everything is on. You can reopen this guide any time in Settings."
+                body: open.isEmpty ? "Everything is on" + (s.phoneApps ? ", and Phone & Messages is allowed on your phone" : "") + ". You can reopen this guide any time in Settings."
                     : "Still off: " + open.map(label).joined(separator: ", ") + ". Nothing will ask you again; turn them on in Settings whenever you like.",
                 primary: "Done", secondary: nil)
         }

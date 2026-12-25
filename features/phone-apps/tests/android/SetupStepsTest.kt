@@ -17,10 +17,9 @@ class SetupStepsTest {
     }
 
     @Test
-    fun theWizardWalksEveryStepInOrderWithoutPhoneAppsUntilAMacIsPaired() {
+    fun aPhoneOpenedBeforeAnyMacIsPairedStopsAtPairing() {
         assertEquals(
-            listOf(SetupStep.WELCOME, SetupStep.NOTIFICATIONS, SetupStep.BLUETOOTH, SetupStep.PAIR,
-                   SetupStep.BACKGROUND, SetupStep.NOTIFICATION_FORWARDING, SetupStep.DONE),
+            listOf(SetupStep.WELCOME, SetupStep.NOTIFICATIONS, SetupStep.BLUETOOTH, SetupStep.PAIR, SetupStep.DONE),
             walk(none),
         )
     }
@@ -30,6 +29,19 @@ class SetupStepsTest {
         val paired = none.copy(paired = true, notifications = true, bluetooth = true)
         assertEquals(SetupStep.PHONE_APPS, SetupSteps.next(SetupStep.WELCOME, paired))
         assertEquals(SetupStep.BACKGROUND, SetupSteps.next(SetupStep.WELCOME, paired.copy(phoneApps = true)))
+    }
+
+    @Test
+    fun afterPairingTheWalkIsLinearAndEndsBackAtTheMac() {
+        val paired = none.copy(paired = true, pairedCount = 1, onlyMacName = "Tomas's MacBook")
+        assertEquals(
+            listOf(SetupStep.WELCOME, SetupStep.NOTIFICATIONS, SetupStep.BLUETOOTH, SetupStep.PHONE_APPS,
+                   SetupStep.BACKGROUND, SetupStep.NOTIFICATION_FORWARDING, SetupStep.DONE),
+            walk(paired),
+        )
+        val done = SetupSteps.copy(SetupStep.DONE, paired)
+        assertEquals("Back to your Mac", done.title)
+        assertTrue(done.body.contains("Tomas's MacBook"))
     }
 
     @Test

@@ -35,8 +35,9 @@ internal object SetupSteps {
         SetupStep.PHONE_APPS -> status.phoneApps
     }
 
-    /** Phone & Messages is about a paired Mac, so it is only offered once one is paired. */
-    private fun applies(step: SetupStep, status: SetupStatus) = step != SetupStep.PHONE_APPS || status.paired
+    /** These only matter once a Mac is paired, so they are not asked before it (a phone opened first stops at pairing). */
+    private fun applies(step: SetupStep, status: SetupStatus) =
+        status.paired || (step != SetupStep.PHONE_APPS && step != SetupStep.BACKGROUND && step != SetupStep.NOTIFICATION_FORWARDING)
 
     /** The step after [from]; a step whose permission is already in place is not shown again. */
     fun next(from: SetupStep, status: SetupStatus): SetupStep {
@@ -80,7 +81,8 @@ internal object SetupSteps {
         SetupStep.PAIR -> SetupCopy(
             "Pair with your Mac",
             "On the Mac, open ${ProductName.DISPLAY} and choose Pair New Phone to show a QR code, then scan it here. " +
-                "Android will ask to use the camera, only for this scan. Pairing is what makes the two devices trust each other.",
+                "Android will ask to use the camera, only for this scan. Pairing is what makes the two devices trust each other. " +
+                "If ${ProductName.DISPLAY} is not on your Mac yet, install it there first.",
             "Scan QR code", "Pair later",
         )
         SetupStep.PHONE_APPS -> if (status.pairedCount == 1) SetupCopy(
@@ -109,11 +111,16 @@ internal object SetupSteps {
         )
         SetupStep.DONE -> {
             val open = open(status)
-            SetupCopy(
+            val mac = status.onlyMacName ?: "your Mac"
+            val still = if (open.isEmpty()) "" else " Still off on this phone: " + open.joinToString(", ") { label(it) } +
+                ". Nothing will ask you again; turn them on in Settings whenever you like."
+            if (status.paired) SetupCopy(
+                "Back to your Mac",
+                "Your phone is set. Two steps are left on $mac: look for the ${ProductName.DISPLAY} window.$still",
+                "Done on phone", null,
+            ) else SetupCopy(
                 "You're set",
-                if (open.isEmpty()) "Everything is on. You can reopen this guide any time in Settings."
-                else "Still off: " + open.joinToString(", ") { label(it) } + ". Nothing will ask you again; turn them on in Settings whenever you like. " +
-                    "Features such as Phone & Messages are switched on from the Mac, and this phone asks you to allow them.",
+                "Pair with your Mac whenever you are ready: open ${ProductName.DISPLAY} on the Mac and choose Pair New Phone. This guide is in Settings.$still",
                 "Done", null,
             )
         }

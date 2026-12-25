@@ -11,25 +11,25 @@ final class MacSetupStepsTests: XCTestCase {
         return seen
     }
 
-    func testWithoutAPairedPhoneTheWalkSkipsPhoneAndMessages() {
-        XCTAssertEqual(walk(none), [.welcome, .notifications, .bluetooth, .pair, .notch, .accessibility, .done])
+    func testWithoutAPairedPhoneTheWalkHasNoHandOff() {
+        XCTAssertEqual(walk(none), [.welcome, .notifications, .bluetooth, .pair, .accessibility, .notch, .done])
     }
 
-    func testWithAPairedPhoneAskedPhoneAndMessagesFollowsPairing() {
+    func testWithAPairedPhoneTheMacHandsOverToItRightAfterPairing() {
         var s = none; s.paired = true; s.pairedPhoneCount = 1
-        XCTAssertEqual(walk(s), [.welcome, .notifications, .bluetooth, .phoneApps, .notch, .accessibility, .done])
+        XCTAssertEqual(walk(s), [.welcome, .notifications, .bluetooth, .phone, .accessibility, .notch, .done])
     }
 
-    func testTheNotchIsAlwaysAChoiceNeverSkipped() {
+    func testTheNotchAndTheHandOffAreNeverSkipped() {
         let all = MacSetupStatus(notifications: true, bluetooth: true, paired: true, accessibility: true, phoneApps: true, pairedPhoneCount: 1)
-        XCTAssertEqual(walk(all), [.welcome, .notch, .done])
+        XCTAssertEqual(walk(all), [.welcome, .phone, .notch, .done])
     }
 
     func testPositionCountsTheMiddleSteps() {
         XCTAssertNil(MacSetupSteps.position(.welcome))
         XCTAssertNil(MacSetupSteps.position(.done))
         XCTAssertEqual(MacSetupSteps.position(.notifications)?.0, 1)
-        XCTAssertEqual(MacSetupSteps.position(.accessibility)?.0, MacSetupSteps.position(.accessibility)?.1, "the highest-privilege step comes last")
+        XCTAssertEqual(MacSetupSteps.position(.notch)?.0, MacSetupSteps.position(.notch)?.1)
     }
 
     func testEveryStepExplainsItselfAndAllButWelcomeAndDoneCanBeSkipped() {
@@ -48,13 +48,24 @@ final class MacSetupStepsTests: XCTestCase {
         XCTAssertLessThan(body.split(separator: " ").count, 65, "short enough for the narrow panel")
     }
 
-    func testPhoneAndMessagesNamesThePhoneAndSaysThePhoneDecides() {
+    func testThePairStepBecomesAHandOffToThePhoneOnceTheCodeIsShown() {
+        var s = none
+        XCTAssertEqual(MacSetupSteps.copy(.pair, s).title, "Pair with your phone")
+        s.qrShown = true
+        let c = MacSetupSteps.copy(.pair, s)
+        XCTAssertEqual(c.title, "Pick up your phone")
+        XCTAssertEqual(c.status, "Waiting for your phone to connect\u{2026}")
+        s.paired = true
+        XCTAssertEqual(MacSetupSteps.copy(.pair, s).status, "Phone paired")
+    }
+
+    func testTheHandOffNamesThePhoneAndShowsWhatTheYesFromThePhoneIs() {
         var s = none; s.paired = true; s.pairedPhoneCount = 1; s.onlyPhoneName = "Pixel"
-        let c = MacSetupSteps.copy(.phoneApps, s)
-        XCTAssertTrue(c.title.contains("Pixel"))
-        XCTAssertTrue(c.body.contains("Your phone decides"))
-        s.waitingOnPhone = "Pixel"
-        XCTAssertTrue(MacSetupSteps.copy(.phoneApps, s).title.contains("Waiting for Pixel"))
+        let c = MacSetupSteps.copy(.phone, s)
+        XCTAssertEqual(c.title, "Finish on Pixel")
+        XCTAssertEqual(c.status, "Phone & Messages: not allowed yet")
+        s.phoneApps = true
+        XCTAssertEqual(MacSetupSteps.copy(.phone, s).status, "Phone & Messages: allowed on your phone")
     }
 
     func testDoneNamesWhatIsStillOff() {

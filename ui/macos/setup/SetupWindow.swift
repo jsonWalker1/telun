@@ -41,6 +41,7 @@ struct SetupWizardView: View {
     let onFinish: () -> Void
     /// Re-reads the live status each second: Accessibility has no callback, and the phone answers on its own time.
     @State private var tick = 0
+    @State private var qrShown = false
 
     private var state: AppState { appState.state }
 
@@ -57,7 +58,8 @@ struct SetupWizardView: View {
             phoneApps: settings.phoneAppsEnabled,
             pairedPhoneCount: phones.count,
             onlyPhoneName: phones.count == 1 ? phones.first?.name : nil,
-            waitingOnPhone: waiting)
+            waitingOnPhone: waiting,
+            qrShown: qrShown)
     }
 
     private var step: MacSetupStep { MacSetupStep(rawValue: settings.setupStep) ?? .welcome }
@@ -68,7 +70,7 @@ struct SetupWizardView: View {
         case .notifications: return "bell.badge.fill"
         case .bluetooth: return "dot.radiowaves.left.and.right"
         case .pair: return "qrcode"
-        case .phoneApps: return "message.fill"
+        case .phone: return "iphone.gen3"
         case .notch: return "rectangle.topthird.inset.filled"
         case .accessibility: return "hand.point.up.left.fill"
         case .done: return "checkmark.circle.fill"
@@ -85,7 +87,9 @@ struct SetupWizardView: View {
             onFinish()
         case .notifications: actions.enableNotifications()
         case .bluetooth: actions.setBleTransportEnabled(true)
-        case .pair: actions.showQrPairing(repair: nil)
+        case .pair:
+            qrShown = true
+            actions.showQrPairing(repair: nil)
         case .accessibility:
             // The system prompt appears only once per app; this also lists Telun in the pane, and the pane is opened
             // directly so the button always does something.
@@ -96,12 +100,7 @@ struct SetupWizardView: View {
         case .notch:
             settings.setNotchIslandEnabled(true)
             advance(s)
-        case .phoneApps:
-            if s.pairedPhoneCount == 1, s.waitingOnPhone == nil, let phone = state.pairedDevices.first(where: { !$0.isMacPin }) {
-                actions.requestPhoneApps(phone.id)
-            } else if s.pairedPhoneCount != 1 {
-                advance(s)
-            }
+        case .phone: advance(s)
         }
     }
 
@@ -127,6 +126,13 @@ struct SetupWizardView: View {
                 .multilineTextAlignment(.leading)
                 .fixedSize(horizontal: false, vertical: true)
                 .frame(maxWidth: 480, alignment: .leading)
+            if let line = copy.status {
+                Label(line, systemImage: "circle.dotted")
+                    .font(.headline)
+                    .foregroundStyle(.secondary)
+                    .padding(.top, 16)
+                    .accessibilityAddTraits(.updatesFrequently)
+            }
             Spacer(minLength: 16)
             footer(copy, s)
         }
@@ -137,7 +143,7 @@ struct SetupWizardView: View {
             tick += 1
             // Back from System Settings, the QR window or the phone's answer: carry on once the thing is in place.
             let live = status
-            if step != .welcome, step != .done, step != .notch, MacSetupSteps.isSatisfied(step, live) { advance(live) }
+            if step != .welcome, step != .done, step != .notch, step != .phone, MacSetupSteps.isSatisfied(step, live) { advance(live) }
         }
     }
 
@@ -169,7 +175,6 @@ struct SetupWizardView: View {
                 .buttonStyle(.borderedProminent)
                 .controlSize(.large)
                 .keyboardShortcut(.defaultAction)
-                .disabled(step == .phoneApps && s.waitingOnPhone != nil)
         }
     }
 }
