@@ -51,6 +51,8 @@ internal object PeerDelivery {
         // Telemetry of the shown peer (subscribe/unsubscribe, small state values); both ways.
         "telemetry.update", "telemetry.subscribe", "telemetry.unsubscribe",
         "find.start", "find.stop", "find.started", "find.stopped",
+        // Phase 2 attention (A4): the Mac's own state and claims go this way only.
+        "attention.report",
         // Phone & Messages (Labs): an allowed Mac's requests and texts over its link (PhoneAppsProtocol.kt),
         // and its Phone window's calls (user 2026-11-25; the same checks as over the session).
         "phone.request", "sms.send", "calls.request",
@@ -67,6 +69,8 @@ internal object PeerDelivery {
         // Telemetry of the shown peer (subscribe/unsubscribe, small state values); both ways.
         "telemetry.update", "telemetry.subscribe", "telemetry.unsubscribe",
         "find.start", "find.stop", "find.started", "find.stopped",
+        // Phase 2 attention (A4): the phone's answer (here, setting, a challenge) goes this way only.
+        "attention.state",
         // Phone & Messages (Labs): one small page per request, change hints, the text's outcome.
         "phone.page", "phone.changed", "sms.sent",
         // The answer to a call request over the link (carries its requestId).

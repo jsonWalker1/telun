@@ -147,6 +147,9 @@ class PairingCoordinator(
     // MULTI-MAC ATTENTION (Attention.kt): the one Mac notifications, calls and Now Playing go to.
     // Notification and media targets are derived from it in refreshAttention().
     private val attention = AttentionTracker().also { it.setAutoSwitching(settings.attentionAutoSwitching, 0) }
+    /** Phase 2: what each Mac reports about itself, its epoch ledger and the challenges (AttentionReports.kt). Memory only. */
+    private val attentionReports = AttentionReports()
+    private val attentionRandom = java.security.SecureRandom()
     @Volatile private var attentionGraceRefresh: Job? = null
     // MD-10: the same one-target bookkeeping for Media Continuity (reconcile = fresh state to the
     // new target, clear = "no session" to every other eligible Mac). See refreshMediaTarget().
@@ -342,6 +345,10 @@ class PairingCoordinator(
 
     /** MD-3 / MD-4c: ping, find and telemetry address a device explicitly, so they come from any connected peer. */
     private fun registerDeviceAddressedRoutes() {
+        // Phase 2 attention: a Mac reports its state and, when the user acts on it, a claim (spec 6.1, OD-1).
+        features.register("attention.report", anyPeer = true, maxBytes = 512, requireVersion = false) { inbound ->
+            receiveAttentionReport(inbound.sender, inbound.payload, inbound.current)
+        }
         features.register("ping.request", anyPeer = true,
             gate = { view ->
                 val current = (view as RouterSession).current
@@ -1694,6 +1701,7 @@ class PairingCoordinator(
         linkOutages.forget(deviceId)
         retryShadow.forget(deviceId)
         attention.forget(deviceId)
+        attentionReports.forget(deviceId)
         settings.removeDevice(deviceId)
         reconnectJobs.remove(deviceId)?.cancel()
         reconnectAttempts.remove(deviceId)
@@ -2295,6 +2303,7 @@ class PairingCoordinator(
                 id, sessions[id], sessionOffers,
                 lastSessionOffers = sessionOffers == null && offeredByLastSession(FeatureApplicability.Feature.NOTIFICATION_MIRROR, id),
                 ble = id in links,
+                state = attentionReports.state(id),
             )
         }
     }
@@ -2304,7 +2313,10 @@ class PairingCoordinator(
      * that follow it. Called whenever a route, a grant or a capability changes; never claims.
      */
     private fun refreshAttention() {
-        val step = attention.evaluate(attentionCandidates(), SystemClock.elapsedRealtime())
+        val candidates = attentionCandidates()
+        // A grant turned off or a capability gone: nothing of that Mac stays (A3).
+        attentionReports.knownDevices().filter { id -> candidates.none { it.deviceId == id } }.forEach(attentionReports::forget)
+        val step = attention.evaluate(candidates, SystemClock.elapsedRealtime())
         attentionGraceRefresh?.cancel()
         attentionGraceRefresh = step.recheckAtMs?.let { at ->
             scope.launch {
@@ -2324,6 +2336,8 @@ class PairingCoordinator(
      * from a reconnect or a session start.
      */
     private fun userActedOn(deviceId: String, session: Session?) {
+        // A Mac that reports (Phase 2) claims through its reports and a challenge (OD-28); only one that does not keeps the Phase 1 claim (K10).
+        if (attentionReports.hasReported(deviceId)) return
         if (session != null && peers.connectedSession(deviceId) !== session) return
         if (session == null && !transportState(deviceId).linkReady) return
         if (!attention.claim(deviceId, attentionCandidates(), SystemClock.elapsedRealtime())) return
@@ -2336,6 +2350,67 @@ class PairingCoordinator(
         android.util.Log.i("${ProductName.DISPLAY}", "ATTENTION target=${target?.take(8) ?: "none"} reason=$reason")
         diagnostics.record("attention", "changed", outcome = reason, peer = target)
         mutableDeviceDirectoryRevision.update { it + 1 }
+        broadcastAttentionState()
+    }
+
+    /** `attention.state` to every Mac that reports: whether phone alerts are on it, and why (A7: no name, no time). */
+    private fun broadcastAttentionState() {
+        attentionReports.knownDevices().filter(attentionReports::hasReported).forEach { sendAttentionState(it) }
+    }
+
+    /** One Mac's view of attention (spec OD-13): `here`, `r` only for the holder, the setting, and [challenge] for a claim's intent. */
+    private fun sendAttentionState(deviceId: String, challenge: String? = null) {
+        val here = attention.target == deviceId
+        val payload = JSONObject().put("v", 1).put("k", "attention.state").put("here", here).put("auto", attention.autoSwitching)
+        if (here) payload.put("r", if (attention.callLockedFor(deviceId)) "call" else if (attention.byClaim) "using" else "fallback")
+        challenge?.let { payload.put("ch", it) }
+        send(deviceId, "attention.state", payload.toString().toByteArray(Charsets.UTF_8), deliveryClass = DeliveryClass.SMALL_CONTROL)
+    }
+
+    private fun receiveAttentionReportOverLink(sender: String, plaintext: ByteArray) {
+        val payload = runCatching { JSONObject(String(plaintext, Charsets.UTF_8)) }.getOrNull()
+        if (payload == null) {
+            diagnostics.record("attention", "report_dropped", outcome = "invalid", peer = sender)
+            return
+        }
+        receiveAttentionReport(sender, payload, session = null)
+    }
+
+    /**
+     * A Mac's `attention.report` (spec R-E5): schema, sender is a candidate, bound to the sender's current
+     * session or live link (A3), then the ledger and the challenge decide; only a claim whose challenge
+     * answered reaches the tracker's rules. [session] is null for a report over the BLE link.
+     */
+    private fun receiveAttentionReport(sender: String, payload: JSONObject, session: Session?) {
+        fun dropped(reason: String) = diagnostics.record("attention", "report_dropped", outcome = reason, peer = sender)
+        if (session != null && peers.connectedSession(sender) !== session) return dropped("not_current_session")
+        if (session == null && !transportState(sender).linkReady) return dropped("link_not_ready")
+        // A4: the kind inside the payload is the kind it travelled as.
+        val report = parseAttentionReport(payload) ?: return dropped("invalid")
+        val now = SystemClock.elapsedRealtime()
+        if (attentionCandidates().none { it.deviceId == sender }) return dropped("not_a_candidate")
+        val result = attentionReports.accept(sender, report, now) { "%016x".format(attentionRandom.nextLong()) }
+        when (result) {
+            is AttentionReports.Result.Dropped -> {
+                dropped(result.reason.name.lowercase())
+                if (result.reason == AttentionReports.Reason.ADOPT_LIMIT) refreshAttention() // F5: its state is unknown now
+            }
+            is AttentionReports.Result.Accepted -> {
+                refreshAttention()
+                sendAttentionState(sender)
+            }
+            is AttentionReports.Result.Challenge -> {
+                refreshAttention()
+                sendAttentionState(sender, challenge = result.challenge)
+            }
+            is AttentionReports.Result.Claim -> {
+                if (attention.claim(sender, attentionCandidates(), now, result.kind)) {
+                    attentionChanged("claimed")
+                    refreshAttention()
+                }
+                sendAttentionState(sender)
+            }
+        }
     }
 
     /** UI: automatic switching of the attention Mac by claims (Phase 2, R-T1); on by default. */
@@ -3339,6 +3414,7 @@ class PairingCoordinator(
     /** MD-3: features that address devices explicitly; consumed from every connected session. */
     private val deviceAddressedMessageKinds = setOf(
         "ping.request", "ping.ack", "find.start", "find.stop", "find.started", "find.stopped",
+        "attention.report",
         // MD-4c: telemetry is per peer in both directions.
         "battery.update", "telemetry.update", "telemetry.subscribe", "telemetry.unsubscribe",
         // MD-5: clipboard is sent to and accepted from an explicit peer.
@@ -3666,6 +3742,7 @@ class PairingCoordinator(
             "telemetry.subscribe" -> telemetrySubscribed(sender)
             "telemetry.unsubscribe" -> removeTelemetrySubscriber(sender)
             "find.start", "find.stop" -> handleFindCommand(sender, plaintext, start = kind == "find.start", session = null)
+            "attention.report" -> receiveAttentionReportOverLink(sender, plaintext)
             "find.started", "find.stopped" -> {
                 if (findAlertId(plaintext) != "active") return
                 synchronized(findLock) {

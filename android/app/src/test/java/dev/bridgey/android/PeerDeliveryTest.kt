@@ -136,6 +136,7 @@ class PeerDeliveryTest {
             "clipboard.update", "clipboard.rich", "clipboard.ack", "clipboard.rejected",
             "battery.update", "telemetry.update", "telemetry.subscribe", "telemetry.unsubscribe",
             "find.start", "find.stop", "find.started", "find.stopped",
+            "attention.report",
             "phone.request", "sms.send", "calls.request", "features.link",
         ), PeerDelivery.BLE_KINDS_MAC_TO_PHONE)
         assertEquals(
@@ -143,6 +144,7 @@ class PeerDeliveryTest {
                 "clipboard.update", "clipboard.rich", "clipboard.ack", "clipboard.rejected", "battery.update",
                 "telemetry.update", "telemetry.subscribe", "telemetry.unsubscribe",
                 "find.start", "find.stop", "find.started", "find.stopped",
+                "attention.state",
                 "phone.page", "phone.changed", "sms.sent",
                 "calls.started", "calls.confirmation_required", "calls.rejected", "features.link"),
             PeerDelivery.BLE_KINDS_PHONE_TO_MAC,

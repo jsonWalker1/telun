@@ -104,6 +104,10 @@ internal class AttentionTracker(
     @Volatile var manual: Boolean = false
         private set
 
+    /** True while the holder got attention from a claim or the user's choice, false after a fallback (`using` or `fallback` in attention.state). */
+    @Volatile var byClaim: Boolean = false
+        private set
+
     /** Automatic switching by claims (R-T1). The default is on. */
     @Volatile var autoSwitching: Boolean = true
         private set
@@ -201,6 +205,7 @@ internal class AttentionTracker(
         own += nowMs
         quietBaseMs[deviceId] = nowMs
         holderChanged(deviceId, nowMs)
+        byClaim = true
         target = deviceId
         lostAtMs = null
         return true
@@ -219,6 +224,7 @@ internal class AttentionTracker(
         target = deviceId
         lostAtMs = null
         manual = true
+        byClaim = true
         protectUntilMs = nowMs + dwellMs
         quietBaseMs[deviceId] = nowMs
         return true
@@ -233,6 +239,10 @@ internal class AttentionTracker(
         }
         autoSwitching = enabled
     }
+
+    /** Whether a call freezes [deviceId] as the holder (reported to it as `r:call`). */
+    @Synchronized
+    fun callLockedFor(deviceId: String): Boolean = callLock?.deviceId == deviceId
 
     /** The call lock of the holder (spec 4.4); null when no call freezes it. */
     @Synchronized
@@ -260,6 +270,7 @@ internal class AttentionTracker(
     private fun holderChanged(next: String?, nowMs: Long) {
         lastSwitchAtMs = nowMs
         manual = false
+        byClaim = false
         protectUntilMs = Long.MIN_VALUE
         if (next == null) lostAtMs = null
     }
