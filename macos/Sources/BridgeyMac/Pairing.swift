@@ -2815,6 +2815,15 @@ final class PairingCoordinator: ObservableObject {
         lifecycleObservers.append(DistributedNotificationCenter.default().addObserver(
             forName: Notification.Name("com.apple.screenIsLocked"), object: nil, queue: .main
         ) { [weak self] _ in MainActor.assumeIsolated { self?.qrInvalidate(.screenLocked) } })
+        // Fast user switching: another user's session takes the console, which counts as a lock.
+        lifecycleObservers.append(workspace.addObserver(
+            forName: NSWorkspace.sessionDidResignActiveNotification, object: nil, queue: .main
+        ) { [weak self] _ in
+            MainActor.assumeIsolated {
+                self?.diagnostics.record(category: "power", event: "session", outcome: "resigned")
+                self?.qrInvalidate(.screenLocked)
+            }
+        })
     }
 
     static let maxIncomingUnidentified = 16
