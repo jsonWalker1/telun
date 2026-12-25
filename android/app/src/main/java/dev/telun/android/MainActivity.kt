@@ -125,6 +125,7 @@ class MainActivity : ComponentActivity() {
     private var nearbyDevicesAsked = false
     private var sharedContent by mutableStateOf<SharedContent?>(null)
     private var showOnboarding by mutableStateOf(false)
+    private var showBackgroundExplainer by mutableStateOf(false)
     private val notificationPermissionLauncher = registerForActivityResult(ActivityResultContracts.RequestPermission()) {
         refreshPermissionState()
     }
@@ -195,7 +196,12 @@ class MainActivity : ComponentActivity() {
                     appNotificationsEnabled = appNotificationsEnabled,
                     notificationAccessEnabled = notificationAccessEnabled,
                     backgroundUnrestricted = backgroundUnrestricted,
-                    onAllowBackground = { BackgroundRunning.request(this) },
+                    showBackgroundExplainer = showBackgroundExplainer,
+                    onAllowBackground = { showBackgroundExplainer = true },
+                    onBackgroundExplainerResult = { allow ->
+                        showBackgroundExplainer = false
+                        if (allow) BackgroundRunning.request(this)
+                    },
                     nearbyDevicesMissing = nearbyDevicesMissing,
                     onAllowNearbyDevices = ::requestNearbyDevices,
                     onTurnOff = {
@@ -317,7 +323,9 @@ class MainActivity : ComponentActivity() {
         }
         // Ask once, after the first Mac is paired: without the exemption Samsung's Freecess may
         // freeze Telun in the background whenever its foreground service is not running.
-        if (::pairing.isInitialized && pairing.trustedDevices.value.isNotEmpty()) BackgroundRunning.askOnce(this)
+        if (::pairing.isInitialized && pairing.trustedDevices.value.isNotEmpty() && BackgroundRunning.shouldAskOnce(this)) {
+            showBackgroundExplainer = true
+        }
         if (
             ::telunSettings.isInitialized && telunSettings.state.value.directCallsEnabled &&
             !hasCallIntegrationPermissions()
@@ -542,7 +550,9 @@ private fun TelunApp(
     appNotificationsEnabled: Boolean,
     notificationAccessEnabled: Boolean,
     backgroundUnrestricted: Boolean,
+    showBackgroundExplainer: Boolean,
     onAllowBackground: () -> Unit,
+    onBackgroundExplainerResult: (allow: Boolean) -> Unit,
     nearbyDevicesMissing: Boolean,
     onAllowNearbyDevices: () -> Unit,
     onTurnOff: () -> Unit,
@@ -785,6 +795,23 @@ private fun TelunApp(
             },
             confirmButton = { Button(onClick = { onPhoneAppsAnswer(true) }) { Text("Allow") } },
             dismissButton = { TextButton(onClick = { onPhoneAppsAnswer(false) }) { Text("Not now") } },
+        )
+    }
+
+    if (showBackgroundExplainer) {
+        AlertDialog(
+            onDismissRequest = { onBackgroundExplainerResult(false) },
+            title = { Text("Keep ${ProductName.DISPLAY} connected in the background?") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text("${ProductName.DISPLAY} stays connected to your Mac in the background, so notifications, the clipboard, files and calls arrive right away.")
+                    Text("Android can pause apps it thinks are idle; Samsung's \"Sleeping apps\" does it most. Without this permission the connection may drop or arrive late, and ${ProductName.DISPLAY} may not work reliably when the screen is off.")
+                    Text("If you allow it, ${ProductName.DISPLAY} is not limited by battery optimisation. That can use a little more battery. You can change it any time in Settings \u2192 Apps \u2192 ${ProductName.DISPLAY} \u2192 Battery.")
+                    Text("It is your decision: ${ProductName.DISPLAY} also works without it, just less reliably.")
+                }
+            },
+            confirmButton = { Button(onClick = { onBackgroundExplainerResult(true) }) { Text("Allow") } },
+            dismissButton = { TextButton(onClick = { onBackgroundExplainerResult(false) }) { Text("Not now") } },
         )
     }
 
