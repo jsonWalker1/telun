@@ -196,7 +196,8 @@ class TelunSettings internal constructor(private val preferences: SharedPreferen
     @Synchronized // S4: never races removeDevice into keeping a grant
     fun setPhoneAppsMac(deviceId: String, allowed: Boolean) {
         val macs = mutableState.value.phoneAppsMacs.let { if (allowed) it + deviceId else it - deviceId }
-        preferences.edit().putStringSet(KEY_PHONE_APPS_MACS, macs).apply()
+        // The old global switch is gone for good: a stale "off" must not hide a grant made now.
+        preferences.edit().putStringSet(KEY_PHONE_APPS_MACS, macs).remove(KEY_PHONE_APPS_ENABLED).apply()
         mutableState.value = mutableState.value.copy(phoneAppsMacs = macs)
     }
 
@@ -271,7 +272,8 @@ class TelunSettings internal constructor(private val preferences: SharedPreferen
     fun migratePhoneAppsMacs(trustedDeviceIds: Set<String>) {
         if (preferences.contains(KEY_PHONE_APPS_MACS)) return
         val macs = phoneAppsMacsAfterUpdate(preferences.getBoolean(KEY_PHONE_APPS_ENABLED, false), mutableState.value.directCallDeviceId, trustedDeviceIds)
-        preferences.edit().putStringSet(KEY_PHONE_APPS_MACS, macs).apply()
+        // The old global switch is gone for good: a stale "off" must not hide a grant made now.
+        preferences.edit().putStringSet(KEY_PHONE_APPS_MACS, macs).remove(KEY_PHONE_APPS_ENABLED).apply()
         mutableState.value = mutableState.value.copy(phoneAppsMacs = macs)
     }
 

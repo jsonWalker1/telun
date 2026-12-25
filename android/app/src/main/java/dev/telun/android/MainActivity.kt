@@ -212,7 +212,7 @@ class MainActivity : ComponentActivity() {
                     onPhoneAppsRevoke = pairing::revokePhoneApps,
                     phoneAppsPending = pairing.phoneAppsRequests.pending.collectAsState().value,
                     phoneAppsAskingFrom = phoneAppsAsking,
-                    phoneAppsAskingName = phoneAppsAsking?.let { id -> pairing.trustedDevices.value.firstOrNull { it.id == id }?.name },
+                    phoneAppsAskingName = phoneAppsAsking?.let { id -> pairing.trustedDevices.value.firstOrNull { it.id == id }?.let { "${it.name} (${id.take(4)})" } },
                     onPhoneAppsAnswer = { allow ->
                         val id = phoneAppsAsking
                         phoneAppsAsking = null
@@ -309,7 +309,8 @@ class MainActivity : ComponentActivity() {
         backgroundUnrestricted = BackgroundRunning.isUnrestricted(this)
         // A Mac asked to use Phone & Messages (also the fallback when the notification was blocked or missed).
         if (::pairing.isInitialized && phoneAppsAsking == null) {
-            phoneAppsAsking = pairing.phoneAppsRequests.pending.value.keys.firstOrNull { pairing.phoneAppsRequests.isPending(it) }
+            val trusted = pairing.trustedDevices.value.map { it.id }.toSet()
+            phoneAppsAsking = pairing.phoneAppsRequests.pending.value.keys.firstOrNull { it in trusted && pairing.phoneAppsRequests.isPending(it) }
         }
         if (::pairing.isInitialized) {
             pairing.blePermissionsChanged()
@@ -776,7 +777,7 @@ private fun TelunApp(
         val mac = phoneAppsAskingName ?: "A Mac"
         AlertDialog(
             onDismissRequest = { onPhoneAppsAnswer(false) },
-            title = { Text(PhoneAppsRequestNotification.title(mac)) },
+            title = { Text("$mac wants to use Phone & Messages") },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Text("If you allow it, $mac can see this phone's contacts, recent calls and texts, and send texts through it.")
