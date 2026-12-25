@@ -141,8 +141,12 @@ final class TelunSettings: ObservableObject {
     @Published private(set) var webcamLens: String
     /// Labs (2026-11-23): the Webcam button in the notch and panel. Off.
     @Published private(set) var webcamEnabled: Bool
-    /// Labs (2026-11-23): the phone's Phone and Messages apps in their own windows.
-    @Published private(set) var phoneAppsEnabled: Bool
+    /// Labs: the phones that said yes to Phone & Messages on this Mac (their user allowed it on the phone).
+    /// There is no global switch: it is on exactly while a phone is in this set.
+    @Published private(set) var phoneAppsPhones: Set<String>
+    /// A request this Mac sent that the phone has not granted: waiting, declined, ... (not stored).
+    @Published private(set) var phoneAppsRequests: [String: PhoneAppsRequestStatus] = [:]
+    var phoneAppsEnabled: Bool { !phoneAppsPhones.isEmpty }
     /// The Screen button (the phone's screen in a window on this Mac) and that window. On; a choice of this Mac only.
     @Published private(set) var screenShareEnabled: Bool
     @Published private(set) var webcamQuality: String
@@ -189,7 +193,7 @@ final class TelunSettings: ObservableObject {
         groupReceivedFiles = storedDefaults.object(forKey: "settings.files.groupReceived") as? Bool ?? true
         webcamLens = storedDefaults.string(forKey: "settings.webcam.lens") ?? "1×"
         webcamEnabled = storedDefaults.bool(forKey: "settings.labs.webcam")
-        phoneAppsEnabled = storedDefaults.bool(forKey: "settings.labs.phoneApps")
+        phoneAppsPhones = Set(storedDefaults.stringArray(forKey: "settings.labs.phoneApps.phones") ?? [])
         screenShareEnabled = storedDefaults.object(forKey: "settings.screenShare.enabled") as? Bool ?? true
         webcamQuality = storedDefaults.string(forKey: "settings.webcam.quality") ?? "1080p"
         suggestWorkingFile = storedDefaults.object(forKey: "settings.files.suggestWorking") as? Bool ?? true
@@ -270,9 +274,16 @@ final class TelunSettings: ObservableObject {
         suggestWorkingFile = suggest
     }
 
-    func setPhoneAppsEnabled(_ enabled: Bool) {
-        defaults.set(enabled, forKey: "settings.labs.phoneApps")
-        phoneAppsEnabled = enabled
+    func setPhoneAppsGranted(_ deviceID: String, _ granted: Bool) {
+        var phones = phoneAppsPhones
+        if granted { phones.insert(deviceID) } else { phones.remove(deviceID) }
+        phoneAppsPhones = phones
+        defaults.set(phones.sorted(), forKey: "settings.labs.phoneApps.phones")
+        if granted { phoneAppsRequests[deviceID] = nil }
+    }
+
+    func setPhoneAppsRequest(_ deviceID: String, _ status: PhoneAppsRequestStatus?) {
+        phoneAppsRequests[deviceID] = status
     }
 
     func setScreenShareEnabled(_ enabled: Bool) {
@@ -368,6 +379,8 @@ final class TelunSettings: ObservableObject {
             if MacTrustRegistry.sameDevice(String(id), deviceID) { defaults.removeObject(forKey: key) }
         }
         deviceFeatures = deviceFeatures.filter { !MacTrustRegistry.sameDevice($0.key, deviceID) }
+        if let id = phoneAppsPhones.first(where: { MacTrustRegistry.sameDevice($0, deviceID) }) { setPhoneAppsGranted(id, false) }
+        phoneAppsRequests = phoneAppsRequests.filter { !MacTrustRegistry.sameDevice($0.key, deviceID) }
         if let preferred = preferredDeviceID, MacTrustRegistry.sameDevice(preferred, deviceID) { setPreferredDevice(nil) }
     }
 
@@ -488,4 +501,13 @@ final class TelunSettings: ObservableObject {
     func refreshLoginItemStatus() {
         launchAtLogin = SMAppService.mainApp.status == .enabled
     }
+}
+
+/// Where a request to use Phone & Messages with a phone stands, until the phone says yes (then the phone is in
+/// `phoneAppsPhones`).
+enum PhoneAppsRequestStatus: Equatable {
+    case waiting(since: Date)
+    case declined
+    case permissionNeeded
+    case unreachable
 }

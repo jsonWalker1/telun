@@ -131,6 +131,7 @@ class PairingCoordinator(
     private val settings: TelunSettings,
 ) {
     private val appContext = context.applicationContext
+    internal val phoneAppsRequests = PhoneAppsRequests(appContext.getSharedPreferences(PhoneAppsRequests.PREFS, Context.MODE_PRIVATE))
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     // TELUN NOTIFICATION++ RECONCILIATION: notification messages are sent strictly in the order
     // they were issued (a plain Dispatchers.IO launch per message can reorder them). A
@@ -227,6 +228,13 @@ class PairingCoordinator(
         features.register("phone.request", "sms.send", maxBytes = 16_384, anyPeer = true, handle = ::receivePhoneAppsMessage)
         // MMS from the Mac: the header, then the attachment in pieces (base64), over the session only.
         features.register("mms.send", "mms.chunk", maxBytes = 48_000, anyPeer = true, handle = ::receivePhoneAppsMessage)
+        // A Mac asks to use Phone & Messages: only ever a request; the user decides on this phone.
+        features.register("phone.enable", maxBytes = 1_024, anyPeer = true, handle = ::receivePhoneEnable)
+        // The Mac turned it off for this phone: the grant ends here too (taking access away needs no consent).
+        features.register("phone.disable", maxBytes = 1_024, anyPeer = true) { inbound ->
+            if (inbound.sender in settings.state.value.phoneAppsMacs) revokePhoneApps(inbound.sender)
+            phoneAppsRequests.clear(inbound.sender)
+        }
         registerDeviceAddressedRoutes()
     }
 
@@ -436,6 +444,51 @@ class PairingCoordinator(
         // to it and dropped once that Mac's session ends or its grant goes (QA D1).
         val session = (inbound.session as? RouterSession)?.current ?: return
         handlePhoneApps(PhoneAppsOrigin.OverSession(session, inbound.sender), inbound.kind, inbound.payload)
+    }
+
+    /** Mac -> phone `phone.enable`: records the request and tells the user; enables nothing by itself. */
+    private fun receivePhoneEnable(inbound: FeatureRouter.Inbound) {
+        val session = (inbound.session as? RouterSession)?.current ?: return
+        val deviceId = inbound.sender
+        val mac = registry.device(deviceId) ?: return // only a paired Mac
+        if (phoneAppsAllowed(deviceId) && phoneApps.hasPermissions()) {
+            // Already on: just tell the Mac so its status is right.
+            sendPhoneApps(PhoneAppsOrigin.OverSession(session, deviceId), "phone.enable.result", JSONObject().put("version", 1).put("state", "granted"))
+            return
+        }
+        if (phoneAppsRequests.offer(deviceId)) {
+            diagnostics.record("phone_apps", "enable_requested", outcome = "asked", peer = deviceId)
+            PhoneAppsRequestNotification.show(appContext, mac.name, deviceId)
+        }
+    }
+
+    /** The user's answer to a request, or a change made on this phone, goes back to that Mac. */
+    private fun answerPhoneEnable(deviceId: String, state: String) {
+        val session = peers.connectedSession(deviceId) ?: return
+        val body = JSONObject().put("version", 1).put("state", state)
+        if (state != "granted") body.put("error", state)
+        sendPhoneApps(PhoneAppsOrigin.OverSession(session, deviceId), "phone.enable.result", body)
+    }
+
+    /** Allow on this phone (the permissions are granted by now): this Mac may use Phone & Messages. */
+    internal fun allowPhoneApps(deviceId: String) {
+        phoneAppsRequests.clear(deviceId)
+        PhoneAppsRequestNotification.cancel(appContext)
+        settings.setPhoneAppsMac(deviceId, true)
+        answerPhoneEnable(deviceId, "granted")
+    }
+
+    /** "Not now", or the system permission was refused: nothing is enabled and the Mac is told. */
+    internal fun declinePhoneApps(deviceId: String, permissionRefused: Boolean) {
+        phoneAppsRequests.clear(deviceId)
+        PhoneAppsRequestNotification.cancel(appContext)
+        answerPhoneEnable(deviceId, if (permissionRefused) "permission" else "declined")
+    }
+
+    /** Turn off, from this phone's list: the grant ends and the Mac sees "off". */
+    internal fun revokePhoneApps(deviceId: String) {
+        settings.setPhoneAppsMac(deviceId, false)
+        answerPhoneEnable(deviceId, "off")
     }
 
     /** S2: still on and still allowed, checked again for every answer that goes out. */

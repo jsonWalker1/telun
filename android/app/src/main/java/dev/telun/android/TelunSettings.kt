@@ -64,8 +64,6 @@ data class TelunSettingsState(
     val cameraRingEnabled: Boolean = false,
     /** Labs (2026-11-23): the phone as the Mac's webcam; off, the Mac's requests are ignored. */
     val webcamEnabled: Boolean = false,
-    /** Labs (2026-11-23): this phone's Phone and Messages apps on the Mac; needs contacts, call log and SMS. */
-    val phoneAppsEnabled: Boolean = false,
     /** Review 2026-11-24 (P1): the Macs Phone & Messages serves; a Mac paired later has no access. */
     val phoneAppsMacs: Set<String> = emptySet(),
     /** User 2026-11-23: a folder from a Mac stops at this size; 0 = no limit. */
@@ -87,7 +85,10 @@ data class TelunSettingsState(
     val directCallDeviceId: String? = null,
     /** BLE transport: the authenticated BLE link behind the BLE control plane. On by default. */
     val bleTransportEnabled: Boolean = true,
-)
+) {
+    /** Phone & Messages is on exactly while a Mac is allowed (one switch per Mac, no global one). */
+    val phoneAppsEnabled: Boolean get() = phoneAppsMacs.isNotEmpty()
+}
 
 internal fun effectiveFeatureEnabled(
     globalEnabled: Boolean,
@@ -192,11 +193,6 @@ class TelunSettings internal constructor(private val preferences: SharedPreferen
         mutableState.value = mutableState.value.copy(webcamEnabled = enabled)
     }
 
-    fun setPhoneAppsEnabled(enabled: Boolean) {
-        preferences.edit().putBoolean(KEY_PHONE_APPS_ENABLED, enabled).apply()
-        mutableState.value = mutableState.value.copy(phoneAppsEnabled = enabled)
-    }
-
     @Synchronized // S4: never races removeDevice into keeping a grant
     fun setPhoneAppsMac(deviceId: String, allowed: Boolean) {
         val macs = mutableState.value.phoneAppsMacs.let { if (allowed) it + deviceId else it - deviceId }
@@ -274,7 +270,7 @@ class TelunSettings internal constructor(private val preferences: SharedPreferen
     @Synchronized
     fun migratePhoneAppsMacs(trustedDeviceIds: Set<String>) {
         if (preferences.contains(KEY_PHONE_APPS_MACS)) return
-        val macs = phoneAppsMacsAfterUpdate(mutableState.value.phoneAppsEnabled, mutableState.value.directCallDeviceId, trustedDeviceIds)
+        val macs = phoneAppsMacsAfterUpdate(preferences.getBoolean(KEY_PHONE_APPS_ENABLED, false), mutableState.value.directCallDeviceId, trustedDeviceIds)
         preferences.edit().putStringSet(KEY_PHONE_APPS_MACS, macs).apply()
         mutableState.value = mutableState.value.copy(phoneAppsMacs = macs)
     }
@@ -423,8 +419,10 @@ class TelunSettings internal constructor(private val preferences: SharedPreferen
             filesApp = preferences.getString(KEY_FILES_APP, FilesApp.AUTO) ?: FilesApp.AUTO,
             cameraRingEnabled = preferences.getBoolean(KEY_CAMERA_RING_ENABLED, false),
             webcamEnabled = preferences.getBoolean(KEY_WEBCAM_ENABLED, false),
-            phoneAppsEnabled = preferences.getBoolean(KEY_PHONE_APPS_ENABLED, false),
-            phoneAppsMacs = preferences.getStringSet(KEY_PHONE_APPS_MACS, emptySet()).orEmpty().toSet(),
+            // One-switch model (2026-12-25): "on" is "a Mac is allowed". The old global switch, if the user had it
+            // off, still means nobody is served.
+            phoneAppsMacs = if (preferences.contains(KEY_PHONE_APPS_ENABLED) && !preferences.getBoolean(KEY_PHONE_APPS_ENABLED, false)) emptySet()
+                else preferences.getStringSet(KEY_PHONE_APPS_MACS, emptySet()).orEmpty().toSet(),
             folderLimitGb = preferences.getInt(KEY_FOLDER_LIMIT_GB, DEFAULT_FOLDER_LIMIT_GB)
                 .takeIf { it in FOLDER_LIMIT_CHOICES_GB } ?: DEFAULT_FOLDER_LIMIT_GB,
             autoPocketDetectionEnabled = preferences.getBoolean(KEY_AUTO_POCKET_DETECTION_ENABLED, false),

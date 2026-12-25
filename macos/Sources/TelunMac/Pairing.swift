@@ -2405,7 +2405,7 @@ final class PairingCoordinator: ObservableObject {
             return self.peers.connectedSession(for: phone) != nil && !self.sessionSuspect.contains(phone)
         }
         phoneApps.windowsVisible = { [weak self] in self?.phoneAppsWindowsStorage?.anyVisible ?? false }
-        let choices = phoneAppsChoices()
+        let choices = phoneAppsChoices().filter { settings.phoneAppsPhones.contains($0.deviceID) }
         let known = Set(choices.map(\.deviceID))
         let reachable = Set(choices.filter(\.connected).map(\.deviceID))
         // TLN-0019: the phone shown last wins only while it can answer; else the windows opened on
@@ -2430,7 +2430,7 @@ final class PairingCoordinator: ObservableObject {
             NSApp.activate(ignoringOtherApps: true)
             let alert = NSAlert()
             alert.messageText = "Phone & Messages is off"
-            alert.informativeText = "Turn it on in Telun Settings ▸ Labs on this Mac, and in Telun ▸ Settings ▸ Labs on your phone."
+            alert.informativeText = "Turn it on in Telun Settings ▸ Labs on this Mac. Your phone asks you to allow it."
             _ = NotchModal.runAlert(alert)
             return
         }
@@ -2444,6 +2444,53 @@ final class PairingCoordinator: ObservableObject {
     func phoneAppsTurnedOff() {
         phoneAppsWindowsStorage?.closeAll()
         phoneApps.reset()
+    }
+
+    /// Settings ▸ Labs: ask this phone to let this Mac use Phone & Messages. The phone shows a notification and its
+    /// user decides; nothing is on until its answer (`phone.enable.result`) says so.
+    func requestPhoneApps(_ deviceID: String) {
+        guard let data = try? JSONSerialization.data(withJSONObject: ["version": 1]) else { return }
+        guard send(to: deviceID, kind: "phone.enable", payload: data, deliveryClass: .sessionOnly) else {
+            settings.setPhoneAppsRequest(deviceID, .unreachable)
+            return
+        }
+        let since = Date()
+        settings.setPhoneAppsRequest(deviceID, .waiting(since: since))
+        // An unanswered request ends by itself (the phone drops it after the same time).
+        DispatchQueue.main.asyncAfter(deadline: .now() + 15 * 60) { [weak self] in
+            guard let self, case .waiting(let started)? = self.settings.phoneAppsRequests[deviceID], started == since else { return }
+            self.settings.setPhoneAppsRequest(deviceID, nil)
+        }
+    }
+
+    /// Settings ▸ Labs: turn Phone & Messages off for this phone; the phone is told and ends the grant.
+    func disablePhoneApps(_ deviceID: String) {
+        settings.setPhoneAppsRequest(deviceID, nil)
+        settings.setPhoneAppsGranted(deviceID, false)
+        if let data = try? JSONSerialization.data(withJSONObject: ["version": 1]) {
+            _ = send(to: deviceID, kind: "phone.disable", payload: data, deliveryClass: .sessionOnly)
+        }
+        if phoneApps.boundPhone == deviceID || !settings.phoneAppsEnabled { phoneAppsTurnedOff() }
+    }
+
+    /// `phone.enable.result` from the phone that was asked: granted, declined, permission missing, or turned off there.
+    private func receivePhoneEnableResult(_ message: PairingMessage, current: Session) {
+        guard message.sessionId == current.id, let deviceID = peers.connectedDeviceID(of: current),
+              let id = message.messageId, let data = openPayload(message, id: id, in: current), data.count <= 1_024,
+              let body = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let state = body["state"] as? String else { return }
+        let waiting: Bool = { if case .waiting? = settings.phoneAppsRequests[deviceID] { return true } else { return false } }()
+        diagnostics.record(category: "phone_apps", event: "enable_result", outcome: state, peer: deviceID)
+        switch state {
+        case "granted": settings.setPhoneAppsGranted(deviceID, true)
+        case "off":
+            settings.setPhoneAppsGranted(deviceID, false)
+            settings.setPhoneAppsRequest(deviceID, nil)
+            if !settings.phoneAppsEnabled { phoneAppsTurnedOff() }
+        case "declined" where waiting: settings.setPhoneAppsRequest(deviceID, .declined)
+        case "permission" where waiting: settings.setPhoneAppsRequest(deviceID, .permissionNeeded)
+        default: break
+        }
     }
 
     /// `phone.page`, `phone.changed`, `sms.sent`: only from the phone the windows show.
@@ -3901,6 +3948,8 @@ final class PairingCoordinator: ObservableObject {
         // PROD-16 (security review S1): the phone the windows show answers on its own session,
         // routed or not; receivePhoneApps accepts only that phone.
         "phone.page", "phone.changed", "sms.sent", "phone.media",
+        // One switch (2026-12-25): the phone's answer to "use Phone & Messages with this phone".
+        "phone.enable.result",
         // User 2026-11-25: the answer to the Phone window's call, from the phone it called on.
         "calls.started", "calls.confirmation_required", "calls.rejected",
         // MD-6: file transfers belong to the peer that sends or receives them.
@@ -4157,6 +4206,8 @@ final class PairingCoordinator: ObservableObject {
                 receiveWebcamState(message, current: current)
             case "phone.page", "phone.changed", "sms.sent", "phone.media":
                 receivePhoneApps(message, current: current)
+            case "phone.enable.result":
+                receivePhoneEnableResult(message, current: current)
             case "screenshare.remoteStartResult":
                 NSLog("REMOTE_START result from Android: %@", message.status ?? "unknown")
             case "video.offer", "video.accept", "video.reject", "video.stop",

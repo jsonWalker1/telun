@@ -65,6 +65,7 @@ import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -127,8 +128,12 @@ class MainActivity : ComponentActivity() {
     private val notificationPermissionLauncher = registerForActivityResult(ActivityResultContracts.RequestPermission()) {
         refreshPermissionState()
     }
+    private var phoneAppsAsking by mutableStateOf<String?>(null)
+    private var phoneAppsPermissionFor: String? = null
     private val phoneAppsPermissionLauncher = registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
-        telunSettings.setPhoneAppsEnabled(PhoneAppsData(this).hasPermissions())
+        val mac = phoneAppsPermissionFor ?: return@registerForActivityResult
+        phoneAppsPermissionFor = null
+        if (PhoneAppsData(this).hasPermissions()) pairing.allowPhoneApps(mac) else pairing.declinePhoneApps(mac, permissionRefused = true)
     }
     private val callPermissionLauncher = registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
         telunSettings.setDirectCallsEnabled(hasCallIntegrationPermissions())
@@ -204,6 +209,15 @@ class MainActivity : ComponentActivity() {
                     },
                     onRequestDirectCalls = ::requestDirectCalls,
                     onRequestPhoneApps = ::requestPhoneApps,
+                    onPhoneAppsRevoke = pairing::revokePhoneApps,
+                    phoneAppsPending = pairing.phoneAppsRequests.pending.collectAsState().value,
+                    phoneAppsAskingFrom = phoneAppsAsking,
+                    phoneAppsAskingName = phoneAppsAsking?.let { id -> pairing.trustedDevices.value.firstOrNull { it.id == id }?.name },
+                    onPhoneAppsAnswer = { allow ->
+                        val id = phoneAppsAsking
+                        phoneAppsAsking = null
+                        if (id != null) { if (allow) requestPhoneApps(id) else pairing.declinePhoneApps(id, permissionRefused = false) }
+                    },
                     mediaPermissionGranted = mediaPermissionGranted,
                     onRequestPhotoSync = ::requestPhotoSync,
                     onRequestScreenShare = ::requestScreenShare,
@@ -293,6 +307,10 @@ class MainActivity : ComponentActivity() {
         mediaPermissionGranted = hasMediaIntegrationPermissions()
         kvmAccessibilityEnabled = TelunAccessibilityService.isEnabled(this)
         backgroundUnrestricted = BackgroundRunning.isUnrestricted(this)
+        // A Mac asked to use Phone & Messages (also the fallback when the notification was blocked or missed).
+        if (::pairing.isInitialized && phoneAppsAsking == null) {
+            phoneAppsAsking = pairing.phoneAppsRequests.pending.value.keys.firstOrNull { pairing.phoneAppsRequests.isPending(it) }
+        }
         if (::pairing.isInitialized) {
             pairing.blePermissionsChanged()
             nearbyDevicesMissing = pairing.bleNeedsNearbyDevices()
@@ -342,9 +360,12 @@ class MainActivity : ComponentActivity() {
     }
 
     /** Labs: Phone & Messages on the Mac turns on only with contacts, call log and SMS granted. */
-    private fun requestPhoneApps() {
-        if (PhoneAppsData(this).hasPermissions()) telunSettings.setPhoneAppsEnabled(true)
-        else phoneAppsPermissionLauncher.launch(PhoneAppsData.PERMISSIONS)
+    private fun requestPhoneApps(macId: String) {
+        if (PhoneAppsData(this).hasPermissions()) pairing.allowPhoneApps(macId)
+        else {
+            phoneAppsPermissionFor = macId
+            phoneAppsPermissionLauncher.launch(PhoneAppsData.PERMISSIONS)
+        }
     }
 
     private fun requestDirectCalls() {
@@ -529,7 +550,12 @@ private fun TelunApp(
     onOpenAppNotificationSettings: () -> Unit,
     onOpenNotificationAccessSettings: () -> Unit,
     onRequestDirectCalls: () -> Unit,
-    onRequestPhoneApps: () -> Unit,
+    onRequestPhoneApps: (String) -> Unit,
+    onPhoneAppsRevoke: (String) -> Unit,
+    phoneAppsPending: Map<String, Long>,
+    phoneAppsAskingFrom: String?,
+    phoneAppsAskingName: String?,
+    onPhoneAppsAnswer: (allow: Boolean) -> Unit,
     mediaPermissionGranted: Boolean,
     onRequestPhotoSync: () -> Unit,
     onRequestScreenShare: () -> Unit,
@@ -685,8 +711,8 @@ private fun TelunApp(
                 onFolderLimitChanged = settings::setFolderLimitGb,
                 onCameraRingChanged = settings::setCameraRingEnabled,
                 onWebcamChanged = settings::setWebcamEnabled,
-                onPhoneAppsChanged = { enabled -> if (enabled) onRequestPhoneApps() else settings.setPhoneAppsEnabled(false) },
-                onPhoneAppsMacChanged = settings::setPhoneAppsMac,
+                phoneAppsPending = phoneAppsPending,
+                onPhoneAppsMacChanged = { id, on -> if (on) onRequestPhoneApps(id) else onPhoneAppsRevoke(id) },
                 onOpenKvmAccessibilitySettings = onOpenKvmAccessibilitySettings,
                 kvmAccessibilityEnabled = kvmAccessibilityEnabled,
                 onForget = actions::forget,
@@ -744,6 +770,22 @@ private fun TelunApp(
             )
         }
       }
+    }
+
+    if (phoneAppsAskingFrom != null) {
+        val mac = phoneAppsAskingName ?: "A Mac"
+        AlertDialog(
+            onDismissRequest = { onPhoneAppsAnswer(false) },
+            title = { Text(PhoneAppsRequestNotification.title(mac)) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text("If you allow it, $mac can see this phone's contacts, recent calls and texts, and send texts through it.")
+                    Text("Android will ask for access to contacts, the call log and texts. You can turn it off any time under Settings \u2192 Phone & Messages.")
+                }
+            },
+            confirmButton = { Button(onClick = { onPhoneAppsAnswer(true) }) { Text("Allow") } },
+            dismissButton = { TextButton(onClick = { onPhoneAppsAnswer(false) }) { Text("Not now") } },
+        )
     }
 
     if (showOnboarding) {
@@ -1004,7 +1046,7 @@ private fun SettingsScreen(
     onFolderLimitChanged: (Int) -> Unit,
     onCameraRingChanged: (Boolean) -> Unit,
     onWebcamChanged: (Boolean) -> Unit,
-    onPhoneAppsChanged: (Boolean) -> Unit,
+    phoneAppsPending: Map<String, Long>,
     onPhoneAppsMacChanged: (String, Boolean) -> Unit,
     onOpenKvmAccessibilitySettings: () -> Unit,
     kvmAccessibilityEnabled: Boolean,
@@ -1321,31 +1363,25 @@ private fun SettingsScreen(
                 }
                 item { SettingsHeader("Phone & Messages") }
                 item {
-                    // Review 2026-11-24 (P1, ux): the Macs this phone serves are chosen; one paired Mac is
-                    // allowed with the switch, several ask which (none ticked in advance).
-                    var choosing by remember { mutableStateOf(false) }
-                    SettingsSwitch("Phone & Messages on Mac · Labs",
-                                   "Lets the Macs you choose show this phone's contacts, recent calls and texts, and send texts through it. Needs access to contacts, call log and SMS. Chats (RCS) are not shown.",
-                                   state.phoneAppsEnabled, true) { enabled ->
-                        val macs = pairedDevices.map { it.id }.toSet()
-                        when {
-                            !enabled -> onPhoneAppsChanged(false)
-                            macs.size == 1 && state.phoneAppsMacs.isEmpty() -> { onPhoneAppsMacChanged(macs.first(), true); onPhoneAppsChanged(true) }
-                            macs.size > 1 && state.phoneAppsMacs.none { it in macs } -> choosing = true
-                            else -> onPhoneAppsChanged(true)
-                        }
-                    }
-                    if (choosing) PhoneAppsMacsDialog(pairedDevices, onDismiss = { choosing = false }) { chosen ->
-                        choosing = false
-                        chosen.forEach { onPhoneAppsMacChanged(it, true) }
-                        onPhoneAppsChanged(true)
-                    }
+                    SettingsNote(
+                        "Phone & Messages on a Mac · Labs",
+                        "A Mac you switch on can show this phone's contacts, recent calls and texts, and send texts through it. " +
+                            "You can also turn it on from the Mac: it asks here and you decide. Needs access to contacts, call log and texts.",
+                    )
                 }
-                if (state.phoneAppsEnabled) pairedDevices.forEach { mac ->
+                pairedDevices.forEach { mac ->
                     item(key = "phoneApps.${mac.id}") {
                         val allowed = mac.id in state.phoneAppsMacs
-                        SettingsSwitch(mac.name, if (allowed) "Can see contacts, calls and texts, and send texts" else "No access",
-                                       allowed, true, indent = true) { onPhoneAppsMacChanged(mac.id, it) }
+                        val asking = mac.id in phoneAppsPending
+                        SettingsSwitch(
+                            mac.name,
+                            when {
+                                allowed -> "On: can see contacts, calls and texts, and send texts"
+                                asking -> "Asked to use it: tap to decide"
+                                else -> "Off"
+                            },
+                            allowed || asking, true,
+                        ) { onPhoneAppsMacChanged(mac.id, it) }
                     }
                 }
                 item { SettingsHeader("Screen") }

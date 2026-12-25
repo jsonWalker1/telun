@@ -1379,20 +1379,44 @@ private struct SettingsView: View {
 
     // MARK: Labs
 
+    /// One row per paired phone: the switch asks the phone; the line under it says where the request stands.
+    private func phoneAppsRow(_ phone: PairedDevice) -> some View {
+        let granted = settings.phoneAppsPhones.contains(phone.id)
+        let request = settings.phoneAppsRequests[phone.id]
+        let waiting: Bool = { if case .waiting? = request { return true } else { return false } }()
+        let caption: String = {
+            if granted { return "On" }
+            switch request {
+            case .waiting?: return "Waiting for your OK on \(phone.name)… Tap the notification there."
+            case .declined?: return "\(phone.name) said no. Turn on to ask again."
+            case .permissionNeeded?: return "\(phone.name) needs access to contacts, call log and texts. Open Telun on the phone."
+            case .unreachable?: return "\(phone.name) is not connected. Connect it and try again."
+            case nil: return "Off"
+            }
+        }()
+        return Toggle(isOn: Binding(
+            get: { granted || waiting },
+            set: { on in if on { actions.requestPhoneApps(phone.id) } else { actions.disablePhoneApps(phone.id) } }
+        )) {
+            VStack(alignment: .leading, spacing: 1) {
+                Text(phone.name)
+                Text(caption).font(.caption).foregroundStyle(.secondary)
+            }
+        }
+    }
+
     @ViewBuilder private var labs: some View {
         Section {
             Text("Early features. They may change or go away.").font(.caption).foregroundStyle(.secondary)
         }
         Section("Phone & Messages") {
-            Toggle(isOn: Binding(get: { settings.phoneAppsEnabled }, set: { enabled in
-                settings.setPhoneAppsEnabled(enabled)
-                if !enabled { actions.phoneAppsTurnedOff() }
-            })) {
-                VStack(alignment: .leading, spacing: 1) {
-                    Text("Phone & Messages · Labs")
-                    Text("Your phone's Phone and Messages apps on this Mac: keypad, recent calls, contacts and texts (SMS and MMS). Calls start on your phone; tap Call there. Chats (RCS) are not shown. Meetings come from Calendar on this Mac. On the phone, turn it on in Labs and allow this Mac. Nothing is stored on this Mac.")
-                        .font(.caption).foregroundStyle(.secondary)
-                }
+            Text("Your phone's Phone and Messages apps on this Mac: keypad, recent calls, contacts and texts (SMS and MMS). Calls start on your phone; tap Call there. Chats (RCS) are not shown. Turning it on here asks your phone: you allow it there, once, with one tap.")
+                .font(.caption).foregroundStyle(.secondary)
+            ForEach(state.pairedDevices.filter { !$0.isMacPin }) { phone in
+                phoneAppsRow(phone)
+            }
+            if state.pairedDevices.allSatisfy({ $0.isMacPin }) {
+                Text("Pair a phone first.").font(.caption).foregroundStyle(.secondary)
             }
             if settings.phoneAppsEnabled {
                 LabeledContent {

@@ -559,6 +559,15 @@ not follow the route. macOS sends to, and accepts from, only the phone its windo
 (chosen on purpose: a device card, the toolbar's Phone menu with two or more phones, else
 the first reachable one), never the routed phone.
 
+- `phone.enable` (macOS → Android, session only, 1 KiB): `{"version":1}`. The Mac asks to use Phone & Messages with this
+  phone. A request only: the phone records it (one per Mac, expires after 15 minutes), shows a notification naming the Mac
+  and the data scope, and nothing is on until its user taps Allow in the unlocked app and grants the Android permissions.
+  Only a paired Mac is heard; a Mac that asks again while a request is open does not ring the phone again.
+- `phone.enable.result` (Android → macOS, session only): `{"version":1,"state":"granted|declined|permission|off"}`, with
+  `"error":<state>` unless `granted`. `granted` also answers a request for a Mac that is already allowed; `declined` is
+  "Not now"; `permission` is a refused Android permission; `off` is the grant ending on the phone.
+- `phone.disable` (macOS → Android, session only, 1 KiB): `{"version":1}`. The Mac turned it off for this phone; the phone
+  ends the grant (taking access away needs no consent) and answers `phone.enable.result` with `off`.
 - `phone.request` (macOS → Android): `{"version":1,"what":"contacts|calls|threads|messages","requestId":"…","threadId":7,"before":<ms>}`.
   `threadId` is required for `messages`; `before` pages older messages.
   `"what":"contact","contactId":<id>` (2026-11-25, Wi-Fi only) returns one item: that contact's
