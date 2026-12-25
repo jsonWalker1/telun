@@ -216,7 +216,7 @@ internal object AppStateProjector {
             devices = items.map { device(it, core, isRouted = it.deviceId == routed) },
             devicesToPairAgain = core.devicesToPairAgain,
             stillPairedThere = core.stillPairedThere.map { (id, name) -> StillPairedDevice(id, name) },
-            nearby = core.discovered.filter { it.deviceIdHint !in shown },
+            nearby = nearbyWithoutGhosts(core.discovered, shown),
             trustedDeviceIds = core.trustedDeviceIds,
             knownDeviceNames = core.directory.associate { it.deviceId to it.name },
             transfers = core.fileTransfers.values.sortedByDescending(FileTransferState::startedAtMillis),
@@ -464,4 +464,20 @@ internal class PairingActions(private val pairing: PairingCoordinator) : AppActi
     override fun closeQr() {
         pairing.closeQr()
     }
+}
+
+
+/**
+ * The "Nearby" list: devices found on the network that are not paired. One listener owns one address and port, so adverts
+ * that point at the same address and port are one device: the leftovers of earlier runs (a Mac that got a new id after a
+ * reset keeps its old mDNS registration until it expires) and an advert of a paired device are not new devices. Of several
+ * unpaired adverts for one endpoint, the most recently resolved one is shown.
+ */
+internal fun nearbyWithoutGhosts(discovered: List<dev.telun.core.discovery.DiscoveredPeer>, shownIds: Set<String>): List<dev.telun.core.discovery.DiscoveredPeer> {
+    fun endpoint(peer: dev.telun.core.discovery.DiscoveredPeer) = if (peer.host != null && peer.port != null) peer.host to peer.port else null
+    val pairedEndpoints = discovered.filter { it.deviceIdHint in shownIds }.mapNotNull(::endpoint).toSet()
+    val unpaired = discovered.filter { it.deviceIdHint !in shownIds && endpoint(it) !in pairedEndpoints }
+    val (located, unlocated) = unpaired.partition { endpoint(it) != null }
+    val oneEach = located.groupBy { endpoint(it) }.values.map { group -> group.maxBy { it.seenAtMillis } }
+    return discovered.filter { it in oneEach || it in unlocated }
 }

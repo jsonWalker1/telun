@@ -299,7 +299,7 @@ enum AppStateProjector {
         // identity is still lost, so the list waits until the reset has completed.
         state.devicesToPairAgain = core.identityRecovery == nil ? core.devicesToPairAgain : []
         state.stillPairedThere = core.stillPairedThere.sorted { $0.key < $1.key }.map { StillPairedDevice(deviceID: $0.key, name: $0.value) }
-        state.nearby = core.discovered.filter { peer in peer.deviceIDHint.map { !shown.contains($0) } ?? true }
+        state.nearby = nearbyWithoutGhosts(core.discovered, shown: shown)
         state.trustedDeviceIDs = core.trustedDeviceIDs
         if core.notificationsAvailable && !core.notificationsAuthorized {
             state.notificationPrompt = core.notificationPermissionDetermined ? .openSettings : .enable
@@ -629,5 +629,28 @@ enum PhoneAlertsText {
         case .kept: "Your phone kept this setting."
         case nil: nil
         }
+    }
+}
+
+
+/// The "Nearby" list: devices found on the network that are not paired. One listener owns one host and port, so adverts
+/// that point at the same host and port are one device: leftovers of earlier runs (a phone that got a new id after a reset
+/// keeps its old Bonjour registration until it expires) and an advert of a paired device are not new devices. Of several
+/// unpaired adverts for one endpoint the last one in the list (the most recently resolved) is shown.
+func nearbyWithoutGhosts(_ discovered: [DiscoveredPeer], shown: Set<String>) -> [DiscoveredPeer] {
+    func endpoint(_ peer: DiscoveredPeer) -> String? {
+        guard let host = peer.host, let port = peer.port else { return nil }
+        return "\(host):\(port)"
+    }
+    func isShown(_ peer: DiscoveredPeer) -> Bool { peer.deviceIDHint.map(shown.contains) ?? false }
+    let pairedEndpoints = Set(discovered.filter(isShown).compactMap(endpoint))
+    var lastOfEndpoint: [String: String] = [:]
+    for peer in discovered where !isShown(peer) {
+        if let key = endpoint(peer) { lastOfEndpoint[key] = peer.serviceName }
+    }
+    return discovered.filter { peer in
+        if isShown(peer) { return false }
+        guard let key = endpoint(peer) else { return true }
+        return !pairedEndpoints.contains(key) && lastOfEndpoint[key] == peer.serviceName
     }
 }

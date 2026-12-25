@@ -10,6 +10,8 @@ data class DiscoveredPeer(
     val port: Int?,
     /** Additive TXT `type` hint (computer/phone/tablet/...). Descriptive only, never identity. */
     val deviceTypeHint: String? = null,
+    /** When this advert was last resolved (elapsed realtime ms); a stale registration is not re-resolved, a live one is. */
+    val seenAtMillis: Long = 0,
 ) {
     val key: String get() = serviceName
 }

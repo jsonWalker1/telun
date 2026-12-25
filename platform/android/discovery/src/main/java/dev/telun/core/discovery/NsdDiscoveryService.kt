@@ -359,7 +359,7 @@ class NsdDiscoveryService(
         // Our own advert after an mDNS rename ("Telun-xxxx (2)") is recognised by deviceId.
         if (parsed.deviceIdHint == identity.deviceId) return
         val host = resolvedHost(info)
-        found[parsed.key] = parsed.copy(host = host?.hostAddress, port = info.port.takeIf { it in 1..65535 })
+        found[parsed.key] = parsed.copy(host = host?.hostAddress, port = info.port.takeIf { it in 1..65535 }, seenAtMillis = android.os.SystemClock.elapsedRealtime())
         emitPeers()
         Log.i(TAG, "DISCOVERY peer discovered service=${info.serviceName}")
     }

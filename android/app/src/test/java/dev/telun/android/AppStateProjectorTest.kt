@@ -18,7 +18,7 @@ class AppStateProjectorTest {
             if (connected) mapOf("battery" to true) else null, DevicePlatform.MACOS, DeviceKind.COMPUTER, routed,
         )
 
-    private fun peer(name: String, id: String?) = DiscoveredPeer(name, id, name, "macos", 1, "10.0.0.2", 42_458)
+    private fun peer(name: String, id: String?) = DiscoveredPeer(name, id, name, "macos", 1, "${name.lowercase()}.local", 42_458)
 
     @Test
     fun nothingKnownIsAnEmptyIdleState() {

@@ -14,7 +14,7 @@ final class AppStateProjectorTests: XCTestCase {
 
     private func peer(_ name: String, id: String?) -> DiscoveredPeer {
         DiscoveredPeer(serviceName: name, deviceIDHint: id, deviceNameHint: name, platformHint: "android",
-                       deviceTypeHint: "phone", protocolVersionHint: 1, host: "10.0.0.2", port: 4000)
+                       deviceTypeHint: "phone", protocolVersionHint: 1, host: "\(name).local.", port: 4000)
     }
 
     func testNothingConnectedIsReadyOnTheLocalNetwork() {
