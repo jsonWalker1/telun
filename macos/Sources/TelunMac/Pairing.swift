@@ -3626,8 +3626,7 @@ final class PairingCoordinator: ObservableObject {
     private func tlsSessionEnded(_ tls: TlsSession, reason: TlsEnd) {
         guard let current = peers.identifiedSessions.first(where: { $0.tls === tls }) else { return }
         NSLog("TLS session ended peer=%@ reason=%@", String(current.remoteDeviceID.prefix(8)), String(describing: reason))
-        let transient = TlsAttemptEnd.of(reason).failureClass == .transient
-        endSession(current, scheduleReconnect: transient)
+        endSession(current, scheduleReconnect: shouldRetryEndedSession(end: TlsAttemptEnd.of(reason), closeReason: current.closeReason))
     }
 
     // MARK: TLS STEP 4: QR pairing over TLS (pair-v1, docs/architecture/security/tls13/pairing-tls.md)

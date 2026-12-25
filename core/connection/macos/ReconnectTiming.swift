@@ -10,6 +10,17 @@ func heartbeatExpired(supported: Bool, lastReceivedAt: Date, now: Date = Date(),
     supported && now.timeIntervalSince(lastReceivedAt) >= timeout
 }
 
+/// Whether an ended TLS session is retried by the per-device backoff. A heartbeat timeout is our own close of a session that went
+/// silent (hardware 2026-12-25: three of them, each left the phone on Bluetooth only for 3 to 10 minutes, because a local close is
+/// "neutral"), so it is retried like a lost connection.
+func shouldRetryEndedSession(end: TlsAttemptEnd, closeReason: LinkReason?) -> Bool {
+    end.failureClass == .transient || closeReason == .heartbeat
+}
+
+/// A dial that has not reached TLS-ready this long after it started is abandoned (TCP connectionTimeout covers only the connect,
+/// and a handshake the peer never answers would hold the per-device dial for good: seen on hardware, 9 minutes).
+let dialReadyDeadline: TimeInterval = 15
+
 /// ENDPOINT REFRESH: a dial of ours that ended before TCP connected, and will be retried, asks discovery to resolve the
 /// peer's service again (its advertised host may have changed).
 func shouldRefreshEndpoint(scheduleReconnect: Bool, initiatedLocally: Bool, transportReady: Bool) -> Bool {

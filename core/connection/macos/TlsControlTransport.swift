@@ -184,6 +184,15 @@ final class TlsControlTransport {
             }
         }
         connection.start(queue: queue)
+        if initiatedLocally {
+            // No dial holds the per-device slot forever: still connecting (no TLS-ready) after the deadline, fail it so the owner retries.
+            DispatchQueue.main.asyncAfter(deadline: .now() + dialReadyDeadline) { [weak self] in
+                guard let self, self.registry.state(of: id) == .connecting else { return }
+                self.record("dial_deadline", "no_tls_ready", expectedPeer)
+                self.registry.attemptFailed(id, .transportFailed)
+                connection.cancel()
+            }
+        }
     }
 
     private func handOverPairing(_ connection: NWConnection, leaf: TlsLeafIdentity) {

@@ -8,6 +8,15 @@ final class ReconnectTimingTests: XCTestCase {
         XCTAssertEqual(reconnectDelay(attempt: .max), 30)
     }
 
+    func testAHeartbeatTimeoutIsRetriedButAPlainLocalCloseIsNot() {
+        let local = TlsAttemptEnd.of(.localClose)
+        XCTAssertTrue(shouldRetryEndedSession(end: local, closeReason: .heartbeat))
+        XCTAssertFalse(shouldRetryEndedSession(end: local, closeReason: nil))
+        XCTAssertTrue(shouldRetryEndedSession(end: TlsAttemptEnd.of(TlsEnd.peerClosed), closeReason: nil))
+        XCTAssertFalse(shouldRetryEndedSession(end: TlsAttemptEnd.of(TlsEnd.revoked), closeReason: nil))
+        XCTAssertGreaterThan(dialReadyDeadline, 5) // longer than the TCP connect timeout
+    }
+
     func testHeartbeatsAreOnlyDueFromPeersThatAgreedToThem() {
         let now = Date(timeIntervalSince1970: 100)
         XCTAssertFalse(heartbeatExpired(supported: false, lastReceivedAt: .distantPast, now: now))
