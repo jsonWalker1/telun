@@ -21,10 +21,10 @@ final class ReconnectTimingTests: XCTestCase {
         // With a discovered endpoint the hotspot is still in the rotation (its hostname can name an unreachable address).
         let found = reconnectCandidates(discovered: [("phone.local", 42458)], last: ("192.168.0.72", 42458), announced: ["10.211.63.10"],
                                         localIPv4: ["10.211.63.131"], port: 42458)
-        XCTAssertEqual(found.map(\.host), ["phone.local", "10.211.63.10"])
+        XCTAssertEqual(found.map(\.host), ["10.211.63.10", "phone.local"]) // in its subnet the hotspot goes first
         let onHotspot = reconnectCandidates(discovered: [], last: ("192.168.0.72", 42458), announced: ["10.211.63.10"],
                                             localIPv4: ["10.211.63.131"], port: 42458)
-        XCTAssertEqual(onHotspot.map(\.host), ["192.168.0.72", "10.211.63.10"])
+        XCTAssertEqual(onHotspot.map(\.host), ["10.211.63.10", "192.168.0.72"])
         // A Mac on another network (a hotel) never dials the announced address (review F1).
         let elsewhere = reconnectCandidates(discovered: [], last: ("192.168.0.72", 42458), announced: ["10.211.63.10"],
                                             localIPv4: ["172.20.4.9"], port: 42458)
@@ -39,6 +39,12 @@ final class ReconnectTimingTests: XCTestCase {
         XCTAssertNil(parseHotspotAnnouncement(Data("nope".utf8)))
         XCTAssertFalse(isPrivateIPv4("172.32.0.1"))
         XCTAssertFalse(isPrivateIPv4("10.0.0"))
+        // Review S-1: only the canonical dotted quad passes, so the Mac dials exactly what it checked.
+        XCTAssertEqual(parseHotspotAnnouncement(Data(#"{"addresses":["+10.0.0.5","010.0.0.5","10.0.0.05","10.0.0.5"]}"#.utf8)), ["10.0.0.5"])
+        XCTAssertEqual(parseHotspotAnnouncement(Data(#"{"addresses":["10.0.0.5 ","１0.0.0.5"]}"#.utf8)), [])
+        XCTAssertNil(ipv4Octets("10.0.0.0256"))
+        XCTAssertEqual(ipv4Octets("0.10.100.255"), [0, 10, 100, 255])
+        XCTAssertFalse(sameIPv4Subnet24("010.211.63.10", "10.211.63.131"))
     }
 
     func testHeartbeatsAreOnlyDueFromPeersThatAgreedToThem() {

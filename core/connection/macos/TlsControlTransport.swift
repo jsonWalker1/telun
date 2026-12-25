@@ -94,12 +94,14 @@ final class TlsControlTransport {
     }
 
     /// One dial to `deviceID` at `host`. Results arrive through `onAdopted` or `onAttemptEnded`.
-    func dial(host: String, deviceID: String) {
-        guard let leaf = currentLeaf() else { return }
-        guard dialing.insert(deviceID).inserted else { record("dial_skipped", "in_flight", deviceID); return }
+    /// False when no attempt started (no leaf, a dial already in flight, no identity): then no `onAttemptEnded` follows.
+    @discardableResult
+    func dial(host: String, deviceID: String) -> Bool {
+        guard let leaf = currentLeaf() else { return false }
+        guard dialing.insert(deviceID).inserted else { record("dial_skipped", "in_flight", deviceID); return false }
         let connection = NWConnection(host: NWEndpoint.Host(host), port: NWEndpoint.Port(rawValue: Self.port)!,
                                       using: TlsTransportParameters.make(identity: leaf, queue: queue, alpn: [Self.alpn], connectTimeoutSeconds: 5))
-        run(connection, leaf: leaf, initiatedLocally: true, expectedPeer: deviceID)
+        return run(connection, leaf: leaf, initiatedLocally: true, expectedPeer: deviceID)
     }
 
     private func accept(_ connection: NWConnection) {
@@ -109,12 +111,13 @@ final class TlsControlTransport {
 
     // MARK: one connection: TLS, ALPN check, tls.auth, registration
 
-    private func run(_ connection: NWConnection, leaf: TlsLeafIdentity, initiatedLocally: Bool, expectedPeer: String?) {
+    @discardableResult
+    private func run(_ connection: NWConnection, leaf: TlsLeafIdentity, initiatedLocally: Bool, expectedPeer: String?) -> Bool {
         guard let environment = authEnvironment(), let signer = TlsIdentitySigner(lifecycle: identity, identity: macIdentity) else {
             connection.cancel()
             record("attempt_refused", "identity_not_active", expectedPeer)
             if let expectedPeer { dialing.remove(expectedPeer) }
-            return
+            return false
         }
         var stream: NWByteStream?
         var attempt: TlsAttemptID?
@@ -131,7 +134,7 @@ final class TlsControlTransport {
         }) else {
             connection.cancel()
             if let expectedPeer { dialing.remove(expectedPeer) }
-            return
+            return false
         }
         attempt = id
         connections[id] = (connection, initiatedLocally)
@@ -194,6 +197,7 @@ final class TlsControlTransport {
                 connection.cancel()
             }
         }
+        return true
     }
 
     private func handOverPairing(_ connection: NWConnection, leaf: TlsLeafIdentity) {

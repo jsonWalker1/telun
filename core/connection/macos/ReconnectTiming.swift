@@ -22,28 +22,29 @@ func shouldRetryEndedSession(end: TlsAttemptEnd, closeReason: LinkReason?) -> Bo
 let dialDeadline: TimeInterval = 15
 
 /// HOTSPOT (hardware 2026-12-25): Android does not advertise the service into the phone's own hotspot, so a Mac on that hotspot
-/// never discovers the phone. The phone says where its hotspot is over the authenticated BLE link (`net.hotspot`); retries rotate
-/// through the discovered endpoints (or, with none, the last one) and those addresses, but only one in a subnet this Mac is in
-/// itself: a Mac on another network never dials them, so it does not show its ids to whatever answers there (security review
-/// 2026-12-25, F1). They are in the rotation even with a discovered endpoint: on the hotspot the advert's hostname can name the
-/// phone's address on another network (hardware 2026-12-25: 12 minutes of dials to it, the hotspot never tried).
+/// never discovers the phone. The phone says where its hotspot is over the authenticated BLE link (`net.hotspot`). An announced
+/// address joins the rotation only when this Mac is in its /24 itself: a Mac on another network never dials it, so it does not
+/// show its ids to whatever answers there (security review 2026-12-25, F1). There it goes FIRST, before the discovered endpoints
+/// (or the last one): on the hotspot the advert's hostname can name the phone's address on another network (hardware 2026-12-25:
+/// 12 minutes of dials to it; then 15 s lost on it before the hotspot was tried).
 func reconnectCandidates(discovered: [(host: String, port: Int)], last: (host: String, port: Int)?, announced: [String],
                          localIPv4: [String], port: Int) -> [(host: String, port: Int)] {
-    var candidates: [(host: String, port: Int)] = discovered.isEmpty ? (last.map { [$0] } ?? []) : discovered
-    for address in announced where localIPv4.contains(where: { sameIPv4Subnet24($0, address) })
-        && !candidates.contains(where: { $0.host == address }) {
-        candidates.append((address, port))
+    var candidates: [(host: String, port: Int)] = announced
+        .filter { address in localIPv4.contains { sameIPv4Subnet24($0, address) } }.map { (host: $0, port: port) }
+    for endpoint in discovered.isEmpty ? (last.map { [$0] } ?? []) : discovered where !candidates.contains(where: { $0.host == endpoint.host }) {
+        candidates.append(endpoint)
     }
     return candidates
 }
 
 /// Android's hotspot is a /24; two addresses in the same /24 (an address equal to ours is not a peer).
 func sameIPv4Subnet24(_ a: String, _ b: String) -> Bool {
-    let x = a.split(separator: ".").compactMap { UInt8($0) }, y = b.split(separator: ".").compactMap { UInt8($0) }
-    return x.count == 4 && y.count == 4 && x.prefix(3) == y.prefix(3) && x[3] != y[3]
+    guard let x = ipv4Octets(a), let y = ipv4Octets(b) else { return false }
+    return x.prefix(3) == y.prefix(3) && x[3] != y[3]
 }
 
-/// The addresses of `net.hotspot` (`{"addresses":[…]}`): at most 4 private IPv4 addresses; anything else is dropped. nil: not valid.
+/// The addresses of `net.hotspot` (`{"addresses":[…]}`): at most 4 private IPv4 addresses in canonical dotted-quad form, the only
+/// form that passes `ipv4Octets`, so what is dialled is exactly what was checked; anything else is dropped. nil: not valid.
 func parseHotspotAnnouncement(_ data: Data) -> [String]? {
     guard data.count <= 512, let json = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],
           let list = json["addresses"] as? [String], list.count <= 4 else { return nil }
@@ -51,11 +52,30 @@ func parseHotspotAnnouncement(_ data: Data) -> [String]? {
 }
 
 func isPrivateIPv4(_ address: String) -> Bool {
-    let parts = address.split(separator: ".", omittingEmptySubsequences: false)
-    let octets = parts.compactMap { UInt8($0) }
-    guard parts.count == 4, octets.count == 4 else { return false }
+    guard let octets = ipv4Octets(address) else { return false }
     return octets[0] == 10 || (octets[0] == 172 && (16...31).contains(octets[1])) || (octets[0] == 192 && octets[1] == 168)
 }
+
+/// Strict dotted quad: four decimal octets of 1 to 3 ASCII digits, no sign, no leading zero, at most 255 (review S-1: "+10.0.0.5"
+/// or "010.0.0.5" passed `UInt8(_:)`, and a resolver may read the leading zero as octal or the whole text as a host name).
+func ipv4Octets(_ address: String) -> [UInt8]? {
+    let parts = address.split(separator: ".", omittingEmptySubsequences: false)
+    guard parts.count == 4 else { return nil }
+    var octets: [UInt8] = []
+    for part in parts {
+        guard (1...3).contains(part.count), part.allSatisfy({ $0.isASCII && $0.isNumber }), part.count == 1 || part.first != "0",
+              let value = UInt8(part) else { return nil }
+        octets.append(value)
+    }
+    return octets
+}
+
+/// HOTSPOT (review S-3): an announcement outlives the phone's link this long; after that it is dropped (the phone resends it on a
+/// new link), so a missed "off" does not leave an old subnet in the rotation for the whole run.
+let hotspotLinkGrace: TimeInterval = 600
+
+/// HOTSPOT (review S-4): permanent refusals at an announced address before it is dropped until the phone announces again.
+let hotspotRefusalLimit = 3
 
 /// ENDPOINT REFRESH: a dial of ours that ended before TCP connected, and will be retried, asks discovery to resolve the
 /// peer's service again (its advertised host may have changed).

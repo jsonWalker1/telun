@@ -565,6 +565,9 @@ final class PairingCoordinator: ObservableObject {
     /// HOTSPOT: the hotspot addresses each phone announced over its link (`net.hotspot`), and the dials made to one of them.
     private var hotspotAddresses: [String: [String]] = [:]
     private var hotspotDialsInFlight: Set<String> = []
+    /// Permanent refusals at an announced address (review S-4) and when the phone's link went away (review S-3).
+    private var hotspotRefusals: [String: Int] = [:]
+    private var hotspotLinkLostAt: [String: Date] = [:]
     private var lifecycleObservers: [NSObjectProtocol] = []
     private var attentionObservers: [NSObjectProtocol] = []
     private var attentionTimer: Timer?
@@ -953,11 +956,12 @@ final class PairingCoordinator: ObservableObject {
         guard let tlsControl else { return }
         // HOTSPOT (review F2): an announced address is never remembered as the device's last one, so whatever answers there
         // cannot push the real address out of the rotation.
-        if fromHotspot { hotspotDialsInFlight.insert(expectedDeviceID) } else { lastEndpoints[expectedDeviceID] = (host, port, peerName) }
+        if !fromHotspot { lastEndpoints[expectedDeviceID] = (host, port, peerName) }
         diagnostics.record(category: "connect", event: "attempt_started", outcome: trigger.rawValue, peer: expectedDeviceID,
                            data: ["endpointKind": classifyEndpoint(host)])
         NSLog("CONNECT tls attempting %@ peer=%@", host, peerName)
-        tlsControl.dial(host: host, deviceID: expectedDeviceID)
+        // Review S-2: marked only for a dial that started, so the next attempt end is this dial's (one in flight per device).
+        if tlsControl.dial(host: host, deviceID: expectedDeviceID), fromHotspot { hotspotDialsInFlight.insert(expectedDeviceID) }
     }
 
     /// Clears a shown failure. Connected devices are not affected.
@@ -1084,6 +1088,8 @@ final class PairingCoordinator: ObservableObject {
         lastEndpoints[deviceID] = nil
         hotspotAddresses[deviceID] = nil
         hotspotDialsInFlight.remove(deviceID)
+        hotspotRefusals[deviceID] = nil
+        hotspotLinkLostAt[deviceID] = nil
         blockedDeviceIDs.remove(deviceID)
         forgottenThere.clear(deviceID)
         peerIdentityLostDeviceIDs.remove(deviceID)
@@ -3451,6 +3457,7 @@ final class PairingCoordinator: ObservableObject {
     private func bleLinkChanged(_ deviceID: String, up: Bool) {
         if up {
             bleLinkedDeviceIDs.insert(deviceID)
+            hotspotLinkLostAt[deviceID] = nil
             // BLE CONTROL PLANE: a phone reachable only over its link gets this Mac's battery.
             if peers.connectedSession(for: deviceID) == nil {
                 sendLinkFeatureState(to: deviceID) // PROD-36: what this Mac takes, before anything else
@@ -3469,6 +3476,7 @@ final class PairingCoordinator: ObservableObject {
         }
         if !bleLinkReady(deviceID) {
             bleLinkedDeviceIDs.remove(deviceID)
+            if hotspotAddresses[deviceID] != nil { hotspotLinkLostAt[deviceID] = Date() } // review S-3
             // Transition 8: without a session the link was the only route for this phone's notifications.
             if peers.connectedSession(for: deviceID) == nil { applyNotificationEvent(.routeLost(deviceID: deviceID)) }
         }
@@ -3522,7 +3530,8 @@ final class PairingCoordinator: ObservableObject {
                 if gateways != self.pathGateways {
                     self.pathGateways = gateways
                     if !gateways.isEmpty {
-                        for id in self.registry.trustedDeviceIDs where self.hotspotAddresses[id]?.isEmpty == false { self.retryNow(id) }
+                        // Only a phone whose hotspot this Mac is now in (review F3: no backoff reset for one elsewhere).
+                        for id in self.registry.trustedDeviceIDs where self.inHotspotSubnet(id) { self.retryNow(id) }
                     }
                 }
                 guard signature != self.lastPathSignature else { return }
@@ -3583,8 +3592,19 @@ final class PairingCoordinator: ObservableObject {
             // it is not counted as "forgotten there" and the retries go on.
             let fromHotspot = hotspotDialsInFlight.remove(expectedPeer) != nil
             if end.end == .authenticationFailed, !fromHotspot { dialRefused(expectedPeer) }
+            // Review S-4: still not "forgotten there", but a permanent refusal there repeated drops the address until the
+            // phone announces again, so a real permanent failure does not retry every 30 s for the whole run.
+            if fromHotspot, end.failureClass == .permanent {
+                hotspotRefusals[expectedPeer, default: 0] += 1
+                if hotspotRefusals[expectedPeer, default: 0] >= hotspotRefusalLimit {
+                    hotspotAddresses[expectedPeer] = nil
+                    hotspotRefusals[expectedPeer] = nil
+                    diagnostics.record(category: "net", event: "hotspot_dropped", outcome: "refused", peer: expectedPeer)
+                }
+            }
             // Transient: try again with the usual backoff. Permanent (no pin, revoked, pin changed): never a retry loop.
-            if end.failureClass == .transient || fromHotspot, peers.connectedSession(for: expectedPeer) == nil { scheduleReconnect(expectedPeer) }
+            let retryHotspot = fromHotspot && hotspotAddresses[expectedPeer] != nil
+            if end.failureClass == .transient || retryHotspot, peers.connectedSession(for: expectedPeer) == nil { scheduleReconnect(expectedPeer) }
         }
         tlsControl = control
         tlsSessions = control.registry
@@ -3598,6 +3618,7 @@ final class PairingCoordinator: ObservableObject {
         let tls = adopted.session
         let id = tls.peerDeviceID
         guard let device = registry.device(id) else { tls.close(); return }
+        hotspotRefusals[id] = nil
         let current = Session(connection: adopted.connection, peerName: device.name, tls: tls)
         current.id = tls.connectionID.map { String(format: "%02x", $0) }.joined()
         current.initiatedLocally = adopted.initiatedLocally
@@ -4655,6 +4676,8 @@ final class PairingCoordinator: ObservableObject {
         }
         let changed = hotspotAddresses[deviceID] != (addresses.isEmpty ? nil : addresses)
         hotspotAddresses[deviceID] = addresses.isEmpty ? nil : addresses
+        hotspotLinkLostAt[deviceID] = nil
+        if changed { hotspotRefusals[deviceID] = nil }
         diagnostics.record(category: "net", event: "hotspot_received", outcome: addresses.isEmpty ? "off" : "on", peer: deviceID)
         // A new address is a new way in: try it now. The same one again (each new link resends it) keeps a pending retry.
         if !addresses.isEmpty { if changed { retryNow(deviceID) } else { retryIfIdle(deviceID) } }
@@ -4689,6 +4712,9 @@ final class PairingCoordinator: ObservableObject {
             let entry = pointer.pointee
             guard let address = entry.ifa_addr, address.pointee.sa_family == UInt8(AF_INET), (entry.ifa_flags & UInt32(IFF_UP)) != 0,
                   (entry.ifa_flags & UInt32(IFF_LOOPBACK)) == 0 else { continue }
+            // A tunnel (VPN) subnet is not where a phone's hotspot is (review S-3).
+            let name = String(cString: entry.ifa_name)
+            if ["utun", "ipsec", "ppp", "gif", "stf"].contains(where: name.hasPrefix) { continue }
             var host = [CChar](repeating: 0, count: Int(NI_MAXHOST))
             if getnameinfo(address, socklen_t(address.pointee.sa_len), &host, socklen_t(host.count), nil, 0, NI_NUMERICHOST) == 0 {
                 result.append(String(cString: host))
@@ -4699,11 +4725,23 @@ final class PairingCoordinator: ObservableObject {
 
     /// The reconnect rotation of [deviceID] now: discovered endpoints (or the last one) and, from its own subnet, its hotspot.
     private func reconnectTargets(_ deviceID: String) -> [(host: String, port: Int)] {
+        if let lost = hotspotLinkLostAt[deviceID], Date().timeIntervalSince(lost) > hotspotLinkGrace { // review S-3
+            hotspotAddresses[deviceID] = nil
+            hotspotLinkLostAt[deviceID] = nil
+            diagnostics.record(category: "net", event: "hotspot_dropped", outcome: "link_gone", peer: deviceID)
+        }
         let announced = hotspotAddresses[deviceID] ?? []
         return reconnectCandidates(discovered: registry.endpoints(for: deviceID).map { (host: $0.host, port: $0.port) },
                                    last: lastEndpoints[deviceID].map { (host: $0.host, port: $0.port) },
                                    announced: announced, localIPv4: announced.isEmpty ? [] : localIPv4Addresses(),
                                    port: Int(TlsControlTransport.port))
+    }
+
+    /// Whether this Mac is now in the /24 of an address [deviceID] announced.
+    private func inHotspotSubnet(_ deviceID: String) -> Bool {
+        guard let announced = hotspotAddresses[deviceID], !announced.isEmpty else { return false }
+        let local = localIPv4Addresses()
+        return announced.contains { address in local.contains { sameIPv4Subnet24($0, address) } }
     }
 
     /// A dial target that only the phone's announcement gave (not also discovery or the last endpoint): review F2 applies to it.
