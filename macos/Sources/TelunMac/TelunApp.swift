@@ -1311,11 +1311,12 @@ private struct SettingsView: View {
     static let labsFeatures: Set<TelunFeature> = [.remoteScreenShare]
 
     private func globalToggle(_ feature: TelunFeature) -> some View {
-        // Off on every paired device (the other side turned it off): shown off, with who.
+        // Off on every paired device (the other side turned it off): the switch still shows and changes THIS side's setting, with who is off in the
+        // caption. It must stay usable: both sides can be off by default, and a switch that waits for the other one never turns on.
         let devices = state.pairedDevices
         let remotelyOff = !devices.isEmpty && devices.allSatisfy { $0.offRemotely.contains(feature) }
         return Toggle(isOn: Binding(
-            get: { settings.globalFeatures[feature] != false && !remotelyOff },
+            get: { settings.globalFeatures[feature] != false },
             set: {
                 settings.setGlobal(feature, enabled: $0)
                 if feature == .findDevice && !$0 { actions.stopFinding(nil) }
@@ -1323,11 +1324,10 @@ private struct SettingsView: View {
         )) {
             VStack(alignment: .leading, spacing: 1) {
                 Text(feature.title)
-                Text(remotelyOff ? "Off on \(devices.map(\.name).joined(separator: ", "))" : feature.settingsSubtitle)
+                Text(remotelyOff ? "Off on \(devices.map(\.name).joined(separator: ", ")). Turn it on there too." : feature.settingsSubtitle)
                     .font(.caption).foregroundStyle(.secondary)
             }
         }
-        .disabled(remotelyOff)
         .accessibilityElement(children: .combine)
     }
 

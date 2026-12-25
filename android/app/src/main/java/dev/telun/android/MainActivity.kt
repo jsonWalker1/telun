@@ -1374,13 +1374,14 @@ private fun SettingsScreen(
                 item { SettingsNote(null, "Turn a feature off here to turn it off with every paired device. To turn it off with one device, use Devices.") }
                 TelunFeature.entries.filterNot { it in LABS_FEATURES }.forEach { feature ->
                     item(key = "global.${feature.key}") {
-                        // Off on every paired device (the other side turned it off): shown off, with who.
+                        // Off on every paired device (the other side turned it off): the switch still shows and changes THIS side's setting, with who is
+                        // off in the caption. It must stay usable: both sides can be off by default, and a switch that waits for the other one never turns on.
                         val remotelyOff = pairedDevices.isNotEmpty() && pairedDevices.all { feature in it.offRemotely }
                         SettingsSwitch(
                             feature.title,
-                            if (remotelyOff) "Off on ${pairedDevices.joinToString(", ") { it.name }}" else feature.settingsSubtitle,
-                            global(feature) && !remotelyOff,
-                            !remotelyOff,
+                            if (remotelyOff) "Off on ${pairedDevices.joinToString(", ") { it.name }}. Turn it on there too." else feature.settingsSubtitle,
+                            global(feature),
+                            true,
                         ) { onGlobalFeatureChanged(feature, it) }
                     }
                     // Each feature's options sit right under its switch.
