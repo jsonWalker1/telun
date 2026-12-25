@@ -44,14 +44,14 @@ internal object SecurityInfoCopy {
     val sections = listOf(
         SecuritySection(
             "Your private key",
-            "Each device makes a private key that works like its signature. On a Mac it is created inside the Secure Enclave, a protected chip, when the Mac has one. " +
-                "On Android it is kept in the Android Keystore, in secure hardware when the phone has it. It cannot be copied out, and a Mac's key is useless on any other Mac. " +
-                "Macs without that chip keep the key in software in the Keychain. Android keys are never backed up.",
+            "Each device makes a private key that works like its signature. On a Mac the key is created inside the Secure Enclave, a protected chip, when the Mac has one; " +
+                "that key cannot be copied out and is useless on any other Mac. Keys made earlier, and Macs without the chip, keep the key in software in the Keychain. " +
+                "On Android the key is kept in the Android Keystore, in secure hardware when the phone has it, and Android keys are never backed up.",
         ),
         SecuritySection(
             "Pairing and the check code",
             "To pair, your Mac shows a QR code. It holds a one-time secret that exists only in memory. It works for 120 seconds, and sleep or a locked screen cancels it. " +
-                "Pairing cannot be completed without that code on screen. Your phone and Mac then each show a 6-digit check code. If the codes match, select Accept on the Mac. " +
+                "Pairing needs that code: the phone has to scan it. Your phone and Mac then each show a 6-digit check code. If the codes match, select Accept on the Mac. " +
                 "${ProductName.DISPLAY} then saves each device's key, and from then on it accepts only that device.",
         ),
         SecuritySection(
