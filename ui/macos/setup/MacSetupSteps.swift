@@ -30,6 +30,8 @@ struct MacSetupCopy: Equatable {
     let secondary: String?
     /// A live line under the text ("Waiting for your phone", "Phone paired"), or nil.
     var status: String? = nil
+    /// Numbered things to do, shown as a list under the text (empty for most steps).
+    var instructions: [String] = []
 }
 
 enum MacSetupSteps {
@@ -119,9 +121,16 @@ enum MacSetupSteps {
         case .accessibility:
             return MacSetupCopy(
                 title: "Control this Mac from your phone",
-                body: "Lets your phone move the pointer and type on this Mac, and lets \(app) read the media keys. macOS opens Privacy & Security \u{2192} Accessibility. Switch \(app) on there, then click the \(app) icon in the menu bar to come back here. "
-                    + "\(app) uses it for remote input and to read your Mac's media keys.",
-                primary: "Open Accessibility settings", secondary: "Not now")
+                body: "This lets your phone move the pointer and type on this Mac, and lets \(app) read your Mac's media keys. "
+                    + "macOS keeps it behind a switch that only you can turn on.",
+                primary: "Open Accessibility settings", secondary: "Not now",
+                status: s.accessibility ? "Accessibility is on" : "Waiting for you to switch \(app) on\u{2026}",
+                instructions: [
+                    "Click \u{201C}Open Accessibility settings\u{201D} below. macOS opens Privacy & Security \u{2192} Accessibility.",
+                    "Switch \(app) on in the list. Not listed? Click + at the bottom, choose \(app) in Applications, and switch it on.",
+                    "If macOS asks for your password or Touch ID, enter it.",
+                    "If macOS offers to Quit & Reopen \(app), accept: this guide comes back to this step. Otherwise come back here; this step finishes by itself.",
+                ])
         case .notch:
             return MacSetupCopy(
                 title: "The notch island",

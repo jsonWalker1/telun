@@ -75,10 +75,15 @@ final class MacSetupStepsTests: XCTestCase {
         XCTAssertFalse(body.contains("notifications"))
     }
 
-    func testAccessibilityStepSaysHowToComeBackAndDoesNotOverclaim() {
-        let body = MacSetupSteps.copy(.accessibility, none).body
-        XCTAssertTrue(body.contains("menu bar"))
-        XCTAssertFalse(body.contains("only for the features"))
+    func testAccessibilityStepIsANumberedHowToAndDoesNotOverclaim() {
+        let c = MacSetupSteps.copy(.accessibility, none)
+        XCTAssertEqual(c.instructions.count, 4)
+        XCTAssertTrue(c.instructions[1].contains("Click + at the bottom"), "says what to do when the app is not listed")
+        XCTAssertTrue(c.instructions[3].contains("Quit & Reopen"), "says what to do when macOS offers a restart")
+        XCTAssertFalse(c.body.contains("only for the features"))
+        XCTAssertEqual(c.status, "Waiting for you to switch Telun on\u{2026}")
+        var granted = none; granted.accessibility = true
+        XCTAssertEqual(MacSetupSteps.copy(.accessibility, granted).status, "Accessibility is on")
     }
 
     func testBluetoothIsOffByDefaultOnAFreshInstall() {

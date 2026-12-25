@@ -126,6 +126,25 @@ struct SetupWizardView: View {
                 .multilineTextAlignment(.leading)
                 .fixedSize(horizontal: false, vertical: true)
                 .frame(maxWidth: 480, alignment: .leading)
+            if !copy.instructions.isEmpty {
+                VStack(alignment: .leading, spacing: 10) {
+                    ForEach(Array(copy.instructions.enumerated()), id: \.offset) { index, text in
+                        HStack(alignment: .firstTextBaseline, spacing: 10) {
+                            Text("\(index + 1)").font(.headline).foregroundStyle(.tint).frame(width: 20, alignment: .trailing)
+                            Text(text).font(.body).fixedSize(horizontal: false, vertical: true)
+                        }
+                    }
+                }
+                .frame(maxWidth: 480, alignment: .leading)
+                .padding(.top, 14)
+            }
+            if step == .accessibility, !s.accessibility {
+                Button("Show \(ProductName.display) in Finder") {
+                    NSWorkspace.shared.activateFileViewerSelecting([Bundle.main.bundleURL])
+                }
+                .buttonStyle(.link)
+                .padding(.top, 10)
+            }
             if let line = copy.status {
                 Label(line, systemImage: "circle.dotted")
                     .font(.headline)
