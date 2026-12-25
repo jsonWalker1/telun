@@ -157,6 +157,8 @@ class MainActivity : ComponentActivity() {
     }
     /** The setup guide only asks for the access; it does not switch Photo sync on (that stays the user's choice). */
     private val setupPhotosLauncher = registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { refreshPermissionState() }
+    /** The camera ring takes files dropped from the Gallery; those are MediaStore items Telun may read only with the photo and video permission. */
+    private val ringMediaPermissionLauncher = registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { refreshPermissionState() }
     private val screenCaptureLauncher = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
         val data = result.data
         if (result.resultCode == RESULT_OK && data != null) {
@@ -243,6 +245,7 @@ class MainActivity : ComponentActivity() {
                     onRequestPocketMode = ::requestPocketMode,
                     onRequestRemoteScreenShare = ::requestRemoteScreenShare,
                     onRequestKvmInput = ::requestKvmInput,
+                    onRequestCameraRing = ::setCameraRing,
                     onOpenKvmAccessibilitySettings = ::openKvmAccessibilitySettings,
                     kvmAccessibilityEnabled = kvmAccessibilityEnabled,
                     onExportDiagnostics = ::exportDiagnostics,
@@ -487,6 +490,12 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    /** Turning the ring on asks for the photo and video permission once, so a drop from the Gallery can be read (no Photo sync is switched on by it). */
+    private fun setCameraRing(enabled: Boolean) {
+        telunSettings.setCameraRingEnabled(enabled)
+        if (enabled && !hasMediaIntegrationPermissions()) ringMediaPermissionLauncher.launch(MEDIA_SYNC_PERMISSIONS)
+    }
+
     private fun hasMediaIntegrationPermissions(): Boolean =
         MEDIA_SYNC_PERMISSIONS.all { checkSelfPermission(it) == PackageManager.PERMISSION_GRANTED }
 
@@ -615,6 +624,7 @@ private fun TelunApp(
     onRequestPocketMode: (Boolean) -> Unit,
     onRequestRemoteScreenShare: (Boolean) -> Unit,
     onRequestKvmInput: (Boolean) -> Unit,
+    onRequestCameraRing: (Boolean) -> Unit,
     onOpenKvmAccessibilitySettings: () -> Unit,
     kvmAccessibilityEnabled: Boolean,
     onExportDiagnostics: () -> Unit,
@@ -767,7 +777,7 @@ private fun TelunApp(
                 onOpenDocumentsInGoogleAppsChanged = settings::setOpenDocumentsInGoogleApps,
                 onFilesAppChanged = settings::setFilesApp,
                 onFolderLimitChanged = settings::setFolderLimitGb,
-                onCameraRingChanged = settings::setCameraRingEnabled,
+                onCameraRingChanged = onRequestCameraRing,
                 onWebcamChanged = settings::setWebcamEnabled,
                 phoneAppsPending = phoneAppsPending,
                 onPhoneAppsMacChanged = { id, on -> if (on) onRequestPhoneApps(id) else onPhoneAppsRevoke(id) },
