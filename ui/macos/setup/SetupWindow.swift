@@ -87,7 +87,12 @@ struct SetupWizardView: View {
         case .bluetooth: actions.setBleTransportEnabled(true)
         case .pair: actions.showQrPairing(repair: nil)
         case .accessibility:
+            // The system prompt appears only once per app; this also lists Telun in the pane, and the pane is opened
+            // directly so the button always does something.
             _ = AXIsProcessTrustedWithOptions([kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String: true] as CFDictionary)
+            if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility") {
+                NSWorkspace.shared.open(url)
+            }
         case .notch:
             settings.setNotchIslandEnabled(true)
             advance(s)
