@@ -1,4 +1,4 @@
-package dev.bridgey.android
+package dev.telun.android
 
 /**
  * Clipboard sends in flight, each bound to the device it targets (MD-5). A send is the pair

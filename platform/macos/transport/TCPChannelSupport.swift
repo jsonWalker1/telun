@@ -66,7 +66,7 @@ enum EphemeralTCPListener {
                 break
             }
         }
-        listener.start(queue: DispatchQueue(label: "bridgey.channel.listener"))
+        listener.start(queue: DispatchQueue(label: "telun.channel.listener"))
         guard semaphore.wait(timeout: .now() + timeout) == .success, let port = boundPort else {
             pendingConnectionBoxesLock.lock()
             pendingConnectionBoxes.removeValue(forKey: ObjectIdentifier(listener))
@@ -87,7 +87,7 @@ enum BlockingListenerIO {
         let box = pendingConnectionBoxes.removeValue(forKey: ObjectIdentifier(listener))
         pendingConnectionBoxesLock.unlock()
         guard let box, let connection = box.take(timeout: timeout) else { return nil }
-        connection.start(queue: DispatchQueue(label: "bridgey.channel.accepted"))
+        connection.start(queue: DispatchQueue(label: "telun.channel.accepted"))
         return connection
     }
 }

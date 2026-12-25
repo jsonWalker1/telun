@@ -1,11 +1,11 @@
 import CoreGraphics
 import Foundation
 
-/// BRIDGEY KVM TOUCHPAD GESTURES V1: centralized, named thresholds - see the type's doc comment for
+/// TELUN KVM TOUCHPAD GESTURES V1: centralized, named thresholds - see the type's doc comment for
 /// why each exists. All distances are in NSTouch's own normalized (0...1) trackpad-surface space, so
 /// they mean the same physical fraction of a swipe regardless of the specific trackpad's hardware size.
 enum KvmGestureThresholds {
-    /// BRIDGEY 2F REVERT TO ORIGINAL CONCEPT (2026-09-23, third round of real-hardware feedback): the
+    /// TELUN 2F REVERT TO ORIGINAL CONCEPT (2026-09-23, third round of real-hardware feedback): the
     /// anchor+zone technique (one finger held still, the other swipes) was tried and tuned extensively
     /// but real-hardware captures kept finding new ways real hands don't fit it - both fingers moving
     /// together (the natural instinct), the mover's NSTouch identity changing mid-swipe (tolerated,
@@ -18,7 +18,7 @@ enum KvmGestureThresholds {
     /// than the 3F/4F equivalents) specifically to make that misfire rarer, since horizontal 2-finger
     /// motion is far more commonly just scrolling than vertical 3/4-finger motion is anything else.
     ///
-    /// BRIDGEY 2F DISTANCE TUNING (2026-09-23, real-hardware feedback): 0.25 rejected the user's actual
+    /// TELUN 2F DISTANCE TUNING (2026-09-23, real-hardware feedback): 0.25 rejected the user's actual
     /// natural BACK swipe (roughly trackpad's right third to its middle, ~0.17). Lowered to 0.17 to
     /// match. If real usage shows this now misfires against scroll, tighten back up (or add
     /// `twoFingerMaxPerpendicularDeviation` strictness) before reaching for a different technique.
@@ -42,14 +42,14 @@ enum KvmGestureThresholds {
     static let maxPerpendicularDeviation: CGFloat = 0.08
 }
 
-/// BRIDGEY KVM TOUCHPAD GESTURES V1. The semantic action a recognized gesture maps to - this is
+/// TELUN KVM TOUCHPAD GESTURES V1. The semantic action a recognized gesture maps to - this is
 /// exactly the wire's `GestureAction` (InputTransport.swift), reused directly rather than duplicated,
 /// so there is only ever one enum to keep in sync between the recognizer and the transport.
 ///
 /// (See InputTransport.swift for `GestureAction` itself - it lives there, not here, since it is
 /// primarily a wire-protocol type that the recognizer happens to also use as its output.)
 
-/// BRIDGEY KVM TOUCHPAD GESTURES V1: explicit state machine, exactly as specified - IDLE (no gesture
+/// TELUN KVM TOUCHPAD GESTURES V1: explicit state machine, exactly as specified - IDLE (no gesture
 /// in progress) -> TRACKING (a 2/3/4-finger touch is being watched) -> TRIGGERED (a semantic gesture
 /// was emitted, terminal until the next touch session) or CANCELLED (ruled out, terminal until the
 /// next touch session).
@@ -76,7 +76,7 @@ struct KvmTouchPoint {
     }
 }
 
-/// BRIDGEY KVM TOUCHPAD GESTURES V1. Isolated gesture-recognition layer - deliberately NOT part of
+/// TELUN KVM TOUCHPAD GESTURES V1. Isolated gesture-recognition layer - deliberately NOT part of
 /// KvmMouseCaptureView.report()/the existing pointer handler (see the file's own doc comment on how
 /// it's wired in). This class's public surface takes only primitive values (a list of touch id/position
 /// pairs, a timestamp) rather than NSTouch/NSEvent directly, so its logic is fully unit-testable without
@@ -89,7 +89,7 @@ struct KvmTouchPoint {
 /// `scrollWheel` keeps firing completely unmodified regardless of what this class does - but nothing
 /// stops both from reacting to the same physical motion).
 ///
-/// BRIDGEY 2F REVERT (2026-09-23): a more elaborate "one finger anchored still, the other swipes"
+/// TELUN 2F REVERT (2026-09-23): a more elaborate "one finger anchored still, the other swipes"
 /// technique was tried and tuned across several rounds of real-hardware feedback and consistently
 /// failed for reasons rooted in hand mechanics, not tuning - see `KvmGestureThresholds`'s doc comment.
 /// All three of 2F/3F/4F now use the exact same technique: a plain aggregate-centroid swipe, judged by
@@ -177,7 +177,7 @@ final class KvmGestureRecognizer {
         return CGPoint(x: sum.x / count, y: sum.y / count)
     }
 
-    /// BRIDGEY FINAL MAPPING (2026-09-23): exactly four gestures, nothing else -
+    /// TELUN FINAL MAPPING (2026-09-23): exactly four gestures, nothing else -
     ///   2F swipe LEFT -> BACK, 2F swipe RIGHT -> FORWARD, 3F DOWN -> NOTIFICATIONS, 4F DOWN -> RECENTS.
     /// Explicitly NOT mapped, on purpose: 3F UP/LEFT/RIGHT, 4F UP/LEFT/RIGHT - the vertical "up"
     /// directions were deliberately dropped because they risk colliding with native macOS trackpad

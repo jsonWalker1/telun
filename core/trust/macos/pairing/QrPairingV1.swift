@@ -1,6 +1,6 @@
 import Foundation
 
-// The QR payload of docs/QR_PAIRING_V1.md §3.2 (`bridgey://pair?v=1&…`): what the Mac shows and the phone scans. Since TLS step 5 the
+// The QR payload of docs/QR_PAIRING_V1.md §3.2 (`telun://pair?v=1&…`): what the Mac shows and the phone scans. Since TLS step 5 the
 // pairing itself is pair-v1 over TLS (docs/architecture/security/tls13/pairing-tls.md); the QR v1 handshake, its key schedule and the
 // qrpair.* messages are gone. The payload bytes are still pinned by protocol/test-vectors/qr-pairing-v1.json. Android: QrPairingV1.kt.
 
@@ -18,35 +18,35 @@ enum QrPairingV1 {
         let macFingerprint: Data
 
         var uri: String {
-            "bridgey://pair?v=1&p=\(base64URL(pid))&s=\(base64URL(secret))&m=\(base64URL(macID))&f=\(base64URL(macFingerprint))"
+            "telun://pair?v=1&p=\(base64URL(pid))&s=\(base64URL(secret))&m=\(base64URL(macID))&f=\(base64URL(macFingerprint))"
         }
     }
 
     enum ScanResult: Equatable {
         case payload(Payload)
-        /// Anything that is not exactly this grammar: "Not a Bridgey pairing code".
-        case notBridgey
-        /// A Bridgey pairing code of another version: "Update Bridgey on this phone".
+        /// Anything that is not exactly this grammar: "Not a Telun pairing code".
+        case notTelun
+        /// A Telun pairing code of another version: "Update Telun on this phone".
         case newerVersion
     }
 
     /// The exact grammar of §3.2 on the raw scanned string: no URI library, no percent-decoding, fixed
     /// key order, canonical unpadded base64url of exact sizes (L8).
     static func scan(_ raw: String) -> ScanResult {
-        let prefix = "bridgey://pair?v="
-        guard raw.hasPrefix(prefix) else { return .notBridgey }
+        let prefix = "telun://pair?v="
+        guard raw.hasPrefix(prefix) else { return .notTelun }
         let rest = raw.dropFirst(prefix.count)
         guard rest.hasPrefix("1&") else {
-            // Same prefix, another version digit(s): a newer Bridgey made this code.
+            // Same prefix, another version digit(s): a newer Telun made this code.
             let digits = rest.prefix(while: { $0.isASCII && $0.isNumber })
-            return !digits.isEmpty && rest.dropFirst(digits.count).hasPrefix("&") ? .newerVersion : .notBridgey
+            return !digits.isEmpty && rest.dropFirst(digits.count).hasPrefix("&") ? .newerVersion : .notTelun
         }
         let fields = rest.dropFirst(2).split(separator: "&", omittingEmptySubsequences: false)
-        guard fields.count == 4 else { return .notBridgey }
+        guard fields.count == 4 else { return .notTelun }
         var values: [Data] = []
         for (field, (key, size)) in zip(fields, [("p", 16), ("s", 32), ("m", 16), ("f", 32)]) {
             guard field.hasPrefix("\(key)="), let value = decodeBase64URL(String(field.dropFirst(2)), size: size) else {
-                return .notBridgey
+                return .notTelun
             }
             values.append(value)
         }

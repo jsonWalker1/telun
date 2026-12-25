@@ -1,5 +1,5 @@
 import XCTest
-@testable import BridgeyMac
+@testable import TelunMac
 
 /// P5: Media Continuity over BLE on the Mac - transport choice, the held player, ordering, limits.
 final class MediaContinuityBleTests: XCTestCase {

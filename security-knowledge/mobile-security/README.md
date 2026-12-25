@@ -7,9 +7,9 @@ Stored locally:
 
 Metadata only (no local copy — any claim about their content is "no local source"):
 
-| id in sources.yaml | What to look up there | Bridgey code it concerns |
+| id in sources.yaml | What to look up there | Telun code it concerns |
 |---|---|---|
-| `apple-cryptokit`, `apple-cryptokit-p256-x963-init` | P256 key agreement/signing, x9.63 decoding behaviour, AES.GCM, HKDF | `macos/Sources/BridgeyMac/ProtocolCrypto.swift`, `Pairing.swift` |
+| `apple-cryptokit`, `apple-cryptokit-p256-x963-init` | P256 key agreement/signing, x9.63 decoding behaviour, AES.GCM, HKDF | `macos/Sources/TelunMac/ProtocolCrypto.swift`, `Pairing.swift` |
 | `apple-keychain-services`, `apple-secure-enclave`, `apple-platform-security` | key storage classes, access control, Secure Enclave limits | Mac identity key storage |
 | `android-keystore` | key attestation, StrongBox, key-use authorizations | Android identity key storage |
 | `android-keyagreement`, `android-cryptography` | JCA ECDH behaviour, recommended/deprecated APIs | `PairingCoordinator.kt` |

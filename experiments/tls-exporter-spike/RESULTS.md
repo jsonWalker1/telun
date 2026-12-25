@@ -1,6 +1,6 @@
 # TLS exporter spike — results (2026-12-09)
 
-Setup: Mac (macOS 27.0.1, Network.framework, mutual TLS 1.3 only, identity imported in memory) ↔ Samsung S23 Ultra (API 37, Conscrypt SSLContext "TLSv1.3"), plus OpenSSL 3.6.4 client. Label `EXPORTER-telun-auth-v1`, 32 bytes. OBSERVED, one run per direction.
+Setup: Mac (macOS 27.0.1, Network.framework, mutual TLS 1.3 only, identity imported in memory) ↔ Samsung S23 Ultra (API 37, Conscrypt SSLContext "TLSv1.3"), plus OpenSSL 3.6.4 client. Label `EXPORTER-bridgey-auth-v1`, 32 bytes. OBSERVED, one run per direction.
 
 | Direction | TLS | Suite | Exporter equal on both ends |
 |---|---|---|---|

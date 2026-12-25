@@ -1,4 +1,4 @@
-package dev.bridgey.android
+package dev.telun.android
 
 import android.content.Context
 import android.widget.Toast
@@ -65,7 +65,7 @@ internal object WebHandoff {
 
     /** MD-7: the Macs a web handoff can go to now (connected, `links` granted both ways). */
     fun eligibleMacs(context: Context): List<DeviceDirectoryEntry> =
-        (context.applicationContext as BridgeyApplication).pairing.targets(FeatureApplicability.Feature.WEB_HANDOFF)
+        (context.applicationContext as TelunApplication).pairing.targets(FeatureApplicability.Feature.WEB_HANDOFF)
 
     fun macConnected(context: Context): Boolean = eligibleMacs(context).isNotEmpty()
 
@@ -87,11 +87,11 @@ internal object WebHandoff {
     /** Sends [plan] to exactly [deviceId]; never another Mac. */
     fun send(context: Context, deviceId: String, plan: WebHandoffPlan, origin: String) {
         val app = context.applicationContext
-        val pairing = (app as BridgeyApplication).pairing
+        val pairing = (app as TelunApplication).pairing
         val name = pairing.device(deviceId)?.name ?: "Mac"
         if (eligibleMacs(app).none { it.deviceId == deviceId }) return toast(app, "$name is not available — nothing sent")
         val quick = pairing.quickActions
-        android.util.Log.i("BridgeyWebHandoff", "HANDOFF origin=$origin kind=${plan.kind} length=${plan.url.length} to=${deviceId.take(8)}")
+        android.util.Log.i("TelunWebHandoff", "HANDOFF origin=$origin kind=${plan.kind} length=${plan.url.length} to=${deviceId.take(8)}")
         val sent = quick.sendLink(deviceId, plan.url)
         // A busy feature (an earlier handoff not yet confirmed) leaves the old status in place;
         // it must never be reported as this handoff's outcome.
@@ -105,7 +105,7 @@ internal object WebHandoff {
     }
 
     private fun toast(context: Context, message: String) {
-        android.util.Log.i("BridgeyWebHandoff", "FEEDBACK $message")
+        android.util.Log.i("TelunWebHandoff", "FEEDBACK $message")
         android.os.Handler(context.mainLooper).post { Toast.makeText(context, message, Toast.LENGTH_SHORT).show() }
     }
 }

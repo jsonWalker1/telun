@@ -5,8 +5,8 @@
 | Dataset | n | Source | Session |
 |---|---:|---|---|
 | A — old 9-point documented | 9 | `KVM_CALIBRATION_REPORT.md` | one click/point, evening of 2026-09-18 (not present in the raw log; taken from the already-published table) |
-| B — old 27-click raw run | 27 | `/tmp/bridgey-kvm-cal.log`, 2026-09-18 21:48–21:49 (3 runs × 9 points) | reconstructed from raw `down` events; verified to reproduce `KVM_CALIBRATION_PRECISION_REPORT.md` Runs 1–3 exactly (e.g. Run1/Point1 → 84.72, 82.01 matches to 2 decimals) |
-| C — current 27-click run | 27 | `/tmp/bridgey-kvm-cal.log`, 2026-09-19 06:27–06:28 (3 runs × 9 points) | not previously tabulated anywhere; extracted here directly from the raw log's `down` events |
+| B — old 27-click raw run | 27 | `/tmp/telun-kvm-cal.log`, 2026-09-18 21:48–21:49 (3 runs × 9 points) | reconstructed from raw `down` events; verified to reproduce `KVM_CALIBRATION_PRECISION_REPORT.md` Runs 1–3 exactly (e.g. Run1/Point1 → 84.72, 82.01 matches to 2 decimals) |
+| C — current 27-click run | 27 | `/tmp/telun-kvm-cal.log`, 2026-09-19 06:27–06:28 (3 runs × 9 points) | not previously tabulated anywhere; extracted here directly from the raw log's `down` events |
 
 A 4th cluster in the log (2026-09-20 14:09, 4 clicks near screen-center) was excluded — it isn't a 9-point raster pass, it's an unrelated drag/move test.
 
@@ -117,6 +117,6 @@ The improvement is real but modest — this correction removes the *average* bia
 
 Applied as the smallest possible isolated change, **without touching the frozen KVM foundation** (`KvmCoordinateMapper.kt` untouched):
 
-- New file `macos/Sources/BridgeyMac/KvmPointerCalibration.swift` — a small, pure, unit-tested function expressing the offset as a fraction of the normalized (0…1) coordinate space (`−3.5335/1440`, `−3.8140/3088`), so it stays proportionally correct if a different Android display resolution connects, matching the wire protocol's own already-normalized design.
-- One-line change in `macos/Sources/BridgeyMac/ScreenShareWindow.swift`'s `KvmMouseCaptureView.report(_:_:)` — the single call site that turns a captured Mac mouse point into the normalized value handed to the frozen input transport — applying the calibration after `VideoContentGeometry.normalizedPoint` returns.
+- New file `macos/Sources/TelunMac/KvmPointerCalibration.swift` — a small, pure, unit-tested function expressing the offset as a fraction of the normalized (0…1) coordinate space (`−3.5335/1440`, `−3.8140/3088`), so it stays proportionally correct if a different Android display resolution connects, matching the wire protocol's own already-normalized design.
+- One-line change in `macos/Sources/TelunMac/ScreenShareWindow.swift`'s `KvmMouseCaptureView.report(_:_:)` — the single call site that turns a captured Mac mouse point into the normalized value handed to the frozen input transport — applying the calibration after `VideoContentGeometry.normalizedPoint` returns.
 - `VideoContentGeometry.swift` itself is untouched: it is a generic, reusable geometry helper (also covered by its own generic tests with arbitrary source/bounds sizes) and the calibration offset is specific to this input path, not to geometry in general.

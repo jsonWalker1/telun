@@ -1,4 +1,4 @@
-package dev.bridgey.android
+package dev.telun.android
 
 import android.app.Activity
 import android.content.ClipboardManager
@@ -10,7 +10,7 @@ import android.widget.Toast
 class ClipboardCaptureActivity : Activity() {
     companion object {
         /** Send the copied link (not the clipboard) to this device id. */
-        const val EXTRA_LINK_TO = "dev.bridgey.android.extra.LINK_TO"
+        const val EXTRA_LINK_TO = "dev.telun.android.extra.LINK_TO"
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -24,7 +24,7 @@ class ClipboardCaptureActivity : Activity() {
             // Clipboard access is allowed only once this user-initiated activity is foreground.
             val clipboard = getSystemService(ClipboardManager::class.java)
             val clip = clipboard.primaryClip
-            val pairing = (application as BridgeyApplication).pairing
+            val pairing = (application as TelunApplication).pairing
             val text = clip?.getItemAt(0)?.coerceToText(this@ClipboardCaptureActivity)?.toString()
             val linkTo = intent.getStringExtra(EXTRA_LINK_TO)
             if (linkTo != null) {

@@ -1,4 +1,4 @@
-package dev.bridgey.android
+package dev.telun.android
 
 import android.content.ActivityNotFoundException
 import android.content.Context
@@ -222,7 +222,7 @@ private fun dragData(context: Context, file: RecentFile) = DragAndDropTransferDa
 )
 
 private fun open(context: Context, file: RecentFile, message: (String) -> Unit, onGone: () -> Unit) {
-    val googleApps = (context.applicationContext as BridgeyApplication).settings.state.value.openDocumentsInGoogleApps
+    val googleApps = (context.applicationContext as TelunApplication).settings.state.value.openDocumentsInGoogleApps
     when (ReceivedFileActions.open(context, file, googleApps)) {
         // A file deleted or moved since: say so and take it off the list.
         ReceivedFileActions.Opened.GONE -> { message("${file.name} is no longer on this phone"); onGone() }

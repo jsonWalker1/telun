@@ -1,4 +1,4 @@
-# Bridgey threat model
+# Telun threat model
 
 Built with the four-question method (OWASP Threat Modeling Cheat Sheet, CC BY-SA 4.0): what are we
 working on, what can go wrong, what do we do about it, did we do a good job.
@@ -17,8 +17,8 @@ working on, what can go wrong, what do we do about it, did we do a good job.
 1. LAN ↔ device: Bonjour/NSD adverts and TCP sockets (unauthenticated until the handshake).
 2. BLE radio ↔ phone GATT service.
 3. Authenticated session ↔ feature handlers (authorization per device and feature).
-4. Bridgey ↔ OS (permissions: notification listener, accessibility, event taps, screen recording).
-5. Bridgey ↔ local user/apps (files, logs, exports, clipboard, intents).
+4. Telun ↔ OS (permissions: notification listener, accessibility, event taps, screen recording).
+5. Telun ↔ local user/apps (files, logs, exports, clipboard, intents).
 6. Screen ↔ observer (codes and QR shown on screen).
 
 ## 3. Attacker models (name one per finding, with what it already has)
@@ -32,8 +32,8 @@ working on, what can go wrong, what do we do about it, did we do a good job.
    screen-recording permission, screen sharing, a photo); cannot touch the device. Relevant to SAS codes,
    QR pairing secrets and notification previews.
 
-## 4. STRIDE applied to Bridgey
-| STRIDE | Typical Bridgey question | Known IDs |
+## 4. STRIDE applied to Telun
+| STRIDE | Typical Telun question | Known IDs |
 |---|---|---|
 | Spoofing | Can an unpinned key be accepted? Can a deviceId be claimed before proof? | SV2-F1, SV2-F9, case-variant ids |
 | Tampering | Are kind, sessionId, messageId and sequence authenticated? | SV2-F3, F5, F6 |

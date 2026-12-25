@@ -6,7 +6,7 @@ import Security
 
 // Throwaway spike S3/S4. serve <port> | dial <host> <port>. Mutual TLS 1.3, throw-away P-256 identities from a PKCS#12 file
 // imported IN MEMORY ONLY (S4). Prints the TLS exporter (RFC 8446 7.5) for comparison with Android and OpenSSL.
-let label = "EXPORTER-telun-auth-v1"
+let label = "EXPORTER-bridgey-auth-v1"
 let queue = DispatchQueue(label: "tlsspike")
 func hex(_ d: Data) -> String { d.map { String(format: "%02x", $0) }.joined() }
 func stamp() -> String { let f = DateFormatter(); f.dateFormat = "HH:mm:ss.SSS"; return f.string(from: Date()) }

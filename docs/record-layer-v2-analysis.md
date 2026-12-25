@@ -107,7 +107,7 @@ closes the session. Android returns silently (`PairingCoordinator.kt:1104–1105
 | Replay/order | `if sequence <= recvSequence { continue }`, **before** decryption, silent drop | `TCPInputTransport.swift:168–170`; `TcpInputTransport.kt:152–154` |
 | Authenticate | `ChannelSecurity.open`; a failure closes the channel | `TCPInputTransport.swift:171–174` |
 | Accept | `recvSequence = sequence` (any higher value, gaps allowed) | `TCPInputTransport.swift:175`; `TcpInputTransport.kt:160` |
-| Handler | `InputEventCodec.decode(header.type, plaintext)` → `onEventReceived` → `VideoChannelManager` → `KvmInputInjector` → `BridgeyAccessibilityService.dispatchGesture` | `TcpInputTransport.kt:161–167`; `VideoChannelManager.kt:216`; `PairingCoordinator.kt:177–179`; `KVM_MOUSE_V1_STATUS.md` |
+| Handler | `InputEventCodec.decode(header.type, plaintext)` → `onEventReceived` → `VideoChannelManager` → `KvmInputInjector` → `TelunAccessibilityService.dispatchGesture` | `TcpInputTransport.kt:161–167`; `VideoChannelManager.kt:216`; `PairingCoordinator.kt:177–179`; `KVM_MOUSE_V1_STATUS.md` |
 
 Video uses the same envelope and checks (`TCPVideoTransport.swift:176–183`, `TcpVideoTransport.kt:162–170`).
 
@@ -286,7 +286,7 @@ Proposal: `record = header ‖ AEAD(key_dir, nonce(seq), aad = header, inner)` w
 
 ### 7.3 Channel-specific and instance-bound keys
 
-Derive per transport *instance*, e.g. `Expand(session_secret, "bridgey rl2 " ‖ purpose ‖ direction, channelId ‖ handshake transcript hash)`.
+Derive per transport *instance*, e.g. `Expand(session_secret, "telun rl2 " ‖ purpose ‖ direction, channelId ‖ handshake transcript hash)`.
 
 | | |
 |---|---|
@@ -424,7 +424,7 @@ needs its own review.
 **Code (at `189462f`):**
 
 - Mac:
-  - `macos/Sources/BridgeyMac/ProtocolCrypto.swift:8–68`
+  - `macos/Sources/TelunMac/ProtocolCrypto.swift:8–68`
   - `Pairing.swift:1434–1461, 2624–2660, 2854–2856, 3112–3135, 3281–3287, 3386–3404, 4264–4381, 4384–4399, 4612–4630`
   - `Reliability.swift:4, 87`
   - `QuickActions.swift:4–12`
@@ -432,7 +432,7 @@ needs its own review.
   - `TCPInputTransport.swift:96–175`
   - `TCPVideoTransport.swift:176–183`
 - Android:
-  - `android/app/src/main/java/dev/bridgey/android/PairingCoordinator.kt:167–179, 1098–1112, 2070–2085, 2818–2830, 3251–3272, 3586–3608, 3831–3850`
+  - `android/app/src/main/java/dev/telun/android/PairingCoordinator.kt:167–179, 1098–1112, 2070–2085, 2818–2830, 3251–3272, 3586–3608, 3831–3850`
   - `TcpInputTransport.kt:140–167`
   - `TcpVideoTransport.kt:162–170`
   - `VideoChannelManager.kt:95–107, 173, 216`

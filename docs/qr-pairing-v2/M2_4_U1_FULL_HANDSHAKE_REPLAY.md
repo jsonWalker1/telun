@@ -162,10 +162,10 @@ macOS: two responders built without the parameter answer with different, valid P
 
 ## 5. Files
 
-Production (2): `android/app/src/main/java/dev/bridgey/android/QrPairingInitiator.kt`,
-`macos/Sources/BridgeyMac/QrPairingResponder.swift`.
-Tests: new `android/app/src/test/java/dev/bridgey/android/QrPairingVectorReplayTest.kt` (7 tests);
-`macos/Tests/BridgeyMacTests/QrPairingVectorReplayTests.swift` rewritten from the earlier partial version (3 → 8 tests).
+Production (2): `android/app/src/main/java/dev/telun/android/QrPairingInitiator.kt`,
+`macos/Sources/TelunMac/QrPairingResponder.swift`.
+Tests: new `android/app/src/test/java/dev/telun/android/QrPairingVectorReplayTest.kt` (7 tests);
+`macos/Tests/TelunMacTests/QrPairingVectorReplayTests.swift` rewritten from the earlier partial version (3 → 8 tests).
 No other file was changed. `git status --short` differs from the state before this task by exactly these four files
 (the two production files and the new Android test now show as modified or untracked; the Mac test was already new).
 

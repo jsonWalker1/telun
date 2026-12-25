@@ -286,7 +286,7 @@ def cmd_probe(args, profiles):
     Ollama profiles use /api/generate; `"api": "openai"` profiles (llama.cpp) use /v1/chat/completions
     and never send num_ctx/num_batch/num_gpu."""
     p = profiles[args.model]
-    src = open(os.path.join(ROOT, "macos/Sources/BridgeyMac/Pairing.swift"), encoding="utf-8").read()
+    src = open(os.path.join(ROOT, "macos/Sources/TelunMac/Pairing.swift"), encoding="utf-8").read()
     openai = p.get("api") == "openai"
     best = 0
     for n in args.sizes:

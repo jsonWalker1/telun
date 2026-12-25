@@ -1,4 +1,4 @@
-package dev.bridgey.android
+package dev.telun.android
 
 import android.app.PendingIntent
 import android.os.Build
@@ -23,7 +23,7 @@ class BooksHandoffTileService : TileService() {
 
     override fun onStartListening() {
         super.onStartListening()
-        val app = application as BridgeyApplication
+        val app = application as TelunApplication
         if (!app.isPrimaryUser) { qsTile?.apply { state = Tile.STATE_UNAVAILABLE; updateTile() }; return }
         listening?.cancel()
         listening = scope.launch {

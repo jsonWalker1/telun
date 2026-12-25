@@ -15,7 +15,7 @@ photos feature uses to send media (`sendSyncAsset`).
 | `macos/` | `FileTransferWindow` |
 | `android/` | `ReceivedFileNotifier` |
 | `macos/FileTransfers.swift`, `android/FileTransfers.kt` | per-peer keys, tables, target resolution, Mac <-> Mac policy (MD-6) |
-| `macos/FileSendService.swift` | Finder "Send to Bridgey…" service |
+| `macos/FileSendService.swift` | Finder "Send to Telun…" service |
 | macos | `IncomingFileTransfer` (receiving one file: partial file, hash, rename), `TransferProgress` (the progress line) |
 | still elsewhere | the sending engine (`OutgoingFileTransfer`), Android's `IncomingFileTransfer`, and the `files.*` handlers in `Pairing.swift` / `PairingCoordinator.kt` |
 
@@ -43,9 +43,9 @@ correlates a message from one peer with another peer's transfer. The sender of a
   [photos](../photos/README.md)).
 
 ## Sending files on macOS
-- **Finder (primary):** select one or more files → right-click → **Services → "Send to Bridgey…"**.
+- **Finder (primary):** select one or more files → right-click → **Services → "Send to Telun…"**.
   An `NSServices` entry in Info.plist (`NSSendFileTypes` `public.item`), handled inside the running
-  app (`macos/FileSendService.swift`; macOS launches Bridgey if needed, which then waits a few
+  app (`macos/FileSendService.swift`; macOS launches Telun if needed, which then waits a few
   seconds for peers). One eligible peer: a one-step "Send … to <peer>?" confirmation; several: the
   user must pick one; none: an explanation (nothing is sent). Folders/unreadable items are skipped
   and listed. Each file goes through `sendFile(_:to:)`; a chosen peer that disconnected or lost
@@ -53,7 +53,7 @@ correlates a message from one peer with another peer's transfer. The sender of a
   LaunchServices from the *installed* app (`/Applications`, keyed by bundle id), so a build run
   from elsewhere does not change what Finder shows. File services appear under **Services**, not
   under Finder's "Quick Actions" (that submenu lists Action extensions, Automator and Shortcuts).
-- **Bridgey panel:** a peer's card has **Send Files…** (native `NSOpenPanel`, multiple selection).
+- **Telun panel:** a peer's card has **Send Files…** (native `NSOpenPanel`, multiple selection).
 - No drop window and no menu bar icon drop: the menu bar panel is transient (macOS closes it when
   Finder is clicked) and SwiftUI's `MenuBarExtra` offers no supported drop target.
 

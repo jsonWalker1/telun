@@ -1,4 +1,4 @@
-package dev.bridgey.android
+package dev.telun.android
 
 import android.app.Notification
 import android.app.NotificationManager
@@ -8,9 +8,9 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
-/** BRIDGEY NOTIFICATION++ RECONCILIATION: identity, multi-key registry, re-bind rebuild, sync parts. */
+/** TELUN NOTIFICATION++ RECONCILIATION: identity, multi-key registry, re-bind rebuild, sync parts. */
 class NotificationReconciliationTest {
-    private val own = "dev.bridgey.android"
+    private val own = "dev.telun.android"
 
     private fun input(
         key: String = "0|com.whatsapp|1|tag|10365",

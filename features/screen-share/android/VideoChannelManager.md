@@ -21,7 +21,7 @@ backpressure. Does **not** encode/decode video (screen-share) or inject input (k
 the main session.
 
 ## Invariants
-- **Hard reset (Decision 10):** whenever the main Bridgey session resets, both channels are torn down
+- **Hard reset (Decision 10):** whenever the main Telun session resets, both channels are torn down
   immediately and unconditionally.
 - A peer-initiated stop is a normal shutdown (→ IDLE), never a failure; only an unexpected socket drop
   ends in FAILED.

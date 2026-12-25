@@ -1,6 +1,6 @@
 import XCTest
 import UserNotifications
-@testable import BridgeyMac
+@testable import TelunMac
 
 /// M1: received files are marked like downloads and announced with one notification per batch.
 final class ReceivedFilesTests: XCTestCase {
@@ -31,7 +31,7 @@ final class ReceivedFilesTests: XCTestCase {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: directory) }
-        let partial = directory.appendingPathComponent("tool.command.bridgey-part")
+        let partial = directory.appendingPathComponent("tool.command.telun-part")
         let final = directory.appendingPathComponent("tool.command")
         FileManager.default.createFile(atPath: partial.path, contents: Data("echo hi".utf8))
 

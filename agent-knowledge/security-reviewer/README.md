@@ -2,7 +2,7 @@
 
 Purpose: method, threat model, severity calibration and lessons from experiments. **Primary sources
 (RFCs, NIST, Noise, Signal, MASVS-CRYPTO) stay in `security-knowledge/`**, which this program did not
-change. This directory tells the reviewer how to use them on Bridgey.
+change. This directory tells the reviewer how to use them on Telun.
 
 Start with `INDEX.md`; read `../shared/QUALITY_STANDARD.md` first.
 
@@ -10,7 +10,7 @@ Start with `INDEX.md`; read `../shared/QUALITY_STANDARD.md` first.
 - `REVIEW_METHOD.md` — workflow, mandatory reading path per construct, identifier-binding rule,
   composition checklist.
 - `SEVERITY_AND_VERDICTS.md` — security severity anchors and verdict rules.
-- `THREAT_MODEL.md` — Bridgey assets, trust boundaries, six attacker models, STRIDE mapping.
+- `THREAT_MODEL.md` — Telun assets, trust boundaries, six attacker models, STRIDE mapping.
 - `P1_LESSONS.md` — what the 2026-10-31 pilot and the 2026-11-01 baseline showed; blind spots.
 - `SOURCE_REGISTER.md` — additions beyond `security-knowledge/sources.yaml`.
 

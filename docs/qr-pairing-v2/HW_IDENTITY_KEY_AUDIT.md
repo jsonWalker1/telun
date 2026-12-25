@@ -20,7 +20,7 @@ re-read line by line unless stated) · **INFER** = INFERENCE (follows from the a
 ## 1. Executive summary
 
 - **macOS (this MacBook, model `Mac16,13`, macOS 27.0.1).** The Keychain holds exactly one identity item, in the
-  Secure Enclave store `dev.bridgey.identity` / `p256-secure-enclave-v1` (created 2026-11-08 16:33:26Z, never modified).
+  Secure Enclave store `dev.telun.identity` / `p256-secure-enclave-v1` (created 2026-11-08 16:33:26Z, never modified).
   The legacy software store `p256-signing-v1` is **absent** (DEVICE, attributes only). In the source, that store is written
   only for a Secure Enclave key reference (SOURCE). **Strong inference: this Mac's running identity is Secure
   Enclave-backed.** After a relaunch of Telun the system log shows the process calling the Secure Enclave key service
@@ -29,7 +29,7 @@ re-read line by line unless stated) · **INFER** = INFERENCE (follows from the a
   system log at all (the installed build's `NSLog` lines do not appear there; why is UNKNOWN). The software-identity concern (B-05) therefore **does not apply to this Mac** unless something else
   was loaded; a legacy software identity on another Mac would stay software forever (no migration).
 - **Android (Galaxy S23 Ultra, `SM-S918B`, the device reports Android 17 / API 37).** The identity is an AndroidKeyStore
-  EC P-256 key (alias `bridgey.identity.p256.v1`) generated **without** a StrongBox request and **without** attestation
+  EC P-256 key (alias `telun.identity.p256.v1`) generated **without** a StrongBox request and **without** attestation
   (SOURCE). **Measured on the phone (DEVICE): `IDENTITY loaded securityLevel=TRUSTED_ENVIRONMENT created=false`**, logged by the
   app after a restart: the existing key was **loaded, not regenerated**, and Keystore reports it as living in the
   **TEE, not StrongBox and not software**. This is the platform's own report through `KeyInfo.getSecurityLevel()` as read by
@@ -46,7 +46,7 @@ re-read line by line unless stated) · **INFER** = INFERENCE (follows from the a
 
 | # | Fact | Category |
 |---|---|---|
-| M1 | The identity is a Keychain **generic password** (`kSecClassGenericPassword`), service `dev.bridgey.identity`, in one of two accounts: `p256-signing-v1` (software) or `p256-secure-enclave-v1` (Secure Enclave). Not a `SecKey` item (`kSecClassKey`) | SOURCE (`Pairing.swift` ~6527–6760: `MacIdentity`, `KeychainAccess.system`) |
+| M1 | The identity is a Keychain **generic password** (`kSecClassGenericPassword`), service `dev.telun.identity`, in one of two accounts: `p256-signing-v1` (software) or `p256-secure-enclave-v1` (Secure Enclave). Not a `SecKey` item (`kSecClassKey`) | SOURCE (`Pairing.swift` ~6527–6760: `MacIdentity`, `KeychainAccess.system`) |
 | M2 | Items are stored with `kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly` and no `kSecUseDataProtectionKeychain`; on this Mac the item lives in `login.keychain-db` | SOURCE (the `add` closure); DEVICE (keychain path) |
 | M3 | **Software store:** the data is the raw private scalar of a CryptoKit `P256.Signing.PrivateKey` (`SoftwareIdentityKey.rawRepresentation`). The private key is in the Keychain item data. Created by every identity before hardware-backed keys, and on a Mac without a Secure Enclave | SOURCE (`IdentityKey.swift`) |
 | M4 | **Secure Enclave store:** the data is `"TSE1" ‖ SHA-256(blob) ‖ public key (65 B) ‖ blob`, where `blob` is CryptoKit's `dataRepresentation` of a `SecureEnclave.P256.Signing.PrivateKey`. It is a reference this Mac's Secure Enclave can unwrap, not the private key | SOURCE (`SecureEnclaveIdentityKey`, its comment) |
@@ -63,12 +63,12 @@ re-read line by line unless stated) · **INFER** = INFERENCE (follows from the a
 ### 3.1 Measured on this Mac (DEVICE, read-only)
 
 Commands run (attributes only; **no `-g`, no `-w`, so no secret data was requested**):
-`security find-generic-password -s dev.bridgey.identity -a p256-signing-v1` → **item not found** (exit 44);
-`security find-generic-password -s dev.bridgey.identity -a p256-secure-enclave-v1` → found in
+`security find-generic-password -s dev.telun.identity -a p256-signing-v1` → **item not found** (exit 44);
+`security find-generic-password -s dev.telun.identity -a p256-secure-enclave-v1` → found in
 `/Users/tomaszach/Library/Keychains/login.keychain-db`, class `genp`, created and modified
 `20261108163326Z` (identical, so never rewritten since creation). Also: `sysctl hw.model` → `Mac16,13`, arm64;
 `sw_vers` → 27.0.1; `/Applications/Telun.app` is installed and running (PID 6553, started Fri 2026-12-04 18:34:09),
-bundle id `dev.bridgey.mac`, signed with an Apple Development certificate (Team `YLZAY7AFSU`), hardened runtime.
+bundle id `dev.telun.mac`, signed with an Apple Development certificate (Team `YLZAY7AFSU`), hardened runtime.
 
 ### 3.5 Relaunch of Telun with a log capture (DEVICE, 2026-12-06, with the owner's permission)
 
@@ -118,7 +118,7 @@ and the identity item is intact. The protection level is **strongly indicated, n
 
 ### 3.4 What the installed apps are built from (relevant to later hardware tests)
 
-- Phone: package `dev.bridgey.android` **0.6.0-rc.3+g32ca147**, versionCode 26, first installed 2026-09-13, last updated
+- Phone: package `dev.telun.android` **0.6.0-rc.3+g32ca147**, versionCode 26, first installed 2026-09-13, last updated
   2026-12-04 19:43 (DEVICE). `32ca147` is the HEAD of the branch `integration/durable-forget` (SOURCE: `git log` of that
   branch); this branch's HEAD is `74550de`. INFER: the phone runs a Durable Forget build, not code of this branch.
   The identity-key code is the same family (generation "unchanged from the first release" per its comment), but this was not compared.
@@ -128,7 +128,7 @@ and the identity item is intact. The protection level is **strongly indicated, n
 
 | # | Fact | Category |
 |---|---|---|
-| A1 | Alias `bridgey.identity.p256.v1` in the provider `AndroidKeyStore`; `KeyPairGenerator` EC with `ECGenParameterSpec("secp256r1")`; purposes `PURPOSE_SIGN or PURPOSE_VERIFY`; digests `DIGEST_SHA256` only | SOURCE (`AndroidKeystoreIdentityKey.generate`) |
+| A1 | Alias `telun.identity.p256.v1` in the provider `AndroidKeyStore`; `KeyPairGenerator` EC with `ECGenParameterSpec("secp256r1")`; purposes `PURPOSE_SIGN or PURPOSE_VERIFY`; digests `DIGEST_SHA256` only | SOURCE (`AndroidKeystoreIdentityKey.generate`) |
 | A2 | **Not set:** `setIsStrongBoxBacked`, any attestation challenge, user-authentication requirements, key validity windows, biometric invalidation. So StrongBox was **never requested**, no attestation exists for the key, and signing needs no user presence | SOURCE (the builder has no such call); the code comment says StrongBox is "deliberately not requested" |
 | A3 | Generation parameters are "unchanged from the first release (same alias and parameters)"; the app first installed on the phone 2026-09-13 | SOURCE (comment); DEVICE (install time); INFER: the existing key was generated with these parameters, in September |
 | A4 | The public key is read from `store.getCertificate(alias).publicKey` (the placeholder self-signed certificate Keystore creates for a generated key pair); signing uses `store.getKey(alias)` and `Signature("SHA256withECDSA")` (DER) | SOURCE |
@@ -141,24 +141,24 @@ and the identity item is intact. The protection level is **strongly indicated, n
 ### 4.1 Measured on the phone (DEVICE, read-only through `adb`)
 
 `adb` over wireless debugging (`SM-S918B`, product `dm3qxeea`). Commands: `getprop ro.product.model|ro.build.version.release|ro.build.version.sdk|ro.product.device`,
-`pm list features` (filtered), `pm list packages` (filtered), `dumpsys package dev.bridgey.android` (version fields), `logcat -d` (lines containing `IDENTITY`).
+`pm list features` (filtered), `pm list packages` (filtered), `dumpsys package dev.telun.android` (version fields), `logcat -d` (lines containing `IDENTITY`).
 
 - Model `SM-S918B` (Galaxy S23 Ultra), `ro.build.version.release=17`, `ro.build.version.sdk=37`. **Discrepancy:** project notes say
   Android 16; the device reports 17 (API 37). Not investigated further.
 - Features present: `android.hardware.hardware_keystore=200`, `android.hardware.strongbox_keystore=4`,
   `android.software.device_id_attestation`. These state what the **device** offers (DOC: the platform features for a hardware
   keystore and a StrongBox keymaster); they say nothing about where **this key** lives.
-- App `dev.bridgey.android` installed (section 3.4). Before the restart `logcat -d` held **no `IDENTITY` line** of the app (the
-  buffer had rotated or started after the last app start): UNKNOWN at that time; see 4.3 for the line obtained after the restart. A separate `adb logcat … Bridgey:V …` process (PID 92907, serial `7tv49x9thq6dv88p`) was already
+- App `dev.telun.android` installed (section 3.4). Before the restart `logcat -d` held **no `IDENTITY` line** of the app (the
+  buffer had rotated or started after the last app start): UNKNOWN at that time; see 4.3 for the line obtained after the restart. A separate `adb logcat … Telun:V …` process (PID 92907, serial `7tv49x9thq6dv88p`) was already
   running on this Mac, capturing the phone; where it writes is unknown and it was **not touched**.
 
 ### 4.3 The measurement of the existing Android key (DEVICE, 2026-12-06, with the owner's permission)
 
-Read-only except one app restart: `adb shell am force-stop dev.bridgey.android`, then
-`adb shell monkey -p dev.bridgey.android -c android.intent.category.LAUNCHER 1`, then `adb logcat -d -v time` filtered to `IDENTITY`.
+Read-only except one app restart: `adb shell am force-stop dev.telun.android`, then
+`adb shell monkey -p dev.telun.android -c android.intent.category.LAUNCHER 1`, then `adb logcat -d -v time` filtered to `IDENTITY`.
 The new process (`pidof` = 15665) logged at 23:34:49:
 
-`I/Bridgey (15665): IDENTITY loaded securityLevel=TRUSTED_ENVIRONMENT created=false`
+`I/Telun (15665): IDENTITY loaded securityLevel=TRUSTED_ENVIRONMENT created=false`
 
 - `created=false`: the key found under the alias was **loaded**, so this is the pre-existing identity key, not a freshly
   generated one (no new identity, no pins affected).
@@ -172,10 +172,10 @@ The new process (`pidof` = 15665) logged at 23:34:49:
 
 ### 4.4 After a full phone reboot (DEVICE, 2026-12-07, owner restarted the phone; persistence check P3)
 
-Read only: `adb -s R5CTC1AC2MB shell uptime` (up 1 min, so a real reboot), `pidof dev.bridgey.android` = 7723 (new process), `logcat -d`
+Read only: `adb -s R5CTC1AC2MB shell uptime` (up 1 min, so a real reboot), `pidof dev.telun.android` = 7723 (new process), `logcat -d`
 filtered to `IDENTITY loaded|created|lost`. The app logged at 18:26:59:
 
-`I/Bridgey (7723): IDENTITY loaded securityLevel=TRUSTED_ENVIRONMENT created=false`
+`I/Telun (7723): IDENTITY loaded securityLevel=TRUSTED_ENVIRONMENT created=false`
 
 - VERIFIED ON DEVICE: the identity key **survived a reboot**; the existing key was loaded (`created=false`), not regenerated; the level is
   unchanged (`TRUSTED_ENVIRONMENT`, not StrongBox). No `lost` line.

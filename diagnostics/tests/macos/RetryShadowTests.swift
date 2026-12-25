@@ -1,5 +1,5 @@
 import XCTest
-@testable import BridgeyMac
+@testable import TelunMac
 
 final class RetryShadowTests: XCTestCase {
     private let l5 = RetryPolicyConfig(burstLimit: 5)

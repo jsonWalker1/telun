@@ -9,7 +9,7 @@ feature); inbound enforcement in one place; "pending consent" for operations tha
 (changes availability, not permission), consent UI (app).
 
 ## Code today
-- Global and per-device feature booleans in `BridgeySettings.swift` / `BridgeySettings.kt`
+- Global and per-device feature booleans in `TelunSettings.swift` / `TelunSettings.kt`
   (`settings.global.<feature>`, `settings.device.<id>.<feature>`).
 - Each handler checks `featureEnabled(...)` itself.
 - `features.update` sends the local grant per device; a feature is available only when both sides

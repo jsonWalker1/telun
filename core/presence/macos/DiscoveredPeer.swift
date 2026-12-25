@@ -16,7 +16,7 @@ struct DiscoveredPeer: Identifiable, Equatable {
     var id: String { serviceName }
 }
 
-/// Reads the TXT record of a `_bridgey._tcp` advert. Each value is bounded and checked; a value that fails its check
+/// Reads the TXT record of a `_telun._tcp` advert. Each value is bounded and checked; a value that fails its check
 /// is simply absent.
 enum DiscoveryTXTRecord {
     static func parse(serviceName: String, attributes: [String: Data]) -> DiscoveredPeer {

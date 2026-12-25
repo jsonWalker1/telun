@@ -1,4 +1,4 @@
-package dev.bridgey.android
+package dev.telun.android
 
 import android.content.ComponentName
 import android.content.Context
@@ -166,7 +166,7 @@ class MediaContinuityManager(
 ) {
     private val appContext = context.applicationContext
     private val handler = Handler(Looper.getMainLooper())
-    private val componentName = ComponentName(appContext, BridgeyNotificationListenerService::class.java)
+    private val componentName = ComponentName(appContext, TelunNotificationListenerService::class.java)
     private val sessionManager = appContext.getSystemService(MediaSessionManager::class.java)
 
     private val controllers = mutableMapOf<String, MediaController>()
@@ -191,7 +191,7 @@ class MediaContinuityManager(
         runCatching {
             sessionManager?.addOnActiveSessionsChangedListener(sessionsListener, componentName, handler)
         }.onFailure {
-            android.util.Log.w("Bridgey", "MEDIA could not register active-sessions listener: ${it.message}")
+            android.util.Log.w("Telun", "MEDIA could not register active-sessions listener: ${it.message}")
         }
         refreshSessions()
     }
@@ -200,7 +200,7 @@ class MediaContinuityManager(
      * predates this connection, so resend everything we currently know, artwork included. */
     @Synchronized
     fun sendFreshState() {
-        android.util.Log.i("Bridgey", "MEDIA reconnect: resending fresh state hasSession=${lastSnapshot.hasSession}")
+        android.util.Log.i("Telun", "MEDIA reconnect: resending fresh state hasSession=${lastSnapshot.hasSession}")
         lastSentArtworkHash = null
         publish(lastSnapshot)
     }
@@ -219,7 +219,7 @@ class MediaContinuityManager(
     @Synchronized
     fun sendCleared(deviceId: String) {
         sequence += 1
-        android.util.Log.i("Bridgey", "MEDIA state cleared on non-target Mac generation=$generation sequence=$sequence")
+        android.util.Log.i("Telun", "MEDIA state cleared on non-target Mac generation=$generation sequence=$sequence")
         send(deviceId, "media.remote.state", mediaRemoteStatePayload(MediaRemoteState(), generation, sequence, includeArtwork = false))
     }
 
@@ -270,7 +270,7 @@ class MediaContinuityManager(
             val id = idFor(controller)
             controllers[id] = controller
             if (id !in callbacks) {
-                android.util.Log.i("Bridgey", "MEDIA session discovered package=$id")
+                android.util.Log.i("Telun", "MEDIA session discovered package=$id")
                 val callback = object : MediaController.Callback() {
                     override fun onPlaybackStateChanged(state: PlaybackState?) = onSessionEvent(id, state)
                     override fun onMetadataChanged(metadata: MediaMetadata?) = onSessionEvent(id, controller.playbackState)
@@ -303,7 +303,7 @@ class MediaContinuityManager(
     private fun idFor(controller: MediaController): String = controller.packageName ?: "unknown"
 
     private fun removeSession(id: String) {
-        android.util.Log.i("Bridgey", "MEDIA session removed package=$id")
+        android.util.Log.i("Telun", "MEDIA session removed package=$id")
         callbacks.remove(id)
         controllers.remove(id)
         recomputePrimaryAndPublish()
@@ -321,7 +321,7 @@ class MediaContinuityManager(
         val newPrimary = selectPrimarySession(snapshots, lastPlayingId, primaryId)
         if (newPrimary != primaryId) {
             generation += 1
-            android.util.Log.i("Bridgey", "MEDIA primary session changed from=$primaryId to=$newPrimary generation=$generation")
+            android.util.Log.i("Telun", "MEDIA primary session changed from=$primaryId to=$newPrimary generation=$generation")
         }
         primaryId = newPrimary
         publish(primaryId?.let(controllers::get)?.let(::buildSnapshot) ?: MediaRemoteState())

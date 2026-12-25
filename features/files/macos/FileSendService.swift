@@ -1,9 +1,9 @@
 import AppKit
 
-// FINDER "SEND TO BRIDGEY…" (macOS Service)
+// FINDER "SEND TO TELUN…" (macOS Service)
 //
-// Finder → select files → right-click → Services → "Send to Bridgey…". An NSServices entry in the
-// app's Info.plist; the request is handled inside the running Bridgey process (macOS launches it
+// Finder → select files → right-click → Services → "Send to Telun…". An NSServices entry in the
+// app's Info.plist; the request is handled inside the running Telun process (macOS launches it
 // when needed), so the destinations are this Mac's own eligible peers and every file goes through
 // the ordinary MD-6 path (`PairingCoordinator.sendFile(_:to:)`): explicit deviceId, the same
 // applicability/authorization checks, per-device transfer state. No extension, listener or protocol.
@@ -86,13 +86,13 @@ enum FileSendRequest {
     }
 }
 
-/// The NSServices handler for "Send to Bridgey…": reads the file URLs synchronously, returns to
+/// The NSServices handler for "Send to Telun…": reads the file URLs synchronously, returns to
 /// Finder, then asks for the destination in a native alert.
 @MainActor
 final class FileSendServiceProvider: NSObject {
     private weak var pairing: PairingCoordinator?
     private let onOpenSettings: () -> Void
-    /// A Bridgey that macOS just launched for the service needs a moment for its peers to connect.
+    /// A Telun that macOS just launched for the service needs a moment for its peers to connect.
     private static let peerWait: TimeInterval = 8
 
     init(pairing: PairingCoordinator, onOpenSettings: @escaping () -> Void) {
@@ -100,7 +100,7 @@ final class FileSendServiceProvider: NSObject {
         self.onOpenSettings = onOpenSettings
     }
 
-    @objc func sendToBridgey(
+    @objc func sendToTelun(
         _ pasteboard: NSPasteboard,
         userData: String,
         error: AutoreleasingUnsafeMutablePointer<NSString?>

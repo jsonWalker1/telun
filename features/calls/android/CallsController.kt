@@ -1,4 +1,4 @@
-package dev.bridgey.android
+package dev.telun.android
 
 import android.Manifest
 import android.annotation.SuppressLint
@@ -18,15 +18,15 @@ import androidx.annotation.RequiresApi
 
 /**
  * Call-specific state resolution and system call-control actions, extracted from
- * BridgeyNotificationListenerService so the notification listener only owns generic
+ * TelunNotificationListenerService so the notification listener only owns generic
  * notification plumbing. Calls MVP A adds the telephony-vs-VoIP source rules
  * ([isTelephonyCallSource], [callSourcePolicy]).
  */
 
 internal enum class SystemCallAction { ANSWER, END }
 
-// BRIDGEY CALL CONTINUITY: audio route selection. Kept as plain strings on the wire (matching
-// every other Bridgey message payload convention) rather than a new enum-encoding scheme.
+// TELUN CALL CONTINUITY: audio route selection. Kept as plain strings on the wire (matching
+// every other Telun message payload convention) rather than a new enum-encoding scheme.
 internal val KNOWN_AUDIO_ROUTES = setOf("EARPIECE", "SPEAKER", "BLUETOOTH")
 
 internal fun isValidAudioRoute(route: String?): Boolean = route == null || route in KNOWN_AUDIO_ROUTES
@@ -187,7 +187,7 @@ internal fun notificationActionCandidates(
         }
         return candidates
     }
-    // BRIDGEY NOTIFICATION++ POC: a generic "Open" action, entirely independent of any specific
+    // TELUN NOTIFICATION++ POC: a generic "Open" action, entirely independent of any specific
     // app - `contentIntent` is the PendingIntent every notification uses for its own default
     // tap-to-open behavior (not an entry in `notification.actions`, which only covers explicit
     // action buttons like WhatsApp's "Reply"/"Mark as read" - WhatsApp's main message notification
@@ -209,9 +209,9 @@ private fun Bundle.callActionPendingIntent(key: String): PendingIntent? =
 
 /**
  * Owns telephony call-state observation and executes system call-control actions
- * (answer/hang-up) via TelecomManager on behalf of BridgeyNotificationListenerService.
+ * (answer/hang-up) via TelecomManager on behalf of TelunNotificationListenerService.
  * `isCallIntegrationEnabled` mirrors the service's prior direct read of
- * `BridgeySettings.state.value.directCallsEnabled`.
+ * `TelunSettings.state.value.directCallsEnabled`.
  */
 internal class CallsController(
     private val context: Context,
@@ -255,7 +255,7 @@ internal class CallsController(
     }
 
     /**
-     * BRIDGEY CALL CONTINUITY: routes the current/next call's audio to the requested endpoint.
+     * TELUN CALL CONTINUITY: routes the current/next call's audio to the requested endpoint.
      * Prefers the modern `AudioManager.setCommunicationDevice` API (S+, the platform's own
      * recommended replacement for the deprecated speakerphone/BluetoothSco toggles) and falls
      * back to those deprecated calls below S, since minSdk is 26. Never throws - a route that
@@ -271,7 +271,7 @@ internal class CallsController(
                 ?: return false
             audioManager.setCommunicationDevice(device)
         }.getOrElse {
-            android.util.Log.w("Bridgey", "PLUGIN audio route apply failed route=$route", it)
+            android.util.Log.w("Telun", "PLUGIN audio route apply failed route=$route", it)
             false
         }
     }
@@ -282,7 +282,7 @@ internal class CallsController(
         val audioManager = context.getSystemService(AudioManager::class.java) ?: return
         runCatching {
             audioManager.clearCommunicationDevice()
-        }.onFailure { android.util.Log.w("Bridgey", "PLUGIN audio route reset failed", it) }
+        }.onFailure { android.util.Log.w("Telun", "PLUGIN audio route reset failed", it) }
     }
 
     /** Routes Android actually reports as available right now - the Mac must only ever offer a
@@ -323,11 +323,11 @@ internal class CallsController(
         unregisterTelephonyCallback()
         if (!isCallIntegrationEnabled()) return
         if (context.checkSelfPermission(Manifest.permission.READ_PHONE_STATE) != PackageManager.PERMISSION_GRANTED) return
-        val callback = BridgeyCallStateCallback(listener)
+        val callback = TelunCallStateCallback(listener)
         runCatching {
             context.getSystemService(TelephonyManager::class.java).registerTelephonyCallback(context.mainExecutor, callback)
             telephonyCallback = callback
-        }.onFailure { android.util.Log.w("Bridgey", "PLUGIN call-state listener registration failed", it) }
+        }.onFailure { android.util.Log.w("Telun", "PLUGIN call-state listener registration failed", it) }
     }
 
     fun unregisterTelephonyCallback() {
@@ -343,11 +343,11 @@ internal class CallsController(
     }
 
     @RequiresApi(Build.VERSION_CODES.S)
-    private inner class BridgeyCallStateCallback(
+    private inner class TelunCallStateCallback(
         private val listener: CallActivityListener,
     ) : TelephonyCallback(), TelephonyCallback.CallStateListener {
         override fun onCallStateChanged(state: Int) {
-            android.util.Log.d("Bridgey", "PLUGIN telephony state=${telephonyCallType(state) ?: "idle"}")
+            android.util.Log.d("Telun", "PLUGIN telephony state=${telephonyCallType(state) ?: "idle"}")
             when (state) {
                 TelephonyManager.CALL_STATE_RINGING,
                 TelephonyManager.CALL_STATE_OFFHOOK,

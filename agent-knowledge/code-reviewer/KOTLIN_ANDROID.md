@@ -1,9 +1,9 @@
-# Kotlin / Android review notes (applied to Bridgey)
+# Kotlin / Android review notes (applied to Telun)
 
 Sources: Android coroutines best practices (updated 2026-09-24), coroutine testing guide
-(2026-09-22), Doze, FGS types, edge-to-edge — see `SOURCE_REGISTER.md`. Bridgey facts verified 2026-11-01.
+(2026-09-22), Doze, FGS types, edge-to-edge — see `SOURCE_REGISTER.md`. Telun facts verified 2026-11-01.
 
-## Bridgey's Android shape (verify before citing)
+## Telun's Android shape (verify before citing)
 - `PairingCoordinator.kt` is a large coordinator: socket read loops on IO threads, a coroutine
   `scope` on `Dispatchers.IO`, many `synchronized`/`@Volatile`/atomic uses (53 occurrences on
   2026-11-01). Mixed blocking I/O and coroutines → C1 risk is high.
@@ -11,7 +11,7 @@ Sources: Android coroutines best practices (updated 2026-09-24), coroutine testi
 - FGS types declared: `connectedDevice`, `mediaProjection`, `dataSync`.
 
 ## Rules to check
-| Rule (EXTERNAL source) | What to look for in Bridgey |
+| Rule (EXTERNAL source) | What to look for in Telun |
 |---|---|
 | Inject dispatchers; don't hardcode `Dispatchers.*` | Hardcoded dispatchers make code untestable with `runTest`; flag new hardcoding in logic that needs tests (Low unless it blocks a needed test) |
 | Suspend functions are main-safe | Blocking socket/file/Keystore calls inside a `suspend fun` without `withContext(io)` |
@@ -24,7 +24,7 @@ Sources: Android coroutines best practices (updated 2026-09-24), coroutine testi
 | Edge-to-edge enforced at targetSdk 35+ | New screens that ignore insets (route to ux-designer if visual) |
 | Runtime permissions in context, rationale, graceful degradation | New permission requests at startup; features that break instead of degrade |
 
-## Bridgey-specific Android traps
+## Telun-specific Android traps
 - `SharedPreferences.apply()` is asynchronous and unchecked; trust writes using it can be lost on a
   crash (SECURITY_STATUS §B). Prefer `commit()` with a checked result for trust data.
 - One UI (Samsung) background restrictions exceed AOSP; claims about background behaviour need HW evidence.

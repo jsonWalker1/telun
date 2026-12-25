@@ -1,6 +1,6 @@
 import Foundation
 import XCTest
-@testable import BridgeyMac
+@testable import TelunMac
 
 @MainActor
 final class PhoneAppsTests: XCTestCase {

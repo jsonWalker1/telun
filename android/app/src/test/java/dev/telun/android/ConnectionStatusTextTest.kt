@@ -1,0 +1,37 @@
+package dev.telun.android
+
+import org.junit.Assert.assertEquals
+import org.junit.Test
+
+class ConnectionStatusTextTest {
+    @Test fun noWifiReplacesNotConnectedWhenAMacIsPaired() {
+        assertEquals(NO_WIFI_STATUS, connectionStatusText(PairingState.Idle, wifiAvailable = false, hasTrustedMac = true))
+        assertEquals(NO_WIFI_STATUS, connectionStatusText(PairingState.Failed("x"), wifiAvailable = false, hasTrustedMac = true))
+        assertEquals(NO_WIFI_STATUS, connectionStatusText(PairingState.Connecting("Mac"), wifiAvailable = false, hasTrustedMac = true))
+    }
+
+    @Test fun withoutAPairedMacNoWifiIsNotMentioned() {
+        assertEquals("Not connected · waiting for paired device", connectionStatusText(PairingState.Idle, wifiAvailable = false, hasTrustedMac = false))
+    }
+
+    @Test fun liveSessionAndPairingPromptAreNeverHidden() {
+        assertEquals("Connected to Mac", connectionStatusText(PairingState.Connected("id", "Mac"), wifiAvailable = false, hasTrustedMac = true))
+    }
+
+    @Test fun aBluetoothLinkedMacIsConnectedNotNoWifi() {
+        assertEquals(bluetoothOnlyStatus("Mac"), connectionStatusText(PairingState.Idle, wifiAvailable = false, hasTrustedMac = true, bluetoothMacName = "Mac"))
+        // A TCP session still says it plainly.
+        assertEquals("Connected to Mac", connectionStatusText(PairingState.Connected("id", "Mac"), wifiAvailable = true, hasTrustedMac = true, bluetoothMacName = "Mac"))
+    }
+
+    @Test fun withWifiTheUsualStatusesStay() {
+        assertEquals("Connecting to Mac…", connectionStatusText(PairingState.Connecting("Mac"), wifiAvailable = true, hasTrustedMac = true))
+        assertEquals("Not connected", connectionStatusText(PairingState.Failed("x"), wifiAvailable = true, hasTrustedMac = true))
+    }
+
+    @Test
+    fun ongoingNotificationNamesTheMacWhenConnected() {
+        assertEquals("MacBook Pro" to "Connected", ongoingNotificationText(PairingState.Connected("id", "MacBook Pro"), "Connected to MacBook Pro"))
+        assertEquals(ProductName.DISPLAY to "Not connected", ongoingNotificationText(PairingState.Failed("x"), "Not connected"))
+    }
+}

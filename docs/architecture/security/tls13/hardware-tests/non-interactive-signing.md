@@ -2,7 +2,7 @@
 
 Status: **procedure, partly executed (2026-12-10).** It exists because most operating-system states behind `IdentitySignOutcome` cannot be provoked safely or deterministically by
 an automated test. Nothing in a JVM or a `swift test` run may be reported as the behaviour of Secure Enclave or Android Keystore unless the row below says it was observed.
-Related: [interfaces.md](../interfaces.md) §3.1; code: `macos/Sources/BridgeyMac/IdentityKey.swift` (`IdentitySigningError`), `android/.../IdentityKey.kt` (`IdentitySigning`).
+Related: [interfaces.md](../interfaces.md) §3.1; code: `macos/Sources/TelunMac/IdentityKey.swift` (`IdentitySigningError`), `android/.../IdentityKey.kt` (`IdentitySigning`).
 
 Rules for every run: use test keys or a test install, never the owner's real identity for destructive steps; record the device, the OS version, the exact error domain/code or exception class, and the elapsed time; a prompt appearing is itself a **failure** of the test.
 

@@ -1,12 +1,12 @@
 # product-manager knowledge base
 
-Purpose: scope Bridgey work so a part-time maintainer ships small, valuable, low-risk increments that
+Purpose: scope Telun work so a part-time maintainer ships small, valuable, low-risk increments that
 respect local-first, privacy and the current technical state.
 
 Start with `INDEX.md`; read `../shared/QUALITY_STANDARD.md` and `../shared/PRODUCT.md` first.
 
 ## What is here
-- `PRODUCT_STRATEGY.md` — positioning, target user, jobs, competitive frame, what Bridgey will not be.
+- `PRODUCT_STRATEGY.md` — positioning, target user, jobs, competitive frame, what Telun will not be.
 - `DISCOVERY_AND_PRIORITIZATION.md` — four risks, jobs to be done, appetite, an adapted prioritisation
   score, cheap validation methods without analytics.
 - `ACCEPTANCE_CRITERIA.md` — how to write testable criteria (functional, multi-device, failure,

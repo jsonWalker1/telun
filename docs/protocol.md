@@ -1,4 +1,4 @@
-# Bridgey Protocol v1
+# Telun Protocol v1
 
 Status: mixed implementation reference and future design draft. The native
 clients currently use newline-delimited JSON over TLS 1.3, **not WebSockets**.
@@ -33,7 +33,7 @@ BLE (below) is unchanged and keeps its own encryption.
 
 ## Discovery
 
-Browse and publish DNS-SD service type `_bridgey._tcp.local.`. TXT values are
+Browse and publish DNS-SD service type `_telun._tcp.local.`. TXT values are
 UTF-8 and advisory:
 
 | Key | Meaning | Limit |
@@ -263,7 +263,7 @@ name resolved" and macOS falls back to the platform name alone.
 
 macOS also intercepts real hardware media keys (a keyboard's dedicated
 Play/Pause/Next/Previous, Touch Bar equivalents) globally, independent of
-whether Bridgey is the frontmost app, and routes them through the same
+whether Telun is the frontmost app, and routes them through the same
 action path as the on-screen controls — to Android's session or to the
 existing Mac-native player (`media`/`media.state` above), whichever is
 actually current. This requires the user to separately grant macOS Input
@@ -357,7 +357,7 @@ number, and an independently AES-GCM-encrypted chunk. An encrypted
 `files.complete` repeats the transfer ID and hash; the receiver replies with
 `files.complete.ack` only after byte count and hash verification and the atomic
 rename of the partial file. The macOS v1 receiver saves collision-safe names in
-a user-selected directory (default `~/Downloads/Bridgey`) and removes partial
+a user-selected directory (default `~/Downloads/Telun`) and removes partial
 files when a transfer is interrupted.
 
 Version 1 does not resume a partial file stream. If a connection is interrupted,
@@ -365,7 +365,7 @@ the receiver deletes its pending partial file and both clients mark the transfer
 as interrupted. A user-initiated retry creates a new transfer identifier,
 recomputes the digest, and sends the file again from byte zero.
 
-The Android v1 receiver writes through `MediaStore` to `Download/Bridgey` with
+The Android v1 receiver writes through `MediaStore` to `Download/Telun` with
 `IS_PENDING` set until verification, so partial files are hidden and deleted on
 failure without requiring broad storage access.
 Either peer can send `files.cancel` with the transfer ID. The sender stops
@@ -401,7 +401,7 @@ there are no new message kinds. The only protocol change is one optional field,
   written to the general receive folder.
 - `assetKey` present: a Photo Sync asset, gated by the separate `photo_sync`
   feature instead, written to a dedicated sync folder (default
-  `~/Pictures/Bridgey` on macOS), and checked against a dedup index before
+  `~/Pictures/Telun` on macOS), and checked against a dedup index before
   being accepted.
 
 `assetKey` is the same base64 SHA-256 already computed and sent as `sha256` for
@@ -409,7 +409,7 @@ transfer verification — content hash doubles as the stable cross-device asset
 identity, so no separate identity scheme was introduced. Android keeps a local
 SharedPreferences-backed ledger keyed by `(MediaStore id, dateModified, size)`
 so it never re-offers an asset it already sent successfully; macOS keeps a
-flat, newline-delimited `.bridgey-sync-index` file inside the sync folder as a
+flat, newline-delimited `.telun-sync-index` file inside the sync folder as a
 backstop, rejecting (via the existing `files.rejected`) an offer whose
 `assetKey` it already has even if Android's ledger were ever lost (reinstall,
 data clear). Like general file transfers, Photo Sync has no resume: an
@@ -420,7 +420,7 @@ was never marked synced.
 
 `notifications.post` carries package, application name, opaque notification ID,
 title, text, timestamp, and an optional size-bounded base64 PNG icon. Content is
-sensitive and must not be logged. `source=bridgey` messages are never forwarded.
+sensitive and must not be logged. `source=telun` messages are never forwarded.
 `notifications.dismiss` carries the opaque notification ID back to Android when
 the user dismisses its mirrored macOS notification. `notifications.remove`
 carries the same ID to macOS when the original notification disappears on
@@ -442,7 +442,7 @@ bounded to 200 items and seven days, and never synchronized to a peer.
 
 In the current JSON transport, the notification payload is AES-GCM encrypted
 and contains `packageName`, `applicationName`, `notificationId`, `title`, `text`,
-and the Android post time in Unix milliseconds. Android excludes Bridgey's own
+and the Android post time in Unix milliseconds. Android excludes Telun's own
 foreground notification, ongoing items, group summaries, secret notifications,
 and empty content before encryption. A `CATEGORY_CALL` notification may include
 `callType` with one of `incoming`, `ongoing`, `screening`, or `unknown`; calls
@@ -484,7 +484,7 @@ with exactly the same filters and identity as `notifications.post`).
 - An empty `notificationIds` list is valid and means "Android currently has no
   eligible notifications" (for example after Clear All).
 - macOS buffers parts per `syncId` and applies the snapshot only once every part
-  of that `syncId` has arrived. Applying it removes every delivered Bridgey
+  of that `syncId` has arrived. Applying it removes every delivered Telun
   notification that belongs to the sending Android device and whose
   notification ID is not in the snapshot, and clears the call card if its ID is
   absent. Notifications of other Android devices are never touched. An
@@ -631,7 +631,7 @@ page only once the link's queue is at most a quarter full.
 #### macOS Clear All (`notifications.dismissMany`)
 
 macOS reports an explicit dismissal of one notification to the app (sent as
-`notifications.dismiss`), but clearing the whole Bridgey stack in Notification
+`notifications.dismiss`), but clearing the whole Telun stack in Notification
 Center produces no callback at all. macOS infers it from observable state and
 sends one bulk dismissal (macOS → Android):
 
@@ -644,13 +644,13 @@ sends one bulk dismissal (macOS → Android):
   as several independent messages. Any other version, reason, count or ID format
   is an invalid message.
 - macOS evaluates only on its existing connected-session heartbeat, only while
-  notification forwarding is available on both peers and Bridgey notifications
+  notification forwarding is available on both peers and Telun notifications
   are authorized with Notification Center enabled. It keeps an in-memory
-  snapshot of the Bridgey notifications it has observed as delivered. It never
+  snapshot of the Telun notifications it has observed as delivered. It never
   evaluates within 60 seconds of a new session, a notification post, or a change
   of notification permissions, because the delivered list lags behind posts. A
   bulk dismissal is sent only when that snapshot was non-empty and the delivered
-  list is empty on two consecutive checks. IDs that Bridgey itself removed
+  list is empty on two consecutive checks. IDs that Telun itself removed
   (Android removal, sync, feature off) or that the user already dismissed
   individually are never included. macOS also silently evicts its oldest
   notifications beyond 100 per app; that never empties the list, so it never
@@ -712,7 +712,7 @@ dialer with `ACTION_DIAL`. Direct mode is a separate local opt-in that requires
 `CALL_PHONE`; the same local call-integration opt-in requests
 `READ_PHONE_STATE` and `ANSWER_PHONE_CALLS` to identify call state and execute
 Answer, Decline, and Hang Up commands sent through authenticated notification
-action tokens. Bridgey uses the platform telecom service and never starts a
+action tokens. Telun uses the platform telecom service and never starts a
 number the platform identifies as an emergency number. It does not request
 contacts or call-log access. Local feature policy is checked again immediately
 before any side effect. Number content is not logged.
@@ -777,7 +777,7 @@ ignores an ack that does not match the call it currently displays.
 
 **Off since TLS step 5:** these channels were keyed by the removed pairing key; `channelKeyProvider` returns nil, so no channel opens until a key from the TLS session (exporter) exists. The section below describes the former design.
 
-M1 of the Bridgey Video Transport + Digital KVM design (see `docs/architecture.md`
+M1 of the Telun Video Transport + Digital KVM design (see `docs/architecture.md`
 for the full audit/proposal). Establishes two independent, dedicated TCP
 sockets — one for video frames, one for input events — alongside the existing
 control-channel session, because both carry payloads (encoded video frames;
@@ -1130,7 +1130,7 @@ widely**.
 
 Status: implemented on both platforms behind a flag that is **on by default** since the BLE control
 plane release, 2026-11-17, release builds included (Android `transport.ble.enabled` in
-`bridgey.settings`, which the debug-build test receiver can still turn off; macOS
+`telun.settings`, which the debug-build test receiver can still turn off; macOS
 `settings.transport.ble.enabled`). Android 12+ needs the runtime "Nearby devices" permission
 (`BLUETOOTH_ADVERTISE`, `BLUETOOTH_CONNECT`); without it the app shows a "Nearby devices — Allow" card,
 and a grant starts BLE at once, without a restart (D2). The traffic routed over it is Media Continuity (P5) and the

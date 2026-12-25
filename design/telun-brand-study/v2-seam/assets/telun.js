@@ -53,7 +53,7 @@ const iconURL = (size = 256, opts) => 'data:image/svg+xml;utf8,' + encodeURIComp
 
 // ---------- rename layer over the earlier components ----------
 function telunize(html) {
-  return html.replace(/Bridgey/g, 'Telun').replace(/BRIDGEY_ICON/g, (typeof S2 !== 'undefined' ? S2.iconURL(128) : iconURL(128)));
+  return html.replace(/Telun/g, 'Telun').replace(/TELUN_ICON/g, (typeof S2 !== 'undefined' ? S2.iconURL(128) : iconURL(128)));
 }
 ['macPanel', 'macMoreMenu', 'macMenubar', 'macNotification', 'macSettings', 'phone', 'currentMacPanel'].forEach(k => {
   const f = B[k]; B[k] = (...a) => telunize(f(...a));
@@ -201,5 +201,5 @@ function liveUpdate() {
 return { pair, orbitMark, signalT, appIcon, iconURL, wordmark, lockup, mbGlyph, island, presence, macbook, menuBarRow, controlCenterNowPlaying, notifGroup, finderProgress, pairWindow, kvmIndicator, cdmSheet, liveUpdate, telunize };
 })();
 
-// Older components draw the menu bar with the Bridgey glyph; route them to the Telun menu bar.
+// Older components draw the menu bar with the Telun glyph; route them to the Telun menu bar.
 B.macMenubar = (o = {}) => T.menuBarRow({ dark: !!o.dark, active: !!o.active, mode: o.mode || 'wifi' });

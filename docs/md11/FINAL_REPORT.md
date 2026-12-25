@@ -100,4 +100,4 @@ Not recommended now: wiring POC-2 into production, any cloud work, Google sign-i
 - No wire-protocol change.
 - No new event bus or framework.
 - `my-doc/` untouched.
-- `/Applications/Bridgey.app` untouched.
+- `/Applications/Telun.app` untouched.

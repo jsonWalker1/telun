@@ -1,4 +1,4 @@
-package dev.bridgey.android
+package dev.telun.android
 
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -65,9 +65,9 @@ class ReconnectDiagnosticsTest {
     }
 
     @Test fun reconnectDecisionsAndDiscoveryGoToTheIncidentChannel() {
-        assertTrue(BridgeyDiagnostics.isIncident("reconnect", "skipped"))
-        assertTrue(BridgeyDiagnostics.isIncident("reconnect", "stopped"))
-        assertTrue(BridgeyDiagnostics.isIncident("discovery", "peer_lost"))
-        assertFalse(BridgeyDiagnostics.isIncident("reconnect", "scheduled"))
+        assertTrue(TelunDiagnostics.isIncident("reconnect", "skipped"))
+        assertTrue(TelunDiagnostics.isIncident("reconnect", "stopped"))
+        assertTrue(TelunDiagnostics.isIncident("discovery", "peer_lost"))
+        assertFalse(TelunDiagnostics.isIncident("reconnect", "scheduled"))
     }
 }

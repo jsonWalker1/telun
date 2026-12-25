@@ -22,7 +22,7 @@ No new primitive: HMAC-SHA256, HKDF-Expand, AES-256-GCM from CryptoKit / JCA.
 ## Key schedule
 
 ```
-HKDF-Expand-Label(S, L, C, n) = HKDF-Expand(S, u16(n) ‖ u8(len("bridgey2 " ‖ L)) ‖ "bridgey2 " ‖ L ‖ u8(len(C)) ‖ C, n)
+HKDF-Expand-Label(S, L, C, n) = HKDF-Expand(S, u16(n) ‖ u8(len("telun2 " ‖ L)) ‖ "telun2 " ‖ L ‖ u8(len(C)) ‖ C, n)
 
 sid               = HKDF-Expand-Label(T, "sid", "", 16)
 dir_secret(c,i,d) = HKDF-Expand-Label(T, c ‖ " " ‖ d, i, 32)      c ∈ {ctl,input,video,ble}, d ∈ {i2r,r2i}
@@ -32,7 +32,7 @@ iv                = HKDF-Expand-Label(dir_secret, "iv",  "", 12)
 
 - `i2r` = records sent by the handshake **initiator**, `r2i` = sent by the responder. Directions are
   protocol roles, never platforms (Mac ↔ Mac pairs exist).
-- `"bridgey2 "` replaces TLS's `"tls13 "` prefix, so no Bridgey key can equal a TLS key. The
+- `"telun2 "` replaces TLS's `"tls13 "` prefix, so no Telun key can equal a TLS key. The
   implementation is checked against the RFC 8448 trace with the `"tls13 "` prefix.
 - The `sid` in the AAD is derived from `T`, not chosen by the initiator (review note).
 

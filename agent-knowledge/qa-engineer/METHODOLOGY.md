@@ -7,7 +7,7 @@
   when, build)`, or `not run`. Never report a designed test as passing.
 
 ## 2. Levels and what each proves
-| Level | Bridgey form | Proves | Does **not** prove |
+| Level | Telun form | Proves | Does **not** prove |
 |---|---|---|---|
 | Unit | XCTest / JUnit on one platform | Logic of one component on that platform for the inputs given | Interop with the other platform; OS timing; real sockets |
 | Shared vector | `protocol/test-vectors/` used by both suites | Both implementations compute the same bytes for the fixed inputs | Message flow, state machine, error paths |

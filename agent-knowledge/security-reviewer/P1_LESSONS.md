@@ -7,7 +7,7 @@ The archive is outside the repository and must not be modified or published (it 
 ## What worked
 - With the knowledge base, every citation marked `read` corresponded to a real file read (106/106).
 - The KB removed stale citations (RFC 8446/8773 numbering) and surfaced normative statements that
-  matter for Bridgey: RFC 9846 App. F.1 (no external PSK + certificate auth without further spec) and
+  matter for Telun: RFC 9846 App. F.1 (no external PSK + certificate auth without further spec) and
   RFC 9973 §7 (external PSK must not be the sole basis for authentication).
 - 7 of 8 seeded defects were flagged in both arms.
 

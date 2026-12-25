@@ -1,5 +1,5 @@
 import XCTest
-@testable import BridgeyMac
+@testable import TelunMac
 
 /// MD-6 files: every transfer belongs to one peer and is identified by (deviceId, transferId).
 final class FileTransfersTests: XCTestCase {

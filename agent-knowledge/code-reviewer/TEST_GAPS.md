@@ -3,8 +3,8 @@
 ## Where tests live (2026-11-01)
 | Platform | Locations | Runner |
 |---|---|---|
-| macOS | `macos/Tests/BridgeyMacTests/`, `features/*/tests/macos/`, domain test dirs such as `diagnostics/tests/` (no `core/*/tests` exist on 2026-11-01) | `swift test` (Package.swift assembles sources) |
-| Android | `android/app/src/test/java/dev/bridgey/android/`, `features/*/tests/android/`, domain `tests/android` dirs, `platform/android/*/src/test/` | `./gradlew :app:testDebugUnitTest` |
+| macOS | `macos/Tests/TelunMacTests/`, `features/*/tests/macos/`, domain test dirs such as `diagnostics/tests/` (no `core/*/tests` exist on 2026-11-01) | `swift test` (Package.swift assembles sources) |
+| Android | `android/app/src/test/java/dev/telun/android/`, `features/*/tests/android/`, domain `tests/android` dirs, `platform/android/*/src/test/` | `./gradlew :app:testDebugUnitTest` |
 | Shared vectors | `protocol/test-vectors/crypto-v1.properties` | used by both suites |
 
 There are no instrumented Android tests and no UI tests. Interop between the platforms is covered

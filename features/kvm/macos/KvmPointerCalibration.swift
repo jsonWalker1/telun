@@ -1,6 +1,6 @@
 import CoreGraphics
 
-/// Empirical KVM pointer calibration nudge for the verified Bridgey KVM input path (Mac mouse ->
+/// Empirical KVM pointer calibration nudge for the verified Telun KVM input path (Mac mouse ->
 /// normalized coordinate -> Android pointer injection). Keyed by the phone video's orientation
 /// (derived from `sourceSize`) because all calibration data collected so far - the original 63-sample
 /// offline statistical fit in KVM_CALIBRATION_MODEL_ANALYSIS.md, and the live on-device visual

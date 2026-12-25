@@ -8,8 +8,8 @@ Read-only, 2026-10-12, base `a568282`.
   `break`s; `ServerSocket` stays open in `server`.
 - `acceptJob` (parent coroutine) completes but is never reset; `start()` checks `acceptJob != null`
   (not `isActive`) → never restarts.
-- Only recovery: user disables/enables Bridgey (`disableBridgey` → `pause()` resets; `enableBridgey`
-  → `start()`) or process restart. `start()` is called only from `enableBridgey()`.
+- Only recovery: user disables/enables Telun (`disableTelun` → `pause()` resets; `enableTelun`
+  → `start()`) or process restart. `start()` is called only from `enableTelun()`.
 - App keeps running without a listener; NSD still advertises port 42458. Fatal only when the phone
   has the higher deviceId (only the lower id dials); the current S23 is lower than both Macs.
 - When `accept()` throws on an open socket: not determinable from code (no server `soTimeout`;
@@ -23,7 +23,7 @@ Read-only, 2026-10-12, base `a568282`.
   `failureMessage` but is never retried.
 - Outgoing still works, incoming does not; Bonjour keeps advertising 42458.
 - Multiple listeners: not within one process; **across processes yes** — a dev build next to
-  `/Applications/Bridgey.app` cannot bind 42458 (likely `EADDRINUSE`, inference), only logged,
+  `/Applications/Telun.app` cannot bind 42458 (likely `EADDRINUSE`, inference), only logged,
   both advertise. No tests.
 - **Next:** on `.failed` cancel and recreate with backoff; report "port in use" (second instance) separately.
 

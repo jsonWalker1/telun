@@ -1,5 +1,5 @@
 import XCTest
-@testable import BridgeyMac
+@testable import TelunMac
 
 final class PhoneNotificationCommandsTests: XCTestCase {
     private let token = String(repeating: "b", count: 64)

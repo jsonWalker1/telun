@@ -1,4 +1,4 @@
-package dev.bridgey.android
+package dev.telun.android
 
 import java.net.InetSocketAddress
 import java.net.Socket

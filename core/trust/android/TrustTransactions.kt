@@ -1,4 +1,4 @@
-package dev.bridgey.android
+package dev.telun.android
 
 /**
  * The places where the phone's pins change under one lock (M2.3c): the QR pin write and the completion guard

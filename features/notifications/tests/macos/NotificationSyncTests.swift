@@ -1,7 +1,7 @@
-@testable import BridgeyMac
+@testable import TelunMac
 import XCTest
 
-/// BRIDGEY NOTIFICATION++ RECONCILIATION: `notifications.sync` validation, multi-part assembly and
+/// TELUN NOTIFICATION++ RECONCILIATION: `notifications.sync` validation, multi-part assembly and
 /// the stale-notification selection that drives removal.
 final class NotificationSyncTests: XCTestCase {
     private func hexID(_ n: Int) -> String { String(format: "%064x", n) }

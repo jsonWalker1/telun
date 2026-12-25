@@ -1,4 +1,4 @@
-package dev.bridgey.android
+package dev.telun.android
 
 /**
  * Media Continuity: a `media.remote.action` is executed at most once per (sender Mac, requestId).

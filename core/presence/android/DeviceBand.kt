@@ -1,4 +1,4 @@
-package dev.bridgey.android
+package dev.telun.android
 
 /**
  * Reskin (docs/reskin.md §5.2): what the Mac card and the header say, in the same words as the Mac

@@ -1,5 +1,5 @@
 import XCTest
-@testable import BridgeyMac
+@testable import TelunMac
 
 /// MD-3 Ping isolation: requests to two devices are independent (deviceId, requestId) pairs.
 final class PingRequestsTests: XCTestCase {

@@ -1,4 +1,4 @@
-package dev.bridgey.android
+package dev.telun.android
 
 import android.annotation.SuppressLint
 import android.bluetooth.BluetoothAdapter
@@ -49,7 +49,7 @@ internal class BlePeripheral(
     private val identity: BleIdentity,
     /** The pinned identity key of a trusted device (live read), null when it is not trusted. */
     private val trustedKey: (String) -> String?,
-    private val diagnostics: BridgeyDiagnostics,
+    private val diagnostics: TelunDiagnostics,
     /** P5: kinds this phone accepts from a Mac over a link (media only). */
     private val acceptedMessageKinds: Set<String> = emptySet(),
     /** P5: an accepted application message from an authenticated Mac (called on the BLE thread). */
@@ -57,7 +57,7 @@ internal class BlePeripheral(
     /** P5: a link became authenticated or ended (called on the BLE thread). */
     private val onLinksChanged: () -> Unit = {},
 ) {
-    private val executor = Executors.newSingleThreadScheduledExecutor { Thread(it, "bridgey-ble") }
+    private val executor = Executors.newSingleThreadScheduledExecutor { Thread(it, "telun-ble") }
     private val admission = BleAdmission()
     private val links = BleLinkTable<Connection>()
     private val radio = BleRadio()
@@ -346,7 +346,7 @@ internal class BlePeripheral(
 
     /**
      * The stack reports EVERY LE connection of the phone to every GATT server (watch, earbuds, car).
-     * Nothing is done to a device that never touches the Bridgey service: no slot, no auth timeout,
+     * Nothing is done to a device that never touches the Telun service: no slot, no auth timeout,
      * never a cancelConnection. A new connection of a central we track ends its old state only.
      */
     private fun onConnected(device: BluetoothDevice) {
@@ -357,7 +357,7 @@ internal class BlePeripheral(
     /**
      * A central that subscribes to or writes our characteristics: its connection state, admitted
      * now (the 10 s to authenticate start here). At the limit it is refused and disconnected - it
-     * is talking to the Bridgey service, so it is a Bridgey central or a stranger, never an accessory.
+     * is talking to the Telun service, so it is a Telun central or a stranger, never an accessory.
      */
     private fun admit(device: BluetoothDevice): Connection? {
         connections[device.address]?.let { return it }

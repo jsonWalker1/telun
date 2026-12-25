@@ -1,4 +1,4 @@
-package dev.bridgey.android
+package dev.telun.android
 
 import org.json.JSONArray
 import org.json.JSONObject
@@ -112,7 +112,7 @@ internal class DiagnosticLog(
 
     private val executor = ThreadPoolExecutor(
         1, 1, 0L, TimeUnit.MILLISECONDS, ArrayBlockingQueue(config.queueLimit),
-        { runnable -> Thread(runnable, "bridgey-diagnostics").apply { isDaemon = true; priority = Thread.MIN_PRIORITY } },
+        { runnable -> Thread(runnable, "telun-diagnostics").apply { isDaemon = true; priority = Thread.MIN_PRIORITY } },
         // A full queue: a line is dropped (counted); a flush/read (a Future) is cancelled so its
         // caller returns at once instead of waiting out its timeout.
         { task, _ -> if (task is java.util.concurrent.Future<*>) task.cancel(false) else dropped.incrementAndGet() },

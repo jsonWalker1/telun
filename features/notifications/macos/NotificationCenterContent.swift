@@ -5,7 +5,7 @@ import UserNotifications
 /// How one mirrored phone notification looks in macOS Notification Center. Only the look: whether it is shown at all,
 /// and the notch, are decided elsewhere.
 enum NotificationCenterContent {
-    static let phoneCategory = "bridgey.android.notification"
+    static let phoneCategory = "telun.android.notification"
 
     /// Title, text, thread, category and the identifiers a click needs, without the icon attachment.
     /// [alert]: the domain's decision; a silent update or a resync carries no sound.
@@ -60,7 +60,7 @@ enum NotificationCenterContent {
     static func iconAttachment(for payload: RemoteNotificationPayload) -> UNNotificationAttachment? {
         guard let data = remoteNotificationIconData(payload.applicationIcon),
               let caches = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first else { return nil }
-        let directory = caches.appendingPathComponent("Bridgey/NotificationIcons", isDirectory: true)
+        let directory = caches.appendingPathComponent("Telun/NotificationIcons", isDirectory: true)
         let file = directory.appendingPathComponent(
             remoteNotificationIconFileName(packageName: payload.packageName, data: data, uniqueSuffix: UUID().uuidString)
         )

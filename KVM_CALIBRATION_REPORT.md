@@ -1,4 +1,4 @@
-# Bridgey KVM Calibration Report
+# Telun KVM Calibration Report
 
 ## Raster
 

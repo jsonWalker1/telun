@@ -1,11 +1,11 @@
 # KvmInputInjector
 
 **Feature:** kvm (Android) · **Status:** production, **frozen** (do not change behaviour without
-explicit approval; see `BRIDGEY_KVM_STATE.md`).
+explicit approval; see `TELUN_KVM_STATE.md`).
 
 ## Purpose
 The single hand-off point between the input channel (already decrypted and sequence-checked
-`InputEvent`s) and Android's real injection API (`BridgeyAccessibilityService.dispatchGesture`).
+`InputEvent`s) and Android's real injection API (`TelunAccessibilityService.dispatchGesture`).
 
 ## Why it exists
 It is deliberately the **only** class that knows both sides: the transport stays injection-agnostic
@@ -35,5 +35,5 @@ coordinate math (`KvmCoordinateMapper`), keyboard switching or calibration (Mac 
 `KvmCursorOverlayTest.kt`.
 
 ## Related
-[KvmCoordinateMapper](KvmCoordinateMapper.md) · `BridgeyAccessibilityService.kt` ·
-[BRIDGEY_KVM_STATE.md](../../../../../../../../BRIDGEY_KVM_STATE.md)
+[KvmCoordinateMapper](KvmCoordinateMapper.md) · `TelunAccessibilityService.kt` ·
+[TELUN_KVM_STATE.md](../../../../../../../../TELUN_KVM_STATE.md)

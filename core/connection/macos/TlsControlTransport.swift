@@ -27,7 +27,7 @@ final class TlsControlTransport {
     private let trust: MacTrustRegistry
     private let identity: TlsIdentityLifecycle
     private let macIdentity: MacIdentity
-    private let queue = DispatchQueue(label: "dev.bridgey.tls.control")
+    private let queue = DispatchQueue(label: "dev.telun.tls.control")
     private let clock = SystemMonotonicClock()
     private let limits = TlsAuthLimits()
     private let known: KnownSources

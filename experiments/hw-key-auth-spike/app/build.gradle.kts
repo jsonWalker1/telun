@@ -3,11 +3,11 @@ plugins {
 }
 
 android {
-    namespace = "dev.bridgey.keyspike"
+    namespace = "dev.telun.keyspike"
     compileSdk = 36
 
     defaultConfig {
-        applicationId = "dev.bridgey.keyspike"
+        applicationId = "dev.telun.keyspike"
         minSdk = 30
         targetSdk = 36
         versionCode = 1

@@ -1,4 +1,4 @@
-package dev.bridgey.android
+package dev.telun.android
 
 // Pure state machine shared by the Video channel and the Input channel (two independent instances,
 // one per channel). Matches the frozen M1 algorithm exactly - see the approved state diagram.

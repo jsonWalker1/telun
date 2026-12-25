@@ -1,4 +1,4 @@
-package dev.bridgey.android
+package dev.telun.android
 
 /**
  * KVM PART 3 POC. Pure coordinate math for turning a normalized (0..1) pointer position - the wire
@@ -10,7 +10,7 @@ package dev.bridgey.android
  *     position (starting at the center, moved by relative mouse deltas) and still sends it as the
  *     same normalized (nx, ny) - the wire protocol does not change between the two modes, only what
  *     the sender derives it from. See KvmInputInjector for where this is consumed.
- * Kept separate from KvmInputInjector/BridgeyAccessibilityService (which depend on Android framework
+ * Kept separate from KvmInputInjector/TelunAccessibilityService (which depend on Android framework
  * classes not available to plain JUnit) purely so this arithmetic has real unit test coverage.
  */
 internal object KvmCoordinateMapper {

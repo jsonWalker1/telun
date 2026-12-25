@@ -92,6 +92,6 @@ failure; per-peer disconnect reason; outage duration; attempts to success; featu
   ([Android](https://developer.android.com/develop/connectivity/network-ops/reading-network-state));
   Doze suspends network and ignores wake locks except for exempt apps ([Doze](https://developer.android.com/training/monitoring-device-state/doze-standby)).
 - **Not public:** internal recovery of Handoff / Universal Clipboard / AirDrop / Phone Link.
-- **Top 5 for Bridgey:** (1) per-peer diagnostics + error classification; (2) listener and Bonjour
+- **Top 5 for Telun:** (1) per-peer diagnostics + error classification; (2) listener and Bonjour
   self-restart; (3) Mac `NWPathMonitor` + wake as triggers; (4) Android link-property reaction +
   backoff reset (bindSocket only on evidence); (5) user-facing diagnosis (isolation, battery).

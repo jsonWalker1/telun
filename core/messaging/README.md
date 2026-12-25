@@ -35,7 +35,7 @@ metadata (recorded metadata wins over live hints). Roles derive from it, e.g. `o
 (an Android phone). These are unverified **hints**: never identity, trust or authorization.
 
 **Applicability** (`FeatureApplicability.swift` / `.kt`, app layer, not Core) answers "should
-Bridgey offer this product feature from this source device to this target device?". It is
+Telun offer this product feature from this source device to this target device?". It is
 decided per **product feature** of the readiness audit (Web Handoff, Books Handoff, link to
 phone, notification mirror / actions, call state / control, media remote, Mac player control,
 telemetry, screen share, Remote Start, KVM, clipboard, files, photo sync, find, ping), because one

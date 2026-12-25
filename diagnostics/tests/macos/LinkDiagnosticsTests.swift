@@ -1,6 +1,6 @@
 import Network
 import XCTest
-@testable import BridgeyMac
+@testable import TelunMac
 
 final class LinkDiagnosticsTests: XCTestCase {
     private final class MemoryStore: OutageStore {
@@ -168,7 +168,7 @@ final class LinkDiagnosticsTests: XCTestCase {
     }
 
     func testUserDefaultsStoreRoundTripsOnlyItsOwnKeys() throws {
-        let suite = "bridgey.tests.\(UUID().uuidString)"
+        let suite = "telun.tests.\(UUID().uuidString)"
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
         defer { defaults.removePersistentDomain(forName: suite) }
         defaults.set("unrelated", forKey: "settings.something")
@@ -197,7 +197,7 @@ final class LinkDiagnosticsTests: XCTestCase {
     }
 
     func testReportCarriesSchema2PeersAndStructuredEvents() throws {
-        let diagnostics = BridgeyDiagnostics()
+        let diagnostics = TelunDiagnostics()
         diagnostics.record(.recovered(deviceID: phone, durationMs: 4_500, attempts: 2))
         diagnostics.record(category: "pairing", event: "connected")
         let data = try diagnostics.report(

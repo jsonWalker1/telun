@@ -1,4 +1,4 @@
-# Bridgey KVM Calibration Precision Report
+# Telun KVM Calibration Precision Report
 
 ## Test Setup
 

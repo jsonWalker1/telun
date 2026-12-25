@@ -23,8 +23,8 @@ Conventions:
 |---|---|---|---|---|
 | U-QR-01 | valid payload fields | serialize then scan | the same four values; `v=2`; string at most 200 B | format |
 | U-QR-02 | the v1 corpus | scan v1 strings with the v2 scanner | "Update"/"not supported for TLS pairing" for `v=1`; nothing dialled | downgrade |
-| U-QR-03 | grammar | wrong order, duplicate key, missing key, extra key, upper-case key, percent-encoding, padding, wrong length, non-canonical base64, trailing text, empty fields | each: "Not a Bridgey pairing code" | strict parsing |
-| U-QR-04 | `v=3` and `v=22` | scan | "Update Bridgey" for a valid prefix; no crash | version |
+| U-QR-03 | grammar | wrong order, duplicate key, missing key, extra key, upper-case key, percent-encoding, padding, wrong length, non-canonical base64, trailing text, empty fields | each: "Not a Telun pairing code" | strict parsing |
+| U-QR-04 | `v=3` and `v=22` | scan | "Update Telun" for a valid prefix; no crash | version |
 | U-QR-05 | random garbage and fuzz corpus | scan 10^5 inputs | no crash; no allocation beyond limits | robustness |
 | U-PS-01 | injected RNG returning nil | start offer | no offer; error; no partial buffer | RNG failure aborts |
 | U-PS-02 | real RNG | 10^4 offers | all `ps` and `pid` distinct; length exact | uniqueness |

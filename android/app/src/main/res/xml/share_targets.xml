@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
-    <share-target android:targetClass="dev.bridgey.android.MainActivity">
+    <share-target android:targetClass="dev.telun.android.MainActivity">
         <!-- The share sheet matches the shared type against these, so the common kinds are named: a bare
              */* is not found by every share sheet (Samsung's showed no Mac for photos). -->
         <data android:mimeType="image/*" />
@@ -9,6 +9,6 @@
         <data android:mimeType="text/plain" />
         <data android:mimeType="application/*" />
         <data android:mimeType="*/*" />
-        <category android:name="dev.bridgey.android.category.SEND_TO_DEVICE" />
+        <category android:name="dev.telun.android.category.SEND_TO_DEVICE" />
     </share-target>
 </shortcuts>

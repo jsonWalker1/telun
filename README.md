@@ -1,8 +1,8 @@
-# Bridgey
+# Telun
 
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 
-Bridgey connects Android phones and Macs on your local network — notifications,
+Telun connects Android phones and Macs on your local network — notifications,
 media, clipboard, files, photos, calls and more — without accounts, a cloud
 service, or telemetry. Every installation is an equal peer: one phone can work
 with several Macs, and each Mac with several phones.
@@ -77,12 +77,12 @@ cd macos && ./build-app.sh # builds .build/debug/Telun.app
 open .build/debug/Telun.app
 ```
 
-Quit a running Bridgey before rebuilding. `build-app.sh` signs with an
+Quit a running Telun before rebuilding. `build-app.sh` signs with an
 "Apple Development" certificate when one is in the keychain (a free Apple ID is
 enough), which keeps the app's identity stable so macOS does not ask for Keychain
 access after every rebuild. If the certificate shows as not valid, import Apple's
 intermediate [AppleWWDRCAG3.cer](https://www.apple.com/certificateauthority/AppleWWDRCAG3.cer).
-Set `BRIDGEY_ADHOC_SIGNING=1` to force ad-hoc signing.
+Set `TELUN_ADHOC_SIGNING=1` to force ad-hoc signing.
 
 ### Android (12+)
 
@@ -101,7 +101,7 @@ Never commit an Android keystore.
 Off by default and available only in debug builds. On the Mac:
 
 ```bash
-defaults write dev.bridgey.mac settings.transport.ble.enabled -bool true
+defaults write dev.telun.mac settings.transport.ble.enabled -bool true
 ```
 
 On Android it is enabled through the debug-only test path
@@ -110,7 +110,7 @@ media messages may use it; it is not yet intended for general use.
 
 ## Permissions and privacy
 
-Bridgey asks for a permission only when the related feature is turned on, and
+Telun asks for a permission only when the related feature is turned on, and
 denying it disables only that feature.
 
 **Android**
@@ -125,12 +125,12 @@ denying it disables only that feature.
 - Local network — discovery and direct encrypted connections.
 - Notifications (optional) — show phone notifications.
 - Input Monitoring (optional) — see the keyboard's media keys.
-- Accessibility (optional) — let a media key meant for the phone stop at Bridgey
+- Accessibility (optional) — let a media key meant for the phone stop at Telun
   instead of also opening Music; also used by Books handoff. Other keys and the
   Mac's own playback are left to macOS.
 - Automation (optional) — control Music/Spotify on the Mac from the phone.
 
-Received files go to `Downloads/Bridgey` on both platforms.
+Received files go to `Downloads/Telun` on both platforms.
 
 ## Contributing
 
@@ -140,6 +140,6 @@ behavior. Contributions are licensed under the MIT License.
 
 ## License and credits
 
-MIT — see [LICENSE](LICENSE). Maintained by Tomáš Zach. Bridgey grew out of an
+MIT — see [LICENSE](LICENSE). Maintained by Tomáš Zach. Telun grew out of an
 early MIT-licensed prototype by Semyon Mikhailov
 ([singeol/bridgey](https://github.com/singeol/bridgey)).

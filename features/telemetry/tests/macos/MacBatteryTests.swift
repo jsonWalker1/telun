@@ -1,5 +1,5 @@
 import XCTest
-@testable import BridgeyMac
+@testable import TelunMac
 
 final class MacBatteryTests: XCTestCase {
     func testThePercentageIsRounded() {

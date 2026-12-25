@@ -1,12 +1,12 @@
-# Bridgey architecture
+# Telun architecture
 
-This is the authoritative map of how Bridgey is built and where code belongs. It describes the
+This is the authoritative map of how Telun is built and where code belongs. It describes the
 **target architecture** that the code is being migrated to, and for every part it says where
 the code lives **today**. Domain READMEs go one level deeper; component `.md` files next to the
 source explain individual components.
 
 ```
-README.md            what Bridgey is, where to start
+README.md            what Telun is, where to start
  └ ARCHITECTURE.md   this file: the system contract
     └ <domain>/README.md     the public contract of one domain
        └ <Component>.md      the internal design of one component (the WHY)
@@ -15,7 +15,7 @@ README.md            what Bridgey is, where to start
 
 ## Mental model
 
-Bridgey is a **local-first fabric of peer devices** owned or used by one person. Every Bridgey
+Telun is a **local-first fabric of peer devices** owned or used by one person. Every Telun
 installation — a Mac, an Android phone or tablet, a future platform — is an equal peer. There is
 no controller and no server; a device can dial, accept, discover, advertise and host features.
 
@@ -48,12 +48,12 @@ through explicit, documented APIs). Core never depends on a feature, on Context,
 
 | Domain | Answers | Owns | Does not own | Today |
 |---|---|---|---|---|
-| [Identity](core/identity/README.md) | who am I? | `deviceId`, identity key, signing, identity load (NOT_FOUND vs UNAVAILABLE) | network, trust decisions | `MacIdentity` (`Pairing.swift`), `LocalDevice` (`DeviceCore.swift`); `AndroidIdentity` (`PairingCoordinator.kt`), `device_id` (`BridgeyApplication.kt`) |
+| [Identity](core/identity/README.md) | who am I? | `deviceId`, identity key, signing, identity load (NOT_FOUND vs UNAVAILABLE) | network, trust decisions | `MacIdentity` (`Pairing.swift`), `LocalDevice` (`DeviceCore.swift`); `AndroidIdentity` (`PairingCoordinator.kt`), `device_id` (`TelunApplication.kt`) |
 | [Trust / Relationship](core/trust/README.md) | do I recognise this identity, and how? | durable pinned identity keys; (future) ephemeral relationships | authorization, contacts | `MacTrustRegistry.swift`, `DeviceRegistry` (`DeviceCore.*`), `AndroidTrustRegistry` (`DeviceCore.kt`) |
 | [Presence](core/presence/README.md) | who claims to be around, where? | claimed `deviceId` → endpoints, TTL/grace, lastSeen, reconnect planning | identity, trust | `DevicePresence`, `ReconnectPlanner` (`DeviceCore.*`), discovery adapters |
 | [Connection](core/connection/README.md) | do we have an authenticated session? | handshake, envelope crypto, framing, replay window, heartbeat, per-session outbox, auxiliary channels, capability facts | trust decisions, payload meaning | `Session` + handshake in `Pairing.swift` / `PairingCoordinator.kt`; `PeerSessionManager`, `SessionWriter` (`DeviceCore.*`); `ChannelSecurity.*` |
 | [Messaging](core/messaging/README.md) | how is a message delivered to a device? | delivery by `deviceId`: fire, request→response, stream with backpressure | feature names and semantics | today a `switch`/`when` over message kinds inside the coordinators |
-| [Authorization](core/authorization/README.md) | what may this device do, in which direction, for how long? | grants (standing / one-shot / expiring), feature-registered permission keys, inbound enforcement, pending consent | Mode, Context, consent UI | per-feature booleans in `BridgeySettings.*`, checked by each handler (`featureEnabled`) |
+| [Authorization](core/authorization/README.md) | what may this device do, in which direction, for how long? | grants (standing / one-shot / expiring), feature-registered permission keys, inbound enforcement, pending consent | Mode, Context, consent UI | per-feature booleans in `TelunSettings.*`, checked by each handler (`featureEnabled`) |
 | [Lifecycle](core/lifecycle/README.md) | when does knowledge about a device stop being valid? | events: session up/down, trust revoked, relationship ended, grant revoked/expired | **any state** — feature, Peer State, UI, routing | today implicit: `activePeerChanged` / `endSession` reset feature state directly |
 
 **Lifecycle is a mechanism, not a domain.** It only emits events. It owns no feature state, Peer
@@ -101,7 +101,7 @@ Bonjour service name, hostname, IP address, port, platform and device type are n
 
 ## Unknown devices and ephemeral sharing
 
-Bridgey supports long-term trusted relationships **and** short-lived interactions with unknown
+Telun supports long-term trusted relationships **and** short-lived interactions with unknown
 devices (AirDrop-like sharing). Ephemeral sharing is a **feature composed from Core primitives**,
 not a domain:
 
@@ -138,7 +138,7 @@ Hidden · Known devices · Contacts · Everyone nearby · temporary Everyone.
 | | Context | Mode |
 |---|---|---|
 | What | observed facts | user intent |
-| Examples | Wi-Fi, screen lock, thermal state, OS permissions (notifications, Accessibility, battery optimisation, Local Network, MediaProjection), Bridgey panel open | routing preference, Pocket Mode, Visibility; future Work / Home / Quiet profiles |
+| Examples | Wi-Fi, screen lock, thermal state, OS permissions (notifications, Accessibility, battery optimisation, Local Network, MediaProjection), Telun panel open | routing preference, Pocket Mode, Visibility; future Work / Home / Quiet profiles |
 | Stored | never | yes |
 | May widen authorization | no | **no — only restrict** |
 | Sent to peers | never raw | no |
@@ -197,8 +197,8 @@ transport framework.
 
 ## Migration status
 
-The tree is being moved from a platform-centric layout (`android/app/src/main/java/dev/bridgey/android/`,
-`macos/Sources/BridgeyMac/`) to the domain layout above, incrementally and test-gated. Until a
+The tree is being moved from a platform-centric layout (`android/app/src/main/java/dev/telun/android/`,
+`macos/Sources/TelunMac/`) to the domain layout above, incrementally and test-gated. Until a
 domain's code has moved, its README lists where the code lives today.
 
 | Step | State |
@@ -219,7 +219,7 @@ domain's code has moved, its README lists where the code lives today.
 | Feature moves into `features/` | in progress |
 | Core extraction: identity/trust/presence → connection → messaging + authorization → lifecycle | planned |
 | `Pairing.swift` / `PairingCoordinator.kt` reduced to a thin runtime | planned |
-| `DeviceCore`, `Reliability`, `BridgeySettings` split by ownership | planned |
+| `DeviceCore`, `Reliability`, `TelunSettings` split by ownership | planned |
 
 Rules for the migration: file moves use `git mv` in commits without content changes; moves,
 behaviour changes and refactors are never mixed; the wire protocol does not change; KVM files

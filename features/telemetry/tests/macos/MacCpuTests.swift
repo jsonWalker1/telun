@@ -1,5 +1,5 @@
 import XCTest
-@testable import BridgeyMac
+@testable import TelunMac
 
 final class MacCpuTests: XCTestCase {
     func testFirstSampleReturnsNilNotUnavailable() {

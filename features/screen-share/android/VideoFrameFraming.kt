@@ -1,4 +1,4 @@
-package dev.bridgey.android
+package dev.telun.android
 
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
@@ -26,7 +26,7 @@ internal object InputFrameType {
     const val KEY = 17
     const val TEXT = 18
     // 19 = CONTROLLER, reserved, unused in M1.
-    /** BRIDGEY KVM TOUCHPAD GESTURES V1. */
+    /** TELUN KVM TOUCHPAD GESTURES V1. */
     const val GESTURE = 20
     val ALL = setOf(POINTER, KEY, TEXT, GESTURE)
 }

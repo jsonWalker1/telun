@@ -17,7 +17,7 @@ Goal: the phone can tell, from the **first frame and before any slot competition
 connection very likely belongs to a paired Mac — using something an attacker without the pairing
 cannot produce — and give such connections a slot strangers cannot take.
 
-Non-goals: stopping raw link-layer connections that never touch the Bridgey service (controller
+Non-goals: stopping raw link-layer connections that never touch the Telun service (controller
 capacity, review finding F8-R2; needs a hardware measurement, not protocol work); TCP.
 
 ## Design sketch

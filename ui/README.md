@@ -11,7 +11,7 @@ messaging.
 | Platform | Where |
 |---|---|
 | Android | `MainActivity.kt` (dashboard incl. feature cards), `res/values*/strings.xml` |
-| macOS | panel and settings in `BridgeyApp.swift`, `MenuBarPanelSurface.swift`, `Localization.swift`, `Resources/*.lproj` |
+| macOS | panel and settings in `TelunApp.swift`, `MenuBarPanelSurface.swift`, `Localization.swift`, `Resources/*.lproj` |
 
 ## Devices and selection (MD-4)
 `DeviceList` (`DeviceList.swift` / `.kt`) is a read-only presentation of the Core's device
@@ -29,7 +29,7 @@ else the only eligible device, else the user chooses — never the routed device
 itself is not filtered by features. Today Ping and Find use it.
 
 ## Device-centric shell (MD-4b)
-Bridgey is **peer-centric**: every connected device is an independent peer, none is "main". The
+Telun is **peer-centric**: every connected device is an independent peer, none is "main". The
 panel and the dashboard show *the peers*, then *the selected peer's card*:
 - identity from the directory (name, platform · kind, connected), Ping and Find of that peer,
   and **Disconnect that peer** (`disconnect(deviceId)`, never the routed session);
@@ -39,7 +39,7 @@ panel and the dashboard show *the peers*, then *the selected peer's card*:
 - **Send Files… to that peer** (MD-6); transfer rows and notifications name the peer
   (`photo.jpg → Mac`, `document.pdf ← S23`), Android's Share dialog asks for the recipient (the
   selected peer preselected when it is eligible), and on macOS Finder's Services → "Send to
-  Bridgey…" sends a selection, see [files](../features/files/README.md);
+  Telun…" sends a selection, see [files](../features/files/README.md);
 - **Link to that peer** and one list of received link/book cards naming each sender (MD-7);
 - legacy sections (calls, media, screen share) only when
   the selected peer **is** the routed peer (`SelectedDeviceContext`

@@ -10,7 +10,7 @@ func mediaSourceLabel(appLabel: String?) -> String {
     return "\(appLabel) · Android"
 }
 
-/// Live "what's playing on Android" card for the main Bridgey menu-bar panel - the Mac-side UI for
+/// Live "what's playing on Android" card for the main Telun menu-bar panel - the Mac-side UI for
 /// the media.remote.* direction. Deliberately only appears when Android reports an actual session
 /// (hasSession == true): the panel already conveys "connected, nothing playing" by this card's
 /// absence, so there is no separate placeholder state ("No media", "Waiting for media"...) that

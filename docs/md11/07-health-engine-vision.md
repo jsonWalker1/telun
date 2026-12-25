@@ -1,4 +1,4 @@
-# MD-11 / 07 — Research: Bridgey Health / Selfcare Engine + Minimal Cloud (product vision)
+# MD-11 / 07 — Research: Telun Health / Selfcare Engine + Minimal Cloud (product vision)
 
 Research only, 2026-10-13. **[F]** fact, **[K]** code state, **[D]** recommendation, **[H]** hypothesis.
 
@@ -36,7 +36,7 @@ exists (uncommitted).
 ## 4. Minimal cloud
 - **[F]** Push needs a relay (FCM not on macOS; APNs for Mac; server credentials).
 - Telemetry [D]: opt-in, aggregated counts (outages by reason class, recovery-time histograms, app/OS version), daily batch, no ids/IP/BSSID/content/exports, retention ~90 days; never drives decisions.
-- Push [D]: minimal, E2E encrypted with the pair key, signed by Bridgey identity; relay sees routing + size only.
+- Push [D]: minimal, E2E encrypted with the pair key, signed by Telun identity; relay sees routing + size only.
 - Cloud outage = no local impact. Cloud delivery is a separate event and **never closes a local outage**.
 
 ## 5. Competitive opportunity

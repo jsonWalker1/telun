@@ -1,12 +1,12 @@
-# Discovery and prioritisation (adapted to Bridgey)
+# Discovery and prioritisation (adapted to Telun)
 
 ## 1. Four risks (Cagan, SVPG 2017) — answer each before recommending BUILD
-| Risk | Bridgey question |
+| Risk | Telun question |
 |---|---|
 | Value | Which job does it serve? Who has asked, or what evidence of the problem exists (maintainer pain, issues, comparable products)? |
 | Usability | Can it be understood on both platforms with the existing concepts (pair, forget, device)? |
 | Feasibility | Does it fit Core boundaries, platform limits (background, permissions, BLE), and existing test hardware? Does it need a wire change? |
-| Viability (Bridgey version) | Does it respect local-first, no telemetry, least privilege, maintainability by one person, and the security roadmap? |
+| Viability (Telun version) | Does it respect local-first, no telemetry, least privilege, maintainability by one person, and the security roadmap? |
 
 ## 2. Appetite instead of estimate (Shape Up, Singer)
 State the appetite: how much time the item **deserves** (e.g. "two evenings", "two weeks part-time"),
@@ -16,7 +16,7 @@ not extend by default.
 ## 3. Prioritisation score (RICE adapted; Intercom)
 Use as decision support, not as law.
 
-| Factor | Bridgey meaning | Scale |
+| Factor | Telun meaning | Scale |
 |---|---|---|
 | Reach | How often the job occurs for the target user | daily 3 · weekly 2 · monthly 1 · rare 0.5 |
 | Impact | Effect when it occurs | massive 3 · high 2 · medium 1 · low 0.5 · minimal 0.25 |

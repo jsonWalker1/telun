@@ -1,4 +1,4 @@
-package dev.bridgey.android
+package dev.telun.android
 
 import android.app.ActivityManager
 import android.content.Context
@@ -18,6 +18,6 @@ fun currentAndroidMemoryStatus(context: Context): LocalMemoryStatus? = try {
     activityManager.getMemoryInfo(info)
     normalizedMemoryStatus(usedBytes = info.totalMem - info.availMem, totalBytes = info.totalMem)
 } catch (e: Exception) {
-    android.util.Log.w("Bridgey", "MEMORY read failed: ${e.message}")
+    android.util.Log.w("Telun", "MEMORY read failed: ${e.message}")
     null
 }

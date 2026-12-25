@@ -11,7 +11,7 @@ import MediaPlayer
 ///
 /// With the active tap the phone's paused session ranks above a paused Mac player, because a Mac "session" is only an
 /// open player with a track loaded - Music opened by the media key itself (macOS launches it when
-/// no app is Now Playing) used to take every later key away from the phone shown in Bridgey.
+/// no app is Now Playing) used to take every later key away from the phone shown in Telun.
 ///
 /// A free function rather than a method so the precedence rule is testable without constructing
 /// real MediaController/MediaRemoteController instances.
@@ -33,7 +33,7 @@ func preferMacNativeMediaSource(macPlaying: Bool, macHasSession: Bool, androidPl
 enum MediaKeyRoute: Equatable {
     /// Consumed (macOS never sees it, so it cannot also toggle or launch Music) and sent to the phone.
     case remote
-    /// Left to macOS exactly as without Bridgey: native Now Playing, or launching Music.
+    /// Left to macOS exactly as without Telun: native Now Playing, or launching Music.
     case passThrough
 }
 
@@ -54,7 +54,7 @@ func mediaKeyRoute(isMediaKey: Bool, remoteTarget: Bool, remoteAllowed: Bool, pr
 /// "Now Playing" *election* system: the OS routes hardware keys to whichever app it currently
 /// considers Now Playing, and a menu-bar-only (LSUIElement) app with no other media app around was
 /// never reliably elected - confirmed on real hardware: it only worked when Music.app/Spotify was
-/// also running, i.e. Bridgey was piggybacking on *their* eligibility, not receiving keys in its own
+/// also running, i.e. Telun was piggybacking on *their* eligibility, not receiving keys in its own
 /// right. Reading the raw systemDefined event sidesteps that election entirely: it is delivered to
 /// every process with a global monitor active, regardless of what else is running.
 ///
@@ -142,7 +142,7 @@ final class GlobalMediaCommandCenter {
     }
 
     /// Global-monitor-only, deliberately: an earlier version also registered a *local* monitor
-    /// (for the case where Bridgey's own popover happened to be key), but systemDefined media-key
+    /// (for the case where Telun's own popover happened to be key), but systemDefined media-key
     /// events are broadcast rather than routed to a single "key" window the way normal keystrokes
     /// are - with the popover open, both monitors fired for the same physical key press, causing a
     /// double toggle (start, then immediately pause again) and a double skipToNext (which some
@@ -227,7 +227,7 @@ final class GlobalMediaCommandCenter {
         return nil
     }
 
-    /// macOS gets the key as without the tap, and Bridgey dispatches it as the passive monitor did
+    /// macOS gets the key as without the tap, and Telun dispatches it as the passive monitor did
     /// (Mac-native player commands), so a key that is not the phone's behaves exactly as before.
     private func passThrough(_ nsEvent: NSEvent, _ event: CGEvent) -> Unmanaged<CGEvent>? {
         handle(nsEvent)

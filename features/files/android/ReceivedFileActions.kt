@@ -1,4 +1,4 @@
-package dev.bridgey.android
+package dev.telun.android
 
 import android.content.ActivityNotFoundException
 import android.content.ClipData

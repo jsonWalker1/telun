@@ -1,9 +1,9 @@
 import Foundation
 
-/// Advertises this Mac as a `_bridgey._tcp` service and browses for the others, with Bonjour.
+/// Advertises this Mac as a `_telun._tcp` service and browses for the others, with Bonjour.
 @MainActor
 final class BonjourDiscovery: NSObject, ObservableObject {
-    static let serviceType = "_bridgey._tcp."
+    static let serviceType = "_telun._tcp."
     static let defaultPort: Int32 = 42_458
     /// A service is re-resolved on request at most this often.
     private static let refreshInterval: TimeInterval = 2
@@ -19,7 +19,7 @@ final class BonjourDiscovery: NSObject, ObservableObject {
     private var deviceName: String
     private let platform: String
     private let deviceType: String
-    private lazy var ownServiceName = "Bridgey-\(deviceID.prefix(8))"
+    private lazy var ownServiceName = "Telun-\(deviceID.prefix(8))"
 
     var localDeviceID: String { deviceID }
     var localDeviceName: String { deviceName }
@@ -50,7 +50,7 @@ final class BonjourDiscovery: NSObject, ObservableObject {
         isRunning = true
         publish()
         browser.searchForServices(ofType: Self.serviceType, inDomain: "local.")
-        BridgeyLog.discovery("browsing started")
+        TelunLog.discovery("browsing started")
     }
 
     func stop() {
@@ -61,7 +61,7 @@ final class BonjourDiscovery: NSObject, ObservableObject {
         publishedService = nil
         services.removeAll()
         peers.removeAll()
-        BridgeyLog.discovery("browsing stopped")
+        TelunLog.discovery("browsing stopped")
     }
 
     private func publish() {
@@ -89,20 +89,20 @@ final class BonjourDiscovery: NSObject, ObservableObject {
         refreshedAt[serviceName] = Date()
         service.stop()
         service.resolve(withTimeout: 5)
-        BridgeyLog.discovery("re-resolving service=\(serviceName)")
+        TelunLog.discovery("re-resolving service=\(serviceName)")
     }
 
     private func accept(_ service: NetService) {
         guard service.name != ownServiceName else { return }
         let attributes = service.txtRecordData().map(NetService.dictionary(fromTXTRecord:)) ?? [:]
         var peer = DiscoveryTXTRecord.parse(serviceName: service.name, attributes: attributes)
-        // Our own advert after an mDNS rename ("Bridgey-xxxx (2)") is recognised by deviceId.
+        // Our own advert after an mDNS rename ("Telun-xxxx (2)") is recognised by deviceId.
         guard peer.deviceIDHint != deviceID.lowercased() else { return }
         peer.host = service.hostName
         peer.port = service.port > 0 ? service.port : nil
         peers = (peers.filter { $0.id != peer.id } + [peer])
             .sorted { $0.deviceNameHint.localizedCaseInsensitiveCompare($1.deviceNameHint) == .orderedAscending }
-        BridgeyLog.discovery("peer discovered service=\(service.name)")
+        TelunLog.discovery("peer discovered service=\(service.name)")
     }
 }
 
@@ -121,12 +121,12 @@ extension BonjourDiscovery: NetServiceBrowserDelegate {
             services.removeValue(forKey: service.name)
             refreshedAt.removeValue(forKey: service.name)
             peers.removeAll { $0.serviceName == service.name }
-            BridgeyLog.discovery("peer lost service=\(service.name)")
+            TelunLog.discovery("peer lost service=\(service.name)")
         }
     }
 
     nonisolated func netServiceBrowser(_ browser: NetServiceBrowser, didNotSearch errorDict: [String: NSNumber]) {
-        BridgeyLog.discovery("browse failed")
+        TelunLog.discovery("browse failed")
     }
 }
 
@@ -136,15 +136,15 @@ extension BonjourDiscovery: NetServiceDelegate {
     }
 
     nonisolated func netService(_ sender: NetService, didNotResolve errorDict: [String: NSNumber]) {
-        BridgeyLog.discovery("resolve failed service=\(sender.name)")
+        TelunLog.discovery("resolve failed service=\(sender.name)")
     }
 
     nonisolated func netServiceDidPublish(_ sender: NetService) {
-        BridgeyLog.discovery("service published name=\(sender.name)")
+        TelunLog.discovery("service published name=\(sender.name)")
     }
 }
 
-enum BridgeyLog {
+enum TelunLog {
     /// Discovery service names are untrusted hints; no payload or secret is logged.
     static func discovery(_ message: String) {
         NSLog("DISCOVERY %@", message)

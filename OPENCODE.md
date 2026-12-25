@@ -17,7 +17,7 @@ Your context fills fast and then gets compacted (you lose detail), so delegate.
 | `review` | Gemma 26B, PC | 1–3 paths or "git diff -- <paths>" + focus | findings by severity |
 
 Call format — all three keys are required:
-{"agent": "reader", "description": "digest BleLinkLimits", "prompt": "digest android/app/src/main/java/dev/bridgey/android/BleLinkLimits.kt"}
+{"agent": "reader", "description": "digest BleLinkLimits", "prompt": "digest android/app/src/main/java/dev/telun/android/BleLinkLimits.kt"}
 
 When to delegate:
 - File over ~200 lines you need to understand → `reader` first, then read only

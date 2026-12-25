@@ -31,7 +31,7 @@ Splicing, identity misbinding, downgrade, silent interop failures that tempt imp
 ## 5. Sources
 RFC 9846 §4.1, §4.3.11.2, §4.5.2, §4.5.3, §7.1, App. F.1.1. Not local: SLOTH (transcript collisions) — no local source.
 
-## 6. Where to check in Bridgey
+## 6. Where to check in Telun
 - QR transcript encoding (§4.2): is it injective (fixed tags, explicit lengths, fixed order)?
   For every JSON field of every message: is it in the transcript, or is it the MAC itself?
   Which context fields (label, version, pairing id, Mac id, fingerprint, session id) are bound?

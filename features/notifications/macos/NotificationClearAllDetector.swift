@@ -1,16 +1,16 @@
 import Foundation
 
-// BRIDGEY NOTIFICATION++ macOS CLEAR ALL
+// TELUN NOTIFICATION++ macOS CLEAR ALL
 //
-// macOS sends no callback when the user clears the whole Bridgey stack in Notification Center
+// macOS sends no callback when the user clears the whole Telun stack in Notification Center
 // (measured 2026-09-30: a single dismiss reports UNNotificationDismissActionIdentifier, a stack
-// clear reports nothing). The action is inferred from observable state only: the delivered Bridgey
+// clear reports nothing). The action is inferred from observable state only: the delivered Telun
 // notifications going from N > 0 to 0, confirmed on two consecutive heartbeat checks, outside a
-// settling window, and not explained by removals Bridgey made itself or by per-notification
+// settling window, and not explained by removals Telun made itself or by per-notification
 // dismiss callbacks. macOS's silent eviction beyond 100 notifications per app never empties the
 // list, so it never looks like a clear. See docs/protocol.md, `notifications.dismissMany`.
 
-/// One delivered Bridgey notification as tracked for Clear All (keyed by UN request identifier).
+/// One delivered Telun notification as tracked for Clear All (keyed by UN request identifier).
 struct ClearAllSnapshotEntry: Equatable, Comparable {
     let deviceID: String
     let notificationID: String
@@ -30,7 +30,7 @@ struct NotificationClearAllDetector {
         case update
         /// First observation of N > 0 -> 0; a second consecutive zero is required to act.
         case zeroPending
-        /// Everything that vanished is explained by Bridgey's own removals or dismiss callbacks.
+        /// Everything that vanished is explained by Telun's own removals or dismiss callbacks.
         case explained
         /// Inferred user Clear All: dismiss these on Android.
         case dismissMany([ClearAllSnapshotEntry])
@@ -40,7 +40,7 @@ struct NotificationClearAllDetector {
     /// getDeliveredNotifications was measured to lag up to ~25 s behind add(), and replaced
     /// notifications briefly vanish from it.
     static let settlingInterval: TimeInterval = 60
-    /// How long a Bridgey-initiated removal or a dismiss callback keeps explaining a vanished id.
+    /// How long a Telun-initiated removal or a dismiss callback keeps explaining a vanished id.
     static let explanationLifetime: TimeInterval = 120
 
     private(set) var snapshot: [String: ClearAllSnapshotEntry] = [:]
@@ -53,7 +53,7 @@ struct NotificationClearAllDetector {
         explainedAt = [:]
     }
 
-    /// Bridgey itself removed these request identifiers, or the user dismissed them one by one
+    /// Telun itself removed these request identifiers, or the user dismissed them one by one
     /// (already forwarded to Android as `notifications.dismiss`).
     mutating func noteExplainedRemoval(_ requestIdentifiers: [String], at now: Date) {
         requestIdentifiers.forEach { explainedAt[$0] = now }

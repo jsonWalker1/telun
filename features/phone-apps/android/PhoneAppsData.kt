@@ -1,4 +1,4 @@
-package dev.bridgey.android
+package dev.telun.android
 
 import android.Manifest
 import android.app.PendingIntent
@@ -32,8 +32,8 @@ internal class PhoneAppsData(private val context: Context) {
             Manifest.permission.READ_CONTACTS, Manifest.permission.READ_CALL_LOG,
             Manifest.permission.READ_SMS, Manifest.permission.SEND_SMS,
         )
-        private const val SMS_SENT_ACTION = "dev.bridgey.android.SMS_SENT"
-        private const val MMS_SENT_ACTION = "dev.bridgey.android.MMS_SENT"
+        private const val SMS_SENT_ACTION = "dev.telun.android.SMS_SENT"
+        private const val MMS_SENT_ACTION = "dev.telun.android.MMS_SENT"
     }
 
     /** P5: a PDU left by a process that died mid-send (recipient, text, attachment) goes at start. */
@@ -210,8 +210,8 @@ internal class PhoneAppsData(private val context: Context) {
                                                     c.getLong(2) * 1_000, box == Telephony.Mms.MESSAGE_BOX_SENT, c.getInt(4) == 1,
                                                     subId = if (c.isNull(5)) -1 else c.getInt(5))
                 }
-            } ?: android.util.Log.w("Bridgey", "PHONE_APPS mms query returned no cursor")
-        }.onFailure { android.util.Log.w("Bridgey", "PHONE_APPS mms read failed error=${it.javaClass.simpleName}") }
+            } ?: android.util.Log.w("Telun", "PHONE_APPS mms query returned no cursor")
+        }.onFailure { android.util.Log.w("Telun", "PHONE_APPS mms read failed error=${it.javaClass.simpleName}") }
         return out
     }
 

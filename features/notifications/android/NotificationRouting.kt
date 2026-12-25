@@ -1,4 +1,4 @@
-package dev.bridgey.android
+package dev.telun.android
 
 // NOTIFICATIONS: ONE TARGET MAC (MD-9)
 //

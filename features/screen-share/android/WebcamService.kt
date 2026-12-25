@@ -1,4 +1,4 @@
-package dev.bridgey.android
+package dev.telun.android
 
 import android.Manifest
 import android.app.Notification
@@ -31,7 +31,7 @@ class WebcamService : Service() {
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        val app = application as BridgeyApplication
+        val app = application as TelunApplication
         if (intent?.action == ACTION_DECLINE) {
             app.pairing.clearWebcamRequest(declined = true)
             stopSelf()
@@ -79,7 +79,7 @@ class WebcamService : Service() {
         val stop = PendingIntent.getService(this, 0, Intent(this, WebcamService::class.java).setAction(ACTION_STOP),
                                             PendingIntent.FLAG_IMMUTABLE)
         val notification = Notification.Builder(this, CHANNEL)
-            .setSmallIcon(R.drawable.ic_bridgey_notification)
+            .setSmallIcon(R.drawable.ic_telun_notification)
             .setColor(Ink.FILAMENT.toInt())
             .setContentTitle("Webcam on")
             .setContentText("Your Mac is using this phone's camera")
@@ -96,10 +96,10 @@ class WebcamService : Service() {
     }
 
     companion object {
-        private const val CHANNEL = "bridgey_webcam_v1"
+        private const val CHANNEL = "telun_webcam_v1"
         private const val NOTIFICATION_ID = 7301
-        const val ACTION_STOP = "dev.bridgey.android.WEBCAM_STOP"
-        const val ACTION_DECLINE = "dev.bridgey.android.WEBCAM_DECLINE"
+        const val ACTION_STOP = "dev.telun.android.WEBCAM_STOP"
+        const val ACTION_DECLINE = "dev.telun.android.WEBCAM_DECLINE"
         const val EXTRA_FROM_SCREEN = "fromScreen"
         private const val EXTRA_FROM_REQUEST = "fromRequest"
 

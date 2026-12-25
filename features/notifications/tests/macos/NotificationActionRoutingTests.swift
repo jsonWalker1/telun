@@ -1,4 +1,4 @@
-@testable import BridgeyMac
+@testable import TelunMac
 import XCTest
 
 /// Notification click routing: per-app rule -> global default -> safe fallback.
@@ -74,18 +74,18 @@ final class NotificationActionRoutingTests: XCTestCase {
 
     // 9. WhatsApp is just a generic rule (seeded example only when installed)
     func testWhatsAppGoesThroughTheGenericRuleAndIsSeededOnlyWhenInstalled() {
-        let suite = UserDefaults(suiteName: "bridgey.tests.\(UUID().uuidString)")!
+        let suite = UserDefaults(suiteName: "telun.tests.\(UUID().uuidString)")!
         let seeded = NotificationActionSettings(store: suite, isApplicationInstalled: { $0 == "net.whatsapp.WhatsApp" })
         XCTAssertEqual(seeded.rules.map(\.androidPackage), ["com.whatsapp"])
         XCTAssertEqual(seeded.rules.first?.action, .openNativeApp)
 
-        let empty = UserDefaults(suiteName: "bridgey.tests.\(UUID().uuidString)")!
+        let empty = UserDefaults(suiteName: "telun.tests.\(UUID().uuidString)")!
         XCTAssertTrue(NotificationActionSettings(store: empty, isApplicationInstalled: { _ in false }).rules.isEmpty)
     }
 
     // 10. Persistence / reload, and a removed example is never re-seeded
     func testRulesDefaultsAndSeenAppsPersistAcrossReload() {
-        let suite = UserDefaults(suiteName: "bridgey.tests.\(UUID().uuidString)")!
+        let suite = UserDefaults(suiteName: "telun.tests.\(UUID().uuidString)")!
         let first = NotificationActionSettings(store: suite, isApplicationInstalled: { _ in true })
         first.removeRule(androidPackage: "com.whatsapp")
         first.setDefaults(.init(action: .doNothing, clearBehavior: .keep))

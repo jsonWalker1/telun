@@ -11,7 +11,7 @@ TCP sockets with newline JSON and application-layer AES-GCM feature payloads;
 the coordinator owns routing. Refer to the current-wire section of
 `docs/protocol.md` for implemented behavior, not the planned transport below.
 
-Bridgey is a monorepo with native clients and a platform-neutral protocol. The
+Telun is a monorepo with native clients and a platform-neutral protocol. The
 first transport is a persistent WebSocket over TLS; mDNS only supplies changing
 LAN endpoints. Plugin APIs depend on a small transport abstraction so QUIC can
 be introduced later without changing plugin message contracts.
@@ -36,7 +36,7 @@ Plugin registry
 
 ### Discovery
 
-Publishes and browses `_bridgey._tcp.local.`. TXT records contain only discovery
+Publishes and browses `_telun._tcp.local.`. TXT records contain only discovery
 hints: `id`, `name`, `version`, and `platform`; the SRV record supplies the port.
 Records are size-bounded when parsed. Discovery does not establish identity,
 trust capabilities, or automatically pair. A paired peer is recognized only
@@ -108,10 +108,10 @@ with a 1 second base and 60 second cap, and resets after 30 seconds of stability
   user action.
 - **Files:** metadata is announced in JSON, then bytes are streamed in bounded
   chunks. macOS users choose a persistent receive directory; Android writes to
-  its scoped `Download/Bridgey` collection. Hash verification,
+  its scoped `Download/Telun` collection. Hash verification,
   progress, cancellation, and partial-file cleanup are mandatory.
 - **Notifications:** Android's `NotificationListenerService` emits sanitized
-  metadata. Bridgey's own notifications and secret/silent categories are
+  metadata. Telun's own notifications and secret/silent categories are
   filtered. Users can disable forwarding per observed Android package before
   content enters the transport. macOS posts through `UserNotifications` and
   returns only the bounded action tokens supplied by Android. Optional local
@@ -121,7 +121,7 @@ with a 1 second base and 60 second cap, and resets after 30 seconds of stability
   type drives a temporary macOS call card. With the separate call-integration
   opt-in, Android's telephony state corrects ambiguous OEM notification state
   and authenticated action tokens invoke the platform Answer, Decline, and
-  Hang Up operations. Without it, Bridgey forwards only actions supplied by
+  Hang Up operations. Without it, Telun forwards only actions supplied by
   the phone application.
 - **Notification state (Notification++):** Android's active notification set
   is the source of truth; macOS mirrors it as state, not just as a stream of
@@ -135,22 +135,22 @@ with a 1 second base and 60 second cap, and resets after 30 seconds of stability
   and snapshots alike; a logical notification (a WhatsApp conversation, keyed
   by `shortcutId`) may be backed by several Android notifications and lives
   until the last one is gone. macOS reports no event when the user clears the
-  whole Bridgey stack in Notification Center, so macOS infers that from its
+  whole Telun stack in Notification Center, so macOS infers that from its
   delivered list (N > 0 to 0 on two consecutive heartbeat checks, never within
   60 seconds of a session start, post or permission change, and never counting
-  removals Bridgey made itself) and sends `notifications.dismissMany`. macOS
+  removals Telun made itself) and sends `notifications.dismissMany`. macOS
   keeps at most 100 delivered notifications per app and silently evicts the
   oldest; that never empties the list, so it is never mistaken for a clear.
-  Details, measurements and limits: `BRIDGEY_NOTIFICATIONS_STATE.md`.
+  Details, measurements and limits: `TELUN_NOTIFICATIONS_STATE.md`.
 - **Incoming calls, rejected approach (0.7):** a 0.7 prototype tried making a
   non-UI companion `InCallService` (`IN_CALL_SERVICE_UI=false`) the primary
-  incoming-call signal, so Bridgey would get real Telecom `Call` state,
+  incoming-call signal, so Telun would get real Telecom `Call` state,
   `DisconnectCause`, and caller info without reading call log or contacts.
   Confirmed on a real Samsung device that Telecom refuses to bind a non-UI
   `InCallService` unless the app holds `android.permission.CONTROL_INCALL_EXPERIENCE`
   — a `signature|privileged` permission only pre-installed/OEM-signed apps can
   hold (`dumpsys telecom`'s `InCallController` log showed
-  `Skipping binding to ...BridgeyInCallService, control: false, car-mode: false, ui: false`
+  `Skipping binding to ...TelunInCallService, control: false, car-mode: false, ui: false`
   for every other companion `InCallService` it did bind, e.g. Android Auto,
   Samsung's own dialer, the Bluetooth telephony stack — all privileged). This
   path was removed; a regular sideloaded/Play-distributed app cannot take it
@@ -163,7 +163,7 @@ with a 1 second base and 60 second cap, and resets after 30 seconds of stability
 - **Calls from Mac:** macOS sends only a strictly validated number over the
   authenticated encrypted session. Android defaults to a notification that
   opens the system dialer for user confirmation. Call status and controls are
-  a separate opt-in backed by narrow runtime Phone permissions; Bridgey does
+  a separate opt-in backed by narrow runtime Phone permissions; Telun does
   not request contacts or call-log access, and emergency numbers never use the
   immediate path.
 - **macOS call presentation:** call notifications use a compact non-activating
@@ -179,7 +179,7 @@ there are no hidden keep-alive tricks. macOS uses a menu-bar scene and network
 path/wake notifications. Both clients persist state before UI teardown.
 
 Android Back navigation closes only the activity UI and intentionally leaves
-the enabled connection service running. `Turn off Bridgey`, available both in
+the enabled connection service running. `Turn off Telun`, available both in
 the app and its foreground notification, is the explicit lifecycle boundary:
 it stops discovery and transport, removes the notification, and persists the
 disabled state. Launching the main-profile app explicitly enables it again.

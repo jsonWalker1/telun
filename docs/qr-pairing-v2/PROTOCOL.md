@@ -70,7 +70,7 @@ message.
 
 ```
 item(tag, value) = tag (1 B) || len(value) (2 B, big-endian) || value        as v1
-CTX2 = item(0x01, "bridgey-qr2") || item(0x02, 0x02) || item(0x03, pid) || item(0x04, mid)
+CTX2 = item(0x01, "telun-qr2") || item(0x02, 0x02) || item(0x03, pid) || item(0x04, mid)
      || item(0x05, fp) || item(0x06, hsid as 36 ASCII bytes)
      || item(0x07, spki_M) || item(0x08, spki_P)
 TH(...) = SHA-256(CTX2 || T_1 || ... || T_n)
@@ -103,7 +103,7 @@ v1 section 5.3.
 ### M3 `qrpair.mac_auth` (M to P), encrypted
 
 One AES-256-GCM record, key and IV from the Mac-to-phone handshake secret, AAD
-`"bridgey-qr2 mac_auth" || pid`. Plaintext `ID_M || SIG_M || FIN_M` as v1. New phone checks, in this
+`"telun-qr2 mac_auth" || pid`. Plaintext `ID_M || SIG_M || FIN_M` as v1. New phone checks, in this
 order (before the v1 checks that follow):
 
 1. `SHA-256(SPKI(IK_M)) == spki_M == fp`, where `SPKI(IK_M)` is the canonical 91-byte SPKI built
@@ -115,7 +115,7 @@ Any failure: the phone closes with "This is not the Mac you scanned".
 
 ### M4 `qrpair.phone_auth` (P to M), encrypted
 
-AAD `"bridgey-qr2 phone_auth" || pid`. Plaintext `ID_P || SIG_P || FIN_P` as v1, including the
+AAD `"telun-qr2 phone_auth" || pid`. Plaintext `ID_P || SIG_P || FIN_P` as v1, including the
 `platform` item. New Mac check, before the v1 trust rules of section 6.4 of the v1 spec:
 
 1. `SHA-256(SPKI(IK_P)) == spki_P`: the identity key in the message is the key of the TLS client
@@ -134,7 +134,7 @@ phone never sends one (it closes the connection to cancel).
 
 As v1 section 5.2, with two changes:
 
-- the label prefix is `"bridgey-qr2 "` instead of `"bridgey-qr1 "` (domain separation between
+- the label prefix is `"telun-qr2 "` instead of `"bridgey-qr1 "` (domain separation between
   versions);
 - `CTX2` replaces `CTX` in every transcript hash.
 
@@ -149,8 +149,8 @@ over to. The pairing connection ends at the end of the pairing.
 Signatures (labels changed):
 
 ```
-SIG_M = ECDSA-Sign(SK_M, "bridgey-qr2 mac signature"   || 0x00 || TH(T_1, T_2, ID_M))
-SIG_P = ECDSA-Sign(SK_P, "bridgey-qr2 phone signature" || 0x00 || TH(T_1, T_2, T_3, ID_P))
+SIG_M = ECDSA-Sign(SK_M, "telun-qr2 mac signature"   || 0x00 || TH(T_1, T_2, ID_M))
+SIG_P = ECDSA-Sign(SK_P, "telun-qr2 phone signature" || 0x00 || TH(T_1, T_2, T_3, ID_P))
 FIN_M, FIN_P, DONE_M, DONE_P                                                                     as v1
 ```
 
@@ -214,7 +214,7 @@ K_b  = Expand-Label(K0, "bind", "", 32)
 K_m  = Expand-Label(K0, "fin m", "", 32)        K_p = Expand-Label(K0, "fin p", "", 32)
 K_d  = Expand-Label(K0, "done", "", 32)
 
-CTX3 = as CTX2, label "bridgey-qr3", plus no ephemeral keys
+CTX3 = as CTX2, label "telun-qr3", plus no ephemeral keys
 
 M1 P->M: pid, hsid, nP (32 B), binder = HMAC(K_b, SHA-256(CTX3 || nP))
 M2 M->P: nM (32 B), finM = HMAC(K_m, SHA-256(CTX3 || nP || nM || "mac"))

@@ -1,4 +1,4 @@
-package dev.bridgey.android
+package dev.telun.android
 
 import android.app.Notification
 import android.app.NotificationChannel
@@ -7,7 +7,7 @@ import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
 
-// QR PAIRING V1 PHASE 2 - heads-up notifications while Bridgey is in the background and pairing needs the
+// QR PAIRING V1 PHASE 2 - heads-up notifications while Telun is in the background and pairing needs the
 // user or has finished (docs/QR_PAIRING_V1.md §10.3). Never the check code or anything from the QR (N10):
 // notifications can appear on the lock screen.
 
@@ -15,7 +15,7 @@ internal object QrPairingNotifications {
     /** Set by MainActivity: while it is visible, the screen itself says everything. */
     @Volatile var appVisible = false
 
-    private const val CHANNEL_ID = "bridgey.qr.pairing"
+    private const val CHANNEL_ID = "telun.qr.pairing"
     private const val NOTIFICATION_ID = 4_210
 
     /** Title and text for a background notification, or null for none (pure, tested). */
@@ -43,13 +43,13 @@ internal object QrPairingNotifications {
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
         )
         val notification = Notification.Builder(context, CHANNEL_ID)
-            .setSmallIcon(R.drawable.ic_bridgey_notification)
+            .setSmallIcon(R.drawable.ic_telun_notification)
             .setContentTitle(title)
             .setContentText(body)
             .setCategory(Notification.CATEGORY_STATUS)
             .setVisibility(Notification.VISIBILITY_PRIVATE)
             .setPublicVersion(
-                Notification.Builder(context, CHANNEL_ID).setSmallIcon(R.drawable.ic_bridgey_notification).setContentTitle("${ProductName.DISPLAY} pairing").build(),
+                Notification.Builder(context, CHANNEL_ID).setSmallIcon(R.drawable.ic_telun_notification).setContentTitle("${ProductName.DISPLAY} pairing").build(),
             )
             .setContentIntent(open)
             .setAutoCancel(true)
@@ -60,7 +60,7 @@ internal object QrPairingNotifications {
 
 /** TLS-30: a Mac said it forgot this phone. While the app is visible its device card says it; otherwise one notification. */
 internal object ForgottenThereNotification {
-    private const val CHANNEL_ID = "bridgey.qr.pairing"
+    private const val CHANNEL_ID = "telun.qr.pairing"
     private const val NOTIFICATION_ID = 4_211
 
     fun show(context: Context, macName: String) {
@@ -77,7 +77,7 @@ internal object ForgottenThereNotification {
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
         )
         val notification = Notification.Builder(context, CHANNEL_ID)
-            .setSmallIcon(R.drawable.ic_bridgey_notification)
+            .setSmallIcon(R.drawable.ic_telun_notification)
             .setContentTitle("$macName forgot this phone")
             .setContentText("It won't connect until you pair them again.")
             .setCategory(Notification.CATEGORY_STATUS)

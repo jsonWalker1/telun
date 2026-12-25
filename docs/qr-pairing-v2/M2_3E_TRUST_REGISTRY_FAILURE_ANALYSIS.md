@@ -60,7 +60,7 @@ in memory for that run only; they are still in `UserDefaults`, so the next launc
 of truth never loses them and no key is invented, so memory ≠ Keychain, but memory = legacy store. Not a trust
 widening. Not in scope to change.
 
-### Android `AndroidTrustRegistry` (`SharedPreferences "bridgey.trust"`)
+### Android `AndroidTrustRegistry` (`SharedPreferences "telun.trust"`)
 
 | Operation | Write | Failure behaviour | Verdict |
 |---|---|---|---|

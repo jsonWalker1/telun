@@ -6,13 +6,13 @@ uncommitted, without tests. Nothing else is implemented.
 
 ## 1. Scope
 
-The reskin changes how Bridgey looks and where it appears, not what the core does. It builds on the
+The reskin changes how Telun looks and where it appears, not what the core does. It builds on the
 state model from phase 2: every reskinned view reads only `AppState` and calls only `AppActions` /
 `FeatureSurfaces` (`docs/ui-state-model.md`). Views that still need the coordinator (QR window and
 screen, core-opened windows) keep their path and only get the new look.
 
 Not changed: pairing, QR, handshake, crypto, trust, BLE admission, the wire protocol, core logic.
-UI strings stay "Bridgey"; every product name a step adds or touches goes through `ProductName`, so a
+UI strings stay "Telun"; every product name a step adds or touches goes through `ProductName`, so a
 later rename is a one-line change. No identifier, bundle ID or package is renamed.
 
 Sources (untracked, `design/telun-brand-study/`), all read:
@@ -37,7 +37,7 @@ Sources (untracked, `design/telun-brand-study/`), all read:
    the entry point. **Revised 2026-11-20 (user):** with Labs › "Also on displays without a notch"
    (on by default while the island is on) every such display also gets a virtual notch, a small
    drop (≈ 40 × 20 pt) at the top centre under its menu bar that grows into the same island.
-7. Ink in every Bridgey window (panel, notch, Settings, QR pairing, transfers, call overlay).
+7. Ink in every Telun window (panel, notch, Settings, QR pairing, transfers, call overlay).
 8. The panel keeps the system material (dark); cards are opaque Ink.
 9. The warning triangle stays system orange, its text Ink. Red only for errors and destructive actions.
 10. Attention states (re-pair, lost identity) also post one system notification.
@@ -46,7 +46,7 @@ Sources (untracked, `design/telun-brand-study/`), all read:
 12. The menu bar icon stays also when the notch island is on (the panel is the only full entry point).
 13. Android: no "Activity" destination for now (Home + Settings). The ring's pending dot is static.
 14. Notch overview tiles = the study's set from the same command model as the panel. No "Open
-    Bridgey…" link (2026-11-19); the overview's height fits its content.
+    Telun…" link (2026-11-19); the overview's height fits its content.
 
 ## 2a. Menu bar panel redesign (user + ux-designer, 2026-11-20)
 
@@ -170,12 +170,12 @@ progress; never opens anything.
 **Overview** (click):
 - Top band: the device the panel has selected, with "Wi‑Fi · secure · 78 %" / "Bluetooth only".
   With 2+ devices the band shows the same selector as the panel (chips + 2 pt filament bar); no
-  device is presented as "main". Attention shows "Needs attention" + an "Open Bridgey…" link.
+  device is presented as "main". Attention shows "Needs attention" + an "Open Telun…" link.
 - Player row.
 - Tiles from the same command model, order, symbols and labels as the panel (study set: Clipboard,
   Send files, Ring, Link, Screen; only what the selected device supports). Tiles act on the
   selected device.
-- Footer: one notice line and "Settings…". No "Open Bridgey…": MenuBarExtra cannot be opened
+- Footer: one notice line and "Settings…". No "Open Telun…": MenuBarExtra cannot be opened
   programmatically (tried 2026-11-19); the menu bar icon is the way to the panel.
 - The overview's height follows its content (short without a player, taller with one); the
   table's overview height is only the upper bound.
@@ -220,7 +220,7 @@ From the ux-designer review:
 - Dark forced on the window (`darkAqua` + `colorScheme .dark`), so system controls are dark too.
   The menu bar glyph stays a template image (current set: `link.circle`, `link.circle.fill`,
   `arrow.up.arrow.down.circle.fill`), with an accessibility label naming the state.
-- Header: "Bridgey" + status dot + words (Connected / 2 connected / Not connected / Needs
+- Header: "Telun" + status dot + words (Connected / 2 connected / Not connected / Needs
   attention). No app icon, no green dot.
 - Device card (`panel`, radius 10, padding 12): glyph on a 32 pt chip square, name, **one** status
   line ("Wi‑Fi · secure · 78 %" / "Bluetooth only · 78 %"), chevron to details; player (44 pt art,
@@ -241,7 +241,7 @@ From the ux-designer review:
 
 ```
 +------------------------------------------+
-| Bridgey                    ● Connected   |
+| Telun                    ● Connected   |
 | +--------------------------------------+ |
 | | [ph] Galaxy S23                    > | |
 | |      Wi-Fi · secure · 78 %           | |
@@ -254,7 +254,7 @@ From the ux-designer review:
 | +--------------------------------------+ |
 | Copied to Galaxy S23 · just now          |
 |------------------------------------------|
-| Settings…   Pair New Phone…   Quit Bridgey|
+| Settings…   Pair New Phone…   Quit Telun|
 +------------------------------------------+
 ```
 
@@ -308,7 +308,7 @@ no Ink tokens there. KVM is called **Control from Mac**. Diagnostics file: `Telu
 | Item | State / place in the order |
 |---|---|
 | M1 receive like AirDrop: notification (Show in Finder / Open) instead of Finder, quarantine, Where from | wired, uncommitted; needs tests + security-reviewer (device name in Where from) |
-| M2 device name in mirrored notifications (2+ devices), Services "… with Bridgey", call names the phone | after the panel |
+| M2 device name in mirrored notifications (2+ devices), Services "… with Telun", call names the phone | after the panel |
 | M5 drop into / drag out of the panel | with the panel (shares N4's drop rules) |
 | M7 Xcode project + Share Extension (click a device = send, nothing preselected) | last; signing / App Group need the user; security-reviewer |
 
@@ -316,7 +316,7 @@ no Ink tokens there. KVM is called **Control from Mac**. Diagnostics file: `Telu
 
 ### 5.1 Theme
 
-`InkTheme.kt`: one Material 3 dark scheme built from the tokens, replacing `BridgeyPurple*`
+`InkTheme.kt`: one Material 3 dark scheme built from the tokens, replacing `TelunPurple*`
 (`MainActivity.kt:85-101`) and the ad-hoc green dots (`MainActivity.kt:1523`, `:1875`). Always dark,
 no dynamic colour (v2 proposed Material You; decision 1 overrides it). Mapping: background/surface =
 paper, surfaceContainer = panel, secondaryContainer = chip, outlineVariant = line, onSurface = ink,
@@ -343,17 +343,17 @@ Every role today's screens use must be mapped, or the M3 dark default (purple) l
 `laptop_mac` icon. A selected FilterChip (chip fill ≈ 1.14:1 on panel) keeps its check icon.
 
 Clean-up: the "⌘" text as the Mac icon (`:1518`), "▣" (`:1541`) and 🧠 (`:1556`) become Material
-icons; the green dots (`:1523`, `:1875`) become the status dot; "Turn off Bridgey" (`:1410`) is
+icons; the green dots (`:1523`, `:1875`) become the status dot; "Turn off Telun" (`:1410`) is
 reversible, so it is an Ink outlined button, not error red.
 
 ### 5.2 App screens
 
-Today: one screen (`BridgeyApp`, `MainActivity.kt:485`) whose top bar toggles Settings
+Today: one screen (`TelunApp`, `MainActivity.kt:485`) whose top bar toggles Settings
 ("Settings" / "Done"), and the QR screen that replaces it.
 
 Plan: **Home keeps all of today's content** (`DeviceScreen`, `MainActivity.kt:1156-1419`); only the
 island (5.4) is reduced. Home is restyled and ordered like the Mac panel:
-- Header "Bridgey" + status dot + words.
+- Header "Telun" + status dot + words.
 - Attention and recovery cards first (`:1214-1230`, `:1320-1328`).
 - With 2+ Macs a chip row switches Macs (one Mac = no chips); routing rows under the card
   (`:1262-1282`).
@@ -368,14 +368,14 @@ island (5.4) is reduced. Home is restyled and ordered like the Mac panel:
 **Settings**: its own screen with a top app bar and a back arrow, and a `BackHandler` (M4.3),
 replacing today's "Settings / Done" toggle (`:551-552`). Holds: Forget with its confirmation (it
 already confirms on Home, `:1416`; it moves here, M4.2), the "Manage" state of the service cards
-(`:1357-1400`), "Turn off Bridgey", feature titles and descriptions identical to the Mac (M4.4),
+(`:1357-1400`), "Turn off Telun", feature titles and descriptions identical to the Mac (M4.4),
 "Camera ring (beta)".
 
 **QR pairing screen**: Ink, no flow change. No "Activity" destination (decision 13).
 
 ### 5.3 System surfaces in Ink
 
-Ongoing notification of `BridgeyConnectionService` (the Mac name + one useful action), QS tiles
+Ongoing notification of `TelunConnectionService` (the Mac name + one useful action), QS tiles
 (clipboard, Books handoff), transfer notifications, share sheet target. Live Updates (API 36,
 Samsung Now Bar) and CompanionDeviceManager are later spikes, not part of the reskin.
 
@@ -401,7 +401,7 @@ From `v3-notch/android.html`, corrected by the brief:
   (`ANIMATOR_DURATION_SCALE == 0`): static states, no pulse, no breathing (the prototype's 1 ms strobe
   bug is not ported).
 - **Implementation**: `TYPE_ACCESSIBILITY_OVERLAY` window owned by the existing
-  `BridgeyAccessibilityService` (a normal overlay sits under the status bar and can't take the tap),
+  `TelunAccessibilityService` (a normal overlay sits under the status bar and can't take the tap),
   positioned from `DisplayCutout` bounding rects; touch passes through everywhere except the ring /
   island; must not break KVM injection in the same service. Inactive with no cutout, in rotation,
   on the lock screen / AOD / full screen (the system notification takes over). No new permissions.

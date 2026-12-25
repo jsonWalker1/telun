@@ -25,8 +25,8 @@ Research only, sources checked 2026-10-13. **[F]** documented fact, **[C]** our 
 - **Not public:** cloud reconnect timing/backoff, IP-change handling mid-session, how long a gone
   device stays listed.
 
-## 2. Differences vs Bridgey
-| Area | Spotify [F] | Bridgey [code] |
+## 2. Differences vs Telun
+| Area | Spotify [F] | Telun [code] |
 |---|---|---|
 | Discovery vs reachable | HTTP check after mDNS; three failure kinds | presence = mDNS snapshot; no "discovered but unreachable" |
 | Multiple addresses | tries all, first wins | Android takes `hostAddresses.firstOrNull()`; Mac dials hostname |

@@ -15,7 +15,7 @@ Mac microphone sent to the call, the way an iPhone does it with a Mac?
 
 | Attempt | Path | Result |
 | --- | --- | --- |
-| Answer with speaker on the phone | Bridgey on Android sets the call audio route | Fails for carrier calls. Telecom's CallAudioRouteController overrides `setCommunicationDevice` (returns true, route stays EARPIECE). Only the default dialer or an InCallService can change it. It never worked, not even on `main`. |
+| Answer with speaker on the phone | Telun on Android sets the call audio route | Fails for carrier calls. Telecom's CallAudioRouteController overrides `setCommunicationDevice` (returns true, route stays EARPIECE). Only the default dialer or an InCallService can change it. It never worked, not even on `main`. |
 | POC B: Mac as hands-free through the public API | `IOBluetoothHandsFreeDevice` | Service-level connection and answering work. SCO fails with `kIOReturnUnsupported` (-536870201), so there is no audio. |
 | **POC C: Mac as hands-free through BTstack** | BTstack drives the built-in controller over the private Skywalk interface (approach from HFPilot) | **Works both ways.** |
 

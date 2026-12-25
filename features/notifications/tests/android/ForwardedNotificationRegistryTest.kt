@@ -1,4 +1,4 @@
-package dev.bridgey.android
+package dev.telun.android
 
 import android.app.Notification
 import android.app.NotificationManager
@@ -7,7 +7,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class ForwardedNotificationRegistryTest {
-    // BRIDGEY NOTIFICATION++ PHASE 2: conversation identity, derived from real WhatsApp device
+    // TELUN NOTIFICATION++ PHASE 2: conversation identity, derived from real WhatsApp device
     // evidence (dumpsys notification) - shortcutId stays stable across messages in the same
     // conversation and differs between conversations; apps without a shortcutId (eM Client,
     // systemui) fall back to the existing per-instance systemKey identity.
@@ -39,7 +39,7 @@ class ForwardedNotificationRegistryTest {
         assertTrue(notificationIdentitySeed("com.emclient.mailclient", "   ", systemKey = "system-key-1") == "system-key-1")
     }
 
-    // BRIDGEY NOTIFICATION++ SOUND POLISH
+    // TELUN NOTIFICATION++ SOUND POLISH
 
     @Test fun defaultChannelAudibilityIsAudibleWhenNoChannelInfoIsAvailable() {
         assertTrue(notificationIsAudible(channelImportance = null, channelHasSound = null))
@@ -60,7 +60,7 @@ class ForwardedNotificationRegistryTest {
         assertTrue(notificationIsAudible(channelImportance = NotificationManager.IMPORTANCE_HIGH, channelHasSound = true))
     }
 
-    // BRIDGEY CALL CONTINUITY: audio route validation
+    // TELUN CALL CONTINUITY: audio route validation
 
     @Test fun nullRouteIsValidMeaningNoRouteChangeRequested() {
         assertTrue(isValidAudioRoute(null))
@@ -139,7 +139,7 @@ class ForwardedNotificationRegistryTest {
         assertTrue(token == notificationToken(unicodeKey))
     }
 
-    // BRIDGEY NOTIFICATION++ POC: dismiss-loop prevention (see RemoteDismissTracker's doc comment).
+    // TELUN NOTIFICATION++ POC: dismiss-loop prevention (see RemoteDismissTracker's doc comment).
 
     @Test fun remoteDismissIsConsumedExactlyOnce() {
         val tracker = RemoteDismissTracker()
@@ -163,7 +163,7 @@ class ForwardedNotificationRegistryTest {
         assertTrue(tracker.consumeIfPending("one"))
     }
 
-    // BRIDGEY NOTIFICATION++ POC: notifications.action payload validation (malformed input, reply
+    // TELUN NOTIFICATION++ POC: notifications.action payload validation (malformed input, reply
     // payload vs. plain action, Unicode reply text).
 
     private val validToken = "a".repeat(64)

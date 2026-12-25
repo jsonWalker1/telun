@@ -4,9 +4,9 @@ import PackageDescription
 
 // DOMAIN SOURCE TREE (see ARCHITECTURE.md). SwiftPM only accepts target paths inside the package
 // root, so the package lives at the repository root while macos/ stays the app shell (resources,
-// build and release scripts). Sources are the legacy macos/Sources/BridgeyMac plus
+// build and release scripts). Sources are the legacy macos/Sources/TelunMac plus
 // features/<feature>/macos for every feature listed below, plus the platform/macos adapter
-// directories listed below; tests are macos/Tests/BridgeyMacTests
+// directories listed below; tests are macos/Tests/TelunMacTests
 // plus features/<feature>/tests/macos. Everything else in the repository (docs, android/, *.md
 // next to the sources, ...) is excluded so the build stays warning-free.
 //
@@ -60,16 +60,16 @@ func everythingExcept(_ sources: [String], under relative: String = "") -> [Stri
     }
 }
 
-let appSources = ["macos/Sources/BridgeyMac"] + featureDirectories("macos") + platformSources + domainSources
-let testSources = ["macos/Tests/BridgeyMacTests"] + featureDirectories("tests/macos") + domainTestSources
+let appSources = ["macos/Sources/TelunMac"] + featureDirectories("macos") + platformSources + domainSources
+let testSources = ["macos/Tests/TelunMacTests"] + featureDirectories("tests/macos") + domainTestSources
 
 let package = Package(
-    name: "Bridgey",
+    name: "Telun",
     platforms: [.macOS("15.0")],   // D-M1 (2026-12-13): macOS 15+, the TLS transport minimum (D-B1); V1 is removed, so there is no fallback below it
-    products: [.executable(name: "BridgeyMac", targets: ["BridgeyMac"])],
+    products: [.executable(name: "TelunMac", targets: ["TelunMac"])],
     targets: [
         .executableTarget(
-            name: "BridgeyMac",
+            name: "TelunMac",
             dependencies: ["TelunTlsAuth", "TelunTlsTransport"],   // C2.1 adapters (TlsAdapters.swift); TLS step 3: the control connection (TlsControlTransport.swift)
             path: ".",
             exclude: everythingExcept(appSources),
@@ -92,8 +92,8 @@ let package = Package(
             path: "core/connection/tls-auth/macos/Tests/TelunTlsAuthTests"
         ),
         .testTarget(
-            name: "BridgeyMacTests",
-            dependencies: ["BridgeyMac", "TelunTlsAuth"],
+            name: "TelunMacTests",
+            dependencies: ["TelunMac", "TelunTlsAuth"],
             path: ".",
             exclude: everythingExcept(testSources),
             sources: testSources

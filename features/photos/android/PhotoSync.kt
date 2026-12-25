@@ -1,4 +1,4 @@
-package dev.bridgey.android
+package dev.telun.android
 
 internal const val MEDIA_TYPE_IMAGE = "image"
 internal const val MEDIA_TYPE_VIDEO = "video"

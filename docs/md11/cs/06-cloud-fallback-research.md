@@ -24,7 +24,7 @@ Jen research, zdroje ověřeny 2026-10-13.
     iOS/watchOS, [na pozadí](https://developer.apple.com/documentation/usernotifications/pushing-background-updates-to-your-app));
   - **[H]** chování na macOS.
 - **[F]** Obojí potřebuje přihlašovací údaje serveru, takže si zařízení push nemůžou posílat přímo.
-- **[F kód]** Klíče identity Bridgey jsou jen podpisové (AndroidKeyStore `PURPOSE_SIGN`, na Macu
+- **[F kód]** Klíče identity Telun jsou jen podpisové (AndroidKeyStore `PURPOSE_SIGN`, na Macu
   P-256 Signing). E2E kanál přes cloud proto potřebuje samostatný klíč pro každý pár, vyměněný přes
   důvěryhodnou lokální relaci (**nová zpráva protokolu**).
 
@@ -39,7 +39,7 @@ Remote Start, změny párování a nastavení.
 
 ## 3. Backend
 - Minimální relay je nevyhnutelný (přihlašovací údaje FCM + APNs; Mac FCM nemá).
-- Registrace zařízení vázaná na podpis klíčem identity Bridgey + token z párování, ne jen na Google
+- Registrace zařízení vázaná na podpis klíčem identity Telun + token z párování, ne jen na Google
   účet.
 - Fronta a deduplikace jen tehdy, pokud půjdeme dál než k push.
 - **[H]** APNs pro náš build mimo App Store (provisioning s push capability).
@@ -52,7 +52,7 @@ Health Engine (lokální, běží vždy)
   DEAD (ověřené) + ochranná lhůta → CLOUD_FALLBACK: povolené funkce, E2E; lokální obnova běží dál
   RECOVERED_VERIFIED → zpět na lokál + srovnání stavu
 ```
-- **Důvěra jen od Bridgey:** každá cloudová zpráva je podepsaná klíčem identity odesílatele a
+- **Důvěra jen od Telun:** každá cloudová zpráva je podepsaná klíčem identity odesílatele a
   šifrovaná klíčem páru. Relay ani Google účet nic neopravňují.
 - **Žádná tichá eskalace:** povolení cloudu pro každou funkci a každé zařízení se uděluje lokálně,
   výchozí stav je vypnuto.
@@ -76,7 +76,7 @@ Health Engine (lokální, běží vždy)
 | # | Cíl | Backend |
 |---|---|---|
 | C1 | S23 dostane FCM s vysokou prioritou v Doze / při omezeních Samsungu; změřit latenci | minimální relay |
-| C2 | Bridgey build na M4 dostane APNs alert + push na pozadí | relay + `.p8` |
+| C2 | Telun build na M4 dostane APNs alert + push na pozadí | relay + `.p8` |
 | C3 | E2E podepsaná obálka + deduplikace přes dvě cesty (čisté unit testy) | žádný |
 | C4 | Rozhodnutí Health Engine o failoveru (simulace, staví na POC-1) | žádný |
 

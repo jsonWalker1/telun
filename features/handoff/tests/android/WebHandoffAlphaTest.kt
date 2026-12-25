@@ -1,4 +1,4 @@
-package dev.bridgey.android
+package dev.telun.android
 
 import java.io.File
 import javax.xml.parsers.DocumentBuilderFactory

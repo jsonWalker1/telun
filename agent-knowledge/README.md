@@ -1,15 +1,15 @@
-# Bridgey agent knowledge
+# Telun agent knowledge
 
 Curated knowledge for the five project agents in `.claude/agents/`. Created 2026-11-01 by the
 agent professionalization program (`~/projekty/telun/plan/archive-agent-audits/agent-professionalization/`, outside the repository).
 
 ```
 agent-knowledge/
-├── shared/              stable Bridgey facts + the common quality standard (all agents)
+├── shared/              stable Telun facts + the common quality standard (all agents)
 ├── code-reviewer/       review checklists, Kotlin/Android + Swift/macOS review notes, test-gap method
 ├── security-reviewer/   method, threat model, P1 lessons; primary sources stay in security-knowledge/
 ├── qa-engineer/         test estate, methodology, failure injection, regression library, HW testing
-├── ux-designer/         current UI inventory + bridgey-design-system/
+├── ux-designer/         current UI inventory + telun-design-system/
 └── product-manager/     principles, discovery and prioritisation, acceptance criteria, roadmap context
 ```
 
@@ -20,7 +20,7 @@ read and **when**. The rule for every agent:
 
 1. Always read `shared/QUALITY_STANDARD.md` (short) and your own `INDEX.md`.
 2. Use the INDEX to open only the topic files the task needs. Do not read whole directories.
-3. Bridgey facts come from the repository. These files summarise and point to the
+3. Telun facts come from the repository. These files summarise and point to the
    authoritative file. When a summary and the repository disagree, **the repository wins**:
    report the discrepancy.
 4. External guidance is cited by its URL from the agent's `SOURCE_REGISTER.md`. Copyrighted
@@ -35,7 +35,7 @@ read and **when**. The rule for every agent:
 | EXPERIMENTAL | Implemented behind a flag, debug-only or off by default |
 | HISTORICAL | Was true or planned once; superseded |
 | UNVERIFIED | Not confirmed from the repository; treat as a hypothesis |
-| EXTERNAL | Guidance from an external source; applies only as far as it fits Bridgey |
+| EXTERNAL | Guidance from an external source; applies only as far as it fits Telun |
 
 Facts carry the date they were checked (2026-11-01 unless stated otherwise) against
 `feature/multi-device` at `189462f` plus the uncommitted working tree.

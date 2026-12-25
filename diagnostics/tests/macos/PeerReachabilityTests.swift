@@ -1,5 +1,5 @@
 import XCTest
-@testable import BridgeyMac
+@testable import TelunMac
 
 /// P2: a read-only view of a peer across TCP, BLE, discovery and proven feature freshness.
 final class PeerReachabilityTests: XCTestCase {

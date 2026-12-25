@@ -1,4 +1,4 @@
-package dev.bridgey.android
+package dev.telun.android
 
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.runBlocking

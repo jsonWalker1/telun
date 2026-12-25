@@ -1,4 +1,4 @@
-package dev.bridgey.android
+package dev.telun.android
 
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -65,7 +65,7 @@ class AttemptNoiseFilterTest {
     }
 
     @Test fun theDiagnosticsRecorderAppliesTheFilter() {
-        val diagnostics = BridgeyDiagnostics(limit = 500, mono = { 0L })
+        val diagnostics = TelunDiagnostics(limit = 500, mono = { 0L })
         repeat(10) { cycle.forEach { (c, e) -> diagnostics.record(c, e, peer = mac) } }
         assertEquals(3 * cycle.size, diagnostics.snapshot().size)
         diagnostics.record("session", "authenticated", peer = mac)

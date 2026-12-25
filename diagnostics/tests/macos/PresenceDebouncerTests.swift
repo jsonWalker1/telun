@@ -1,5 +1,5 @@
 import XCTest
-@testable import BridgeyMac
+@testable import TelunMac
 
 /// Discovery flapping is merged before it reaches the persistent log (diagnostics only).
 final class PresenceDebouncerTests: XCTestCase {

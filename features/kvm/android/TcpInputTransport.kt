@@ -1,4 +1,4 @@
-package dev.bridgey.android
+package dev.telun.android
 
 import java.io.EOFException
 import java.io.InputStream
@@ -81,8 +81,8 @@ internal class TcpInputTransport(
         sendSequence = 0
         recvSequence = 0
         closed.set(false)
-        readerThread = Thread({ readLoop(input) }, "bridgey-input-reader").apply { isDaemon = true; start() }
-        writerThread = Thread({ writeLoop(output) }, "bridgey-input-writer").apply { isDaemon = true; start() }
+        readerThread = Thread({ readLoop(input) }, "telun-input-reader").apply { isDaemon = true; start() }
+        writerThread = Thread({ writeLoop(output) }, "telun-input-writer").apply { isDaemon = true; start() }
         return true
     }
 

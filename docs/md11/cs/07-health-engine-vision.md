@@ -1,4 +1,4 @@
-# MD-11 / 07 — Research: Bridgey Health / Selfcare Engine + minimální cloud (produktová vize)
+# MD-11 / 07 — Research: Telun Health / Selfcare Engine + minimální cloud (produktová vize)
 
 Jen research, 2026-10-13.
 
@@ -64,7 +64,7 @@ Existuje jen první, a ta je zatím necommitnutá.
   - žádná ID, IP, BSSID, obsah ani exporty;
   - uchování ~90 dní;
   - nikdy neřídí rozhodování.
-- **Push [D]:** minimální, E2E šifrovaný klíčem páru, podepsaný identitou Bridgey. Relay vidí jen
+- **Push [D]:** minimální, E2E šifrovaný klíčem páru, podepsaný identitou Telun. Relay vidí jen
   směrování a velikost.
 - **Výpadek cloudu nemá lokální dopad.** Doručení přes cloud je samostatná událost a **nikdy
   neukončí lokální výpadek**.

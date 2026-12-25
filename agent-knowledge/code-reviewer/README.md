@@ -1,6 +1,6 @@
 # code-reviewer knowledge base
 
-Purpose: make reviews of Bridgey changes find the defect classes this codebase actually has
+Purpose: make reviews of Telun changes find the defect classes this codebase actually has
 (concurrency across threads, timers and lifecycle reset sites, platform asymmetry, build
 configuration), detect regressions against the diff, and always report test gaps.
 
@@ -8,8 +8,8 @@ Start with `INDEX.md`. Read `../shared/QUALITY_STANDARD.md` first on every revie
 
 ## What is here
 - `REVIEW_WORKFLOW.md` — the step-by-step review method, including diff handling and test-gap mapping.
-- `BRIDGEY_DEFECT_CHECKLIST.md` — recurring defect classes from Bridgey's own review history.
-- `KOTLIN_ANDROID.md` — coroutines, threading, lifecycle and background rules applied to Bridgey's Android code.
+- `TELUN_DEFECT_CHECKLIST.md` — recurring defect classes from Telun's own review history.
+- `KOTLIN_ANDROID.md` — coroutines, threading, lifecycle and background rules applied to Telun's Android code.
 - `SWIFT_MACOS.md` — Dispatch/main-queue, Swift concurrency status, macOS lifecycle and build-config rules.
 - `ARCHITECTURE_CONFORMANCE.md` — checkable rules from `ARCHITECTURE.md`.
 - `TEST_GAPS.md` — where tests live, how to verify a test exists, test-weakening patterns.

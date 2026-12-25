@@ -1,0 +1,48 @@
+import XCTest
+@testable import TelunMac
+
+final class ReconnectTimingTests: XCTestCase {
+    func testTheBackoffDoublesAndStopsAtThirtySeconds() {
+        XCTAssertEqual((0...6).map(reconnectDelay), [1, 2, 4, 8, 16, 30, 30])
+        XCTAssertEqual(reconnectDelay(attempt: -3), 1)
+        XCTAssertEqual(reconnectDelay(attempt: .max), 30)
+    }
+
+    func testHeartbeatsAreOnlyDueFromPeersThatAgreedToThem() {
+        let now = Date(timeIntervalSince1970: 100)
+        XCTAssertFalse(heartbeatExpired(supported: false, lastReceivedAt: .distantPast, now: now))
+        XCTAssertFalse(heartbeatExpired(supported: true, lastReceivedAt: Date(timeIntervalSince1970: 80), now: now))
+        XCTAssertTrue(heartbeatExpired(supported: true, lastReceivedAt: Date(timeIntervalSince1970: 70), now: now))
+        XCTAssertTrue(heartbeatExpired(supported: true, lastReceivedAt: Date(timeIntervalSince1970: 69), now: now))
+    }
+
+    func testOnlyAFailedOwnDialThatWillBeRetriedRefreshesTheEndpoint() {
+        XCTAssertTrue(shouldRefreshEndpoint(scheduleReconnect: true, initiatedLocally: true, transportReady: false))
+        XCTAssertFalse(shouldRefreshEndpoint(scheduleReconnect: false, initiatedLocally: true, transportReady: false))
+        XCTAssertFalse(shouldRefreshEndpoint(scheduleReconnect: true, initiatedLocally: false, transportReady: false))
+        XCTAssertFalse(shouldRefreshEndpoint(scheduleReconnect: true, initiatedLocally: true, transportReady: true))
+    }
+
+    func testTheFallbackGraceOutlastsTheNormalDialer() {
+        XCTAssertEqual(peerDialsFallbackGrace, 35)
+    }
+
+    func testAPeerIsArmedOnceUntilItsTimerFires() {
+        var timers: [() -> Void] = []
+        var fired: [String] = []
+        let fallback = PeerDialsFallback(grace: 1) { _, work in timers.append(work) }
+        XCTAssertEqual(fallback.arm(["b", "a"], fire: { fired.append($0) }), ["a", "b"])
+        XCTAssertEqual(fallback.arm(["a", "c"], fire: { fired.append($0) }), ["c"], "a is already waiting")
+        XCTAssertTrue(fallback.isPending("a"))
+        timers.forEach { $0() }
+        XCTAssertEqual(fired.sorted(), ["a", "b", "c"])
+        XCTAssertFalse(fallback.isPending("a"))
+        XCTAssertEqual(fallback.arm(["a"], fire: { fired.append($0) }), ["a"], "it can be armed again after firing")
+    }
+
+    func testTheTimerUsesTheGrace() {
+        var delays: [TimeInterval] = []
+        _ = PeerDialsFallback(grace: 12) { delay, _ in delays.append(delay) }.arm(["x"], fire: { _ in })
+        XCTAssertEqual(delays, [12])
+    }
+}

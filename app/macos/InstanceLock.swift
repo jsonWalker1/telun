@@ -34,9 +34,9 @@ enum InstanceLock {
             case .noHome:
                 return "Telun could not find your home folder, so it cannot make sure only one copy is running."
             case .directory, .directoryUnsafe:
-                return "Telun cannot use the folder ~/Library/Application Support/Bridgey. Check that you own it and that nobody else can write to it, then start Telun again."
+                return "Telun cannot use the folder ~/Library/Application Support/Telun. Check that you own it and that nobody else can write to it, then start Telun again."
             case .file, .fileUnsafe:
-                return "Telun cannot use its lock file in ~/Library/Application Support/Bridgey. Check that you own the folder and its files (the file must not be a link), then start Telun again."
+                return "Telun cannot use its lock file in ~/Library/Application Support/Telun. Check that you own the folder and its files (the file must not be a link), then start Telun again."
             case .lock:
                 return "Telun cannot lock its single-copy file. The disk may not support file locks. Move your home folder to a disk that does, then start Telun again."
             case .restartTimeout:
@@ -45,13 +45,13 @@ enum InstanceLock {
         }
     }
 
-    static let directoryName = "Bridgey"
+    static let directoryName = "Telun"
     static let fileName = "instance.lock"
 
     /// How long a restart waits for the old instance to release the lock (T_RESTART, OD-18).
     static let restartWait: TimeInterval = 30
 
-    /// `<home from the uid>/Library/Application Support/Bridgey/instance.lock`. The home comes from
+    /// `<home from the uid>/Library/Application Support/Telun/instance.lock`. The home comes from
     /// `getpwuid(getuid())`, never from `HOME` or `NSHomeDirectory()`: a build started with another
     /// `HOME` must still take the same lock. Nil when the password database has no entry (FAILED).
     static func contractPath() -> String? {

@@ -1,4 +1,4 @@
-package dev.bridgey.android
+package dev.telun.android
 
 import android.accessibilityservice.AccessibilityService
 import android.graphics.PixelFormat
@@ -11,9 +11,9 @@ import android.view.accessibility.AccessibilityWindowInfo
 import android.widget.ImageView
 
 /**
- * BRIDGEY WEB HANDOFF TOOLBAR CHIP POC - EXPERIMENTAL, NOT PRODUCTION.
+ * TELUN WEB HANDOFF TOOLBAR CHIP POC - EXPERIMENTAL, NOT PRODUCTION.
  *
- * Draws a small Bridgey icon as an accessibility overlay over the browser's own address bar (the
+ * Draws a small Telun icon as an accessibility overlay over the browser's own address bar (the
  * trailing end of the `url_bar` node, located from the accessibility tree, never from hard-coded
  * coordinates). It is shown only while a supported browser is the focused app window and its
  * address bar is visible and not being edited, and only while a Mac is connected (no misleading

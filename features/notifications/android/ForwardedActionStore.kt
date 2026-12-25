@@ -1,4 +1,4 @@
-package dev.bridgey.android
+package dev.telun.android
 
 /**
  * The actions a notification offered the Mac, kept so that a tap on the Mac can run the phone's own action. Each is found by

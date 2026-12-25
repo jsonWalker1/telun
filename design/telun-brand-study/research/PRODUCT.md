@@ -1,8 +1,8 @@
-# 1 · Understanding Telun (from the Bridgey repository)
+# 1 · Understanding Telun (from the Telun repository)
 
 *Sources: README.md, ARCHITECTURE.md, ui/README.md, features/*, docs/QR_PAIRING_V1.md,
 agent-knowledge/ux-designer/*, the earlier "Quiet Bridge" study (`design-study/`),
-macOS `BridgeyApp.swift`, Android `MainActivity.kt`, `BridgeySettings.kt`. Read on
+macOS `TelunApp.swift`, Android `MainActivity.kt`, `TelunSettings.kt`. Read on
 2026-11-06 at `feature/multi-device` 253593b.*
 
 ## What it is today

@@ -1,7 +1,7 @@
 # Shared source register
 
-Repository sources are authoritative for Bridgey facts. External sources apply only as far as they
-fit Bridgey. "Stored" = what this repository contains.
+Repository sources are authoritative for Telun facts. External sources apply only as far as they
+fit Telun. "Stored" = what this repository contains.
 
 ## Repository (authoritative, internal)
 | Source | Use | Status |

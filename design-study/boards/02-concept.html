@@ -1,6 +1,6 @@
 <!doctype html>
-<html lang="cs"><head><meta charset="utf-8"><title>Bridgey — UX koncept</title>
-<link rel="stylesheet" href="../assets/bridgey.css"><script src="../assets/components.js"></script><script src="../assets/board.js"></script>
+<html lang="cs"><head><meta charset="utf-8"><title>Telun — UX koncept</title>
+<link rel="stylesheet" href="../assets/telun.css"><script src="../assets/components.js"></script><script src="../assets/board.js"></script>
 <style>
 .node { background:#fff; border-radius:12px; padding:10px 14px; box-shadow:0 0 0 1px rgba(14,22,48,.08); font-size:15px; font-weight:600; }
 .node small { display:block; font-weight:400; color:#5A6488; font-size:13px; margin-top:2px; }
@@ -15,7 +15,7 @@
 <div class="board">
   <div class="head"><div><div class="kicker">02 · UX koncept</div><h2>Tři pojmy, které musí uživatel pochopit. Nic víc.</h2>
   <p class="lede">Dnešní UI mluví jazykem implementace: session, routed device, preferred device, legacy features, global vs. per‑device features. Navrhuji mentální model ze tří pojmů, které platí na obou platformách stejně — a vše ostatní je jen jejich zobrazení.</p></div>
-  <div class="pageno">Bridgey Design Study<br>Nov 2026</div></div>
+  <div class="pageno">Telun Design Study<br>Nov 2026</div></div>
 
   <div style="display:grid;grid-template-columns:repeat(3,1fr);gap:28px">
     <div class="panel-card"><div style="color:#0B1B4D">${B.linkGlyph({mode:'wifi',w:300,h:56})}</div><h3 style="margin-top:14px">1 · Zařízení (Device)</h3><p>Spárovaný Mac nebo telefon. Rovnocenní peeři — žádné „hlavní“. Každé má jméno, typ a <b>jeden pravdivý stav</b>.</p></div>
@@ -31,7 +31,7 @@
         <div class="node">Panel<small>Device → Now (hovor/média/přenos) → 4 akce + More → Recent</small></div>
         <div class="node">More menu<small>Ping · Call from clipboard · Screen (Labs) · Connection check · Pause · Quit</small></div>
         <div class="node">Settings (⌘,)<small>General · Devices · Notifications · Privacy · Labs</small></div>
-        <div class="node">Systémové povrchy<small>notifikace s akcemi · Services „Send to Bridgey…“ · tel: odkazy</small></div>
+        <div class="node">Systémové povrchy<small>notifikace s akcemi · Services „Send to Telun…“ · tel: odkazy</small></div>
       </div>
     </div>
     <div>
@@ -55,7 +55,7 @@
   <div style="display:grid;grid-template-columns:repeat(5,1fr);gap:20px;margin-top:48px">
     ${[['Pravdivý','„Connected“ jen při ověřené session. Jinak „last seen“ s časem.'],['Důvěra je čin','Párování a zapomenutí jsou vědomé kroky s důsledky napsanými lidsky.'],['Tichý','Stav, když se díváš. Vyrušení jen pro hovor a pro chybu, kterou musíš řešit ty.'],['Nativní','Na Macu jako Apple utilita, na Androidu jako Material 3 aplikace. Značka jen v momentech.'],['Klidný při selhání','Každý výpadek je navržený stav s dalším krokem — nikdy chybový kód.']].map(([t,d],i)=>`<div class="panel-card" style="padding:22px"><div class="kicker" style="font-size:12px">Princip ${i+1}</div><h3 style="margin-top:6px">${t}</h3><p style="font-size:15px;margin:0">${d}</p></div>`).join('')}
   </div>
-  <div class="foot"><span>Bridgey · Design Study 2026</span><span>Navazuje na agent-knowledge/ux-designer/bridgey-design-system</span></div>
+  <div class="foot"><span>Telun · Design Study 2026</span><span>Navazuje na agent-knowledge/ux-designer/telun-design-system</span></div>
 </div>
 </script>
 </body></html>

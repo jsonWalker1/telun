@@ -1,4 +1,4 @@
-package dev.bridgey.android
+package dev.telun.android
 
 import android.content.Context
 import android.os.Build
@@ -25,7 +25,7 @@ private const val CURSOR_IDLE_HIDE_MS = 5_000L
  * margin before the next flush is due, so the same race can't recur at the new cadence either). */
 private const val SCROLL_COALESCE_WINDOW_MS = 20L
 /** KVM SCROLL ZOOM FIX: how long to wait, after the most recent scroll tick, before treating a scroll
- * burst as finished and lifting the continued touch (see BridgeyAccessibilityService.endScrollGesture).
+ * burst as finished and lifting the continued touch (see TelunAccessibilityService.endScrollGesture).
  * Comfortably longer than [SCROLL_COALESCE_WINDOW_MS] so it never fires between two flushes of the
  * same burst, short enough that pausing scrolling promptly releases the touch. */
 private const val SCROLL_LIFT_IDLE_MS = 200L
@@ -48,7 +48,7 @@ private const val SCROLL_SPEED_MULTIPLIER = 20f
  * KVM PART 3 POC. The single hand-off point between the frozen M1 transport (InputEvent arriving
  * already-decrypted, already-sequence-checked, off the dormant "input" TCPInputTransport channel -
  * see VideoChannelManager.onInputEvent) and Android's real input-injection API
- * (BridgeyAccessibilityService.dispatchGesture). Deliberately the ONLY class that knows about both
+ * (TelunAccessibilityService.dispatchGesture). Deliberately the ONLY class that knows about both
  * sides, so the transport stays injection-agnostic and the injector stays transport-agnostic -
  * exactly the separation InputTransport.kt's own doc comment called for ("a future
  * InputSessionManager ... is what will bind InputEvent to actual Android injection APIs").
@@ -97,19 +97,19 @@ internal class KvmInputInjector(private val context: Context, videoChannel: Vide
     }
 
     private fun handleKey(key: InputEvent.Key) {
-        val service = BridgeyInputMethodService.instance
+        val service = TelunInputMethodService.instance
         if (service == null) {
-            Log.w(TAG, "KEY event received but Bridgey's KVM Keyboard is not the active input method")
+            Log.w(TAG, "KEY event received but Telun's KVM Keyboard is not the active input method")
             return
         }
         mainHandler.post { service.injectKey(key.keyCode, key.action, key.modifiers) }
     }
 
-    /** BRIDGEY KVM TOUCHPAD GESTURES V1. */
+    /** TELUN KVM TOUCHPAD GESTURES V1. */
     private fun handleGesture(gesture: InputEvent.Gesture) {
-        val service = BridgeyAccessibilityService.instance
+        val service = TelunAccessibilityService.instance
         if (service == null) {
-            Log.w(TAG, "GESTURE ${gesture.action} received but Bridgey's Accessibility Service is not " +
+            Log.w(TAG, "GESTURE ${gesture.action} received but Telun's Accessibility Service is not " +
                 "enabled - enable it in Settings > Accessibility to allow input injection")
             return
         }
@@ -117,9 +117,9 @@ internal class KvmInputInjector(private val context: Context, videoChannel: Vide
     }
 
     private fun handleText(text: InputEvent.Text) {
-        val service = BridgeyInputMethodService.instance
+        val service = TelunInputMethodService.instance
         if (service == null) {
-            Log.w(TAG, "TEXT event received but Bridgey's KVM Keyboard is not the active input method")
+            Log.w(TAG, "TEXT event received but Telun's KVM Keyboard is not the active input method")
             return
         }
         mainHandler.post { service.injectText(text.text) }
@@ -148,7 +148,7 @@ internal class KvmInputInjector(private val context: Context, videoChannel: Vide
         // KVM COORDINATE FIX: KvmCoordinateMapper's (px, py) is the position KvmPointerCalibration was
         // live-tuned against, which visually lands correctly ONLY once drawn inside a status-bar/cutout
         // -inset window - exactly what the (unmodified) KvmCursorOverlay above still does natively. But
-        // BridgeyAccessibilityService.dispatchGesture always operates in true absolute screen space, so
+        // TelunAccessibilityService.dispatchGesture always operates in true absolute screen space, so
         // it needs that same real inset added back in here - measured fresh every event (not a fixed
         // constant) so it stays correct across portrait/landscape rotation and different devices. Both
         // axes matter: in landscape a corner/edge camera cutout can produce a LEFT inset, not just top
@@ -162,10 +162,10 @@ internal class KvmInputInjector(private val context: Context, videoChannel: Vide
             return
         }
 
-        val service = BridgeyAccessibilityService.instance
+        val service = TelunAccessibilityService.instance
         if (service == null) {
             if (!loggedMissingAccessibilityService) {
-                Log.w(TAG, "KVM input received but Bridgey's Accessibility Service is not enabled - " +
+                Log.w(TAG, "KVM input received but Telun's Accessibility Service is not enabled - " +
                     "enable it in Settings > Accessibility to allow input injection")
                 loggedMissingAccessibilityService = true
             }
@@ -241,7 +241,7 @@ internal class KvmInputInjector(private val context: Context, videoChannel: Vide
      * callback has a real ~90-100ms floor on this device, regardless of declared duration - gating
      * each flush on it capped the achievable segment rate at roughly 10/s, and any small overrun
      * cascaded into a growing backlog, up to ~1000ms real gaps between dispatches). This now matches
-     * BridgeyAccessibilityService.handleLeftButton's MOVE case exactly - an already-proven, already-
+     * TelunAccessibilityService.handleLeftButton's MOVE case exactly - an already-proven, already-
      * shipped pattern in this codebase for the same "continued stroke, many segments per second"
      * shape - which also never waits for a segment's completion before dispatching the next one.
      * `scrollGestureInFlight`/`scrollGestureInFlightSinceMs` are still updated here (unchanged), for
@@ -253,10 +253,10 @@ internal class KvmInputInjector(private val context: Context, videoChannel: Vide
             scrollAccumulator.drain()
         } ?: return
 
-        val service = BridgeyAccessibilityService.instance
+        val service = TelunAccessibilityService.instance
         if (service == null) {
             if (!loggedMissingAccessibilityService) {
-                Log.w(TAG, "SCROLL received but Bridgey's Accessibility Service is not enabled - " +
+                Log.w(TAG, "SCROLL received but Telun's Accessibility Service is not enabled - " +
                     "enable it in Settings > Accessibility to allow input injection")
                 loggedMissingAccessibilityService = true
             }
@@ -270,12 +270,12 @@ internal class KvmInputInjector(private val context: Context, videoChannel: Vide
 
     /** KVM SCROLL ZOOM FIX: main-thread only, fires [SCROLL_LIFT_IDLE_MS] after the last scroll tick
      * with no new one arriving - i.e. the scroll burst has genuinely paused. Lifts the continued touch
-     * (see BridgeyAccessibilityService.endScrollGesture) so it doesn't stay pressed forever. Shares
+     * (see TelunAccessibilityService.endScrollGesture) so it doesn't stay pressed forever. Shares
      * `scrollGestureInFlight` with [flushScroll]: if a flush's dispatch is still in flight, reschedules
      * rather than lifting mid-dispatch or racing it. */
     private fun liftScroll() {
         if (scrollGestureStillInFlight(liftScrollRunnable)) return
-        val service = BridgeyAccessibilityService.instance ?: return
+        val service = TelunAccessibilityService.instance ?: return
         scrollGestureInFlight = true
         scrollGestureInFlightSinceMs = SystemClock.uptimeMillis()
         service.endScrollGesture { scrollGestureInFlight = false }

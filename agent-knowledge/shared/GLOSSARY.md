@@ -1,8 +1,8 @@
 # Glossary
 
-| Term | Meaning in Bridgey | Do not confuse with |
+| Term | Meaning in Telun | Do not confuse with |
 |---|---|---|
-| Peer / device | Any Bridgey installation (Mac, Android phone/tablet) | "client", "server", "host", "main device" |
+| Peer / device | Any Telun installation (Mac, Android phone/tablet) | "client", "server", "host", "main device" |
 | Pairing | Deliberate first contact that pins the other device's identity key | connecting, discovering |
 | Paired / trusted device | A device whose key is pinned locally | connected device |
 | Connected | Has an authenticated session right now | paired, nearby |

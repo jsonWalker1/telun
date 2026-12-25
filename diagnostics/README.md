@@ -5,11 +5,11 @@ outcomes (e.g. `transport/disconnected/reconnecting`), never message payloads, n
 or clipboard content. Diagnostics may read everything and own nothing.
 
 ## Code today
-`android/BridgeyDiagnostics.kt`, `macos/BridgeyDiagnostics.swift` (export from the macOS menu /
-Android settings). Tests: `tests/macos/BridgeyDiagnosticsTests.swift`,
-`tests/android/BridgeyDiagnosticsTest.kt`. Layout: `diagnostics/<platform>` and
+`android/TelunDiagnostics.kt`, `macos/TelunDiagnostics.swift` (export from the macOS menu /
+Android settings). Tests: `tests/macos/TelunDiagnosticsTests.swift`,
+`tests/android/TelunDiagnosticsTest.kt`. Layout: `diagnostics/<platform>` and
 `diagnostics/tests/<platform>`, compiled through the explicit domain lists in `Package.swift` and
-`android/app/build.gradle.kts`. `BridgeyLog` (macOS discovery log) is still in `Discovery.swift`.
+`android/app/build.gradle.kts`. `TelunLog` (macOS discovery log) is still in `Discovery.swift`.
 
 Logging rules: device ids are logged as 8-character prefixes; notification and clipboard content
 must not appear in logs that leave the device.
@@ -33,12 +33,12 @@ Diagnostics only: nothing here changes how connections, reconnects or listeners 
 - **Export** adds `peers[]`: `peer`, `state`, `lastReceivedAgeMs`, `reconnectAttempts`,
   `lastDisconnect {reason, at}`, `lastConnect {result|ok, at}`, `openOutage`, `lastOutage`.
   Times are epoch milliseconds. Schema-1 fields are unchanged.
-- **Persistence**: one summary per peer (SharedPreferences `bridgey.diagnostics` / UserDefaults
+- **Persistence**: one summary per peer (SharedPreferences `telun.diagnostics` / UserDefaults
   `diagnostics.outage.*`), saved when an outage opens, on each failure and on recovery; removed
   on forget. An outage still open when the process ended is reported as `app_restarted`; if the
   peer fails again before it connects, that outage continues with `restartedDuringOutage`.
   No addresses, BSSIDs or content are stored. Not covered yet: macOS path/wake events, Android
-  link-property changes; pausing Bridgey does not close an open outage.
+  link-property changes; pausing Telun does not close an open outage.
 
 ## Retry policy shadow mode (R3a)
 `android/RetryShadow.kt`, `macos/RetryShadow.swift` (tests `tests/*/RetryShadow*`). A candidate
@@ -59,7 +59,7 @@ unchanged. Two candidates run side by side (`l5`, `l10`: failures in a burst bef
   **Export** adds `retryShadow`: per peer `actual` (attempts by trigger, failures by class,
   time to ACTIVE) and `predicted` per candidate (`wouldAllow`, `wouldDefer`, transitions, time
   deferred, `estimateIfEnforced`), plus totals of diagnostic events and persistent writes.
-- **Persistence**: shadow mode per peer and candidate (`bridgey.diagnostics` `shadow.*` /
+- **Persistence**: shadow mode per peer and candidate (`telun.diagnostics` `shadow.*` /
   UserDefaults `diagnostics.shadow.*`), written only on mode changes; removed on forget.
 - **Attempt journal** (`retryShadow.peers[].recentAttempts`, last 50 per peer, in memory only):
   per real outgoing attempt `n`, `trigger`, `startedAt`/`endedAt`, monotonic `durationMs`,
@@ -74,11 +74,11 @@ unchanged. Two candidates run side by side (`l5`, `l10`: failures in a burst bef
 
 ## Persistent diagnostics V1 (export schema 3)
 `android/DiagnosticLog.kt`, `macos/DiagnosticLog.swift` (tests `tests/*/DiagnosticLog*`). Every
-event recorded through `BridgeyDiagnostics` is also appended to local JSONL files. Diagnostics
+event recorded through `TelunDiagnostics` is also appended to local JSONL files. Diagnostics
 only: nothing here changes connections, reconnects, retry policy or the wire protocol.
 
 - **Location**: Android `files/diagnostics/` in the app's private storage; macOS
-  `~/Library/Application Support/Bridgey/Diagnostics/`. Never uploaded anywhere.
+  `~/Library/Application Support/Telun/Diagnostics/`. Never uploaded anywhere.
 - **Channels and limits**: `events.jsonl` (+ `events.1..3.jsonl`, 4 x 200 KB: every event) and
   `incidents.jsonl` (+ `incidents.1.jsonl`, 2 x 100 KB: categories `app`, `link`, `net`, `power`,
   `heartbeat`, `session`, `diagnostics` only, except the per-attempt `session/ended_before_auth`,
@@ -126,9 +126,9 @@ only: nothing here changes connections, reconnects, retry policy or the wire pro
   macOS: Settings → Diagnostics → Export Diagnostics…) with `status` (limits, files, sizes,
   dropped / errors / rotations, discarded or corrupt data), `history` (all persisted events,
   oldest first) and `incidents`. Raw files: Android debug build
-  `adb exec-out run-as dev.bridgey.android cat files/diagnostics/events.jsonl` (also
+  `adb exec-out run-as dev.telun.android cat files/diagnostics/events.jsonl` (also
   `events.1.jsonl` .., `incidents*.jsonl`); macOS Settings → Diagnostics → Show Diagnostics Log
-  Folder, or `ditto -c -k ~/Library/Application\ Support/Bridgey/Diagnostics bridgey-diag.zip`.
+  Folder, or `ditto -c -k ~/Library/Application\ Support/Telun/Diagnostics telun-diag.zip`.
 
 ## Reconnect diagnostics (discovery and reconnect decisions)
 `android/ReconnectDiagnostics.kt`, `macos/ReconnectDiagnostics.swift` (tests

@@ -10,7 +10,7 @@ Layout per feature: `README.md`, `PROTOCOL.md` (payloads), `android/` and `macos
 `tests/android/` and `tests/macos/` (unit tests). The builds pick these folders up automatically:
 the root `Package.swift` adds every `features/*/macos` and `features/*/tests/macos`, and
 `android/app/build.gradle.kts` adds every `features/*/android` and `features/*/tests/android`.
-Kotlin files keep the package `dev.bridgey.android` while they move, so the move changes no visibility.
+Kotlin files keep the package `dev.telun.android` while they move, so the move changes no visibility.
 
 ## Adding a feature
 1. Define its message kinds and payloads (`PROTOCOL.md`); register a permission key.
@@ -26,7 +26,7 @@ Moved features live in `features/<name>/`; the others are still in the platform 
 | [clipboard](clipboard/README.md) | `clipboard/android/` | `clipboard/macos/` | moved; handlers still in the coordinators; KVM paste depends on it |
 | [files](files/README.md) | `files/android/` | `files/macos/` | moved (UI and notifier); transfer engines still in the coordinators |
 | [photos](photos/README.md) | `photos/android/` | `photos/macos/` | moved; uses the Files API (`sendSyncAsset`) |
-| [notifications](notifications/README.md) | `notifications/android/` | `notifications/macos/` | moved; presenter and handlers still in the coordinators; state: [BRIDGEY_NOTIFICATIONS_STATE.md](../BRIDGEY_NOTIFICATIONS_STATE.md) |
+| [notifications](notifications/README.md) | `notifications/android/` | `notifications/macos/` | moved; presenter and handlers still in the coordinators; state: [TELUN_NOTIFICATIONS_STATE.md](../TELUN_NOTIFICATIONS_STATE.md) |
 | [calls](calls/README.md) | `calls/android/` | `calls/macos/` | moved; handlers still in the coordinators; detects calls from notifications (dependency) |
 | [media](media/README.md) | `media/android/` | `media/macos/` | moved; media quick actions still in `QuickActions.*` |
 | [telemetry](telemetry/README.md) | `telemetry/android/` | `telemetry/macos/` | moved; samples only while the panel is open |
@@ -34,7 +34,7 @@ Moved features live in `features/<name>/`; the others are still in the platform 
 | [ping](ping/README.md) | `ping/android/` | `ping/macos/` | per-device requests; first multi-device migration (MD-3), handlers still in the coordinators |
 | [screen-share](screen-share/README.md) | `screen-share/android/` (`VideoFrameFraming.kt` pending) | `screen-share/macos/` (`ScreenShareWindow.swift`, `VideoFrameFraming.swift` pending) | partly moved |
 | [kvm](kvm/README.md) | `kvm/android/` | `kvm/macos/` | moved 2026-12-19 (files only; handlers still in the coordinators) |
-| [handoff](handoff/README.md) | `handoff/android/` (web + books) | `handoff/macos/` (`BooksAutomation`) | moved; not yet split into web/books; state: [BRIDGEY_WEB_HANDOFF_STATE.md](../BRIDGEY_WEB_HANDOFF_STATE.md) |
+| [handoff](handoff/README.md) | `handoff/android/` (web + books) | `handoff/macos/` (`BooksAutomation`) | moved; not yet split into web/books; state: [TELUN_WEB_HANDOFF_STATE.md](../TELUN_WEB_HANDOFF_STATE.md) |
 | [quick actions](quick-actions/README.md) (links, book cards, media requests) | `quick-actions/android/` | `quick-actions/macos/` | moved 2026-12-19; shared quick-action transport, ownership undecided |
 | sharing | — | — | nearby/ephemeral sharing, designed, not implemented |
 

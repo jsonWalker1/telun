@@ -1,4 +1,4 @@
-package dev.bridgey.android
+package dev.telun.android
 
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
@@ -23,13 +23,13 @@ class DiagnosticLogTest {
 
     @Test fun eventsArePersistedAndSurviveARestart() {
         val firstLog = DiagnosticLog(directory())
-        val first = BridgeyDiagnostics(log = firstLog, runId = "run00001")
+        val first = TelunDiagnostics(log = firstLog, runId = "run00001")
         first.recordStart("1.0", "test")
         first.record("session", "lost", "heartbeat", peer = "ff185f1a-aaaa", session = "0a1b2c3d")
         assertTrue(firstLog.flush())
 
         val restartedLog = DiagnosticLog(directory())
-        val second = BridgeyDiagnostics(log = restartedLog, runId = "run00002")
+        val second = TelunDiagnostics(log = restartedLog, runId = "run00002")
         second.recordStart("1.0", "test")
         val events = history(restartedLog)
 
@@ -46,14 +46,14 @@ class DiagnosticLogTest {
 
     @Test fun firstRunHasNoHistory() {
         val log = DiagnosticLog(directory())
-        BridgeyDiagnostics(log = log).recordStart("1.0", "test")
+        TelunDiagnostics(log = log).recordStart("1.0", "test")
         assertEquals("no_history", history(log).single().getJSONObject("data").getString("previousRunEnd"))
     }
 
     @Test fun rotationKeepsTheTotalSizeBounded() {
         val config = DiagnosticLogConfig(eventFileBytes = 2_000, eventFiles = 3, incidentFileBytes = 1_000, incidentFiles = 2)
         val log = DiagnosticLog(directory(), config)
-        val diagnostics = BridgeyDiagnostics(log = log)
+        val diagnostics = TelunDiagnostics(log = log)
         repeat(500) { diagnostics.record("session", "lost", "heartbeat", peer = "peer$it", attempts = it) }
         assertTrue(log.flush())
 
@@ -72,7 +72,7 @@ class DiagnosticLogTest {
     @Test fun aFailedRotationNeverDeletesMoreHistory() {
         val config = DiagnosticLogConfig(eventFileBytes = 1_000, eventFiles = 3, incidentFileBytes = 100_000, incidentFiles = 2)
         val log = DiagnosticLog(directory(), config)
-        val diagnostics = BridgeyDiagnostics(log = log)
+        val diagnostics = TelunDiagnostics(log = log)
         repeat(20) { diagnostics.record("transfer", "send_started", attempts = it) } // two full rotations
         assertTrue(log.flush())
         fun eventFiles() = directory().listFiles().orEmpty().map { it.name }.filter { it.startsWith("events") }.toSet()
@@ -93,7 +93,7 @@ class DiagnosticLogTest {
     @Test fun incidentsOutliveTheBusierEventChannel() {
         val config = DiagnosticLogConfig(eventFileBytes = 1_500, eventFiles = 2, incidentFileBytes = 5_000, incidentFiles = 2)
         val log = DiagnosticLog(directory(), config)
-        val diagnostics = BridgeyDiagnostics(log = log)
+        val diagnostics = TelunDiagnostics(log = log)
         diagnostics.record("link", "outage_started", "host_unreachable", peer = "fdc4c4d5")
         repeat(200) { diagnostics.record("transfer", "send_started") }
         assertTrue(log.flush())
@@ -108,7 +108,7 @@ class DiagnosticLogTest {
 
     @Test fun concurrentWritersProduceOnlyWholeLines() {
         val log = DiagnosticLog(directory(), DiagnosticLogConfig(queueLimit = 10_000))
-        val diagnostics = BridgeyDiagnostics(log = log)
+        val diagnostics = TelunDiagnostics(log = log)
         // A plain event: per-attempt events (connect/attempt_started) would be summarised by AttemptNoiseFilter.
         val threads = (1..8).map { t -> Thread { repeat(250) { diagnostics.record("transport", "write_test", peer = "peer000$t", attempts = it) } } }
         threads.forEach(Thread::start)
@@ -122,14 +122,14 @@ class DiagnosticLogTest {
 
     @Test fun aTornLastLineIsSkippedAndNeverHidesOlderOrNewerLines() {
         val log = DiagnosticLog(directory())
-        BridgeyDiagnostics(log = log, runId = "run00001").record("session", "authenticated", peer = "ff185f1a")
+        TelunDiagnostics(log = log, runId = "run00001").record("session", "authenticated", peer = "ff185f1a")
         assertTrue(log.flush())
         // A crash in the middle of a write.
         File(directory(), "events.jsonl").appendText("""{"v":1,"ts":"2026-10-15T11:""")
 
         val restarted = DiagnosticLog(directory())
         assertEquals("run00001", restarted.previousRun?.getString("run"))
-        BridgeyDiagnostics(log = restarted, runId = "run00002").record("session", "lost", "heartbeat")
+        TelunDiagnostics(log = restarted, runId = "run00002").record("session", "lost", "heartbeat")
         assertTrue(restarted.flush())
         val read = restarted.read()
         assertEquals(1, read.corruptLines)
@@ -139,7 +139,7 @@ class DiagnosticLogTest {
     @Test fun aDiskErrorIsCountedAndNeverThrown() {
         directory().writeText("not a directory") // the log directory cannot be created
         val log = DiagnosticLog(directory())
-        val diagnostics = BridgeyDiagnostics(log = log)
+        val diagnostics = TelunDiagnostics(log = log)
         diagnostics.record("session", "lost", "heartbeat")
         assertTrue(log.flush())
         assertTrue(log.flush()) // the store_error event recorded from the writer thread
@@ -152,7 +152,7 @@ class DiagnosticLogTest {
 
     @Test fun exportContainsHistoryIncidentsAndMetadata() {
         val log = DiagnosticLog(directory())
-        val diagnostics = BridgeyDiagnostics(log = log)
+        val diagnostics = TelunDiagnostics(log = log)
         diagnostics.recordStart("1.0", "test")
         diagnostics.record("heartbeat", "timeout", peer = "ff185f1a", data = mapOf("sinceLastReceivedMs" to 30_034L))
         val export = diagnostics.persistentLogJson()
@@ -163,12 +163,12 @@ class DiagnosticLogTest {
         assertEquals(DiagnosticLogConfig().totalBytes, status.getJSONObject("limits").getLong("totalBytes"))
         assertEquals(0, status.getInt("corruptLinesSkipped"))
         assertEquals(30_034L, export.getJSONArray("history").getJSONObject(1).getJSONObject("data").getLong("sinceLastReceivedMs"))
-        assertEquals(JSONObject().put("available", false).put("reason", "not_configured").toString(), BridgeyDiagnostics().persistentLogJson().toString())
+        assertEquals(JSONObject().put("available", false).put("reason", "not_configured").toString(), TelunDiagnostics().persistentLogJson().toString())
     }
 
     @Test fun attemptsAreCorrelatedAcrossStagesPerPeer() {
         val log = DiagnosticLog(directory())
-        val diagnostics = BridgeyDiagnostics(log = log)
+        val diagnostics = TelunDiagnostics(log = log)
         var mono = 1_000L
         val shadow = RetryShadow(
             store = InMemoryStore(), writes = DiagnosticWriteCounter(), diagnosticsTotal = { diagnostics.recordedTotal },
@@ -206,7 +206,7 @@ class DiagnosticLogTest {
 
     @Test fun predictionsAreMarkedAndNeverMixedWithObservations() {
         val log = DiagnosticLog(directory())
-        val diagnostics = BridgeyDiagnostics(log = log)
+        val diagnostics = TelunDiagnostics(log = log)
         val shadow = RetryShadow(
             store = InMemoryStore(), writes = DiagnosticWriteCounter(), diagnosticsTotal = { diagnostics.recordedTotal },
             record = { event, outcome, peer, attempts -> diagnostics.record("shadow", event, outcome, peer = peer, attempts = attempts, kind = DiagnosticEvent.KIND_PREDICTION) },
@@ -227,7 +227,7 @@ class DiagnosticLogTest {
 
     @Test fun addressesHostnamesAndObjectsNeverReachTheLog() {
         val log = DiagnosticLog(directory())
-        val diagnostics = BridgeyDiagnostics(log = log)
+        val diagnostics = TelunDiagnostics(log = log)
         diagnostics.record("connect", "tcp_failed", "failed to connect to /192.168.0.221 (port 42458)", data = mapOf(
             "host" to "Android_AYYHWO9Q.local.",
             "v6" to "fe80::e475:6dff:fe82:25c6",

@@ -1,6 +1,6 @@
 import Foundation
 import XCTest
-@testable import BridgeyMac
+@testable import TelunMac
 
 final class NotificationStackTests: XCTestCase {
     private func item(_ id: String, device: String = "phone", package: String = "com.whatsapp",

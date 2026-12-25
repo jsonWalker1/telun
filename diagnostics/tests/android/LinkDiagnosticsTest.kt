@@ -1,4 +1,4 @@
-package dev.bridgey.android
+package dev.telun.android
 
 import java.io.IOException
 import java.net.ConnectException
@@ -192,7 +192,7 @@ class LinkDiagnosticsTest {
     }
 
     @Test fun diagnosticEventsCarryPeerDurationAndAttemptsOnlyWhenKnown() {
-        val diagnostics = BridgeyDiagnostics()
+        val diagnostics = TelunDiagnostics()
         diagnostics.record(LinkEvent.Recovered(mac, 4_500, 2))
         diagnostics.record("pairing", "connected")
         val events = diagnostics.eventsJson()

@@ -1,4 +1,4 @@
-package dev.bridgey.android
+package dev.telun.android
 
 import android.os.Build
 import android.security.keystore.KeyGenParameterSpec
@@ -152,7 +152,7 @@ class AndroidKeystoreIdentityKey private constructor(
     }.getOrDefault(IdentitySecurityLevel.UNKNOWN)
 
     companion object {
-        private const val ALIAS = "bridgey.identity.p256.v1"
+        private const val ALIAS = "telun.identity.p256.v1"
 
         /** The identity, or null when it is lost ([IdentityLifecycle]). */
         fun open(hadIdentity: Boolean): AndroidKeystoreIdentityKey? {

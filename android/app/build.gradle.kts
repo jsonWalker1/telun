@@ -5,10 +5,10 @@ plugins {
     id("org.jetbrains.kotlin.plugin.compose")
 }
 
-val releaseStoreFile = System.getenv("BRIDGEY_ANDROID_KEYSTORE")
-val releaseStorePassword = System.getenv("BRIDGEY_ANDROID_STORE_PASSWORD")
-val releaseKeyAlias = System.getenv("BRIDGEY_ANDROID_KEY_ALIAS")
-val releaseKeyPassword = System.getenv("BRIDGEY_ANDROID_KEY_PASSWORD")
+val releaseStoreFile = System.getenv("TELUN_ANDROID_KEYSTORE")
+val releaseStorePassword = System.getenv("TELUN_ANDROID_STORE_PASSWORD")
+val releaseKeyAlias = System.getenv("TELUN_ANDROID_KEY_ALIAS")
+val releaseKeyPassword = System.getenv("TELUN_ANDROID_KEY_PASSWORD")
 
 // DOMAIN SOURCE TREE (see ARCHITECTURE.md): feature code lives in <repo>/features/<feature>/android
 // and its JVM unit tests in <repo>/features/<feature>/tests/android. This module stays the Android
@@ -37,11 +37,11 @@ fun domainDirectories(subdirectory: String): List<File> =
     domains.map { repositoryRoot.resolve("$it/$subdirectory") }.filter { it.isDirectory }
 
 android {
-    namespace = "dev.bridgey.android"
+    namespace = "dev.telun.android"
     compileSdk = 36
 
     defaultConfig {
-        applicationId = "dev.bridgey.android"
+        applicationId = "dev.telun.android"
         minSdk = 31
         targetSdk = 36
         versionCode = telunVersion.getProperty("VERSION_CODE").toInt()
@@ -111,9 +111,9 @@ dependencies {
 // C2.7 (K12): the test-only TLS entry points are annotated @TestOnlyTlsApi (a RequiresOptIn at ERROR level). Only the UNIT-TEST compilations opt in, so a production source that
 // calls one does not compile.
 tasks.withType<org.jetbrains.kotlin.gradle.tasks.KotlinCompile>().configureEach {
-    if (name.contains("UnitTest", ignoreCase = true)) compilerOptions.optIn.add("dev.bridgey.android.TestOnlyTlsApi")
+    if (name.contains("UnitTest", ignoreCase = true)) compilerOptions.optIn.add("dev.telun.android.TestOnlyTlsApi")
 }
 
 tasks.withType<org.gradle.api.tasks.testing.Test>().configureEach {
-    systemProperty("bridgey.repoRoot", rootProject.projectDir.parentFile.absolutePath)
+    systemProperty("telun.repoRoot", rootProject.projectDir.parentFile.absolutePath)
 }

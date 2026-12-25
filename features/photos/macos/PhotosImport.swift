@@ -1,7 +1,7 @@
 import Foundation
 import Photos
 
-/// Adds a synced photo/video into the user's Photos library (add-only access — Bridgey never
+/// Adds a synced photo/video into the user's Photos library (add-only access — Telun never
 /// reads or browses the library) so it shows up in Photos.app and syncs via iCloud Photos like
 /// any other import, in addition to the plain-folder copy the sync folder already keeps.
 enum PhotosImport {

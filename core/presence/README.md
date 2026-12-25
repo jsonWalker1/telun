@@ -17,7 +17,7 @@ advertise (Mode/Visibility decides).
 | Adapters | `BonjourDiscovery` (`Discovery.swift`), `NsdDiscoveryService` (`platform/android/discovery`) — see [platform](../../platform/README.md) |
 | Backoff | `reconnectDelay` / `reconnectDelayMillis` in `Reliability.*` |
 
-Advert (`_bridgey._tcp`, TXT): `id`, `name`, `version`, `platform`, optional `type` (descriptive
+Advert (`_telun._tcp`, TXT): `id`, `name`, `version`, `platform`, optional `type` (descriptive
 hint, never identity). Own adverts are filtered by `id`, also after an mDNS rename.
 
 ## Invariants

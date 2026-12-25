@@ -94,7 +94,7 @@ Fix:
 | Check (phone Wi-Fi off) | Observed | Result |
 | --- | --- | --- |
 | Dismiss one notification on the Mac (×) | phone: `notification dismiss over BLE`, gone from the phone | PASS |
-| Clear All of the Bridgey group on the Mac | Mac: `clear_all detected dismissing=9`; phone: `dismissMany over BLE received=9 dismissed=9` | PASS |
+| Clear All of the Telun group on the Mac | Mac: `clear_all detected dismissing=9`; phone: `dismissMany over BLE received=9 dismissed=9` | PASS |
 | Wi-Fi back on, TCP resync | `reconcile delivered=0 removed=0`: nothing came back | PASS |
 
 ## Security review (D1 + D3, 2026-11-17)
@@ -150,7 +150,7 @@ Tests: Android 846/0 (`ManifestPermissionsTest` now lists the BLE permissions), 
 
 ## Known limitations (unchanged)
 
-- Answer with speaker on carrier calls cannot be done from Bridgey: Telecom
+- Answer with speaker on carrier calls cannot be done from Telun: Telecom
   overrides the route. See `docs/hfp-handsfree-spike.md`.
 - In-call controls on the Mac (mute etc.) are missing (note 2).
 

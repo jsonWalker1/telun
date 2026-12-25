@@ -77,8 +77,8 @@ final class NotchQuickLook: NSObject, QLPreviewPanelDataSource, QLPreviewPanelDe
 /// the open overview above it took its clicks - and comes back when the last one ends.
 @MainActor
 enum NotchModal {
-    static let began = Notification.Name("dev.bridgey.notch.modalBegan")
-    static let ended = Notification.Name("dev.bridgey.notch.modalEnded")
+    static let began = Notification.Name("dev.telun.notch.modalBegan")
+    static let ended = Notification.Name("dev.telun.notch.modalEnded")
 
     static func run<T>(_ body: () -> T) -> T {
         NotificationCenter.default.post(name: began, object: nil)
@@ -102,7 +102,7 @@ enum NotchModal {
 /// screens keep the menu bar panel only.
 @MainActor
 final class NotchIslandController {
-    private let settings: BridgeySettings
+    private let settings: TelunSettings
     private let appState: AppStateStore
     private let selection: DeviceSelection
     private let actions: AppActions
@@ -117,7 +117,7 @@ final class NotchIslandController {
     private var observers: [NSObjectProtocol] = []
     private var cancellables: Set<AnyCancellable> = []
 
-    init(settings: BridgeySettings, appState: AppStateStore, selection: DeviceSelection, actions: AppActions,
+    init(settings: TelunSettings, appState: AppStateStore, selection: DeviceSelection, actions: AppActions,
          dragWatcher: FileDragWatcher, mediaRemote: MediaRemoteController, onOpenSettings: @escaping (SettingsTab?) -> Void) {
         self.dragWatcher = dragWatcher
         self.mediaRemote = mediaRemote
@@ -150,14 +150,14 @@ final class NotchIslandController {
         ) { [weak self] _ in Task { @MainActor in self?.onCallSurfaceChanged?() } })
         #if DEBUG
         // A silent demo of the call states, for checking the notch without a real call:
-        // `notifyutil`-style post of "dev.bridgey.notch.demo" (debug builds only, UI only).
+        // `notifyutil`-style post of "dev.telun.notch.demo" (debug builds only, UI only).
         observers.append(DistributedNotificationCenter.default().addObserver(
-            forName: Notification.Name("dev.bridgey.notch.demo"), object: nil, queue: .main
+            forName: Notification.Name("dev.telun.notch.demo"), object: nil, queue: .main
         ) { [weak self] _ in Task { @MainActor in self?.runCallDemo() } })
         // The whole show in a loop (moments, a received file, the overview, a call); posting it again
-        // stops it: "dev.bridgey.notch.showcase".
+        // stops it: "dev.telun.notch.showcase".
         observers.append(DistributedNotificationCenter.default().addObserver(
-            forName: Notification.Name("dev.bridgey.notch.showcase"), object: nil, queue: .main
+            forName: Notification.Name("dev.telun.notch.showcase"), object: nil, queue: .main
         ) { [weak self] _ in Task { @MainActor in self?.toggleShowcase() } })
         #endif
         observers.append(NotificationCenter.default.addObserver(
@@ -651,7 +651,7 @@ final class NotchPanel: NSPanel {
         }) {
             monitors.append(outside)
         }
-        // Clicks in Bridgey's own windows (menu bar panel, Settings) close it too.
+        // Clicks in Telun's own windows (menu bar panel, Settings) close it too.
         if let ownWindows = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown], handler: { [weak self] event in
             // TLN-0025 (ux 2026-11-29): Quick Look opened from here is part of it, not "elsewhere".
             if let self, event.window !== self, !(event.window is QLPreviewPanel) { island.collapse() }

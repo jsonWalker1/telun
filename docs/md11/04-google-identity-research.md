@@ -1,9 +1,9 @@
-# BRIDGEY — RESEARCH: GOOGLE IDENTITY & NATIVE CROSS-DEVICE CAPABILITIES
+# TELUN — RESEARCH: GOOGLE IDENTITY & NATIVE CROSS-DEVICE CAPABILITIES
 
 Research only (no code changed). Sources checked **2026-10-13**. Repository baseline:
 `feature/multi-device` at `a568282`.
 
-Central question: can Bridgey use Google's native infrastructure to improve device identity,
+Central question: can Telun use Google's native infrastructure to improve device identity,
 user authentication, first pairing, trust, discovery and recovery — without giving up local-first
 operation or weakening its security model?
 
@@ -14,7 +14,7 @@ Labels used below: **verified** (official source or code), **reasoned** (our inf
 
 ## A. Executive summary
 
-- Google offers **nothing that can safely replace** Bridgey's device identity, trust or transport.
+- Google offers **nothing that can safely replace** Telun's device identity, trust or transport.
 - Two things can **complement** it:
   1. an optional "same Google account" signal at pairing time, bound to that pairing (hypothesis,
      experiment E1);
@@ -30,14 +30,14 @@ Labels used below: **verified** (official source or code), **reasoned** (our inf
 
 ---
 
-## Current Bridgey baseline (verified from code)
+## Current Telun baseline (verified from code)
 
 | Area | Implementation |
 |---|---|
-| Device identity (Android) | `device_id` = random UUID in SharedPreferences `bridgey` (`BridgeyApplication.onCreate`); P-256 key alias `bridgey.identity.p256.v1` in AndroidKeyStore (`AndroidIdentity`, end of `PairingCoordinator.kt`) — no StrongBox, no attestation challenge |
-| Device identity (macOS) | `deviceID` in UserDefaults; P-256 signing key in Keychain `dev.bridgey.identity` / `p256-signing-v1`, this-device-only (`MacIdentity`, `core/identity/README.md`) — not Secure Enclave |
+| Device identity (Android) | `device_id` = random UUID in SharedPreferences `telun` (`TelunApplication.onCreate`); P-256 key alias `telun.identity.p256.v1` in AndroidKeyStore (`AndroidIdentity`, end of `PairingCoordinator.kt`) — no StrongBox, no attestation challenge |
+| Device identity (macOS) | `deviceID` in UserDefaults; P-256 signing key in Keychain `dev.telun.identity` / `p256-signing-v1`, this-device-only (`MacIdentity`, `core/identity/README.md`) — not Secure Enclave |
 | Pairing | ephemeral ECDH + SAS confirmed on both devices + confirmation proof + identity signature over the transcript (`authTranscript`, `Crypto.confirmationProof`) |
-| Trust | pinned identity key per `deviceId`, never rebound (`DeviceRegistry.evaluate/remember`); macOS in Keychain (`MacTrustRegistry`); **Android in plain SharedPreferences `bridgey.trust`**; removed on `forget` |
+| Trust | pinned identity key per `deviceId`, never rebound (`DeviceRegistry.evaluate/remember`); macOS in Keychain (`MacTrustRegistry`); **Android in plain SharedPreferences `telun.trust`**; removed on `forget` |
 | Discovery / transport | mDNS (`NsdDiscoveryService`, `BonjourDiscovery`); TCP + AES-GCM |
 | Google / cloud | none — no `play-services`, Firebase or Google SDKs in the builds |
 | Reinstall (Android) | new `device_id` + new key → peers see a new device; the old one must be forgotten manually |
@@ -70,7 +70,7 @@ Labels used below: **verified** (official source or code), **reasoned** (our inf
 
 ---
 
-## C. Existing Bridgey versus Google
+## C. Existing Telun versus Google
 
 | Capability | Classification |
 |---|---|
@@ -99,7 +99,7 @@ Labels used below: **verified** (official source or code), **reasoned** (our inf
 ### 2. Google-assisted bootstrap (optional)
 - **Flow:**
   1. user optionally signs in with Google on both devices (Android Credential Manager, Mac GoogleSignIn);
-  2. during pairing, over Bridgey's already encrypted channel, the devices exchange ID tokens, each
+  2. during pairing, over Telun's already encrypted channel, the devices exchange ID tokens, each
      with `nonce = H(pairing transcript)`;
   3. each side verifies the other's token locally (JWKS signature, `aud` ∈ our client IDs, `iss`,
      `exp`, nonce);

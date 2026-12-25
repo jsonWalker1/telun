@@ -28,7 +28,7 @@ final class CallServiceProvider: NSObject {
         self.onCall = onCall
     }
 
-    @objc func callWithBridgey(
+    @objc func callWithTelun(
         _ pasteboard: NSPasteboard,
         userData: String,
         error: AutoreleasingUnsafeMutablePointer<NSString?>

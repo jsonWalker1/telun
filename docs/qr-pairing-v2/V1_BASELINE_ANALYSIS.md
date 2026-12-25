@@ -77,7 +77,7 @@ message is `qrpair.init`).
 |---|---|---|
 | 1 | "Scan pairing code" or "Re-pair Mac": `startQrScan` cancels any earlier attempt, requires an identity, sets the mode (`New`, or `Repair` from a locally stored pin), state `Scanning` | `PairingCoordinator.kt:4457` |
 | 2 | The camera analyser feeds every decoded text to `onQrScanned` | `QrPairingScreen.kt:171` |
-| 3 | `onQrScanned`: only in state `Scanning`, claims the scan with a compare-and-set, parses with `QrPairingV1.scan` (not-Bridgey or newer version leads to a re-scan hint) | `PairingCoordinator.kt:4479` |
+| 3 | `onQrScanned`: only in state `Scanning`, claims the scan with a compare-and-set, parses with `QrPairingV1.scan` (not-Telun or newer version leads to a re-scan hint) | `PairingCoordinator.kt:4479` |
 | 4 | Build the initiator with the identity public key and a sign callback; `precheck()` (no network): mode `new` with a pinned Mac of another key or another UUID spelling gives "already paired"; mode `repair` with another Mac's code gives a hint | `QrPairingInitiator.kt:93` |
 | 5 | State `Connecting`; `runQrHandshake` computes M1 first, then resolves the Mac through discovery (15 s), connects (15 s), sends M1 | `PairingCoordinator.kt:4547` to `4566` |
 | 6 | Read lines with an absolute per-step deadline on the elapsed-realtime clock; decode strictly; feed the initiator | `4572` to `4578` |
@@ -121,7 +121,7 @@ and the initiator's internal `NEW, AWAIT_RESP, AWAIT_MAC_AUTH, AWAIT_DONE, DONE,
 | State | Event | Next |
 |---|---|---|
 | Idle | `startQrScan` | Scanning (or Failed(IDENTITY_UNAVAILABLE)) |
-| Scanning | not-Bridgey, newer version, other Mac | Scanning with a hint, after a 1.5 s delay before the next claim |
+| Scanning | not-Telun, newer version, other Mac | Scanning with a hint, after a 1.5 s delay before the next claim |
 | Scanning | valid code, precheck ok | Connecting |
 | Scanning | already paired | Failed(ALREADY_PAIRED) |
 | Connecting | no endpoint (15 s) or connect failure | Failed(CANT_FIND) |
@@ -256,7 +256,7 @@ Read from `MacIdentity` (`Pairing.swift:6549` to `6751`) and `IdentityKey.swift`
   (`IdentityKey.swift:77`). The software key is stored as its raw representation in a generic password
   item. Whether another process of the same user could read it depends on Keychain access control
   lists that were not examined: UNKNOWN.
-- Android: the identity is an AndroidKeyStore EC key, alias `bridgey.identity.p256.v1`, purposes
+- Android: the identity is an AndroidKeyStore EC key, alias `telun.identity.p256.v1`, purposes
   SIGN and VERIFY, digest SHA-256, no StrongBox request, no user-authentication requirement
   (`IdentityKey.kt:139` to `148`). `securityLevel()` reports what the device provides
   (`IdentityKey.kt:107`). If the alias disappears while an identity existed, the key is `LOST`; a

@@ -70,7 +70,7 @@ final class TCPVideoTransport: VideoTransport {
             default: break
             }
         }
-        connection.start(queue: DispatchQueue(label: "bridgey.video.connect"))
+        connection.start(queue: DispatchQueue(label: "telun.video.connect"))
         _ = semaphore.wait(timeout: .now() + timeout)
         return ok
     }
@@ -95,11 +95,11 @@ final class TCPVideoTransport: VideoTransport {
 
     private func startThreads() {
         let reader = Thread { [weak self] in self?.readLoop() }
-        reader.name = "bridgey-video-reader"
+        reader.name = "telun-video-reader"
         reader.start()
         readerThread = reader
         let writer = Thread { [weak self] in self?.writeLoop() }
-        writer.name = "bridgey-video-writer"
+        writer.name = "telun-video-writer"
         writer.start()
         writerThread = writer
     }

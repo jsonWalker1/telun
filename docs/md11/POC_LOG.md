@@ -1,4 +1,4 @@
-# BRIDGEY — MD-11: CONNECTIVITY RECOVERY POC LOG
+# TELUN — MD-11: CONNECTIVITY RECOVERY POC LOG
 
 Working log for Part 11 (MD-11): proofs of concept for connectivity diagnostics, self-healing and
 adaptive recovery. Every POC gets an entry with its question, what was built, how it was tested,
@@ -46,7 +46,7 @@ on S23, kill Mac app, `pmset sleepnow`, kill phone app mid-outage; export from b
 
 ## 1 — POC-1: Self-healing connection
 
-**Question:** can Bridgey tell a working session from a stale one, pick the right action, recover,
+**Question:** can Telun tell a working session from a stale one, pick the right action, recover,
 and *verify* the recovery (not just reopen a socket)?
 
 **Current behaviour (audit):** heartbeat 30 s (both), Android also closes on default-network
@@ -55,14 +55,14 @@ backoff 1–30 s) → new handshake → `PeerLifecycle.sessionStarted` → featu
 Main gaps: no probe of a suspect session (waits the full 30 s), "recovered" = authenticated, not
 "traffic flows", backoff ignores network signals, stale endpoints, Mac has no path/wake handling.
 
-**Built:** `android/app/src/main/java/dev/bridgey/android/LinkRecoveryPoc.kt` (not called by
+**Built:** `android/app/src/main/java/dev/telun/android/LinkRecoveryPoc.kt` (not called by
 production code): pure `LinkRecoveryPolicy` (OBSERVE → CLASSIFY → DECIDE) with states HEALTHY /
 SUSPECT / DEAD / RECOVERING / RECOVERED_VERIFIED / BLOCKED and actions PROBE / CLOSE_STALE_SESSION
-/ DIAL / WAIT_* / GIVE_UP; `RecoveryGate` (single-flight per peer). New inputs that Bridgey does
+/ DIAL / WAIT_* / GIVE_UP; `RecoveryGate` (single-flight per peer). New inputs that Telun does
 not track today: probe-sent time, "traffic since connected".
 
 **Tests:** `LinkRecoveryPocTest` 9 (decision logic), `LinkRecoveryTransportPocTest` 4 (real loopback
-sockets, test-only line protocol, not the Bridgey wire protocol):
+sockets, test-only line protocol, not the Telun wire protocol):
 - stale socket → PROBE → CLOSE → DIAL to the new endpoint → RECOVERED_VERIFIED (one dial);
 - authenticated but silent new session is never counted as recovered;
 - peer listed by discovery but refusing TCP → bounded attempts → GIVE_UP, stable;
@@ -82,7 +82,7 @@ actions?
 yet. Real actions today: dial on backoff (default), dial now, discovery restart (Android
 `restartNsd`, currently only triggered by network callbacks), close session.
 
-**Built:** `android/app/src/main/java/dev/bridgey/android/LinkRecoveryLearningPoc.kt` (not called by
+**Built:** `android/app/src/main/java/dev/telun/android/LinkRecoveryLearningPoc.kt` (not called by
 production code):
 - experience = outage kind (from V1 reasons) + strategy + outcome (SUCCEEDED / FAILED incl. "too
   slow" > 30 s / UNKNOWN / COINCIDENTAL) + time to verified; no ids, IPs, BSSIDs, content; ≤ 200;

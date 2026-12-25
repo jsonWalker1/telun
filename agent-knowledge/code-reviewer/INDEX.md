@@ -4,7 +4,7 @@
 |---|---|
 | `../shared/QUALITY_STANDARD.md` | every review (severity, confidence, finding format, conclusions) |
 | `REVIEW_WORKFLOW.md` | every review (small diffs: see "Proportional reading" below) |
-| `BRIDGEY_DEFECT_CHECKLIST.md` | every review (apply the items relevant to the changed code) |
+| `TELUN_DEFECT_CHECKLIST.md` | every review (apply the items relevant to the changed code) |
 | `TEST_GAPS.md` | every review (Test gaps section is mandatory) |
 | `KOTLIN_ANDROID.md` | changes under `android/`, `features/*/android/`, `core/*/android/`, `platform/android/` |
 | `SWIFT_MACOS.md` | changes under `macos/`, `features/*/macos/`, `core/*/macos/`, `platform/macos/` |

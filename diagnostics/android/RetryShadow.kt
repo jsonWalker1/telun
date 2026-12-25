@@ -1,4 +1,4 @@
-package dev.bridgey.android
+package dev.telun.android
 
 import org.json.JSONArray
 import org.json.JSONObject
@@ -289,7 +289,7 @@ internal class CountingOutageStore(private val delegate: OutageStore, private va
 }
 
 internal class SharedPreferencesShadowStore(context: android.content.Context) : ShadowStore {
-    private val preferences = context.getSharedPreferences("bridgey.diagnostics", android.content.Context.MODE_PRIVATE)
+    private val preferences = context.getSharedPreferences("telun.diagnostics", android.content.Context.MODE_PRIVATE)
 
     override fun all(): Map<String, String> = preferences.all.mapNotNull { (key, value) ->
         if (key.startsWith(KEY_PREFIX) && value is String) key.removePrefix(KEY_PREFIX) to value else null

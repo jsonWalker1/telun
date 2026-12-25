@@ -2,7 +2,7 @@ import Foundation
 
 // FEATURE APPLICABILITY (MD-1, device roles MD-2)
 //
-// Answers "should Bridgey offer this feature from this source device to this target device?" and
+// Answers "should Telun offer this feature from this source device to this target device?" and
 // keeps five things apart:
 //
 //   product feature   what the user sees (Web Handoff, Books Handoff, Calls control, ...). One
@@ -14,7 +14,7 @@ import Foundation
 //   direction         source → target. Local and remote are a separate question (see `evaluate`).
 //   capability        the peer's features.update for this session (today the value also carries
 //                     the peer's grant to us - the wire does not separate the two).
-//   authorization     the local grant for that device (BridgeySettings). Explicitly authorized
+//   authorization     the local grant for that device (TelunSettings). Explicitly authorized
 //                     features (Remote Start, KVM) stay opt-in on the device that is acted on.
 //
 // A static table per feature (the matrix of the multi-device readiness audit), not a rule engine.

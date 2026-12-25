@@ -1,4 +1,4 @@
-package dev.bridgey.android
+package dev.telun.android
 
 import android.Manifest
 import android.content.ContentUris
@@ -24,16 +24,16 @@ import kotlinx.coroutines.withContext
 /**
  * Watches the device's photo/video library for new MediaStore rows and offers each one to a
  * connected, trusted Mac via the existing files.v1 transfer path (see
- * PairingCoordinator.sendSyncAsset). Runs only while Bridgey and Photo Sync are both enabled and
+ * PairingCoordinator.sendSyncAsset). Runs only while Telun and Photo Sync are both enabled and
  * the required media permissions are granted.
  */
 internal class PhotoSyncManager(
     private val appContext: Context,
     private val pairing: PairingCoordinator,
-    private val settings: BridgeySettings,
+    private val settings: TelunSettings,
     private val scope: CoroutineScope,
 ) {
-    private val preferences = appContext.getSharedPreferences("bridgey.photosync", Context.MODE_PRIVATE)
+    private val preferences = appContext.getSharedPreferences("telun.photosync", Context.MODE_PRIVATE)
     private var observer: ContentObserver? = null
     private var registered = false
     private var scanJob: Job? = null
@@ -62,7 +62,7 @@ internal class PhotoSyncManager(
     }
 
     fun requestScan() {
-        if (!registered || !hasMediaPermission() || !settings.isEnabled(BridgeyFeature.PHOTO_SYNC, null)) return
+        if (!registered || !hasMediaPermission() || !settings.isEnabled(TelunFeature.PHOTO_SYNC, null)) return
         // MD-8: a running batch keeps its target; this request is served after it.
         if (!batch.request()) { Log.i(TAG, "PHOTO scan deferred: a batch is running"); return }
         scanJob?.cancel()
@@ -116,7 +116,7 @@ internal class PhotoSyncManager(
             currentCoroutineContext().ensureActive()
             // Stops when the target goes away; never continues on another connected peer.
             if (!photoSyncContinues(target, pairing.photoSyncTargets())) break
-            if (!settings.isEnabled(BridgeyFeature.PHOTO_SYNC, null)) break
+            if (!settings.isEnabled(TelunFeature.PHOTO_SYNC, null)) break
             failures = if (sendOne(asset, target)) 0 else failures + 1
             if (failures >= PHOTO_SYNC_MAX_CONSECUTIVE_FAILURES) break
         }
@@ -181,7 +181,7 @@ internal class PhotoSyncManager(
     }
 
     private companion object {
-        const val TAG = "Bridgey"
+        const val TAG = "Telun"
         const val KEY_SYNCED = "synced_keys"
         const val KEY_BASELINE_SEEDED = "baseline_seeded"
     }

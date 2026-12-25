@@ -1,4 +1,4 @@
-package dev.bridgey.android
+package dev.telun.android
 
 // PER-PEER FILE TRANSFERS (MD-6)
 //

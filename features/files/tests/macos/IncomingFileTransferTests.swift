@@ -1,6 +1,6 @@
 import CryptoKit
 import XCTest
-@testable import BridgeyMac
+@testable import TelunMac
 
 /// files.v1 receiving: strict chunk order, the offered size and hash, the partial file, and the quarantine.
 final class IncomingFileTransferTests: XCTestCase {
@@ -31,7 +31,7 @@ final class IncomingFileTransferTests: XCTestCase {
     func testAFileArrivesInChunksAndOnlyAFinishedOneGetsItsName() throws {
         let data = Data((0..<50_000).map { UInt8($0 % 251) })
         let transfer = try transfer(for: data)
-        XCTAssertEqual(try names(), ["report.txt.bridgey-part"])
+        XCTAssertEqual(try names(), ["report.txt.telun-part"])
         try transfer.append(data.prefix(24_576), sequence: 0)
         try transfer.append(data.dropFirst(24_576).prefix(24_576), sequence: 1)
         try transfer.append(data.dropFirst(49_152), sequence: 2)
@@ -43,7 +43,7 @@ final class IncomingFileTransferTests: XCTestCase {
 
     func testThePartialFileIsQuarantinedBeforeTheFirstByte() throws {
         let transfer = try transfer(for: Data("x".utf8))
-        let partial = directory.appendingPathComponent("report.txt.bridgey-part")
+        let partial = directory.appendingPathComponent("report.txt.telun-part")
         XCTAssertTrue(ReceivedFileMetadata.isQuarantined(partial))
         transfer.cancel()
     }
@@ -87,7 +87,7 @@ final class IncomingFileTransferTests: XCTestCase {
         let data = Data("same".utf8)
         let first = try transfer(for: data)
         let second = try transfer(for: data)
-        XCTAssertEqual(try names(), ["report 2.txt.bridgey-part", "report.txt.bridgey-part"], "an unfinished file reserves its name")
+        XCTAssertEqual(try names(), ["report 2.txt.telun-part", "report.txt.telun-part"], "an unfinished file reserves its name")
         try first.append(data, sequence: 0)
         try second.append(data, sequence: 0)
         XCTAssertEqual(try first.finish(expectedHash: offer(for: data).sha256).lastPathComponent, "report.txt")
@@ -100,7 +100,7 @@ final class IncomingFileTransferTests: XCTestCase {
         XCTAssertFalse(transfer.displayName.unicodeScalars.contains { $0.value == 0x202E })
         let created = try names()
         XCTAssertEqual(created.count, 1)
-        XCTAssertTrue(created[0].hasSuffix(".bridgey-part"))
+        XCTAssertTrue(created[0].hasSuffix(".telun-part"))
         transfer.cancel()
     }
 

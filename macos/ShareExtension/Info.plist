@@ -9,7 +9,7 @@
     <key>CFBundleExecutable</key>
     <string>TelunShare</string>
     <key>CFBundleIdentifier</key>
-    <string>dev.bridgey.mac.share</string>
+    <string>dev.telun.mac.share</string>
     <key>CFBundleInfoDictionaryVersion</key>
     <string>6.0</string>
     <key>CFBundleName</key>

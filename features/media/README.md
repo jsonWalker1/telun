@@ -14,7 +14,7 @@ media-key routing, and the remote player state (this feature's Peer State).
 **Does not own:** the connection, the quick-action transport (`QuickActions.*`, handoff/links).
 **Dependencies:** media → notifications on Android, required by the platform:
 `MediaSessionManager.getActiveSessions` accepts only an enabled notification listener as proof of
-access, so `MediaContinuityManager` passes the `BridgeyNotificationListenerService` component
+access, so `MediaContinuityManager` passes the `TelunNotificationListenerService` component
 (Media Continuity needs notification access). Quick actions ↔ media: `QuickActionsView.swift` uses
 `MediaPlayer` / `MediaController`.
 

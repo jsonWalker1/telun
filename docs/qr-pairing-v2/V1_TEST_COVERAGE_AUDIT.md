@@ -49,11 +49,11 @@ integration (real coordinator, sessions, timers), **H** hardware or manual.
 ## 2. Files inspected
 
 Tests (assertions read unless noted):
-`macos/Tests/BridgeyMacTests/QrPairingResponderTests.swift` (full, 441 lines),
+`macos/Tests/TelunMacTests/QrPairingResponderTests.swift` (full, 441 lines),
 `QrPairingV1Tests.swift` (lines 20 to 72 and 160 to 370; **the handshake-against-reference test, lines 72 to 160, was not read**),
 `QrPairingCopyTests.swift` (test names only), `MacTrustRegistryTests.swift` (full),
 `IdentityTrustTests.swift` (QR-related parts);
-`android/app/src/test/java/dev/bridgey/android/QrPairingInitiatorTest.kt` (full, 284 lines),
+`android/app/src/test/java/dev/telun/android/QrPairingInitiatorTest.kt` (full, 284 lines),
 `QrPairingPhase2Test.kt` (lines 1 to 110 earlier, 110 to 228 now),
 `QrPairingV1Test.kt` (lines 20 to 60 and 158 to 214; the remaining lines by name),
 `ForgetReliabilityTest.kt` (written in this work stream), `ManifestPermissionsTest.kt` (permission list),
@@ -247,7 +247,7 @@ a small test seam in production code (S, an owner decision), or needs hardware (
 | P2-4 | Real Swift responder against the real Kotlin initiator, replayed from recorded lines | both | full pairing | cross-implementation evidence in CI | U with a recorded transcript (the shared vector already is one) or I |
 | P2-5 | Replay of M3 and M5 against the initiator; reflection of Mac records | Android | fail | mirrors the Mac replay tests | U |
 | P2-6 | Android `QrPairingNames` and Swift display names on a broader Unicode corpus | both | same result | Unicode table differences | U |
-| P2-7 | Version-digit forms in the scanner: `v=0`, `v=1x`, `v=` | both | `notBridgey` or `newerVersion` as specified | parser edge | U |
+| P2-7 | Version-digit forms in the scanner: `v=0`, `v=1x`, `v=` | both | `notTelun` or `newerVersion` as specified | parser edge | U |
 
 ### P3: additional hardening
 

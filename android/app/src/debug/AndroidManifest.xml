@@ -10,8 +10,8 @@
             android:exported="true"
             android:permission="android.permission.DUMP">
             <intent-filter>
-                <action android:name="dev.bridgey.ble.ENABLE" />
-                <action android:name="dev.bridgey.ble.DISABLE" />
+                <action android:name="dev.telun.ble.ENABLE" />
+                <action android:name="dev.telun.ble.DISABLE" />
             </intent-filter>
         </receiver>
         <!-- Identity recovery HW test: deletes the identity key, as a lost Keystore alias would. Shell only (DUMP). -->
@@ -20,7 +20,7 @@
             android:exported="true"
             android:permission="android.permission.DUMP">
             <intent-filter>
-                <action android:name="dev.bridgey.identity.TEST_DELETE_KEY" />
+                <action android:name="dev.telun.identity.TEST_DELETE_KEY" />
             </intent-filter>
         </receiver>
         <!-- RemoteNotification spec OQ1: does postTime grow on an update of the same notification? Shell only (DUMP). -->
@@ -29,7 +29,7 @@
             android:exported="true"
             android:permission="android.permission.DUMP">
             <intent-filter>
-                <action android:name="dev.bridgey.diag.POSTTIME_PROBE" />
+                <action android:name="dev.telun.diag.POSTTIME_PROBE" />
             </intent-filter>
         </receiver>
     </application>

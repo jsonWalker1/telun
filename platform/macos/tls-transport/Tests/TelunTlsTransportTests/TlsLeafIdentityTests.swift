@@ -110,7 +110,7 @@ final class TlsLeafIdentityTests: XCTestCase {
     /// Negative control: the counter above must be able to see a write, otherwise "nothing was written" proves nothing.
     func testTheKeychainCounterDoesDetectAnAddedItem() throws {
         let before = try keychainCounts()
-        let service = "dev.bridgey.tls-transport-test-control-\(UUID().uuidString)"
+        let service = "dev.telun.tls-transport-test-control-\(UUID().uuidString)"
         let add: [String: Any] = [kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: service, kSecAttrAccount as String: "control", kSecValueData as String: Data([1])]
         let status = SecItemAdd(add as CFDictionary, nil)
         try XCTSkipIf(status != errSecSuccess, "the control item could not be added (status \(status)): the counter's sensitivity was not demonstrated")

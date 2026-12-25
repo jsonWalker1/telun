@@ -1,4 +1,4 @@
-package dev.bridgey.android
+package dev.telun.android
 
 /**
  * A phone number reduced to an optional leading "+" and digits, or null. Only the usual formatting is accepted

@@ -1,4 +1,4 @@
-package dev.bridgey.android
+package dev.telun.android
 
 import android.accessibilityservice.AccessibilityService
 import android.app.KeyguardManager
@@ -89,7 +89,7 @@ import kotlinx.coroutines.launch
  * Shown only with the Labs switch on, a punch hole, portrait, and the phone unlocked.
  */
 internal class CameraRingOverlay(private val service: AccessibilityService) {
-    private val app = service.application as BridgeyApplication
+    private val app = service.application as TelunApplication
     private val windowManager = service.getSystemService(WindowManager::class.java)
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private val lifecycle = OverlayLifecycle()
@@ -197,7 +197,7 @@ internal class CameraRingOverlay(private val service: AccessibilityService) {
         val keyguard = service.getSystemService(KeyguardManager::class.java)
         @Suppress("DEPRECATION") val display = windowManager.defaultDisplay
         return app.settings.state.value.cameraRingEnabled &&
-            app.isBridgeyEnabled &&
+            app.isTelunEnabled &&
             !keyguard.isKeyguardLocked &&
             display.rotation == Surface.ROTATION_0
     }
@@ -249,7 +249,7 @@ internal class CameraRingOverlay(private val service: AccessibilityService) {
         }
         view = compose
         runCatching { windowManager.addView(compose, params(open = false)) }
-            .onFailure { view = null; android.util.Log.w("Bridgey", "RING overlay unavailable: ${it.message}") }
+            .onFailure { view = null; android.util.Log.w("Telun", "RING overlay unavailable: ${it.message}") }
     }
 
     private fun remove() {
@@ -268,7 +268,7 @@ internal class CameraRingOverlay(private val service: AccessibilityService) {
         DragEvent.ACTION_DRAG_STARTED -> {
             val description = event.clipDescription
             val mimes = description?.let { d -> (0 until d.mimeTypeCount).map { d.getMimeType(it) } }.orEmpty()
-            android.util.Log.d("Bridgey", "RING drag started mimes=${mimes.size}")
+            android.util.Log.d("Telun", "RING drag started mimes=${mimes.size}")
             // Text and files of any type (user 2026-11-22: one PDF from My Files too); a file is sent
             // only if its app lets other apps read it.
             // Never an app, a shortcut or a task (user 2026-11-22: an app icon dragged on the home
@@ -310,10 +310,10 @@ internal class CameraRingOverlay(private val service: AccessibilityService) {
         // that already lets anyone read its URIs works; the log says which.
         val readable = uris.filter { uri ->
             runCatching { context.contentResolver.openInputStream(uri)?.close(); true }
-                .onFailure { android.util.Log.d("Bridgey", "RING drop uri unreadable ${it.javaClass.simpleName}") }
+                .onFailure { android.util.Log.d("Telun", "RING drop uri unreadable ${it.javaClass.simpleName}") }
                 .getOrDefault(false)
         }
-        android.util.Log.d("Bridgey", "RING drop items=${items.size} uris=${uris.size} readable=${readable.size} text=${text.length}")
+        android.util.Log.d("Telun", "RING drop items=${items.size} uris=${uris.size} readable=${readable.size} text=${text.length}")
         readable.forEach { app.pairing.sendFile(deviceId, it) }
         if (uris.isNotEmpty() && readable.isEmpty()) {
             android.widget.Toast.makeText(context, "This app doesn't let ${ProductName.DISPLAY} read what you dropped", android.widget.Toast.LENGTH_SHORT).show()
@@ -781,7 +781,7 @@ internal fun shownName(name: String): String = name.trim().replace(Regex("\\s+")
 
 /** The island: state + Mac battery around the camera, the Mac's name, one live item, the tiles. */
 @Composable
-private fun IslandContent(app: BridgeyApplication, onClose: () -> Unit) {
+private fun IslandContent(app: TelunApplication, onClose: () -> Unit) {
     val store = remember { AppStateStore(app.pairing, app.discovery, app.settings) }
     var state by remember { mutableStateOf(store.current()) }
     LaunchedEffect(store) { store.states.collect { state = it } }
@@ -906,7 +906,7 @@ internal object RingActions {
         IslandTile.STOP_RING -> "Stop ringing $macName"
     }
 
-    fun run(context: Context, app: BridgeyApplication, tile: IslandTile, deviceId: String) {
+    fun run(context: Context, app: TelunApplication, tile: IslandTile, deviceId: String) {
         when (tile) {
             // Android lets an app read the clipboard only while it is in front.
             IslandTile.CLIPBOARD -> context.startActivity(

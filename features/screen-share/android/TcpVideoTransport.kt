@@ -1,4 +1,4 @@
-package dev.bridgey.android
+package dev.telun.android
 
 import java.io.EOFException
 import java.io.InputStream
@@ -90,8 +90,8 @@ internal class TcpVideoTransport(
     }
 
     private fun startThreads(input: InputStream, output: OutputStream) {
-        readerThread = Thread({ readLoop(input) }, "bridgey-video-reader").apply { isDaemon = true; start() }
-        writerThread = Thread({ writeLoop(output) }, "bridgey-video-writer").apply { isDaemon = true; start() }
+        readerThread = Thread({ readLoop(input) }, "telun-video-reader").apply { isDaemon = true; start() }
+        writerThread = Thread({ writeLoop(output) }, "telun-video-writer").apply { isDaemon = true; start() }
     }
 
     /** Algorithm B: send. Never blocks the caller on network I/O - just enqueues. */

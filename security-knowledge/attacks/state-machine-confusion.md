@@ -25,14 +25,14 @@ Authentication bypass, session hijack, persistent trust from an unauthenticated 
 ## 5. Sources
 RFC 9846 App. A, App. C.3, §4.5.3, §6.2. Not local: SMACK (Beurdouche et al., S&P 2015) — no local source.
 
-## 6. Where to check in Bridgey
+## 6. Where to check in Telun
 - QR spec §6 state tables vs. message handlers on both platforms: for each state, is every
   message kind outside the table rejected and the session failed?
 - Ordering: is each persistent effect (pin write, identify, feature grant) placed **after** every
   check that should guard it (signature, Finished/Done MAC, user Accept)? Do goals (§1), state
   tables (§6) and per-message check lists (§4.3) agree on that order?
 - Session mode (none/legacy/QR): fixed by the first message and enforced by the gate on both platforms?
-- Bridgey history: commit `189462f` ("pairing: run the TCP handshake once per session") fixed
+- Telun history: commit `189462f` ("pairing: run the TCP handshake once per session") fixed
   handshake messages accepted on an already connected session — the same class.
 
 ## 7. Open questions

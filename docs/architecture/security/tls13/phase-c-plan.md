@@ -26,7 +26,7 @@ Revision 1 (2026-12-11) was a first draft, revision 2 folded in the owner's firs
 | # | Decision | Status |
 |---|---|---|
 | D22 | separate TLS port; v1 stays on **42458**; TLS endpoint **42459** | **PROVISIONAL** (owner, 2026-12-11) |
-| D-C4 | discovery: additive TXT key `tls=<port>` on the existing service `_bridgey._tcp.`; **no second service type** | **APPROVED** (owner, 2026-12-11) |
+| D-C4 | discovery: additive TXT key `tls=<port>` on the existing service `_telun._tcp.`; **no second service type** | **APPROVED** (owner, 2026-12-11) |
 | D21 | state model `V1_ONLY → TLS_ANNOUNCED → TLS_REQUIRED` is in Phase C, with R1-R4 (§4.1): `TLS_ANNOUNCED` informational, `TLS_REQUIRED` only after a successful `tls.auth`, no time-based transition | **APPROVED** (owner, 2026-12-11, rules R1-R4) |
 | D-C5 | new pairs start in `V1_ONLY` (born-TLS needs QR changes, D24/D24a, not opened) | **APPROVED** |
 | D-C6 | TLS availability is **declared** by an additive field in the encrypted v1 `features.update`; the declaration may set only the informational `TLS_ANNOUNCED` and **never** leads to `TLS_REQUIRED` | **APPROVED as direction**; field structure **PROVISIONAL** (§5); compatibility with builds older than 2026-08-15 **UNVERIFIED** |
@@ -47,7 +47,7 @@ Collision check performed in this repository (2026-12-11):
 |---|---|
 | Production listeners: Mac `NWListener` on 42458 (`Pairing.swift:3666`), Android `ServerSocket(42458)` (`PairingCoordinator.kt:133`, `:1103`); discovery default port 42458 (`Discovery.swift:70`, `NsdDiscoveryService.kt:377`) | source |
 | Video/input channels use ephemeral ports (`NWListener(.any)`, `ServerSocket(0)`) | source |
-| `42_459` also appears as an Android **notification id** (`BridgeyConnectionService.kt:509`): a different namespace, no conflict | source |
+| `42_459` also appears as an Android **notification id** (`TelunConnectionService.kt:509`): a different namespace, no conflict | source |
 | `experiments/ble-transport-poc` (manual POC, "never the production") listens on 42459 | source |
 | `SmbPocServer.kt` uses 44137/44138/44445 | source |
 | **Ephemeral range:** this Mac 49152-65535 (`sysctl`), so no overlap. Android/Linux default 32768-60999 includes 42459, as it includes 42458: a random outgoing or auxiliary socket could occupy the port; the listener bind then fails and must be reported as a typed error and retried like the existing listener (same exposure as 42458) | sysctl on this Mac; the Android range is the Linux default, **not read from a device** (UNVERIFIED) |
@@ -56,7 +56,7 @@ Not checked: other software on user machines or networks. The decision stays a *
 
 ## 3. Discovery (D-C4, APPROVED)
 
-Today one Bonjour/NSD service `_bridgey._tcp.` advertises port 42458 with TXT `id,name,version,platform,type` (`NsdDiscoveryService.kt:228-234`, `Discovery.swift`), and `PeerEndpoint` carries host and port (`DeviceCore.swift:53`, `DeviceCore.kt:49`).
+Today one Bonjour/NSD service `_telun._tcp.` advertises port 42458 with TXT `id,name,version,platform,type` (`NsdDiscoveryService.kt:228-234`, `Discovery.swift`), and `PeerEndpoint` carries host and port (`DeviceCore.swift:53`, `DeviceCore.kt:49`).
 
 - New additive TXT key `tls=<decimal port>`. Proposed validation: a decimal integer 1024-65535; anything else (missing, empty, non-numeric, out of range, duplicated) means "no TLS endpoint advertised", never an error that changes state.
 - **TXT is an unsigned availability hint.** It is not evidence of identity, authentication or trust. It only says where to try a TLS dial. Trust is decided by `tls.auth` against the pinned identity key.
@@ -302,7 +302,7 @@ Phase B committed (done). This plan committed after the owner's approval. An own
 
 > **Amended later the same day (section 16).** The Android half of this result (gate, `@RequiresApi`, `tools:overrideLibrary`, the API 26-30 limitations and risk 1 below) is **historical**: D-P1 raised the floor to API 31 and removed them. The macOS half (gate, `@available`) is unchanged.
 
-Implemented in `platform/*/tls-transport` and two lines of the Android app build (not yet committed when written). The V1 production path is unchanged: nothing in the app calls the new modules; the only app edits are the module dependency in `android/app/build.gradle.kts` and `<uses-sdk tools:overrideLibrary="dev.bridgey.core.tlstransport"/>` in the manifest.
+Implemented in `platform/*/tls-transport` and two lines of the Android app build (not yet committed when written). The V1 production path is unchanged: nothing in the app calls the new modules; the only app edits are the module dependency in `android/app/build.gradle.kts` and `<uses-sdk tools:overrideLibrary="dev.telun.core.tlstransport"/>` in the manifest.
 
 **Gate.** macOS: `TlsTransportAvailability.evaluate(majorVersion:)` (pure), `TlsTransportGate.enter()` (one runtime check, returns a `TlsTransportEntry` token or `TlsTransportUnavailable`; the gate file imports only Foundation); every other public declaration is `@available(macOS 15.0, *)`. Android: `TlsTransportGate.evaluate/check/isSupported` (`@ChecksSdkIntAtLeast(31)`); every other public declaration is `@RequiresApi(31)`; the gate class references only `android.os.Build` and its own nested types.
 
@@ -311,7 +311,7 @@ Implemented in `platform/*/tls-transport` and two lines of the Android app build
 | Kind | Result |
 |---|---|
 | Hardware (Samsung SM-S918B, Android 17, API 37) | 9/9 device tests, including `DeviceGateTest` (gate admits the device) |
-| Automated, this Mac (macOS 27) | `TelunTlsTransportTests` 33/33, `TelunTlsAuthTests` 112/112, `BridgeyMacTests` 1163/1163 |
+| Automated, this Mac (macOS 27) | `TelunTlsTransportTests` 33/33, `TelunTlsAuthTests` 112/112, `TelunMacTests` 1163/1163 |
 | Automated, host JVM | `:core:tls-transport` 30/30, `:core:tls-auth` 110/110, `:app` 1094/1094 |
 | Build | `:app:assembleDebug`, `:core:tls-transport:assembleDebugAndroidTest`, `:app:minifyReleaseWithR8` succeed; merged manifests (debug and release) and the debug APK declare `minSdkVersion 26`; macOS package target stays macOS 13 |
 | Build-time enforcement | without the override the manifest merge fails (`minSdkVersion 26 cannot be smaller than version 31 declared in library [:core:tls-transport]`); with it, it passes. A temporary lint probe in the app: an unguarded call is `NewApi` "requires API level 31", a call behind `TlsTransportGate.isSupported()` is not (probe deleted). Code built for macOS 13 that calls the factory without `#available` does not compile (scratch caller) |

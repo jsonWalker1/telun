@@ -2,7 +2,7 @@
 
 Read-only audit + design, 2026-10-13, base `a568282` + uncommitted Diagnostics V1. Builds on 03 (what
 existed before V1) and 08 §5–7 (what V1 can / cannot measure, minimal data model). This document
-does **not** repeat those. It answers one question: what must the existing `BridgeyDiagnostics` +
+does **not** repeat those. It answers one question: what must the existing `TelunDiagnostics` +
 `LinkDiagnostics` add so that the Health Engine can rebuild one incident end to end? No new
 subsystem and no parallel logging framework.
 
@@ -12,7 +12,7 @@ Legend: **[K]** code · **[R]** risk · **[D]** recommendation · **[N]** unveri
 
 ## 1. What we record today (inventory from code)
 
-Ring buffer: `BridgeyDiagnostics`, 200 events in memory, lost on restart, exported manually.
+Ring buffer: `TelunDiagnostics`, 200 events in memory, lost on restart, exported manually.
 
 | Layer | Android events | macOS events |
 |---|---|---|
@@ -25,7 +25,7 @@ Ring buffer: `BridgeyDiagnostics`, 200 events in memory, lost on restart, export
 | Features | `feature/resynced` (notifications / media — **request sent**), notification / media / calls / transfer / routing events | notification / media / calls / clipboard / transfer events; no `feature/resynced` |
 
 Persisted: only `OutageSummary`, the **last** outage per trusted peer (Android SharedPreferences
-`bridgey.diagnostics` `outage.<deviceId>`, Mac UserDefaults `diagnostics.outage.*`). Removed on forget.
+`telun.diagnostics` `outage.<deviceId>`, Mac UserDefaults `diagnostics.outage.*`). Removed on forget.
 
 Export: schema 2, `peers[]` (state, `lastReceivedAgeMs`, attempts, last disconnect / connect, open +
 last outage) + `events[]`; ids as 8-character prefixes; no IPs, BSSIDs or content.
@@ -50,7 +50,7 @@ An incident timeline is: *context before → first symptom → detection → dec
    monotonic time (`elapsedRealtime`). A clock change during an outage distorts `durationMs`.
    **[R]** low.
 2. The export-button text on both platforms still says the log contains no "device identifiers"
-   (Android `MainActivity.kt:1043`, Mac `BridgeyApp.swift:819`). Schema 2 adds 8-character prefixes.
+   (Android `MainActivity.kt:1043`, Mac `TelunApp.swift:819`). Schema 2 adds 8-character prefixes.
    **[D]** Change the text before committing V1 (for example "…addresses, or full device
    identifiers"), or treat the prefix as a pseudonymous label.
 

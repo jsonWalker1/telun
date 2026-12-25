@@ -1,13 +1,13 @@
-# Implementation brief: Bridgey native macOS integration + notch + Android camera ring
+# Implementation brief: Telun native macOS integration + notch + Android camera ring
 
-You are implementing a package of UX work for **Bridgey**, an open-source, local-first bridge
+You are implementing a package of UX work for **Telun**, an open-source, local-first bridge
 between Android and macOS (repo: `/Users/tomaszach/projekty/bridgey-MAC-android`).
 Read `CLAUDE.md` in the repo first and follow it. Report to the user **in Czech**; code,
 comments and commit messages stay in English.
 
 The product's provisional new name is "Telun". **Do not rename anything to Telun** — not code
 identifiers, not bundle IDs, not user-visible strings. Every user-visible product name stays
-"Bridgey" in this package, but route it through a single constant (e.g. `ProductName.display`)
+"Telun" in this package, but route it through a single constant (e.g. `ProductName.display`)
 wherever you add or touch such a string, so a later rename is a one-line change.
 
 ---
@@ -21,8 +21,8 @@ Work in a separate worktree based on the committed HEAD of `feature/multi-device
 
 ```sh
 cd /Users/tomaszach/projekty/bridgey-MAC-android
-git worktree add ../bridgey-mac-integration -b feature/mac-integration-p1 feature/multi-device
-cd ../bridgey-mac-integration
+git worktree add ../telun-mac-integration -b feature/mac-integration-p1 feature/multi-device
+cd ../telun-mac-integration
 ```
 
 - Commit to `feature/mac-integration-p1`, **one commit per milestone (or sub-step)**, never push,
@@ -35,7 +35,7 @@ cd ../bridgey-mac-integration
 ```sh
 # macOS — Package.swift is at the repo root
 swift build && swift test                 # from the worktree root
-cd macos && ./build-app.sh                # -> macos/.build/debug/Bridgey.app
+cd macos && ./build-app.sh                # -> macos/.build/debug/Telun.app
 
 # Android
 export JAVA_HOME="/Applications/Android Studio.app/Contents/jbr/Contents/Home"
@@ -43,9 +43,9 @@ cd android && ./gradlew :app:testDebugUnitTest :app:assembleDebug
 ```
 - Features live in `features/<name>/{android,macos,tests/...}`; a new feature folder must be
   registered in BOTH `let features` (Package.swift) and `val features` (android/app/build.gradle.kts).
-- **Do not** overwrite `/Applications/Bridgey.app`, do not kill the running Bridgey, do not
+- **Do not** overwrite `/Applications/Telun.app`, do not kill the running Telun, do not
   `adb install` — the user does device testing. (Note for the user's test notes: `adb install -r`
-  on the S23 silently disables Bridgey's accessibility service; re-enable it manually.)
+  on the S23 silently disables Telun's accessibility service; re-enable it manually.)
 - The `delegate_to_coworker` local AI is unavailable — read the repo directly.
 - Every milestone must leave the build green and existing tests passing. Add unit tests for any
   pure logic you introduce (state priority, naming, xattr/quarantine metadata building, etc.).
@@ -74,7 +74,7 @@ milestone. Don't hack around a platform limitation.
 
 Today, every received file opens Finder and steals focus
 (`NSWorkspace.shared.activateFileViewerSelecting([destination])` in the file-receive path of
-`macos/Sources/BridgeyMac/Pairing.swift`, guarded by `syncAsset == nil`; a second call around the
+`macos/Sources/TelunMac/Pairing.swift`, guarded by `syncAsset == nil`; a second call around the
 receive-directory helper also exists). Received files carry no quarantine attribute.
 
 1. **Stop opening Finder** on receive. Instead, post a local notification:
@@ -84,12 +84,12 @@ receive-directory helper also exists). Received files carry no quarantine attrib
    explicit "open receive folder" user action working (that one may still open Finder — it's
    user-initiated).
 2. **Quarantine**: set `com.apple.quarantine` on every received file via
-   `URLResourceValues.quarantineProperties` (`kLSQuarantineAgentNameKey` = "Bridgey",
+   `URLResourceValues.quarantineProperties` (`kLSQuarantineAgentNameKey` = "Telun",
    `kLSQuarantineTypeKey` = `kLSQuarantineTypeOtherDownload`). This applies to synced
    photos/videos too. This is a security fix: a received `.app` or script must hit Gatekeeper.
 3. **Where from**: write `com.apple.metadata:kMDItemWhereFroms` (binary plist array of strings)
    so Finder's Get Info shows the origin. Content: a single string like
-   "Bridgey — <device display name>". No IPs, no IDs, no paths. Ask security-reviewer whether
+   "Telun — <device display name>". No IPs, no IDs, no paths. Ask security-reviewer whether
    the device name should be there at all (the xattr travels with copies); follow its verdict.
 4. **Progress on the file icon**: while a file is being written, publish an `NSProgress`
    (`Progress(totalUnitCount:)` with `fileURL`, `kind = .file`, `fileOperationKind = .receiving`
@@ -109,11 +109,11 @@ notification content for 1 vs N files).
    keep it as today. The existing `threadIdentifier` (per Android logical identity, i.e. per
    conversation, already scoped by deviceID) is intentional: keep it. Don't break the existing
    reply/dismiss actions, sounds, or the reconciliation / Clear All logic.
-2. **Services** (`macos/Resources/Info.plist` `NSServices`, handlers in `BridgeyServices.swift`):
-   - rename "Send to Bridgey…" → **"Send with Bridgey…"** (keep "Call with Bridgey");
-   - add **"Open Link with Bridgey"** for `public.url` / plain-text URLs → sends the link to the
+2. **Services** (`macos/Resources/Info.plist` `NSServices`, handlers in `TelunServices.swift`):
+   - rename "Send to Telun…" → **"Send with Telun…"** (keep "Call with Telun");
+   - add **"Open Link with Telun"** for `public.url` / plain-text URLs → sends the link to the
      phone through the existing links/web-handoff path (feature key `links`);
-   - when "Call with Bridgey" (or the tel: handler) runs, the confirmation/call UI must name the
+   - when "Call with Telun" (or the tel: handler) runs, the confirmation/call UI must name the
      device the call will be placed on ("Call +420… on Galaxy S23?"). With several connected
      devices, let the user choose; never silently pick one.
    After changing Info.plist, note in the test plan that `/System/Library/CoreServices/pbs -update`
@@ -122,14 +122,14 @@ notification content for 1 vs N files).
 ## M3 — Settings in tabs, opened with ⌘, (macOS)
 
 The Settings window is currently a hand-made `NSWindow` hosting one long `Form`
-(`BridgeyApp.swift`, around line 709 and the `SettingsView` below it).
+(`TelunApp.swift`, around line 709 and the `SettingsView` below it).
 - Restructure into a native tabbed settings window (toolbar-style tabs, like System apps):
   **General** (launch at login, receive folder, photo sync destination, tel: handler, shortcuts),
   **Devices** (paired devices, per-device feature overrides, Forget), **Features** (global
   feature toggles), **Privacy** (notification mirroring, telemetry, clipboard).
   Map every existing control to exactly one tab; don't drop any.
 - Window title follows the selected tab; window remembers last tab and position.
-- **⌘,** opens it whenever Bridgey is active (the app is `LSUIElement`, so also add a
+- **⌘,** opens it whenever Telun is active (the app is `LSUIElement`, so also add a
   "Settings…" item with ⌘, in the panel and make sure the shortcut works while the panel is key).
 - Single instance: opening again focuses the existing window.
 - Keep the global × per-device feature model exactly as is
@@ -145,8 +145,8 @@ The Settings window is currently a hand-made `NSWindow` hosting one long `Form`
    direct Forget with no confirmation). Forget lives only in Settings.
 3. **Android system Back** in Settings returns to the home screen instead of closing the app
    (`showingSettings` in `MainActivity.kt` has no `BackHandler`).
-4. **Unified texts and defaults**: make `BridgeyFeature` titles and descriptions identical on
-   macOS (`BridgeySettings.swift`) and Android (`BridgeySettings.kt`), wording from the Mac side
+4. **Unified texts and defaults**: make `TelunFeature` titles and descriptions identical on
+   macOS (`TelunSettings.swift`) and Android (`TelunSettings.kt`), wording from the Mac side
    unless the Android one is clearer (e.g. "Calls from Mac" vs Android wording — pick one per
    key, plain words). Defaults: today the Mac turns `media` and `photoSync` off while Android
    only turns off opt-in features. Unify to "only opt-in features default off". If a Mac default
@@ -198,7 +198,7 @@ and scale .94→1.
 
 ## M7 — Xcode project + Share Extension (big)
 
-Goal: Bridgey appears in the system **Share** menu (Finder right-click › Share, share sheets in
+Goal: Telun appears in the system **Share** menu (Finder right-click › Share, share sheets in
 any app). Today the build is SwiftPM-only (`macos/build-app.sh` assembles the bundle), which
 can't produce an `.appex`.
 
@@ -226,12 +226,12 @@ Design: `/Users/tomaszach/projekty/bridgey-MAC-android/design/telun-brand-study/
 (Ink theme only; read the feasibility table at the bottom).
 
 - Signals are drawn **around the punch-hole camera**: a thin ring draws itself for an incoming
-  Bridgey event (clipboard from Mac, file received), an **arc shows transfer progress**, a blink
+  Telun event (clipboard from Mac, file received), an **arc shows transfer progress**, a blink
   for a Mac-side call/ring, and a small **pending dot** for an unseen event.
 - **Tap the ring** → it springs/morphs into an island (≈320dp wide) with 4 quick actions:
   **Clipboard → Mac**, **Send files**, **Link to Mac**, **Ring Mac**. Tap outside / Back closes.
 - Implementation: a `TYPE_ACCESSIBILITY_OVERLAY` window owned by the existing
-  `BridgeyAccessibilityService` (a normal app overlay sits under the status bar and can't
+  `TelunAccessibilityService` (a normal app overlay sits under the status bar and can't
   receive the tap), positioned from `DisplayCutout.boundingRects` / cutout path; touch-through
   everywhere except the ring/island. Rotation, no cutout, and cutout-less displays → feature
   inactive. Must not break KVM input injection, which the same service does.

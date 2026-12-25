@@ -39,8 +39,8 @@ Jen research, zdroje ověřeny 2026-10-13.
 - **Neveřejné:** časy a backoff reconnectu přes cloud, zpracování změny IP uprostřed relace, jak dlouho
   zůstává zmizelé zařízení v seznamu.
 
-## 2. Rozdíly oproti Bridgey
-| Oblast | Spotify [F] | Bridgey [kód] |
+## 2. Rozdíly oproti Telun
+| Oblast | Spotify [F] | Telun [kód] |
 |---|---|---|
 | Objevené vs. dostupné | HTTP kontrola po mDNS; tři druhy chyb | presence = snímek mDNS; stav „objevené, ale nedostupné“ chybí |
 | Víc adres | zkouší všechny, vyhrává první | Android bere `hostAddresses.firstOrNull()`; Mac vytáčí hostname |

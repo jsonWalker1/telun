@@ -1,4 +1,4 @@
-package dev.bridgey.android
+package dev.telun.android
 
 import android.os.Bundle
 import androidx.activity.ComponentActivity
@@ -35,7 +35,7 @@ class SendToMacActivity : ComponentActivity() {
     @OptIn(ExperimentalMaterial3Api::class)
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        val app = application as BridgeyApplication
+        val app = application as TelunApplication
         val state = AppStateStore(app.pairing, app.discovery, app.settings).current()
         val device = SendToMac.target(state)
         if (device == null) {

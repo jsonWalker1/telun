@@ -1,4 +1,4 @@
-# Bridgey KVM Mouse v1 — Final Status
+# Telun KVM Mouse v1 — Final Status
 
 ## Status
 
@@ -14,14 +14,14 @@ macOS NSEvent
   -> VideoChannelManager
   -> KvmInputInjector
   -> KvmCoordinateMapper
-  -> BridgeyAccessibilityService.dispatchGesture(...)
+  -> TelunAccessibilityService.dispatchGesture(...)
 ```
 
 - **Mac capture:** `KvmMouseCaptureView` accepts move, left-button down/up, and dragging within the displayed video content.
 - **Geometry:** the presentation layer frame and inverse mouse mapping use the same `VideoContentGeometry.contentRect(...)`. The validated portrait run used a `480 x 900` capture view, a `720 x 1544` source, and content rect `x=30.1554, y=0, width=419.6891, height=900`.
 - **Transport:** pointer events are normalized `0...1`, encrypted, authenticated, and sent on the dedicated input TCP channel.
 - **Android mapping:** `KvmCoordinateMapper` maps normalized coordinates into the full Android display bounds. The verified device was `1440 x 3088`, density 3.5, density DPI 560, rotation 0. Its reported system insets (`top=125`, `bottom=53`) were not applied as coordinate offsets.
-- **Injection:** `BridgeyAccessibilityService` receives the mapped position and injects it through `dispatchGesture()`.
+- **Injection:** `TelunAccessibilityService` receives the mapped position and injects it through `dispatchGesture()`.
 
 ## Physical calibration
 
@@ -52,6 +52,6 @@ No 32 px translation, Android-inset displacement, coordinate-axis inversion, or 
 - `KVM_CALIBRATION_REPORT.md`
 - `KVM_CALIBRATION_PRECISION_REPORT.md`
 - Root `raster.png`
-- The already-captured temporary runtime log at `/tmp/bridgey-kvm-cal.log`
+- The already-captured temporary runtime log at `/tmp/telun-kvm-cal.log`
 
 The temporary calibration Activity, packaged raster duplicate, and verbose per-event calibration logging were removed after the accepted measurement.

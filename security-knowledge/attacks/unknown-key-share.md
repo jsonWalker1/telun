@@ -27,8 +27,8 @@ Mutual authentication fails without key compromise; messages are attributed to t
 ## 5. Sources
 RFC 8844 §2, §3, §4 · RFC 9846 App. F.1, F.9 · X3DH §4.8. Not local: SIGMA paper (`krawczyk-sigma-2003`), Blake-Wilson & Menezes 1999.
 
-## 6. Where to check in Bridgey
-- Bridgey pins **raw** P-256 identity keys (no certificates) — the RFC 9846 App. F.9 setting.
+## 6. Where to check in Telun
+- Telun pins **raw** P-256 identity keys (no certificates) — the RFC 9846 App. F.9 setting.
 - For each signature and MAC in the QR handshake: does it cover the *peer's* identity (key and
   deviceId) and the pairing context (pairing id, Mac fingerprint, session id)?
 - Are identities compared canonically everywhere (exact string vs UUID value; key encoding)?

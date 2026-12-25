@@ -247,7 +247,7 @@ struct NotchOverviewView: View {
     @ObservedObject var model: NotchOverviewModel
     @ObservedObject var appState: AppStateStore
     @ObservedObject var selection: DeviceSelection
-    @ObservedObject var settings: BridgeySettings
+    @ObservedObject var settings: TelunSettings
     @ObservedObject var mediaRemote: MediaRemoteController
     let notch: NotchGeometry
     let size: CGSize

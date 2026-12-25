@@ -2,7 +2,7 @@
 
 ## Supported versions
 
-Bridgey is pre-release software. Security fixes are applied to the latest main
+Telun is pre-release software. Security fixes are applied to the latest main
 branch only. Do not use it yet for sensitive production workflows.
 
 ## Reporting a vulnerability
@@ -83,7 +83,7 @@ There is no telemetry, advertising identifier, account, cloud relay, or remote
 analytics. LAN features communicate directly between paired devices. Sensitive
 OS access requires explicit permission. Global and per-device switches gate
 feature execution; permission-light features default on. Mac media control
-defaults off and requires a locally selected player and Automation consent. Bridgey
+defaults off and requires a locally selected player and Automation consent. Telun
 does not weaken platform background/privacy controls to obtain clipboard or
 notification data.
 

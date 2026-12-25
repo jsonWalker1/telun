@@ -1,9 +1,9 @@
-# BRIDGEY — RESEARCH: GOOGLE IDENTITA A NATIVNÍ CROSS-DEVICE MOŽNOSTI
+# TELUN — RESEARCH: GOOGLE IDENTITA A NATIVNÍ CROSS-DEVICE MOŽNOSTI
 
 Jen research (žádný kód se neměnil). Zdroje ověřeny **2026-10-13**. Základ repozitáře:
 `feature/multi-device` na `a568282`.
 
-Hlavní otázka: může Bridgey využít nativní infrastrukturu Googlu ke zlepšení identity zařízení,
+Hlavní otázka: může Telun využít nativní infrastrukturu Googlu ke zlepšení identity zařízení,
 autentizace uživatele, prvního párování, důvěry, discovery a obnovy, aniž by se vzdal lokálního
 provozu nebo oslabil bezpečnostní model?
 
@@ -17,7 +17,7 @@ provozu nebo oslabil bezpečnostní model?
 ## A. Shrnutí
 
 - Google **nenabízí nic, co by mohlo bezpečně nahradit** identitu zařízení, důvěru nebo transport
-  v Bridgey.
+  v Telun.
 - Dvě věci ho můžou **doplnit**:
   1. volitelný signál „stejný Google účet“ při párování, svázaný s tímto párováním (hypotéza,
      experiment E1);
@@ -38,14 +38,14 @@ provozu nebo oslabil bezpečnostní model?
 
 ---
 
-## Současný stav Bridgey (ověřeno z kódu)
+## Současný stav Telun (ověřeno z kódu)
 
 | Oblast | Implementace |
 |---|---|
-| Identita zařízení (Android) | `device_id` = náhodné UUID v SharedPreferences `bridgey` (`BridgeyApplication.onCreate`); P-256 klíč s aliasem `bridgey.identity.p256.v1` v AndroidKeyStore (`AndroidIdentity`, konec `PairingCoordinator.kt`); bez StrongBoxu, bez atestační výzvy |
-| Identita zařízení (macOS) | `deviceID` v UserDefaults; P-256 podpisový klíč v Keychainu `dev.bridgey.identity` / `p256-signing-v1`, jen pro toto zařízení (`MacIdentity`, `core/identity/README.md`); ne Secure Enclave |
+| Identita zařízení (Android) | `device_id` = náhodné UUID v SharedPreferences `telun` (`TelunApplication.onCreate`); P-256 klíč s aliasem `telun.identity.p256.v1` v AndroidKeyStore (`AndroidIdentity`, konec `PairingCoordinator.kt`); bez StrongBoxu, bez atestační výzvy |
+| Identita zařízení (macOS) | `deviceID` v UserDefaults; P-256 podpisový klíč v Keychainu `dev.telun.identity` / `p256-signing-v1`, jen pro toto zařízení (`MacIdentity`, `core/identity/README.md`); ne Secure Enclave |
 | Párování | efemérní ECDH + SAS potvrzený na obou zařízeních + potvrzovací důkaz + podpis identity nad transkriptem (`authTranscript`, `Crypto.confirmationProof`) |
-| Důvěra | připnutý klíč identity pro každé `deviceId`, nikdy se nepřepíše (`DeviceRegistry.evaluate/remember`); na macOS v Keychainu (`MacTrustRegistry`); **na Androidu v obyčejných SharedPreferences `bridgey.trust`**; odstraní se při `forget` |
+| Důvěra | připnutý klíč identity pro každé `deviceId`, nikdy se nepřepíše (`DeviceRegistry.evaluate/remember`); na macOS v Keychainu (`MacTrustRegistry`); **na Androidu v obyčejných SharedPreferences `telun.trust`**; odstraní se při `forget` |
 | Discovery / transport | mDNS (`NsdDiscoveryService`, `BonjourDiscovery`); TCP + AES-GCM |
 | Google / cloud | nic: v buildech není `play-services`, Firebase ani žádné Google SDK |
 | Reinstalace (Android) | nové `device_id` + nový klíč, peery vidí nové zařízení; staré se musí ručně zapomenout |
@@ -86,7 +86,7 @@ provozu nebo oslabil bezpečnostní model?
 
 ---
 
-## C. Současný Bridgey vs. Google
+## C. Současný Telun vs. Google
 
 | Možnost | Zařazení |
 |---|---|
@@ -119,7 +119,7 @@ provozu nebo oslabil bezpečnostní model?
 - **Průběh:**
   1. uživatel se volitelně přihlásí přes Google na obou zařízeních (Android Credential Manager,
      Mac GoogleSignIn);
-  2. během párování si zařízení přes už šifrovaný kanál Bridgey vymění ID tokeny, každý s
+  2. během párování si zařízení přes už šifrovaný kanál Telun vymění ID tokeny, každý s
      `nonce = H(transkript párování)`;
   3. každá strana lokálně ověří token té druhé (podpis přes JWKS, `aud` ∈ naše client ID, `iss`,
      `exp`, nonce);

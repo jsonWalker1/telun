@@ -224,7 +224,7 @@ td.m { font-family: var(--mono); font-size: 12.5px; white-space: nowrap; }
       <div class="callouts">
         <div class="callout"><span class="badge">A</span><div><b>Share… → Telun (Share Extension)</b><p>Telun se objeví v systémovém sdílení vedle AirDropu. Funguje stejně ve Finderu, Safari, Fotkách, Náhledu a v každé aplikaci s tlačítkem Sdílet. Po výběru se otevře malý list s výběrem zařízení. Hlavní, nejvíc „nativní“ cesta.</p></div></div>
         <div class="callout"><span class="badge">B</span><div><b>Quick Actions → Send with Telun…</b><p>Jedna položka s výběrem zařízení, i v náhledovém panelu Finderu. Action Extension má pevný název, takže položku pro každé zařízení („Send to Galaxy S23“) veřejnou cestou udělat nejde. Fáze 2.</p></div></div>
-        <div class="callout"><span class="badge">C</span><div><b>Services → Send with Telun…</b><p>Už existuje jako „Send to Bridgey…“. Zůstane jako záloha a pro text („Send to phone“, „Call with Telun“). Položky jsou ale pevné v Info.plist, takže nemohou nést jména zařízení.</p></div></div>
+        <div class="callout"><span class="badge">C</span><div><b>Services → Send with Telun…</b><p>Už existuje jako „Send to Telun…“. Zůstane jako záloha a pro text („Send to phone“, „Call with Telun“). Položky jsou ale pevné v Info.plist, takže nemohou nést jména zařízení.</p></div></div>
       </div>
     </div>
   </section>
@@ -292,16 +292,16 @@ td.m { font-family: var(--mono); font-size: 12.5px; white-space: nowrap; }
         <div class="stage">
           <div class="notif" role="img" aria-label="notification">
             <div class="ai"><svg class="thread" viewBox="0 0 20 9"><circle cx="2.4" cy="2.6" r="1.7"/><circle cx="17.6" cy="2.6" r="1.7"/><path d="M2.4 2.6H6.3c1.3 0 1.5 4.1 3.7 4.1s2.4-4.1 3.7-4.1h3.9"/></svg></div>
-            <div><div class="h">Galaxy S23<span>now</span></div><div>Received “IMG_2041.jpg” · Downloads › Bridgey</div><div class="acts"><span>Show in Finder</span><span>Open</span></div></div>
+            <div><div class="h">Galaxy S23<span>now</span></div><div>Received “IMG_2041.jpg” · Downloads › Telun</div><div class="acts"><span>Show in Finder</span><span>Open</span></div></div>
           </div>
         </div>
       </div>
       <div class="ideas">
         <div class="idea"><h3>Neotevírat Finder, poslat notifikaci</h3><p><b>Nové z review, nejdůležitější:</b> dnes Mac po každém přijatém souboru sám otevře Finder a ukradne fokus (<code>Pairing.swift:3185</code>). AirDrop to nedělá. Místo toho notifikace s Show in Finder a Open.</p><div class="chips"><span class="chip p1">P1</span><span class="chip">S</span></div></div>
         <div class="idea"><h3>Průběh přímo na ikoně souboru</h3><p><code>NSProgress</code> publikovaný pro soubor ve Stažených: Finder sám kreslí průhlednou ikonu s pruhem jako u Safari. Zrušit jde z Finderu.</p><div class="chips"><span class="chip p1">P1</span><span class="chip">Foundation</span><span class="chip">macOS 13</span></div></div>
-        <div class="idea"><h3>Stažené poskočí v Docku</h3><p>Distribuovaná notifikace <code>com.apple.DownloadFileFinished</code> jako u prohlížečů. <b>Nedokumentované, best effort</b>, a soubory jsou v podsložce Downloads/Bridgey, takže stack nemusí poskočit.</p><div class="chips"><span class="chip p3">P3</span><span class="chip">ověřit</span></div></div>
+        <div class="idea"><h3>Stažené poskočí v Docku</h3><p>Distribuovaná notifikace <code>com.apple.DownloadFileFinished</code> jako u prohlížečů. <b>Nedokumentované, best effort</b>, a soubory jsou v podsložce Downloads/Telun, takže stack nemusí poskočit.</p><div class="chips"><span class="chip p3">P3</span><span class="chip">ověřit</span></div></div>
         <div class="idea"><h3>Karanténa a „Where from“</h3><p><b>Karanténa je bezpečnostní oprava</b>: dnes přijatá <code>.app</code> nebo <code>.command</code> obejde Gatekeeper. Plus <code>kMDItemWhereFroms</code> = „Galaxy S23 via Telun“ (jméno zařízení ale cestuje s kopiemi souboru). Finder štítky vyřazeny, patří uživateli.</p><div class="chips"><span class="chip p1">P1</span><span class="chip no">security</span></div></div>
-        <div class="idea"><h3>Notifikace s „Show in Finder“</h3><p>Akce Show in Finder a Open, náhled fotky jen při povolených náhledech. Protokol posílá každý soubor zvlášť, takže „3 files“ vyžaduje heuristiku nebo změnu protokolu. Text „Downloads › Bridgey“, ne „Downloads“.</p><div class="chips"><span class="chip p1">P1</span><span class="chip">UserNotifications</span></div></div>
+        <div class="idea"><h3>Notifikace s „Show in Finder“</h3><p>Akce Show in Finder a Open, náhled fotky jen při povolených náhledech. Protokol posílá každý soubor zvlášť, takže „3 files“ vyžaduje heuristiku nebo změnu protokolu. Text „Downloads › Telun“, ne „Downloads“.</p><div class="chips"><span class="chip p1">P1</span><span class="chip">UserNotifications</span></div></div>
         <div class="idea"><h3>Odkazy z telefonu</h3><p>Handoff od Applu (<code>NSUserActivity</code>) funguje jen mezi zařízeními Apple. Místo toho notifikace „Link from Galaxy S23“ s akcí Open, která otevře výchozí prohlížeč.</p><div class="chips"><span class="chip p2">P2</span><span class="chip">existuje v panelu</span></div></div>
       </div>
     </div>
@@ -434,7 +434,7 @@ td.m { font-family: var(--mono); font-size: 12.5px; white-space: nowrap; }
         <tr><td>Pixel 8 přes Bluetooth jako cíl pro soubory</td><td>Soubory jdou jen přes TCP. Zařízení jen přes BLE je neaktivní s důvodem.</td></tr>
         <tr><td>Předvybrané zařízení + Send</td><td>Klik na zařízení = poslat, nic předvybraného. Odeslat na špatné zařízení je kritická chyba.</td></tr>
         <tr><td>Universal Clipboard</td><td>Odporuje MD-5 a omezením Androidu. Zůstává výslovné poslání, nově odmítat citlivé položky.</td></tr>
-        <tr><td>„Received 3 items in Downloads“</td><td>Soubory jsou v Downloads › Bridgey a protokol dávky nezná.</td></tr>
+        <tr><td>„Received 3 items in Downloads“</td><td>Soubory jsou v Downloads › Telun a protokol dávky nezná.</td></tr>
         <tr><td>Karanténa jako kosmetika</td><td>Je to bezpečnostní oprava: dnes přijatá aplikace obejde Gatekeeper.</td></tr>
         <tr><td>Widget s odkazem a úložištěm</td><td>Bez obou: soukromí a zastaralá data. Jen baterie s časem aktualizace.</td></tr>
         <tr><td>Drop na ikonu v menu baru jako P1</td><td>Drahý a nespolehlivý (notch ikonu schová). Nahradit dropem do panelu, ikonu až ve Fázi 3.</td></tr>

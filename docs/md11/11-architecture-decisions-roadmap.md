@@ -6,8 +6,8 @@ re-checked today:
 - macOS: `swift test` **482 / 482** passed (run today, in a copy without `my-doc/`).
 - Android: `testDebugUnitTest` **515 / 515** passed today, after the routing fix below.
 - Android `lintDebug` locally reports 18 errors, all in files MD-11 does not touch
-  (`BridgeyNotificationListenerService.kt` NewApi, `strings.xml` MissingTranslation,
-  `BridgeyInputMethodService.kt`, `WebHandoffPocService.kt`).
+  (`TelunNotificationListenerService.kt` NewApi, `strings.xml` MissingTranslation,
+  `TelunInputMethodService.kt`, `WebHandoffPocService.kt`).
   **[N]** Why this differs from the CI run on `a568282` has not been checked.
 
 Product principles kept as constraints:
@@ -64,7 +64,7 @@ Product principles kept as constraints:
 | E2 | Diagnostics first, automatic recovery only from measured findings | user direction; 08 (decision outcomes are not measurable today) |
 | E3 | The Health Engine is local and deterministic; learning may only **order** allowed safe actions; AI is not in the decision loop | 07 §3; POC-1 / POC-2 design |
 | E4 | No adaptive behaviour in production before real, attributed experiences exist | POC-2 limits (C) |
-| E5 | Extend `BridgeyDiagnostics` / `LinkOutageTracker`; no parallel logging framework | 10 §3 |
+| E5 | Extend `TelunDiagnostics` / `LinkOutageTracker`; no parallel logging framework | 10 §3 |
 | E6 | Any cloud is optional and needs our own relay (no FCM on macOS) and a new per-pair key → protocol change | 06 §1 |
 | E7 | Never fail over to the cloud on SUSPECT; return only after RECOVERED_VERIFIED | 06 §4, POC-1 states |
 | E8 | Google identity never replaces or bypasses the pinned key | 04 §C–E |

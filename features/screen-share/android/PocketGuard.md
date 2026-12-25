@@ -26,7 +26,7 @@ setting store (Pocket Mode preferences are this feature's own policy).
 - Auto-detection uses a debounced proximity state machine. **Platform limitation:** on the Galaxy S23
   Ultra (One UI) real near/far transitions are never delivered to third-party listeners; manual
   Pocket Mode is the reliable path.
-- The guard never outlives the stream it guards (`BridgeyApplication` disengages it).
+- The guard never outlives the stream it guards (`TelunApplication` disengages it).
 
 ## Related
 `ScreenCaptureManager.kt` · `ScreenCaptureService.kt`

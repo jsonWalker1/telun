@@ -120,7 +120,7 @@ actions) are handed to their views directly as their own objects, not through `p
 - **QR:** secrets and payloads. Only the phase and the code shown to the user are in the model.
 - **BLE internals:** raw `PeerReachability`, `LinkCapabilities` maps, GATT state, admission,
   `PeerDelivery` routing.
-- **Settings:** user settings stay in `BridgeySettings`. They are an input to the projector where they
+- **Settings:** user settings stay in `TelunSettings`. They are an input to the projector where they
   change availability.
 - **Diagnostics and logs.**
 - **Local UI state:** card selection, open dialogs.
@@ -147,7 +147,7 @@ actions) are handed to their views directly as their own objects, not through `p
 Step 4 ends with an `rg` check: no `pairing.` left in UI files, except where the store is built.
 
 Status 2026-11-18: steps 1–4 done (`ccc4bd1`, `6fc6281`, `fe8fdcd`, step 4). The `rg` check leaves
-`pairing.` only where the store, the actions and the feature objects are built (`BridgeyApp` on
+`pairing.` only where the store, the actions and the feature objects are built (`TelunApp` on
 both platforms) and in the QR exception (`QrPairingWindow.swift`, `QrPairingScreen.kt` and the
 QR state the Android root reads). Feature objects reach the views as `FeatureSurfaces`.
 

@@ -1,4 +1,4 @@
-package dev.bridgey.android
+package dev.telun.android
 
 import org.junit.Assert.assertEquals
 import org.junit.Test
@@ -25,7 +25,7 @@ class RecentFilesTest {
     @Test fun roundTripsAndDropsAnythingButContentUris() {
         val list = listOf(file(1), file(2))
         assertEquals(list, RecentFiles.decode(RecentFiles.encode(list)))
-        val hostile = RecentFiles.encode(listOf(file(3).copy(uri = "file:///data/data/dev.bridgey.android/shared_prefs/x.xml")))
+        val hostile = RecentFiles.encode(listOf(file(3).copy(uri = "file:///data/data/dev.telun.android/shared_prefs/x.xml")))
         assertEquals(emptyList<RecentFile>(), RecentFiles.decode(hostile))
         assertEquals(emptyList<RecentFile>(), RecentFiles.decode("not json"))
     }

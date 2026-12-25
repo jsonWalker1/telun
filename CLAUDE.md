@@ -1,8 +1,8 @@
-# Bridgey — Claude Code project instructions
+# Telun — Claude Code project instructions
 
 ## AI Development Team
 
-Claude Code is the **technical lead** for Bridgey — an open-source,
+Claude Code is the **technical lead** for Telun — an open-source,
 local-first bridge between Android and macOS.
 
 Available specialist agents (project-local, `.claude/agents/`):
@@ -106,7 +106,7 @@ This is a small, useful engineering team — not an autonomous swarm. There
 is no fixed number of agents (the six-agent cap was lifted on 2026-12-13 at
 the user's request): add one when the user asks for it, give it a narrow role
 in `.claude/agents/` and list it here. (security-reviewer was added deliberately on 2026-10-23,
-at the user's request, because of Bridgey's custom crypto, BLE transport
+at the user's request, because of Telun's custom crypto, BLE transport
 and input-capture surface; marketing-specialist on 2026-11-22, at the
 user's request, for Telun's launch and promotion; brand-designer on
 2026-12-13, at the user's request, for brand and landing pages;
@@ -169,7 +169,7 @@ conflated in its answer (see `benchmarks/` history in the `localAI`
 project for a concrete case of this).
 
 Do not rework `tools/lai.py` / `tools/lai_pipe.py` or the model profiles
-as part of unrelated Bridgey work unless explicitly requested.
+as part of unrelated Telun work unless explicitly requested.
 
 ### Workflow: searching and reading code
 

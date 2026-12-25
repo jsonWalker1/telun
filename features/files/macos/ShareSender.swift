@@ -7,7 +7,7 @@ import Security
 /// extension's identifier, signed by the same team as this app. Unsigned/ad-hoc builds have no team,
 /// so the path is closed there.
 enum ShareSender {
-    static let extensionIdentifier = "dev.bridgey.mac.share"
+    static let extensionIdentifier = "dev.telun.mac.share"
     /// One share brings at most this many files (the extension's own activation limit).
     static let maximumFiles = 20
 

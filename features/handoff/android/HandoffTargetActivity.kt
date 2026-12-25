@@ -1,4 +1,4 @@
-package dev.bridgey.android
+package dev.telun.android
 
 import android.app.Activity
 import android.app.AlertDialog
@@ -24,7 +24,7 @@ class HandoffTargetActivity : Activity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        val pairing = (application as BridgeyApplication).pairing
+        val pairing = (application as TelunApplication).pairing
         val isBook = intent.getStringExtra(EXTRA_TYPE) == TYPE_BOOK
         val feature = if (isBook) FeatureApplicability.Feature.BOOKS_HANDOFF else FeatureApplicability.Feature.WEB_HANDOFF
         val macs = pairing.targets(feature)
@@ -54,12 +54,12 @@ class HandoffTargetActivity : Activity() {
     }
 
     companion object {
-        private const val EXTRA_TYPE = "dev.bridgey.android.extra.HANDOFF_TYPE"
-        private const val EXTRA_VALUE = "dev.bridgey.android.extra.HANDOFF_VALUE"
-        private const val EXTRA_KIND = "dev.bridgey.android.extra.HANDOFF_KIND"
-        private const val EXTRA_HAS_POSITION = "dev.bridgey.android.extra.HANDOFF_HAS_POSITION"
-        private const val EXTRA_HAS_QUOTE = "dev.bridgey.android.extra.HANDOFF_HAS_QUOTE"
-        private const val EXTRA_ORIGIN = "dev.bridgey.android.extra.HANDOFF_ORIGIN"
+        private const val EXTRA_TYPE = "dev.telun.android.extra.HANDOFF_TYPE"
+        private const val EXTRA_VALUE = "dev.telun.android.extra.HANDOFF_VALUE"
+        private const val EXTRA_KIND = "dev.telun.android.extra.HANDOFF_KIND"
+        private const val EXTRA_HAS_POSITION = "dev.telun.android.extra.HANDOFF_HAS_POSITION"
+        private const val EXTRA_HAS_QUOTE = "dev.telun.android.extra.HANDOFF_HAS_QUOTE"
+        private const val EXTRA_ORIGIN = "dev.telun.android.extra.HANDOFF_ORIGIN"
         private const val TYPE_WEB = "web"
         private const val TYPE_BOOK = "book"
 

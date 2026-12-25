@@ -8,8 +8,8 @@ Jen ke čtení, 2026-10-12, základ `a568282`.
   `refreshState()`. Smyčka skončí přes `break` a `ServerSocket` zůstane otevřený v `server`.
 - `acceptJob` (rodičovská korutina) doběhne, ale nikdy se nevynuluje. `start()` kontroluje
   `acceptJob != null` (ne `isActive`), takže se listener nikdy znovu nespustí.
-- Jediná obnova: uživatel Bridgey vypne a zapne (`disableBridgey` → `pause()` vynuluje,
-  `enableBridgey` → `start()`), nebo restart procesu. `start()` se volá jen z `enableBridgey()`.
+- Jediná obnova: uživatel Telun vypne a zapne (`disableTelun` → `pause()` vynuluje,
+  `enableTelun` → `start()`), nebo restart procesu. `start()` se volá jen z `enableTelun()`.
 - Aplikace běží dál bez listeneru a NSD dál inzeruje port 42458.
   - Fatální je to jen tehdy, když má telefon vyšší deviceId (vytáčí jen nižší id).
   - Současný S23 má nižší id než oba Macy.
@@ -27,7 +27,7 @@ Jen ke čtení, 2026-10-12, základ `a568282`.
 - Odchozí spojení dál fungují, příchozí ne; Bonjour dál inzeruje 42458.
 - Více listenerů:
   - v jednom procesu ne;
-  - **mezi procesy ano**: dev build vedle `/Applications/Bridgey.app` nemůže obsadit 42458
+  - **mezi procesy ano**: dev build vedle `/Applications/Telun.app` nemůže obsadit 42458
     (pravděpodobně `EADDRINUSE`, odvozeno). Jen se to zaloguje a oba inzerují.
   - Žádné testy.
 - **Další krok:** při `.failed` listener zrušit a s backoffem vytvořit znovu; „port obsazen“ (druhá

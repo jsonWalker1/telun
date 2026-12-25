@@ -1,4 +1,4 @@
-package dev.bridgey.android
+package dev.telun.android
 
 import android.media.session.PlaybackState
 import org.junit.Assert.assertEquals

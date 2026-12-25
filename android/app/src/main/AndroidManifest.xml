@@ -11,19 +11,19 @@
          logged ("could not register network callback"), and that recovery path silently never runs. -->
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
     <uses-permission android:name="android.permission.CHANGE_WIFI_MULTICAST_STATE" />
-    <!-- BRIDGEY VIDEO REGRESSION WAKELOCK EXPERIMENT (2026-09-24): lets ScreenCaptureManager hold a
+    <!-- TELUN VIDEO REGRESSION WAKELOCK EXPERIMENT (2026-09-24): lets ScreenCaptureManager hold a
          SCREEN_DIM_WAKE_LOCK for the duration of an active Screen Share session, testing the
          hypothesis that the phone's screen timing out/locking during an idle session destabilizes
          the pairing TCP connection. Normal (non-dangerous) permission, no runtime prompt. -->
     <uses-permission android:name="android.permission.WAKE_LOCK" />
     <!-- Ask (once, after pairing) to be exempt from battery optimization: otherwise Samsung's
-         Freecess can freeze Bridgey in the background and the Mac connection drops repeatedly. -->
+         Freecess can freeze Telun in the background and the Mac connection drops repeatedly. -->
     <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />
-    <!-- BRIDGEY KVM KEYBOARD V1 (switch shortcut): lets KvmKeyboardSwitcher write
+    <!-- TELUN KVM KEYBOARD V1 (switch shortcut): lets KvmKeyboardSwitcher write
          Settings.Secure.DEFAULT_INPUT_METHOD directly (the same mechanism `adb shell ime set` uses) so
          the Mac's Command+K shortcut can toggle the active keyboard with no manual Settings trip. A
          signature/system permission - not grantable through the normal install flow or app Settings
-         UI - the user grants it once via `adb shell pm grant dev.bridgey.android
+         UI - the user grants it once via `adb shell pm grant dev.telun.android
          android.permission.WRITE_SECURE_SETTINGS`. Without it granted, KvmKeyboardSwitcher falls back
          to the standard system keyboard picker (one tap) instead of failing silently. -->
     <uses-permission android:name="android.permission.WRITE_SECURE_SETTINGS"
@@ -70,7 +70,7 @@
     <!-- Media Continuity resolves a human-readable app name (e.g. "YouTube", "Spotify") for
          whatever app owns the current MediaSession, so it can show that instead of a raw package
          name. Package visibility restrictions (API 30+) would otherwise silently fail that lookup
-         for any third-party app Bridgey doesn't already have visibility into. This intentionally
+         for any third-party app Telun doesn't already have visibility into. This intentionally
          targets "any launchable app" rather than naming specific media apps. -->
     <queries>
         <intent>
@@ -80,13 +80,13 @@
     </queries>
 
     <application
-        android:name=".BridgeyApplication"
+        android:name=".TelunApplication"
         android:allowBackup="false"
         android:icon="@mipmap/ic_launcher"
         android:label="@string/app_name"
         android:roundIcon="@mipmap/ic_launcher_round"
         android:supportsRtl="true"
-        android:theme="@style/Theme.Bridgey">
+        android:theme="@style/Theme.Telun">
         <provider
             android:name="androidx.core.content.FileProvider"
             android:authorities="${applicationId}.fileprovider"
@@ -126,22 +126,22 @@
             android:name=".SendToMacActivity"
             android:excludeFromRecents="true"
             android:exported="false"
-            android:taskAffinity="dev.bridgey.android.clipboard_action"
-            android:theme="@style/Theme.Bridgey.Transparent" />
+            android:taskAffinity="dev.telun.android.clipboard_action"
+            android:theme="@style/Theme.Telun.Transparent" />
         <!-- The camera ring's "Send Files": the system picker, then the files go to that Mac. -->
         <activity
             android:name=".PickAndSendActivity"
             android:excludeFromRecents="true"
             android:exported="false"
             android:noHistory="false"
-            android:taskAffinity="dev.bridgey.android.clipboard_action"
-            android:theme="@style/Theme.Bridgey.Transparent" />
+            android:taskAffinity="dev.telun.android.clipboard_action"
+            android:theme="@style/Theme.Telun.Transparent" />
         <activity
             android:name=".WebcamActivity"
             android:exported="false"
             android:excludeFromRecents="true"
             android:screenOrientation="sensorLandscape"
-            android:theme="@style/Theme.Bridgey" />
+            android:theme="@style/Theme.Telun" />
         <service
             android:name=".WebcamService"
             android:exported="false"
@@ -151,15 +151,15 @@
             android:name=".ReceivedActivity"
             android:exported="false"
             android:label="Received"
-            android:theme="@style/Theme.Bridgey" />
+            android:theme="@style/Theme.Telun" />
         <activity
             android:name=".SendTextToMacActivity"
             android:excludeFromRecents="true"
             android:exported="true"
             android:label="@string/send_text_to_mac_label"
             android:noHistory="true"
-            android:taskAffinity="dev.bridgey.android.clipboard_action"
-            android:theme="@style/Theme.Bridgey.Transparent">
+            android:taskAffinity="dev.telun.android.clipboard_action"
+            android:theme="@style/Theme.Telun.Transparent">
             <intent-filter>
                 <action android:name="android.intent.action.PROCESS_TEXT" />
                 <category android:name="android.intent.category.DEFAULT" />
@@ -174,8 +174,8 @@
             android:excludeFromRecents="true"
             android:exported="false"
             android:noHistory="true"
-            android:taskAffinity="dev.bridgey.android.web_handoff"
-            android:theme="@style/Theme.Bridgey.Transparent" />
+            android:taskAffinity="dev.telun.android.web_handoff"
+            android:theme="@style/Theme.Telun.Transparent" />
         <activity
             android:name=".WebHandoffShareActivity"
             android:excludeFromRecents="true"
@@ -183,8 +183,8 @@
             android:icon="@mipmap/ic_launcher"
             android:label="@string/web_handoff_share_label"
             android:noHistory="true"
-            android:taskAffinity="dev.bridgey.android.web_handoff"
-            android:theme="@style/Theme.Bridgey.Transparent">
+            android:taskAffinity="dev.telun.android.web_handoff"
+            android:theme="@style/Theme.Telun.Transparent">
             <intent-filter>
                 <action android:name="android.intent.action.SEND" />
                 <category android:name="android.intent.category.DEFAULT" />
@@ -197,8 +197,8 @@
             android:excludeFromRecents="true"
             android:exported="false"
             android:noHistory="true"
-            android:taskAffinity="dev.bridgey.android.clipboard_action"
-            android:theme="@style/Theme.Bridgey.Transparent" />
+            android:taskAffinity="dev.telun.android.clipboard_action"
+            android:theme="@style/Theme.Telun.Transparent" />
         <activity
             android:name=".OpenReceivedFileActivity"
             android:excludeFromRecents="true"
@@ -208,7 +208,7 @@
         <activity android:name=".ConfirmCallActivity" android:exported="false"
             android:excludeFromRecents="true" android:noHistory="true" android:taskAffinity="" />
         <service
-            android:name=".BridgeyConnectionService"
+            android:name=".TelunConnectionService"
             android:exported="false"
             android:foregroundServiceType="connectedDevice" />
         <service
@@ -221,18 +221,18 @@
             </intent-filter>
         </receiver>
         <service android:name=".ClipboardTileService" android:exported="true"
-            android:label="Send to Mac" android:icon="@drawable/ic_bridgey_notification"
+            android:label="Send to Mac" android:icon="@drawable/ic_telun_notification"
             android:permission="android.permission.BIND_QUICK_SETTINGS_TILE">
             <intent-filter><action android:name="android.service.quicksettings.action.QS_TILE" /></intent-filter>
         </service>
         <!-- BOOKS HANDOFF ALPHA: "Continue reading on Mac" tile. -->
         <service android:name=".BooksHandoffTileService" android:exported="true"
-            android:label="@string/books_handoff_tile_label" android:icon="@drawable/ic_bridgey_notification"
+            android:label="@string/books_handoff_tile_label" android:icon="@drawable/ic_telun_notification"
             android:permission="android.permission.BIND_QUICK_SETTINGS_TILE">
             <intent-filter><action android:name="android.service.quicksettings.action.QS_TILE" /></intent-filter>
         </service>
         <service
-            android:name=".BridgeyNotificationListenerService"
+            android:name=".TelunNotificationListenerService"
             android:exported="false"
             android:label="@string/notification_forwarding_label"
             android:permission="android.permission.BIND_NOTIFICATION_LISTENER_SERVICE">
@@ -240,7 +240,7 @@
                 <action android:name="android.service.notification.NotificationListenerService" />
             </intent-filter>
         </service>
-        <!-- BRIDGEY WEB HANDOFF POC (experimental, not production) - see WebHandoffPocService.kt.
+        <!-- TELUN WEB HANDOFF POC (experimental, not production) - see WebHandoffPocService.kt.
              Separate opt-in accessibility service limited to browser packages. -->
         <service
             android:name=".WebHandoffPocService"
@@ -254,12 +254,12 @@
                 android:name="android.accessibilityservice"
                 android:resource="@xml/web_handoff_poc_service_config" />
         </service>
-        <!-- Part 3 KVM POC input-injection layer - see BridgeyAccessibilityService's doc comment.
+        <!-- Part 3 KVM POC input-injection layer - see TelunAccessibilityService's doc comment.
              Requires explicit, revocable user enablement under Settings > Accessibility; only ever
              dispatches gestures, never inspects window/content (see canRetrieveWindowContent below
              and the config's minimal eventTypes). -->
         <service
-            android:name=".BridgeyAccessibilityService"
+            android:name=".TelunAccessibilityService"
             android:exported="false"
             android:label="@string/kvm_accessibility_service_label"
             android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE">
@@ -274,7 +274,7 @@
              switch to this keyboard under Settings > System > Languages & input > Manage keyboards -
              the same standard mechanism any third-party keyboard app uses. -->
         <service
-            android:name=".BridgeyInputMethodService"
+            android:name=".TelunInputMethodService"
             android:exported="false"
             android:label="@string/kvm_input_method_label"
             android:permission="android.permission.BIND_INPUT_METHOD">

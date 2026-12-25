@@ -18,7 +18,7 @@ public enum NetworkTlsFactsError: Error, Equatable {
 /// Reads what the core needs from an established connection. Every doubt is a typed error: the caller closes the connection and never sends application data.
 @available(macOS 15.0, *)
 public enum NetworkTlsFacts {
-    public static let exporterLabel = "EXPORTER-telun-auth-v1"   // 32 bytes, no context (macOS returns nil for an empty context)
+    public static let exporterLabel = "EXPORTER-bridgey-auth-v1"   // 32 bytes, no context (macOS returns nil for an empty context)
 
     static func negotiatedVersion(of connection: NWConnection) -> UInt16? {
         guard let meta = connection.metadata(definition: NWProtocolTLS.definition) as? NWProtocolTLS.Metadata else { return nil }

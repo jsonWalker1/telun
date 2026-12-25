@@ -2,7 +2,7 @@ import Foundation
 
 // PERSISTENT DIAGNOSTICS V1 (macOS)
 //
-// Append-only JSONL files in ~/Library/Application Support/Bridgey/Diagnostics, written on one
+// Append-only JSONL files in ~/Library/Application Support/Telun/Diagnostics, written on one
 // serial background queue: a caller never waits for the disk, more than `queueLimit` pending lines
 // are dropped (counted), and a write error is counted and never thrown. Two rotating channels:
 // `events` (every diagnostic event) and `incidents` (connectivity, session, network, power and
@@ -116,14 +116,14 @@ struct DiagnosticLogRead {
 final class DiagnosticLog {
     static var defaultDirectory: URL {
         FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
-            .appendingPathComponent("Bridgey/Diagnostics", isDirectory: true)
+            .appendingPathComponent("Telun/Diagnostics", isDirectory: true)
     }
 
     let config: DiagnosticLogConfig
     let directory: URL
     private let events: JsonlRing
     private let incidents: JsonlRing
-    private let queue = DispatchQueue(label: "dev.bridgey.diagnostics", qos: .utility)
+    private let queue = DispatchQueue(label: "dev.telun.diagnostics", qos: .utility)
     private let lock = NSLock()
     private var pending = 0
     private var dropped: Int64 = 0
@@ -214,7 +214,7 @@ final class DiagnosticLog {
         lock.lock()
         var status: [String: Any] = [
             "schema": 1,
-            "location": "~/Library/Application Support/Bridgey/Diagnostics",
+            "location": "~/Library/Application Support/Telun/Diagnostics",
             "limits": [
                 "eventFileBytes": config.eventFileBytes, "eventFiles": config.eventFiles,
                 "incidentFileBytes": config.incidentFileBytes, "incidentFiles": config.incidentFiles,

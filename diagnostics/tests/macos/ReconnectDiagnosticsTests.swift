@@ -1,5 +1,5 @@
 import XCTest
-@testable import BridgeyMac
+@testable import TelunMac
 
 final class ReconnectDiagnosticsTests: XCTestCase {
     private let low = "25b15cab-0000-4000-8000-000000000000"

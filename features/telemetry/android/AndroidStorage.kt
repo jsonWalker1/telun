@@ -1,4 +1,4 @@
-package dev.bridgey.android
+package dev.telun.android
 
 import android.content.Context
 import android.os.Environment
@@ -20,6 +20,6 @@ fun currentAndroidStorageStatus(context: Context): LocalStorageStatus? = try {
     val availableBytes = stat.availableBlocksLong * stat.blockSizeLong
     normalizedStorageStatus(usedBytes = totalBytes - availableBytes, totalBytes = totalBytes)
 } catch (e: Exception) {
-    android.util.Log.w("Bridgey", "STORAGE read failed: ${e.message}")
+    android.util.Log.w("Telun", "STORAGE read failed: ${e.message}")
     null
 }

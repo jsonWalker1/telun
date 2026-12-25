@@ -1,5 +1,5 @@
 import XCTest
-@testable import BridgeyMac
+@testable import TelunMac
 
 final class PhoneURLHandlerTests: XCTestCase {
     func testExtractsValidatedNumberFromTelURL() {
@@ -9,7 +9,7 @@ final class PhoneURLHandlerTests: XCTestCase {
     }
 
     func testRejectsNonPhoneAndDialCommands() {
-        XCTAssertNil(phoneNumberFromTelURL("https://bridgey.dev"))
+        XCTAssertNil(phoneNumberFromTelURL("https://telun.dev"))
         XCTAssertNil(phoneNumberFromTelURL("tel:*100%23"))
         XCTAssertNil(phoneNumberFromTelURL("tel:+1-555-CALL-NOW"))
     }

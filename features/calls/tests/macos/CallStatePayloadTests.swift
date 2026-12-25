@@ -1,5 +1,5 @@
 import XCTest
-@testable import BridgeyMac
+@testable import TelunMac
 
 final class CallStatePayloadTests: XCTestCase {
     private func call(version: Int = 1, id: String = UUID().uuidString, state: String = "ringing",

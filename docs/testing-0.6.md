@@ -1,4 +1,4 @@
-# Bridgey 0.6 complete acceptance test
+# Telun 0.6 complete acceptance test
 
 Test both clients from the same 0.6 release candidate. This is one complete
 feature candidate, not a sequence of partial alpha builds. A stable 0.6.0 tag
@@ -12,7 +12,7 @@ should follow device acceptance, not precede it.
 3. On Mac, Settings → Features: enable **Media controls**, then Media: choose
    **Music** or **Spotify**. Open that player and accept its macOS Automation
    prompt. Media is off by default and does not request Accessibility access.
-4. On Android, expand Quick Settings, edit tiles, and add **Bridgey clipboard**.
+4. On Android, expand Quick Settings, edit tiles, and add **Telun clipboard**.
 5. On Mac, Settings → Keyboard shortcuts: keep the default Control+Option+C
    (clipboard) and Control+Option+P (call), or choose different letter keys.
    Assign Link/Ping if wanted. The optional Shift modifier applies to all four.
@@ -33,7 +33,7 @@ should follow device acceptance, not precede it.
 | Send another URL before dismissing the first | It is explicitly declined, not silently substituted |
 | Ping both ways | A short presence alert and acknowledgement, independent of Find Device |
 | MacBook on battery / connect charger | Android shows Mac percentage/charging. Desktop Macs without a battery show no invented percentage |
-| Quick Settings tile | Clipboard is sent through the short foreground capture activity required by Android privacy rules; an unavailable connection opens Bridgey instead |
+| Quick Settings tile | Clipboard is sent through the short foreground capture activity required by Android privacy rules; an unavailable connection opens Telun instead |
 | Change shortcuts / assign duplicate / restart | Only the assigned action runs; duplicates/conflicts are reported; selections persist |
 
 ## Policy, lifecycle and regression
@@ -44,7 +44,7 @@ should follow device acceptance, not precede it.
 - Disable media while a command is pending; disconnect while sending a link.
   Stale replies must not revive old state after reconnect.
 - Restart each application, toggle Wi-Fi, lock/unlock Android, background the
-  app, and use Turn off Bridgey. Check reconnect and tile state.
+  app, and use Turn off Telun. Check reconnect and tile state.
 - With file-transfer history present, open the Mac menu while connected, then
   disconnect/reconnect the phone several times and reopen the menu between
   transitions. The panel must shrink/grow with its contents, stay directly

@@ -31,7 +31,7 @@ enum PeerText {
         return cleaned.isEmpty ? unknownDevice : cleaned
     }
 
-    /// The UTF-8 length of a received file name: NAME_MAX (255 bytes) minus ".bridgey-part" and
+    /// The UTF-8 length of a received file name: NAME_MAX (255 bytes) minus ".telun-part" and
     /// the " 10000" a duplicate may get.
     static let fileNameByteLimit = 230
 
@@ -104,11 +104,11 @@ enum ReceivedFileMetadata {
 struct ReceivedFilesBatch: Equatable {
     static let window: TimeInterval = 10
     /// One file that may be opened from the notification.
-    static let openableCategory = "bridgey.files.received.one"
+    static let openableCategory = "telun.files.received.one"
     /// A batch, or one file that runs code: Show in Finder only.
-    static let revealCategory = "bridgey.files.received.many"
-    static let showAction = "bridgey.files.show"
-    static let openAction = "bridgey.files.open"
+    static let revealCategory = "telun.files.received.many"
+    static let showAction = "telun.files.show"
+    static let openAction = "telun.files.open"
     static let userInfoKey = "receivedFiles"
 
     /// A received file pinned to its inode, so a stale notification never opens a later file that
@@ -143,7 +143,7 @@ struct ReceivedFilesBatch: Equatable {
     /// The batch this file joins: the current one while it is fresh and from the same device,
     /// otherwise a new one.
     static func adding(_ file: File, deviceID: String, at now: TimeInterval, to current: ReceivedFilesBatch?,
-                       identifier: () -> String = { "bridgey.received.\(UUID().uuidString)" }) -> ReceivedFilesBatch {
+                       identifier: () -> String = { "telun.received.\(UUID().uuidString)" }) -> ReceivedFilesBatch {
         if var batch = current, batch.deviceID == deviceID, now - batch.lastAt <= window, now >= batch.lastAt {
             batch.files.append(file)
             batch.lastAt = now

@@ -1,5 +1,5 @@
 import XCTest
-@testable import BridgeyMac
+@testable import TelunMac
 
 /// BLE CONTROL PLANE: one validation for notifications.post / .remove over TCP and BLE.
 final class NotificationBleTests: XCTestCase {

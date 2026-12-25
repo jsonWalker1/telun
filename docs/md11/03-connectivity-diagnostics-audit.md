@@ -5,8 +5,8 @@ Read-only, 2026-10-12, base `a568282`. Basis for Diagnostics V1 (see `POC_LOG.md
 ## A. What existed
 1. **System log** (logcat / `NSLog`): detailed but free text (exception classes like
    `SocketTimeoutException`, `EHOSTUNREACH`); `NSLog` is `<private>` in the unified log on the work Mac.
-2. **`BridgeyDiagnostics`** (`diagnostics/android/BridgeyDiagnostics.kt`,
-   `diagnostics/macos/BridgeyDiagnostics.swift`): 200-event in-memory ring buffer of
+2. **`TelunDiagnostics`** (`diagnostics/android/TelunDiagnostics.kt`,
+   `diagnostics/macos/TelunDiagnostics.swift`): 200-event in-memory ring buffer of
    category/event/outcome; manual export (Android settings, macOS "Export Diagnostics…"); no peer
    id, reason or duration; lost on restart.
 3. Everything else (last communication, attempts, phase) only as in-memory variables.

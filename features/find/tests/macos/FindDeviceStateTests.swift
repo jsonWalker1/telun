@@ -1,5 +1,5 @@
 import XCTest
-@testable import BridgeyMac
+@testable import TelunMac
 
 /// MD-3 Find Device isolation: ringing state per device, on both sides of the request.
 final class FindDeviceStateTests: XCTestCase {

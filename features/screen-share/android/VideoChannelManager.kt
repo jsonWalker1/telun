@@ -1,4 +1,4 @@
-package dev.bridgey.android
+package dev.telun.android
 
 import java.net.ServerSocket
 import java.util.UUID
@@ -129,7 +129,7 @@ internal class VideoChannelManager(
             "$purpose.accept",
             JSONObject().put("version", 1).put("channelId", channelId).put("port", port),
         )
-        Thread({ acceptIncoming(isVideo, server, security) }, "bridgey-$purpose-accept").apply { isDaemon = true; start() }
+        Thread({ acceptIncoming(isVideo, server, security) }, "telun-$purpose-accept").apply { isDaemon = true; start() }
     }
 
     private fun acceptIncoming(isVideo: Boolean, server: ServerSocket, security: ChannelSecurityContext) {
@@ -180,7 +180,7 @@ internal class VideoChannelManager(
         } else {
             inputState = ChannelLifecycle.transition(inputState, ChannelEvent.ACCEPT_RECEIVED)
         }
-        Thread({ connectOutgoing(isVideo, host, port, security) }, "bridgey-$purpose-connect").apply { isDaemon = true; start() }
+        Thread({ connectOutgoing(isVideo, host, port, security) }, "telun-$purpose-connect").apply { isDaemon = true; start() }
     }
 
     private fun connectOutgoing(isVideo: Boolean, host: String, port: Int, security: ChannelSecurityContext) {
@@ -256,7 +256,7 @@ internal class VideoChannelManager(
         inputDirection = null
     }
 
-    /** Hard invariant (Decision 10): called whenever the MAIN Bridgey session resets, regardless of
+    /** Hard invariant (Decision 10): called whenever the MAIN Telun session resets, regardless of
      * either channel's current state. Immediate, unconditional. */
     fun reset() {
         videoState = ChannelLifecycle.transition(videoState, ChannelEvent.SESSION_RESET)

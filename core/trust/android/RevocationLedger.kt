@@ -1,11 +1,11 @@
-package dev.bridgey.android
+package dev.telun.android
 
 import android.content.SharedPreferences
 
 /**
  * N4: a durable record that a Forget has begun and is not yet verified complete.
  *
- * Forget spans files that cannot change together (the pin in `bridgey.trust`, the per-device grants in `bridgey.settings`). The entry is written (commit) before anything is
+ * Forget spans files that cannot change together (the pin in `telun.trust`, the per-device grants in `telun.settings`). The entry is written (commit) before anything is
  * deleted and is removed only after every store was re-read and found clean. While it exists the device counts as untrusted everywhere that asks [AndroidTrustRegistry], so a
  * crash between two deletions can never restore the pin or its grants: the next start finishes the job ([DeviceForget.resumePending]).
  *

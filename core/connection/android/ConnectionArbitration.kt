@@ -1,4 +1,4 @@
-package dev.bridgey.android
+package dev.telun.android
 
 /**
  * THE ONE RULE that decides between two connections to the same device (twin of ConnectionArbitration.swift). PeerSessionManager.identify and TlsConnectionRegistry both

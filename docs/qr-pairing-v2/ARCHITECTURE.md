@@ -25,11 +25,11 @@ New constraints from the TLS plan:
 
 ## 2. What the QR contains
 
-Proposed payload (version 2). Version 1 is `bridgey://pair?v=1&p=&s=&m=&f=` (VERIFIED,
+Proposed payload (version 2). Version 1 is `telun://pair?v=1&p=&s=&m=&f=` (VERIFIED,
 `QrPairingV1.swift:29`).
 
 ```
-bridgey://pair?v=2&p=<pid>&s=<ps>&m=<mid>&f=<fp>
+telun://pair?v=2&p=<pid>&s=<ps>&m=<mid>&f=<fp>
 ```
 
 | Key | Content | Size | Public or secret | Purpose |
@@ -122,9 +122,9 @@ Consequences:
 
 | | Android | Mac |
 |---|---|---|
-| Identity key | AndroidKeyStore, alias `bridgey.identity.p256.v1`, SIGN and VERIFY, SHA-256, secp256r1 (`IdentityKey.kt:139`) | CryptoKit `SecureEnclave.P256.Signing.PrivateKey`, stored as the opaque blob `TSE1 ‖ SHA-256(blob) ‖ public key ‖ blob`, access after first unlock, this device only (`IdentityKey.swift:60`); software key as fallback |
+| Identity key | AndroidKeyStore, alias `telun.identity.p256.v1`, SIGN and VERIFY, SHA-256, secp256r1 (`IdentityKey.kt:139`) | CryptoKit `SecureEnclave.P256.Signing.PrivateKey`, stored as the opaque blob `TSE1 ‖ SHA-256(blob) ‖ public key ‖ blob`, access after first unlock, this device only (`IdentityKey.swift:60`); software key as fallback |
 | Certificate | the Keystore keeps a self-signed certificate for the alias (`store.getCertificate(alias)` is used, `IdentityKey.kt:95`) | none |
-| Trust Registry | SharedPreferences `bridgey.trust`, app-private, not encrypted | Keychain `dev.bridgey.mac.trust` / `trusted-devices-v1`, after first unlock, this device only |
+| Trust Registry | SharedPreferences `telun.trust`, app-private, not encrypted | Keychain `dev.telun.mac.trust` / `trusted-devices-v1`, after first unlock, this device only |
 
 ### 4.2 Proposed for TLS (variant A: the identity key is the TLS key)
 
@@ -197,12 +197,12 @@ Three ways to separate the pairing path from the normal path:
 
 ### 5.3 Finding the pairing listener
 
-The phone resolves the Mac by `mid` through discovery in v1 (`_bridgey._tcp`, TXT `id`), and the QR
+The phone resolves the Mac by `mid` through discovery in v1 (`_telun._tcp`, TXT `id`), and the QR
 holds no endpoint (DOCUMENTED, spec 3.1). For a separate port the phone needs the port. Options:
 
 | Option | Detail | Cost |
 |---|---|---|
-| (i) advertise a second service `_bridgey-pair._tcp` while the offer is live, TXT `id` = Mac deviceId | the phone browses for it, matches `id` with `mid` | whether Android NSD handles a second service type and the timing is UNKNOWN; the LAN sees that a pairing is running (the secret stays secret) |
+| (i) advertise a second service `_telun-pair._tcp` while the offer is live, TXT `id` = Mac deviceId | the phone browses for it, matches `id` with `mid` | whether Android NSD handles a second service type and the timing is UNKNOWN; the LAN sees that a pairing is running (the secret stays secret) |
 | (ii) add `&t=<port>` to the QR | an ephemeral port chosen when the offer starts | the QR grows by a few bytes; the port is a hint only, as the discovery host is in v1; a QR with a port conflicts with the v1 rule "no port in the QR", which is a v1 decision, not a security property |
 | (iii) fixed pairing port | one well-known port, open only during an offer | simplest; a scan of the port reveals an offer window; collision with another process possible |
 

@@ -12,7 +12,7 @@ synced yet, and hands each asset to Files — it never implements its own transf
 
 ## Ownership / non-responsibilities
 Owns: the MediaStore observer, the baseline, the **ledger** of synced assets
-(SharedPreferences `bridgey.photosync`, key `type:id:dateModified:size`) and the send loop.
+(SharedPreferences `telun.photosync`, key `type:id:dateModified:size`) and the send loop.
 Does **not** own the transfer (Files: `PairingCoordinator.sendSyncAsset` → `files.v1` with an
 `assetKey`), or importing into Photos on the Mac (`PhotosImport.swift`).
 

@@ -1,4 +1,4 @@
-package dev.bridgey.android
+package dev.telun.android
 
 import android.app.Activity
 import android.content.Intent
@@ -20,7 +20,7 @@ class WebHandoffShareActivity : Activity() {
             val service = WebHandoffPocService.current?.get()
             val sender = referrer?.takeIf { it.scheme == "android-app" }?.host
             val route = shareRoute(url != null, sender, runCatching { service?.browserOnScreen() }.getOrNull() == true)
-            android.util.Log.i("BridgeyWebHandoff", "SHARE route=$route sender=${sender ?: "?"} service=${service != null} url=${url != null}")
+            android.util.Log.i("TelunWebHandoff", "SHARE route=$route sender=${sender ?: "?"} service=${service != null} url=${url != null}")
             if (route == ShareRoute.BOOK) {
                 // A quote from a reader: add title/position when that reader is open and readable.
                 val reader = runCatching { service?.readerSource() }.getOrNull()
@@ -31,7 +31,7 @@ class WebHandoffShareActivity : Activity() {
                 ), origin = "share")
             } else {
                 val enriched = runCatching { service?.shareSource(url, text) }
-                    .onFailure { android.util.Log.w("BridgeyWebHandoff", "SHARE context failed: ${it.javaClass.simpleName}") }
+                    .onFailure { android.util.Log.w("TelunWebHandoff", "SHARE context failed: ${it.javaClass.simpleName}") }
                     .getOrNull()
                 WebHandoff.perform(this, enriched ?: url?.let { WebHandoffSource(it) }, origin = "share")
             }

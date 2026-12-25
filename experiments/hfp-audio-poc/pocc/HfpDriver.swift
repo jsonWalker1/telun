@@ -1,4 +1,4 @@
-// POC C driver (experiment only, not Bridgey): owns HFPilot's skywalk-hfp helper over its v3
+// POC C driver (experiment only, not Telun): owns HFPilot's skywalk-hfp helper over its v3
 // socket protocol and bridges call audio to this Mac's speaker and microphone.
 //   hfp-driver pair KEY_DB HELPER LOG          -> phone pairs with "HFPilot", writes KEY_DB.addr
 //   hfp-driver call KEY_DB HELPER LOG ADDRESS  -> connect, answer (a), hang up (h), quit (q)

@@ -1,10 +1,10 @@
-# Shared Bridgey knowledge
+# Shared Telun knowledge
 
 Stable facts every agent needs, plus the common quality standard. Read `INDEX.md` to choose files.
 
 **Purpose:** prevent the most expensive agent errors on this project:
 - treating a spec, plan or experiment as implemented;
-- recommending a generic solution that breaks a Bridgey invariant (peer model, separation of
+- recommending a generic solution that breaks a Telun invariant (peer model, separation of
   identity, trust and authorization, local-first);
 - confusing UI selection, preferred device and routing;
 - inconsistent severity and evidence across agents.

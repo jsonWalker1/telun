@@ -3,7 +3,7 @@
 **Feature:** handoff/web (Android) · **Status:** alpha (the source header still says POC).
 
 ## Purpose
-A small Bridgey icon drawn as an accessibility overlay at the trailing end of the browser's own
+A small Telun icon drawn as an accessibility overlay at the trailing end of the browser's own
 address bar; tapping it hands the page off to the Mac immediately.
 
 ## Why it exists
@@ -29,4 +29,4 @@ or read page content.
 Browsers that rename the `url_bar` node lose the chip (Share still works).
 
 ## Related
-[WebHandoff](WebHandoff.md) · `WebHandoffPocService.kt` · [BRIDGEY_WEB_HANDOFF_STATE.md](../../../BRIDGEY_WEB_HANDOFF_STATE.md)
+[WebHandoff](WebHandoff.md) · `WebHandoffPocService.kt` · [TELUN_WEB_HANDOFF_STATE.md](../../../TELUN_WEB_HANDOFF_STATE.md)

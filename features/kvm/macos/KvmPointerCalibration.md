@@ -20,5 +20,5 @@ on Android.
 `KvmPointerCalibrationTests.swift`, `VideoContentGeometryTests.swift`.
 
 ## Related
-`VideoContentGeometry.swift` · Android [KvmCoordinateMapper](../../../android/app/src/main/java/dev/bridgey/android/KvmCoordinateMapper.md) ·
+`VideoContentGeometry.swift` · Android [KvmCoordinateMapper](../../../android/app/src/main/java/dev/telun/android/KvmCoordinateMapper.md) ·
 [KVM_CALIBRATION_REPORT.md](../../../KVM_CALIBRATION_REPORT.md)

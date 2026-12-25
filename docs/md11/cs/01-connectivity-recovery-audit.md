@@ -125,7 +125,7 @@ Chyběly:
   - Doze pozastavuje síť a ignoruje wake locky kromě aplikací s výjimkou
     ([Doze](https://developer.android.com/training/monitoring-device-state/doze-standby)).
 - **Neveřejné:** vnitřní obnova Handoffu, Universal Clipboard, AirDropu a Phone Linku.
-- **Top 5 pro Bridgey:**
+- **Top 5 pro Telun:**
   1. diagnostika pro každý peer + klasifikace chyb;
   2. samorestart listeneru a Bonjour;
   3. Mac `NWPathMonitor` + probuzení jako spouštěče;

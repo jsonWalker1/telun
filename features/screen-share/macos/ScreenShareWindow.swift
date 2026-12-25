@@ -20,7 +20,7 @@ final class ScreenShareWindowController: NSWindowController, NSWindowDelegate {
     /// Advanced Screen Continuity - Remote Start: the user closing this window is treated as an
     /// explicit "Stop Screen Share" request, mirrored to the phone as screenshare.remoteStop.
     private let onUserClosedWindow: () -> Void
-    /// BRIDGEY KVM KEYBOARD SHORTCUTS (2026-09-23): touchpad gestures for BACK/FORWARD/NOTIFICATIONS/
+    /// TELUN KVM KEYBOARD SHORTCUTS (2026-09-23): touchpad gestures for BACK/FORWARD/NOTIFICATIONS/
     /// RECENTS turned out too fragile on real hardware across several rounds of tuning (see
     /// KvmGestureRecognizer's doc comment) - kept as-is for anyone who wants to try, but the primary,
     /// reliable way to trigger these four actions is now Command+Arrow while this window is key,
@@ -28,16 +28,16 @@ final class ScreenShareWindowController: NSWindowController, NSWindowDelegate {
     /// Command+F fullscreen toggle. Stored here (not just passed to ScreenShareView) because the key
     /// monitor lives on the controller, not the SwiftUI view tree.
     private let onGestureEvent: (GestureAction) -> Void
-    /// BRIDGEY KVM KEYBOARD V1: general macOS->Android keyboard forwarding, captured ONLY while this
+    /// TELUN KVM KEYBOARD V1: general macOS->Android keyboard forwarding, captured ONLY while this
     /// window is key (see `installFullScreenKeyMonitorIfNeeded`'s `event.window === window` scoping) -
     /// never a global keyboard intercept. Stored here for the same reason `onGestureEvent` is: the key
     /// monitor lives on the controller, not the SwiftUI view tree.
     private let onKeyboardEvent: (InputEvent) -> Void
-    /// BRIDGEY KVM KEYBOARD V1 (switch shortcut): Command+K asks Android to toggle its active keyboard
-    /// to/from Bridgey's KVM Keyboard - see PairingCoordinator.registerMacCommandRoutes (kvm.switchKeyboard) on the phone side.
+    /// TELUN KVM KEYBOARD V1 (switch shortcut): Command+K asks Android to toggle its active keyboard
+    /// to/from Telun's KVM Keyboard - see PairingCoordinator.registerMacCommandRoutes (kvm.switchKeyboard) on the phone side.
     /// A plain control request, not an InputEvent, so it's a separate closure from `onKeyboardEvent`.
     private let onSwitchKeyboardRequested: () -> Void
-    /// BRIDGEY KVM COPY/PASTE INTEGRATION: Command+V during KVM needs Bridgey's existing (unmodified)
+    /// TELUN KVM COPY/PASTE INTEGRATION: Command+V during KVM needs Telun's existing (unmodified)
     /// Clipboard Continuity `sendClipboard()` to sync the Mac's current pasteboard to Android BEFORE
     /// forwarding a Ctrl+V key - see the Pairing.swift call site for why. A separate closure from
     /// `onKeyboardEvent` since it isn't itself a raw InputEvent, same reasoning as
@@ -47,7 +47,7 @@ final class ScreenShareWindowController: NSWindowController, NSWindowDelegate {
     /// KVM Mouse: `onPointerEvent` receives (action, normalizedX, normalizedY, button, scrollDx,
     /// scrollDy) already mapped through VideoContentGeometry - see DisplayLayerView/
     /// KvmMouseCaptureView below - wired from Pairing.showScreenShareWindow() into the existing
-    /// "input" channel (InputTransport.swift/InputEvent.pointer). BRIDGEY KVM TOUCHPAD GESTURES V1:
+    /// "input" channel (InputTransport.swift/InputEvent.pointer). TELUN KVM TOUCHPAD GESTURES V1:
     /// `onGestureEvent` is threaded through the exact same path, one step behind `onPointerEvent`, for
     /// a fully resolved semantic GestureAction - see KvmGestureRecognizer for where it's recognized.
     init(
@@ -165,12 +165,12 @@ final class ScreenShareWindowController: NSWindowController, NSWindowDelegate {
     /// reference-type box (rather than a `weak var` property on self) because it must be captured by
     /// the `root` view's callback closure before `super.init()` makes `self` available.
     private let captureViewBox: CaptureViewBox
-    /// This app is a MenuBarExtra scene (see BridgeyApp.swift), not a WindowGroup - so it never gets
+    /// This app is a MenuBarExtra scene (see TelunApp.swift), not a WindowGroup - so it never gets
     /// AppKit's usual auto-generated "View > Enter Full Screen" menu item, and with it the standard
     /// system Control+Command+F shortcut. That binding simply does not exist anywhere in this app by
     /// default; it has to be installed by hand for this specific window.
     private var fullScreenKeyMonitor: Any?
-    /// BRIDGEY KVM KEYBOARD V1: resolved (Android keycode, wire modifiers) for a still-held key,
+    /// TELUN KVM KEYBOARD V1: resolved (Android keycode, wire modifiers) for a still-held key,
     /// keyed by its Mac physical `NSEvent.keyCode` - not recomputed at keyUp time. Modifiers can be
     /// released in a different order than the key itself (e.g. releasing Control before releasing
     /// 'C' on a Ctrl+C chord); recomputing from `event.modifierFlags`/`charactersIgnoringModifiers` at
@@ -178,7 +178,7 @@ final class ScreenShareWindowController: NSWindowController, NSWindowDelegate {
     /// Looking up what keyDown already resolved guarantees every forwarded down is matched by the
     /// exact same up.
     private var pendingKeyDowns: [UInt16: (androidKeyCode: Int32, modifiers: UInt8)] = [:]
-    /// BRIDGEY KVM KEYBOARD V1: only the "real" modifier keys (see the `.flagsChanged` handler for why
+    /// TELUN KVM KEYBOARD V1: only the "real" modifier keys (see the `.flagsChanged` handler for why
     /// arrow/function-row `.function`/`.numericPad` bits must be excluded), used to detect standalone
     /// Shift/Control/Option/Command press-and-release (no other key involved).
     private var previousRealModifierFlags: NSEvent.ModifierFlags = []
@@ -214,7 +214,7 @@ final class ScreenShareWindowController: NSWindowController, NSWindowDelegate {
         static let up: UInt16 = 126
     }
 
-    /// BRIDGEY KVM KEYBOARD SHORTCUTS: Command+Down is overloaded - a quick tap means HOME, holding it
+    /// TELUN KVM KEYBOARD SHORTCUTS: Command+Down is overloaded - a quick tap means HOME, holding it
     /// means RECENTS (mirrors the physical gesture it replaces: a short tap vs. a held app-switcher
     /// gesture). Held across keyDown (records when the press started) and keyUp (measures how long it
     /// was held) on the monitor below; nil whenever Command+Down isn't currently being held.
@@ -237,8 +237,8 @@ final class ScreenShareWindowController: NSWindowController, NSWindowDelegate {
                     window.toggleFullScreen(nil)
                     return nil
                 }
-                // BRIDGEY KVM KEYBOARD V1 (switch shortcut): Command+K toggles the phone's active
-                // keyboard to/from Bridgey's KVM Keyboard - see PairingCoordinator.registerMacCommandRoutes (kvm.switchKeyboard).
+                // TELUN KVM KEYBOARD V1 (switch shortcut): Command+K toggles the phone's active
+                // keyboard to/from Telun's KVM Keyboard - see PairingCoordinator.registerMacCommandRoutes (kvm.switchKeyboard).
                 let isSwitchKeyboardShortcut = event.charactersIgnoringModifiers?.lowercased() == "k"
                     && event.modifierFlags.intersection([.command, .shift, .option, .control]) == [.command]
                 if isSwitchKeyboardShortcut {
@@ -253,7 +253,7 @@ final class ScreenShareWindowController: NSWindowController, NSWindowDelegate {
         }
     }
 
-    /// BRIDGEY KVM KEYBOARD SHORTCUTS: Command+Arrow, chosen as the reliable replacement for the
+    /// TELUN KVM KEYBOARD SHORTCUTS: Command+Arrow, chosen as the reliable replacement for the
     /// fragile touchpad gestures - Left/Right mirror Safari/Finder's own Back/Forward shortcut, Up was
     /// picked to match this app's own gesture design (swipe up->Notifications); Down is HOME on a tap,
     /// RECENTS on a hold (see `commandDownArrowPressedAt`). Arrow-key NSEvents carry `.function` (and
@@ -264,7 +264,7 @@ final class ScreenShareWindowController: NSWindowController, NSWindowDelegate {
     /// Command+Arrow press fall through unhandled to the standard beep.
     ///
     /// Returns `true` whenever this WAS a Command+Arrow chord (always fully consumed, exactly as
-    /// before BRIDGEY KVM KEYBOARD V1 introduced general forwarding) so the caller stops here; `false`
+    /// before TELUN KVM KEYBOARD V1 introduced general forwarding) so the caller stops here; `false`
     /// for anything else (a plain arrow with no Command, a different Command+key combo, ...) so
     /// `forwardKeyboardEvent` gets a chance at it instead.
     private func handleCommandArrowShortcut(_ event: NSEvent) -> Bool {
@@ -300,7 +300,7 @@ final class ScreenShareWindowController: NSWindowController, NSWindowDelegate {
         return true
     }
 
-    /// BRIDGEY KVM KEYBOARD V1. Routes one keyDown/keyUp NSEvent to the right existing Android
+    /// TELUN KVM KEYBOARD V1. Routes one keyDown/keyUp NSEvent to the right existing Android
     /// injection mechanism (never both) - special keys and Ctrl-chords go via the KEY wire event
     /// (real key semantics), everything else goes via TEXT (the existing IME commitText path).
     /// Returns `true` if the event was handled/forwarded (caller should consume it, i.e. return nil
@@ -316,7 +316,7 @@ final class ScreenShareWindowController: NSWindowController, NSWindowDelegate {
 
         let realModifiers = event.modifierFlags.intersection([.command, .shift, .option, .control])
 
-        // BRIDGEY KVM COPY/PASTE INTEGRATION: exactly Command+A/C/V/X, and ONLY when Command is the
+        // TELUN KVM COPY/PASTE INTEGRATION: exactly Command+A/C/V/X, and ONLY when Command is the
         // sole modifier, are the one exception to the "Command combos pass through untouched" rule
         // below - Android's own EditText/TextView already implements select-all/copy/paste/cut for
         // CONTROL+A/C/V/X on a physical keyboard, so translating Mac's Command+letter into that is the
@@ -347,7 +347,7 @@ final class ScreenShareWindowController: NSWindowController, NSWindowDelegate {
         // scope decision.
         guard !realModifiers.contains(.command) else { return false }
 
-        // BRIDGEY KVM KEYBOARD V1 (arrow-key scroll, added on request): plain (no modifier) Up/Down
+        // TELUN KVM KEYBOARD V1 (arrow-key scroll, added on request): plain (no modifier) Up/Down
         // scrolls the Android view instead of navigating (DPAD) - most Android content (feeds,
         // articles, chat) only responds to DPAD_UP/DOWN if some specific widget happens to have focus,
         // whereas SCROLL (the same pipeline scrollWheel already uses) reliably scrolls whatever is on
@@ -408,7 +408,7 @@ final class ScreenShareWindowController: NSWindowController, NSWindowDelegate {
         }
     }
 
-    /// BRIDGEY KVM KEYBOARD V1: standalone Shift/Control/Option/Command press-and-release (no other
+    /// TELUN KVM KEYBOARD V1: standalone Shift/Control/Option/Command press-and-release (no other
     /// key held) arrives as `.flagsChanged`, a different NSEvent type from `.keyDown`/`.keyUp` - a bare
     /// modifier key has no `.characters`/`.keyCode`-driven "key" of its own. Detected by diffing
     /// against `previousRealModifierFlags`. Deliberate simplification: always sent as the LEFT-variant
@@ -570,7 +570,7 @@ final class KvmMouseCaptureView: NSView {
     var sourceSize: CGSize?
     var presentationMode: VideoPresentationMode = .fit
     var onPointerEvent: PointerEventHandler?
-    /// BRIDGEY KVM TOUCHPAD GESTURES V1.
+    /// TELUN KVM TOUCHPAD GESTURES V1.
     var onGestureEvent: ((GestureAction) -> Void)?
     /// Set once in makeNSView. Repositioned in `layout()`, not in SwiftUI's `updateNSView`, so the
     /// video's on-screen position and this view's own `bounds` (what pointer mapping reads) can never
@@ -578,12 +578,12 @@ final class KvmMouseCaptureView: NSView {
     var videoLayer: AVSampleBufferDisplayLayer?
 
     /// Top-left-origin, matching the same axis convention InputEvent.pointer's (x, y) already use
-    /// elsewhere in Bridgey (0,0 = top-left) - avoids a manual Y-flip in the geometry math.
+    /// elsewhere in Telun (0,0 = top-left) - avoids a manual Y-flip in the geometry math.
     override var isFlipped: Bool { true }
 
     private var trackingArea: NSTrackingArea?
 
-    /// BRIDGEY KVM TOUCHPAD GESTURES V1: isolated from report()/mouseDown/scrollWheel etc entirely -
+    /// TELUN KVM TOUCHPAD GESTURES V1: isolated from report()/mouseDown/scrollWheel etc entirely -
     /// see KvmGestureRecognizer's own doc comment for why (raw NSTouch data in, semantic action out,
     /// no pointer/coordinate logic involved at all). Owned by this view because raw multitouch data
     /// can only be delivered to a view that opts in via `allowedTouchTypes` (set in `init` below) and
@@ -634,7 +634,7 @@ final class KvmMouseCaptureView: NSView {
     override func mouseMoved(with event: NSEvent) { report(.move, event) }
 
     /// KVM Mouse V2: right button -> PointerButton.right. RIGHT CLICK -> LONG PRESS / CONTEXT
-    /// GESTURE is an experimental Android-side interpretation (see BridgeyAccessibilityService) -
+    /// GESTURE is an experimental Android-side interpretation (see TelunAccessibilityService) -
     /// AccessibilityService's dispatchGesture has no real mouse-button semantic, only touch. This
     /// side only captures and transports the fact that the RIGHT button was pressed/dragged/released;
     /// what Android does with that identity is a separate, explicitly-labeled decision.
@@ -682,14 +682,14 @@ final class KvmMouseCaptureView: NSView {
         onPointerEvent?(.scroll, Float(normalized.x), Float(normalized.y), .left, Float(event.scrollingDeltaX), Float(event.scrollingDeltaY))
     }
 
-    /// BRIDGEY KVM KEYBOARD V1 (arrow-key scroll): a Mac trackpad's `scrollingDeltaY` per real
+    /// TELUN KVM KEYBOARD V1 (arrow-key scroll): a Mac trackpad's `scrollingDeltaY` per real
     /// two-finger "tick" is roughly this size - reused here so a single arrow-key press feels like one
     /// natural scroll tick, and holding the key (which macOS auto-repeats as keyDown) feels like a
     /// continuous two-finger scroll. Sign is a best guess (untested on real hardware, unlike the rest
     /// of this file's scroll code) - flip this constant's sign if Up ends up scrolling the wrong way.
     private static let arrowKeyScrollTickPoints: Float = 10
 
-    /// BRIDGEY KVM KEYBOARD V1: called by ScreenShareWindowController when a plain (no modifier)
+    /// TELUN KVM KEYBOARD V1: called by ScreenShareWindowController when a plain (no modifier)
     /// Up/Down arrow is pressed - anchored at the CURRENT mouse position, exactly like `scrollWheel`
     /// above, so it feeds the identical SCROLL pointer pipeline (KvmInputInjector's coalescing/lift
     /// logic) real trackpad scrolling already uses, rather than inventing a second scroll mechanism.
@@ -712,7 +712,7 @@ final class KvmMouseCaptureView: NSView {
         onPointerEvent?(action, Float(normalized.x), Float(normalized.y), button, 0, 0)
     }
 
-    // BRIDGEY KVM TOUCHPAD GESTURES V1: purely a thin forwarding layer to gestureRecognizer - no
+    // TELUN KVM TOUCHPAD GESTURES V1: purely a thin forwarding layer to gestureRecognizer - no
     // gesture-recognition logic lives here, and nothing above this point (report/scrollWheel/mouseDown
     // etc) is touched by or aware of these overrides. `.touching` is NSTouch's phase mask for "still in
     // contact right now" (began+moved+stationary, excludes ended/cancelled) - querying it fresh on

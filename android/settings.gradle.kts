@@ -32,7 +32,7 @@ dependencyResolutionManagement {
     }
 }
 
-rootProject.name = "Bridgey"
+rootProject.name = "Telun"
 include(":app", ":core:discovery", ":core:tls-auth", ":core:tls-transport")
 project(":core").projectDir = file("../platform/android")
 project(":core:discovery").projectDir = file("../platform/android/discovery")

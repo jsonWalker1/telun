@@ -109,7 +109,7 @@ final class MacTrustRegistry {
 
     /// S-1: removes everything this Mac keeps PER DEVICE besides the pin (the grants). It runs BEFORE the revocation entry is cleared, in a Forget, in the finish of an interrupted
     /// Forget at launch, and in a recovery, so a crash after the pin is gone can no longer leave grants behind with no entry to finish them: the entry stays until they are gone.
-    /// It cannot fail (`UserDefaults` has no failable write); the residual risk of a power loss before the preferences daemon flushes is documented on `BridgeySettings.removeDevice`.
+    /// It cannot fail (`UserDefaults` has no failable write); the residual risk of a power loss before the preferences daemon flushes is documented on `TelunSettings.removeDevice`.
     private let devicePurge: ((String) -> Void)?
 
     /// S-1: every device id that has per-device state (grants) stored, pinned or not. A recovery from a lost revocation record purges these too: the lost entries may have named a
@@ -117,7 +117,7 @@ final class MacTrustRegistry {
     private let devicesWithState: (() -> Set<String>)?
 
     init(
-        service: String = "dev.bridgey.mac.trust",
+        service: String = "dev.telun.mac.trust",
         account: String = "trusted-devices-v1",
         migrating defaultsStores: [UserDefaults] = [.standard],
         persist: ((Data) -> Bool)? = nil,

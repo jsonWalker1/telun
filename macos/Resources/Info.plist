@@ -7,7 +7,7 @@
     <key>CFBundleExecutable</key>
     <string>Telun</string>
     <key>CFBundleIdentifier</key>
-    <string>dev.bridgey.mac</string>
+    <string>dev.telun.mac</string>
     <key>CFBundleInfoDictionaryVersion</key>
     <string>6.0</string>
     <key>CFBundleName</key>
@@ -34,7 +34,7 @@
     <string>When you turn on photo &amp; video sync, or adding received photos to Photos, Telun adds photos and videos from your paired phone to your Photos library.</string>
     <key>NSBonjourServices</key>
     <array>
-        <string>_bridgey._tcp</string>
+        <string>_telun._tcp</string>
     </array>
     <key>CFBundlePackageType</key>
     <string>APPL</string>
@@ -54,7 +54,7 @@
             <key>CFBundleTypeRole</key>
             <string>Viewer</string>
             <key>CFBundleURLName</key>
-            <string>dev.bridgey.mac.phone</string>
+            <string>dev.telun.mac.phone</string>
             <key>CFBundleURLSchemes</key>
             <array><string>tel</string></array>
         </dict>
@@ -62,7 +62,7 @@
             <key>CFBundleTypeRole</key>
             <string>Viewer</string>
             <key>CFBundleURLName</key>
-            <string>dev.bridgey.mac.apps</string>
+            <string>dev.telun.mac.apps</string>
             <key>CFBundleURLSchemes</key>
             <array><string>telun</string></array>
         </dict>
@@ -99,7 +99,7 @@
             <key>NSMenuItem</key>
             <dict><key>default</key><string>Call with Telun</string></dict>
             <key>NSMessage</key>
-            <string>callWithBridgey</string>
+            <string>callWithTelun</string>
             <key>NSPortName</key>
             <string>Telun</string>
             <key>NSSendTypes</key>
@@ -109,7 +109,7 @@
             <key>NSMenuItem</key>
             <dict><key>default</key><string>Send with Telun…</string></dict>
             <key>NSMessage</key>
-            <string>sendToBridgey</string>
+            <string>sendToTelun</string>
             <key>NSPortName</key>
             <string>Telun</string>
             <key>NSSendFileTypes</key>

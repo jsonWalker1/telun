@@ -2,7 +2,7 @@
 set -eu
 
 SDK_PATH="${SDKROOT:-$(xcrun --sdk macosx --show-sdk-path)}"
-CACHE_ROOT="${TMPDIR:-/private/tmp}/bridgey-swift-build"
+CACHE_ROOT="${TMPDIR:-/private/tmp}/telun-swift-build"
 CONFIGURATION="${CONFIGURATION:-debug}"
 APP_PATH=".build/$CONFIGURATION/Telun.app"
 # The SwiftPM package lives at the repository root (domain source tree); this script runs in macos/.
@@ -16,9 +16,9 @@ env \
 
 mkdir -p "$APP_PATH/Contents/MacOS"
 mkdir -p "$APP_PATH/Contents/Resources"
-# The process is "Telun" (Activity Monitor, logs); the SwiftPM target keeps its BridgeyMac name.
-rm -f "$APP_PATH/Contents/MacOS/BridgeyMac"
-cp "$PACKAGE_ROOT/.build/$CONFIGURATION/BridgeyMac" "$APP_PATH/Contents/MacOS/Telun"
+# The process is "Telun" (Activity Monitor, logs); the SwiftPM target keeps its TelunMac name.
+rm -f "$APP_PATH/Contents/MacOS/TelunMac"
+cp "$PACKAGE_ROOT/.build/$CONFIGURATION/TelunMac" "$APP_PATH/Contents/MacOS/Telun"
 cp "Resources/Info.plist" "$APP_PATH/Contents/Info.plist"
 for localization in Resources/*.lproj; do
   [ -d "$localization" ] || continue
@@ -31,7 +31,7 @@ python3 ./create-icns.py \
 # macOS 26 prefers an app icon compiled into Assets.car, while older releases
 # still use Telun.icns. Build both from the same reviewed source images.
 if xcrun --find actool >/dev/null 2>&1; then
-  ASSET_CATALOG="$CACHE_ROOT/BridgeyAssets.xcassets"
+  ASSET_CATALOG="$CACHE_ROOT/TelunAssets.xcassets"
   APP_ICON_SET="$ASSET_CATALOG/AppIcon.appiconset"
   rm -rf "$ASSET_CATALOG"
   mkdir -p "$APP_ICON_SET"
@@ -42,7 +42,7 @@ if xcrun --find actool >/dev/null 2>&1; then
     --platform macosx \
     --minimum-deployment-target 15.0 \
     --app-icon AppIcon \
-    --output-partial-info-plist "$CACHE_ROOT/BridgeyAppIcon.plist"
+    --output-partial-info-plist "$CACHE_ROOT/TelunAppIcon.plist"
   test -f "$APP_PATH/Contents/Resources/Assets.car"
 else
   echo "warning: actool is unavailable; keeping the compatible Telun.icns icon only" >&2
@@ -81,7 +81,7 @@ for launcher in "Phone:phone:telun://phone" "Messages:messages:telun://messages"
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0"><dict>
-  <key>CFBundleIdentifier</key><string>dev.bridgey.mac.launcher.$ID</string>
+  <key>CFBundleIdentifier</key><string>dev.telun.mac.launcher.$ID</string>
   <key>CFBundleName</key><string>Telun $NAME</string>
   <key>CFBundleDisplayName</key><string>Telun $NAME</string>
   <key>CFBundleExecutable</key><string>TelunLauncher</string>
@@ -100,9 +100,9 @@ done
 # Local development builds prefer a free "Apple Development" certificate when one exists in the
 # keychain (create it once in Xcode → Settings → Accounts → Manage Certificates). Its Team ID gives
 # every build the same code identity, so macOS stops asking for Keychain access after each update;
-# ad-hoc signatures change identity on every build. Set BRIDGEY_ADHOC_SIGNING=1 to opt out.
+# ad-hoc signatures change identity on every build. Set TELUN_ADHOC_SIGNING=1 to opt out.
 DEVELOPMENT_IDENTITY=""
-if [ -z "${MACOS_SIGNING_IDENTITY:-}" ] && [ -z "${BRIDGEY_ADHOC_SIGNING:-}" ]; then
+if [ -z "${MACOS_SIGNING_IDENTITY:-}" ] && [ -z "${TELUN_ADHOC_SIGNING:-}" ]; then
   DEVELOPMENT_IDENTITY="$(security find-identity -v -p codesigning 2>/dev/null \
     | sed -n 's/.*"\(Apple Development: [^"]*\)".*/\1/p' | head -n 1)"
 fi
@@ -114,22 +114,22 @@ for bundle in "$LAUNCHERS_PATH"/*.app; do
 done
 if [ -n "${MACOS_SIGNING_IDENTITY:-}" ]; then
   codesign --force --options runtime --timestamp --entitlements ShareExtension/ShareExtension.entitlements --sign "$MACOS_SIGNING_IDENTITY" "$APPEX_PATH"
-  codesign --force --options runtime --timestamp --entitlements Resources/Bridgey.entitlements --sign "$MACOS_SIGNING_IDENTITY" "$APP_PATH"
+  codesign --force --options runtime --timestamp --entitlements Resources/Telun.entitlements --sign "$MACOS_SIGNING_IDENTITY" "$APP_PATH"
 elif [ -n "$DEVELOPMENT_IDENTITY" ]; then
   echo "Signing with $DEVELOPMENT_IDENTITY" >&2
   codesign --force --options runtime --timestamp=none \
     --entitlements ShareExtension/ShareExtension.entitlements --sign "$DEVELOPMENT_IDENTITY" "$APPEX_PATH"
   codesign --force --options runtime --timestamp=none \
-    --entitlements Resources/Bridgey.entitlements --sign "$DEVELOPMENT_IDENTITY" "$APP_PATH"
+    --entitlements Resources/Telun.entitlements --sign "$DEVELOPMENT_IDENTITY" "$APP_PATH"
 else
   codesign --force --sign - --entitlements ShareExtension/ShareExtension.entitlements \
-    --requirements '=designated => identifier "dev.bridgey.mac.share"' "$APPEX_PATH"
+    --requirements '=designated => identifier "dev.telun.mac.share"' "$APPEX_PATH"
   # Keep an explicit, stable designated requirement for ad-hoc builds. System
   # services such as Notification Center and Local Network privacy otherwise
   # see only a changing code hash after each update and can lose bundle metadata.
   codesign --force --sign - \
-    --entitlements Resources/Bridgey.entitlements \
-    --requirements '=designated => identifier "dev.bridgey.mac"' \
+    --entitlements Resources/Telun.entitlements \
+    --requirements '=designated => identifier "dev.telun.mac"' \
     "$APP_PATH"
 fi
 

@@ -6,7 +6,7 @@ You design; two people execute. Assign every scenario to one of them.
 Claude has a shell on the M4 MacBook Air with:
 - **adb** to the S23 (`~/Library/Android/sdk/platform-tools/adb -s R5CTC1AC2MB`): logcat, `install -r`,
   `am start`, `input tap/text`, `cmd notification post` (shell package, for test notifications),
-  `settings put`, `run-as dev.bridgey.android` (debug build: shared_prefs, files).
+  `settings put`, `run-as dev.telun.android` (debug build: shared_prefs, files).
 - **ssh** to the work Mac (`tomas-prace@192.168.0.74`; build in `~/Desktop/Telun.app`).
 - **Builds and unit tests** on both platforms (`swift test`; `./gradlew :app:testDebugUnitTest`).
 - **Mac logs**: NSLog lines are often `<private>` in the unified log; for evidence, launch with
@@ -32,7 +32,7 @@ For each manual scenario, give:
 - the one log line Claude should look for afterwards.
 
 ## Log markers (grep `PLUGIN|CONNECTION|MEDIA|NOTIF_DIAG` on the phone)
-| Area | Phone logcat (tag `Bridgey` / `Telun`) |
+| Area | Phone logcat (tag `Telun` / `Telun`) |
 |---|---|
 | Notifications | `PLUGIN notification observed package=` (seen) → `PLUGIN notification sent package=` (sent). On reconnect: `notification target=<id8> reconcile=true` and `notification reconcile reason=…` |
 | Connection | `CONNECTION lost: <reason>`, `clean disconnect … peer=<id8>` |

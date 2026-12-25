@@ -331,7 +331,7 @@ def main():
     mid = uuid_bytes(mac_id)
     mfp = sha(ik_m)
 
-    uri = f"bridgey://pair?v=1&p={b64url(pid)}&s={b64url(ps)}&m={b64url(mid)}&f={b64url(mfp)}"
+    uri = f"telun://pair?v=1&p={b64url(pid)}&s={b64url(ps)}&m={b64url(mid)}&f={b64url(mfp)}"
 
     ctx = item(0x01, LABEL) + item(0x02, b"\x01") + item(0x03, pid) + item(0x04, mid) + item(0x05, mfp) \
         + item(0x06, hsid.encode())

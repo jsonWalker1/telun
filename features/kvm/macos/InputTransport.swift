@@ -7,7 +7,7 @@ import Foundation
 enum PointerAction: Int { case down = 0, up = 1, move = 2, scroll = 3 }
 enum KeyAction: Int { case down = 0, up = 1 }
 
-/// BRIDGEY KVM KEYBOARD V1 (protocol extension - see InputEventCodec's doc comment for the wire byte
+/// TELUN KVM KEYBOARD V1 (protocol extension - see InputEventCodec's doc comment for the wire byte
 /// this occupies). Bitmask, not an enum: a real key event can carry any combination simultaneously
 /// (e.g. Ctrl+Shift+Z). Declaration must match Kotlin's KeyModifier object exactly (same bit
 /// positions are the wire value), mirroring how GestureAction's ordinals are a frozen cross-platform
@@ -19,7 +19,7 @@ enum KeyModifier {
     static let meta: UInt8 = 1 << 3
 }
 
-/// BRIDGEY KVM TOUCHPAD GESTURES V1: a fully resolved semantic action - never coordinates, velocity,
+/// TELUN KVM TOUCHPAD GESTURES V1: a fully resolved semantic action - never coordinates, velocity,
 /// duration, or raw touch points (see KvmGestureRecognizer.swift for where a swipe is recognized and
 /// reduced down to just this). `.forward` deliberately has no Android-side action (there is no
 /// system-wide "forward" concept in AccessibilityService's GLOBAL_ACTION_* API, confirmed against the
@@ -27,7 +27,7 @@ enum KeyModifier {
 /// rather than the gesture being silently swallowed on the Mac side.
 enum GestureAction: Int { case back = 0, forward = 1, home = 2, notifications = 3, recents = 4 }
 
-/// KVM Mouse V2, phase 1 (protocol extension only - see BRIDGEY_KVM_STATE.md / the Mouse V2 design
+/// KVM Mouse V2, phase 1 (protocol extension only - see TELUN_KVM_STATE.md / the Mouse V2 design
 /// doc for why this frozen-since-M1 file is being extended rather than left alone). No mouse-button
 /// semantic existed anywhere in Mouse v1 - dispatchGesture is touch-only, and left-click was the only
 /// button Mouse v1 ever captured or sent, so there was nothing to distinguish it from.
@@ -41,11 +41,11 @@ enum InputEvent: Equatable {
     /// "unused for this action" fields just take their zero/left defaults at construction. See
     /// InputEventCodec's doc comment for the exact per-action wire layout.
     case pointer(action: PointerAction, x: Float, y: Float, button: PointerButton = .left, scrollDx: Float = 0, scrollDy: Float = 0)
-    /// BRIDGEY KVM KEYBOARD V1: `modifiers` is a `KeyModifier` bitmask, defaulted so every pre-existing
+    /// TELUN KVM KEYBOARD V1: `modifiers` is a `KeyModifier` bitmask, defaulted so every pre-existing
     /// call site (and test) that only ever passed `keyCode`/`action` keeps compiling unchanged.
     case key(keyCode: Int32, action: KeyAction, modifiers: UInt8 = 0)
     case text(String)
-    /// BRIDGEY KVM TOUCHPAD GESTURES V1: a fully resolved semantic action only - see GestureAction's
+    /// TELUN KVM TOUCHPAD GESTURES V1: a fully resolved semantic action only - see GestureAction's
     /// own doc comment for why no coordinates/velocity/duration/raw touch data are carried.
     case gesture(action: GestureAction)
     // Controller (gaming, section 12) intentionally not modeled yet - not part of M1.
@@ -69,7 +69,7 @@ enum InputEvent: Equatable {
 /// forward-compatible by construction, and reading them optionally, gated on payload length, is
 /// backward-compatible with any peer still sending the plain 9-byte v1 shape.
 ///
-/// BRIDGEY KVM KEYBOARD V1 backward compatibility: the original KEY payload was exactly 5 bytes (no
+/// TELUN KVM KEYBOARD V1 backward compatibility: the original KEY payload was exactly 5 bytes (no
 /// modifiers byte at all). `decode` still accepts that legacy 5-byte shape, defaulting modifiers to 0
 /// (no modifiers held) - exactly the same `>=` floor + optional-trailing-byte pattern as POINTER's
 /// button/scroll extension above.

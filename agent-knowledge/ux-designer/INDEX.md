@@ -5,12 +5,12 @@
 | `../shared/QUALITY_STANDARD.md` | every task |
 | `UX_REVIEW_METHOD.md` | every task |
 | `CURRENT_UI_INVENTORY.md` | every task (what exists today) |
-| `bridgey-design-system/DESIGN_PRINCIPLES.md` | every task |
-| `bridgey-design-system/MACOS_DESIGN_GUIDELINES.md` | any Mac UI |
-| `bridgey-design-system/ANDROID_DESIGN_GUIDELINES.md` | any Android UI |
-| `bridgey-design-system/CROSS_PLATFORM_UX.md` | any flow that exists on both platforms; terminology; pairing/forget/connectivity states |
-| `bridgey-design-system/ACCESSIBILITY.md` | every task that adds or changes a control, state or message |
-| `bridgey-design-system/BRIDGEY_DESIGN_TOKENS.md` | any visual detail (type, colour, spacing, radius, icon, motion) |
+| `telun-design-system/DESIGN_PRINCIPLES.md` | every task |
+| `telun-design-system/MACOS_DESIGN_GUIDELINES.md` | any Mac UI |
+| `telun-design-system/ANDROID_DESIGN_GUIDELINES.md` | any Android UI |
+| `telun-design-system/CROSS_PLATFORM_UX.md` | any flow that exists on both platforms; terminology; pairing/forget/connectivity states |
+| `telun-design-system/ACCESSIBILITY.md` | every task that adds or changes a control, state or message |
+| `telun-design-system/TELUN_DESIGN_TOKENS.md` | any visual detail (type, colour, spacing, radius, icon, motion) |
 | `../shared/GLOSSARY.md` | any user-facing copy |
 | `../shared/ARCHITECTURE_FACTS.md` §4 | multi-device UI (selection vs preferred vs routing) |
 | `ui/README.md` (repo) | shell UI rules |

@@ -10,7 +10,7 @@ controls the Mac requests (answer, decline/hang up, audio route) through public 
 ## Why it exists
 A sideloaded app cannot get real Telecom call state: a non-UI `InCallService` needs
 `CONTROL_INCALL_EXPERIENCE`, a signature/privileged permission (prototyped and confirmed on a real
-device — see `docs/architecture.md`). Bridgey therefore infers call state from the dialer's
+device — see `docs/architecture.md`). Telun therefore infers call state from the dialer's
 ongoing `CATEGORY_CALL` notification, corrected by telephony state when the user opted into call
 integration. The inference has OEM quirks, so it was extracted from the notification listener into
 its own component with pure, testable functions.
@@ -42,4 +42,4 @@ Call controls are executed only when the user enabled call integration
 `features/calls/tests/android/CallsControllerTest.kt`.
 
 ## Related
-`BridgeyNotificationListenerService.kt` · macOS `Calls.swift` · `BRIDGEY_NOTIFICATIONS_STATE.md`
+`TelunNotificationListenerService.kt` · macOS `Calls.swift` · `TELUN_NOTIFICATIONS_STATE.md`

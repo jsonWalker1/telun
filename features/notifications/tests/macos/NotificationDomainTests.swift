@@ -1,6 +1,6 @@
 import Foundation
 import XCTest
-@testable import BridgeyMac
+@testable import TelunMac
 
 /// REMOTE NOTIFICATION DOMAIN: the lifecycle of plan/specs/remote-notification-model.md (transitions 1-16,
 /// R1-R6, I1-I10 where a pure model can show them).

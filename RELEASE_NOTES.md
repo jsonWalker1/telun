@@ -1,4 +1,4 @@
-# Bridgey v0.6.0-rc.2 — macOS panel sizing
+# Telun v0.6.0-rc.2 — macOS panel sizing
 
 One complete 0.6 feature candidate for end-to-end testing. This is a prerelease;
 stable 0.5.0 remains the default download until device acceptance is complete.
@@ -13,7 +13,7 @@ stable 0.5.0 remains the default download until device acceptance is complete.
 - Keep Android functionality unchanged; bump both clients to build 25.
 
 The original system-menu glitch has not been reproduced in the isolated layout
-test. Please confirm this fix on the affected Mac: quit the old Bridgey process,
+test. Please confirm this fix on the affected Mac: quit the old Telun process,
 install rc.2, and reopen the menu repeatedly while disconnecting/reconnecting
 the phone, with transfer history present. There should be no tall empty area
 above the panel. See the full acceptance checklist below.
@@ -29,7 +29,7 @@ above the panel. See the full acceptance checklist below.
   Open/Dismiss on the receiving device gives explicit control over navigation.
 - Ping either device without starting the Find Device ring.
 - See MacBook battery percentage and charging state on Android.
-- Add Bridgey clipboard to Android Quick Settings.
+- Add Telun clipboard to Android Quick Settings.
 - Configure Mac clipboard, call, link and Ping shortcuts, with conflict checks
   and an optional Shift modifier.
 
@@ -51,8 +51,8 @@ old Mac process first. Trust and settings should remain intact. Use the
 [complete acceptance checklist](https://github.com/singeol/bridgey/blob/main/docs/testing-0.6.md)
 for setup, new features, feature-off/reconnect cases, and the 0.5 regressions.
 
-- `Bridgey-Android.apk`: signed Android 8.0+ application.
-- `Bridgey-macOS.dmg` / `Bridgey-macOS.zip`: macOS 13+ application.
+- `Telun-Android.apk`: signed Android 8.0+ application.
+- `Telun-macOS.dmg` / `Telun-macOS.zip`: macOS 13+ application.
 - `SHA256SUMS-*`: download checksums.
 
 ## Limitations

@@ -4,7 +4,7 @@ Authoritative sources: `ARCHITECTURE.md` §Security distinctions, `SECURITY.md`,
 `docs/SECURITY_STATUS.md` (finding register; read-only for agents). Checked 2026-11-01; §2–3 updated 2026-12-15.
 
 ## 1. Concepts
-| Concept | Bridgey meaning | Where |
+| Concept | Telun meaning | Where |
 |---|---|---|
 | Identity | P-256 signing key + random UUID `deviceId`. Mac: software key in Keychain (not Secure Enclave). Android: AndroidKeyStore | IMPLEMENTED; SECURITY_STATUS §B |
 | Trust | A pinned identity key per `deviceId` (Mac: Keychain-backed registry; Android: SharedPreferences) | IMPLEMENTED |
@@ -35,7 +35,7 @@ Authoritative sources: `ARCHITECTURE.md` §Security distinctions, `SECURITY.md`,
 - A forgotten or revoked device must lose all access immediately on the forgetting side.
 
 ## 4. Current security posture (honest statement)
-Bridgey is **not secure against an active attacker on the LAN** today (SECURITY.md:31–36,
+Telun is **not secure against an active attacker on the LAN** today (SECURITY.md:31–36,
 SECURITY_STATUS §A). No human cryptographic review has taken place. AI reviews are not audits.
 
 ## 5. Privacy rules

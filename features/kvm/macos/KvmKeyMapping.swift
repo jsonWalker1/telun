@@ -1,7 +1,7 @@
 import Foundation
 
-/// BRIDGEY KVM KEYBOARD V1. Maps macOS key-event semantics onto the Android `KeyEvent.KEYCODE_*`
-/// space the paired phone's `BridgeyInputMethodService.injectKey` actually understands. Deliberately
+/// TELUN KVM KEYBOARD V1. Maps macOS key-event semantics onto the Android `KeyEvent.KEYCODE_*`
+/// space the paired phone's `TelunInputMethodService.injectKey` actually understands. Deliberately
 /// takes only primitive values (a `UInt16` Carbon/HIToolbox virtual keyCode, plain `Bool` modifier
 /// flags, a `Character`) rather than `NSEvent`/`NSEvent.ModifierFlags` directly, so this file has no
 /// AppKit dependency and is fully unit-testable - the same rationale `KvmGestureRecognizer` documents
@@ -41,7 +41,7 @@ enum AndroidKeyCode {
     static let moveEnd: Int32 = 123
     static let pageUp: Int32 = 92
     static let pageDown: Int32 = 93
-    /// BRIDGEY KVM KEYBOARD V1: standalone modifier press/release (ScreenShareWindow's
+    /// TELUN KVM KEYBOARD V1: standalone modifier press/release (ScreenShareWindow's
     /// `.flagsChanged` handling) always uses the LEFT-variant keycode - see that call site's doc
     /// comment for why no left/right distinction is preserved.
     static let shiftLeft: Int32 = 59
@@ -51,7 +51,7 @@ enum AndroidKeyCode {
 }
 
 enum KvmKeyMapping {
-    /// The complete BRIDGEY KVM KEYBOARD V1 special-key table: keys with real Android `KeyEvent`
+    /// The complete TELUN KVM KEYBOARD V1 special-key table: keys with real Android `KeyEvent`
     /// semantics that must NOT be sent as text (see this feature's design directive - "do not blindly
     /// convert every macOS key into text"). Returns `nil` for any keyCode outside this table, which
     /// callers treat as "not a special key" and route down the text/Ctrl-chord path instead.

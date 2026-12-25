@@ -16,10 +16,10 @@ old code (11 of 26 in the run) and pass with the fix. The focused Android set is
 
 | File | Change |
 |---|---|
-| `android/app/src/main/java/dev/bridgey/android/DeviceCore.kt` | production: `AndroidTrustRegistry.replacePin` only (+18 lines) |
-| `android/app/src/test/java/dev/bridgey/android/ReplacePinRollbackTest.kt` | new, 12 tests |
-| `android/app/src/test/java/dev/bridgey/android/FlakyPreferences.kt` | test support: the commit result is read before `onCommit` runs, so a hook can change the result of the next commit only (existing tests unaffected) |
-| `android/app/src/test/java/dev/bridgey/android/TrustTransactionsTest.kt` | the assertions removed in M2.3c are back: after a failed write no pin and the guard refuses |
+| `android/app/src/main/java/dev/telun/android/DeviceCore.kt` | production: `AndroidTrustRegistry.replacePin` only (+18 lines) |
+| `android/app/src/test/java/dev/telun/android/ReplacePinRollbackTest.kt` | new, 12 tests |
+| `android/app/src/test/java/dev/telun/android/FlakyPreferences.kt` | test support: the commit result is read before `onCommit` runs, so a hook can change the result of the next commit only (existing tests unaffected) |
+| `android/app/src/test/java/dev/telun/android/TrustTransactionsTest.kt` | the assertions removed in M2.3c are back: after a failed write no pin and the guard refuses |
 
 `git status --short`: 50 entries before, 51 after; the only new entry is `ReplacePinRollbackTest.kt`. The other
 three files were already modified or untracked. No other file changed.

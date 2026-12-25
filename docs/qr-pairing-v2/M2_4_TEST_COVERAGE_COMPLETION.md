@@ -62,7 +62,7 @@ CI (`.github/workflows/ci.yml`) runs `:app:testDebugUnitTest :core:discovery:tes
 | U4 | Shared **scan** negative corpus: one JSON of inputs with hand-authored expected classification, read by both platforms | both | a new data file under `protocol/test-vectors/`, hand-authored from the specification (not generated from either implementation, to avoid circularity) |
 | U5 | Shared **message** corpus (encoded lines, valid and mutated, with expected accept/reject) | both | same; a larger file; hand-authored |
 | U6 | Log-hygiene source scan: no log or diagnostics call in the QR files names `ps`, `pid`, the URI, keys, MACs or the code | both | a test that reads source files from the repository root (the vector tests already do); it is a **source scan**, not a behaviour test, and is labelled as such |
-| U7 | Diagnostics events recorded by the QR path contain no secrets | both | only if the diagnostics recorder can be injected: UNKNOWN (`BridgeyDiagnostics` is created inside both coordinators) → treat as seam-dependent unless U6 is judged enough |
+| U7 | Diagnostics events recorded by the QR path contain no secrets | both | only if the diagnostics recorder can be injected: UNKNOWN (`TelunDiagnostics` is created inside both coordinators) → treat as seam-dependent unless U6 is judged enough |
 | U8 | Second positive vector (repair, 64-byte non-ASCII name, upper-case Mac id, leading-zero code) checked by both platforms | both | needs the Python reference run to produce the values (owner decision D3); otherwise skip |
 
 ### 3.2 Needs a new production seam (owner decision; I recommend at most one)
@@ -314,7 +314,7 @@ item write PASS / FAIL / note. A scenario is "verified" only after it was run on
 | H3 | Forget while connected, then try to reconnect from the other side | the forgotten side refuses; the other side shows "forgotten there" / not connected; re-pair works |
 | H4 | Repair flow: pair, reset the phone identity (or use the replace path), scan a repair code | the replace confirmation appears; after confirming the Mac pin is the new key; per-device settings reset as designed |
 | H5 | Interruptions at each step: phone Wi-Fi off, phone app killed, Mac sleep, Mac screen lock, close the QR window | no pin on one side only (note B-03 half-state if it appears), no stuck listener, the Mac offer is invalid after sleep/lock, a new offer works |
-| H6 | Scan the Mac-rendered code with the real camera in dim and bright light and at an angle | scans within a few seconds, wrong/other codes show "not a Bridgey code" |
+| H6 | Scan the Mac-rendered code with the real camera in dim and bright light and at an angle | scans within a few seconds, wrong/other codes show "not a Telun code" |
 | H7 | A failed persistence on a real device (disk full / locked Keychain) | cannot be induced safely; leave **UNKNOWN**, do not claim |
 | H8 | 50 pair-and-forget cycles | no growth in connections or crashes, offer lifetime and listener normal |
 | H9 | Late messages after Forget on Android: forget while the Mac keeps sending (clipboard, notification) | nothing from the forgotten Mac is processed after Forget (this also settles the gate that the review left UNKNOWN) |
@@ -327,7 +327,7 @@ devices.** This replaces the isolation requirement for this checklist (HW-23 its
 repository and was not edited; the owner may update it). Consequences, recorded so that nobody is surprised:
 
 - The test builds share the production identifiers: the debug APK has the production `applicationId`
-  (`dev.bridgey.android`), the Mac build the production bundle id and the Keychain service `dev.bridgey.mac.trust` (REPORT of HW-23; the
+  (`dev.telun.android`), the Mac build the production bundle id and the Keychain service `dev.telun.mac.trust` (REPORT of HW-23; the
   exact values must be **read from the installed builds and recorded** as evidence, not assumed). The tests therefore act on the
   real trust registry, the real pairings and the real identity keys.
 - Destructive steps (Forget, repair/replace, 50 cycles, any Reset Identity) change real pairings. Forget and re-pair are

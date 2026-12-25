@@ -32,11 +32,11 @@ of the tree under test. This is a baseline of **the working tree as it stands**,
 ```
 JAVA_HOME=$(brew --prefix openjdk@21) ANDROID_HOME=/Users/tomaszach/Library/Android/sdk \
 android/gradlew -p android :app:testDebugUnitTest --rerun \
-  --tests dev.bridgey.android.QrPairingInitiatorTest \
-  --tests dev.bridgey.android.QrPairingPhase2Test \
-  --tests dev.bridgey.android.QrPairingV1Test \
-  --tests dev.bridgey.android.ForgetReliabilityTest \
-  --tests dev.bridgey.android.IdentityTrustTest
+  --tests dev.telun.android.QrPairingInitiatorTest \
+  --tests dev.telun.android.QrPairingPhase2Test \
+  --tests dev.telun.android.QrPairingV1Test \
+  --tests dev.telun.android.ForgetReliabilityTest \
+  --tests dev.telun.android.IdentityTrustTest
 ```
 `--rerun` forces the test task to execute instead of reusing a cached result. Gradle reported
 `BUILD SUCCESSFUL in 3s` (6 tasks executed, 33 up to date) and the process exit code was 0. The
@@ -71,7 +71,7 @@ here because the task rules forbid deleting files.
 swift test --filter QrPairingResponderTests --filter QrPairingV1Tests --filter QrPairingCopyTests \
            --filter MacTrustRegistryTests --filter IdentityTrustTests --filter MacIdentityTests
 ```
-Test target: `BridgeyMacTests`. Exit code 0. The build completed before the tests; the XCTest log shows
+Test target: `TelunMacTests`. Exit code 0. The build completed before the tests; the XCTest log shows
 `Executed 101 tests, with 0 failures (0 unexpected)`.
 
 **Results** (from the XCTest log, per suite):

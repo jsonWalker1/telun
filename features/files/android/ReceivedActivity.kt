@@ -1,4 +1,4 @@
-package dev.bridgey.android
+package dev.telun.android
 
 import android.app.RecoverableSecurityException
 import android.content.Context
@@ -101,14 +101,14 @@ import java.util.Date
 class ReceivedActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        val app = application as BridgeyApplication
+        val app = application as TelunApplication
         val focus = intent.getStringExtra(EXTRA_FILE)
         setContent { InkTheme { ReceivedScreen(app, focus, onBack = ::finish) } }
     }
 
     companion object {
         /** A file whose batch is shown first and highlighted (from a notification). */
-        const val EXTRA_FILE = "dev.bridgey.android.extra.RECEIVED_FILE"
+        const val EXTRA_FILE = "dev.telun.android.extra.RECEIVED_FILE"
 
         fun intent(context: Context, fileUri: String? = null): Intent =
             Intent(context, ReceivedActivity::class.java)
@@ -122,7 +122,7 @@ private const val SECTION_TILES = 12
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalFoundationApi::class)
 @Composable
-private fun ReceivedScreen(app: BridgeyApplication, focus: String?, onBack: () -> Unit) {
+private fun ReceivedScreen(app: TelunApplication, focus: String?, onBack: () -> Unit) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val snackbar = remember { SnackbarHostState() }

@@ -11,11 +11,11 @@ and loading the identity from secure storage.
 ## Code today
 | Platform | Where |
 |---|---|
-| macOS | `MacIdentity` (end of `macos/Sources/BridgeyMac/Pairing.swift`), `LocalDevice` (`DeviceCore.swift`), legacy `deviceID` migration `LegacyPreferences` (`Discovery.swift`) |
-| Android | `AndroidIdentity` (end of `PairingCoordinator.kt`, AndroidKeyStore alias `bridgey.identity.p256.v1`), `device_id` created in `BridgeyApplication.onCreate` |
+| macOS | `MacIdentity` (end of `macos/Sources/TelunMac/Pairing.swift`), `LocalDevice` (`DeviceCore.swift`), legacy `deviceID` migration `LegacyPreferences` (`Discovery.swift`) |
+| Android | `AndroidIdentity` (end of `PairingCoordinator.kt`, AndroidKeyStore alias `telun.identity.p256.v1`), `device_id` created in `TelunApplication.onCreate` |
 
-Storage: Mac UserDefaults `deviceID` + Keychain `dev.bridgey.identity` / `p256-signing-v1`
-(this-device-only); Android SharedPreferences `bridgey` / `device_id` + AndroidKeyStore.
+Storage: Mac UserDefaults `deviceID` + Keychain `dev.telun.identity` / `p256-signing-v1`
+(this-device-only); Android SharedPreferences `telun` / `device_id` + AndroidKeyStore.
 
 ## Invariants
 - A `deviceId` is bound to exactly one identity key, forever.
@@ -35,7 +35,7 @@ app started from an SSH session), it is reloaded on the next handshake.
 - Android identity is not yet a separate component (`LocalDevice` on Android has no key).
 
 ## Tests
-`macos/Tests/BridgeyMacTests/MacIdentityTests.swift` (R1: existing key, first creation, transient
+`macos/Tests/TelunMacTests/MacIdentityTests.swift` (R1: existing key, first creation, transient
 errors, unreadable key, failed first save, reload, real Keychain round trip).
 
 Related: [trust](../trust/README.md) · [connection](../connection/README.md) · [ARCHITECTURE](../../ARCHITECTURE.md)

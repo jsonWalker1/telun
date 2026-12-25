@@ -87,7 +87,7 @@ security-reviewer first.
 | Option | How the scanner obtains `pid`/`ps`/`mid`/`mfp` | Assessment |
 |---|---|---|
 | M1 camera | the second Mac scans the first Mac's QR | no QR scanner code on macOS was found in this investigation [U]; needs camera permission |
-| M2 pasted pairing URI | the same `bridgey://pair?…` string carried out-of-band (AirDrop, Messages, paste) | same secret and checks as the QR; the carrier sees the secret, which a photographed QR also exposes to whoever sees it; mitigated by single use, short expiry, Accept [P] |
+| M2 pasted pairing URI | the same `telun://pair?…` string carried out-of-band (AirDrop, Messages, paste) | same secret and checks as the QR; the carrier sees the secret, which a photographed QR also exposes to whoever sees it; mitigated by single use, short expiry, Accept [P] |
 | M3 short code compared or typed | a 6-digit code | **not proposed**: there is no pre-authentication source (no `mfp`), so a human-compared short code over an unauthenticated exchange is the shape that produced F1; only a commitment-based SAS protocol with review could change this |
 
 M1 and M2 reuse the bootstrap of §3 with no new trust primitive; M2 can ship without any camera work. Which is

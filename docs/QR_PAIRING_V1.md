@@ -21,7 +21,7 @@ addressed in §15).
 | 6 | 2026-11-08 | Security review 5 (§15.4) and owner decision E5 (§0): repair eligibility only from an authenticated platform written by a QR pin; legacy pins have no Re-pair (§6.0 R4a, Q-1). QR lookups by UUID value, legacy reconnect by string, one rule for both sides (§4.3, §6.4, Q-2); the QR session is connected at PAIRED and the Mac's `features.update` is its first v1 message (§7.2, Q-3); a refresh clears status marks (R5, Q-4); one observed `expected` value, Mac refresh row for mode `new` (§6.4, §10.3, Q-5). After HW test 1 (owner, UX review 7): **variant B** — the phone's own screen ("Click Accept on <Mac>") is the check, the check code stays as a small label; the phone's replace button is "Replace"; pairing notifications without the code (§5.5, §9.5, §10.3, OQ-5) |
 
 An automated review does not approve this protocol. **A human cryptographer must review §4–§6
-before Bridgey with QR pairing is given to anyone other than its developer.**
+before Telun with QR pairing is given to anyone other than its developer.**
 
 Related: Security v2 research and review (Claude Docs, private), `SECURITY.md`,
 `docs/protocol.md` (both still describe the six-digit code as the target design and must be
@@ -93,7 +93,7 @@ keyed by that secret. Trust is stored only after both sides have verified each o
 user has accepted the phone.
 
 It removes F1 (offline grinding of the six-digit code: the code is derived from the session key
-alone, with no commitment, `macos/Sources/BridgeyMac/ProtocolCrypto.swift:8–27`). **It does not
+alone, with no commitment, `macos/Sources/TelunMac/ProtocolCrypto.swift:8–27`). **It does not
 make communication after pairing secure against an active network attacker**: the session then
 runs on the v1 record layer with F3–F5 (§13).
 
@@ -156,7 +156,7 @@ offer locks on first use and the check code exists (§9.5, §9.15).
   (§5.5, §10.3), before trust is stored.
 - **D5 labels.** All labels use the prefix `"bridgey-qr1 "` instead of TLS's `"tls13 "`.
 
-**Rejected alternatives.** Noise XXpsk/IKpsk (Noise DH is 25519/448 only; Bridgey pins P-256
+**Rejected alternatives.** Noise XXpsk/IKpsk (Noise DH is 25519/448 only; Telun pins P-256
 ECDSA identities, so it would mean new static keys and migrating every pin — remains the
 cryptographer's alternative); PAKE (built for low-entropy codes, extra dependency); real TLS 1.3
 (certificates and a TLS stack in the JSON transport, still a separate pairing step); a commitment
@@ -166,9 +166,9 @@ added to the six-digit code (excluded by decision A).
 
 ### 3.1 How the phone finds the Mac
 
-Both apps advertise and browse `_bridgey._tcp.` (`macos/Sources/BridgeyMac/Discovery.swift:69`)
+Both apps advertise and browse `_telun._tcp.` (`macos/Sources/TelunMac/Discovery.swift:69`)
 with TXT `id` = deviceId (`Discovery.swift:136`;
-`platform/android/discovery/src/main/java/dev/bridgey/core/discovery/NsdDiscoveryService.kt:204–219`).
+`platform/android/discovery/src/main/java/dev/telun/core/discovery/NsdDiscoveryService.kt:204–219`).
 The Mac listens on TCP 42458 (`Pairing.swift:2294`). The phone resolves the Mac by the deviceId
 in the QR and dials it; **no endpoint is carried in the QR**. mDNS is only a routing hint: no
 mDNS value (`id`, `name`, `platform`, `type`, `version`) influences trust, role or protocol
@@ -179,7 +179,7 @@ choice. An attacker answering for the Mac's id cannot produce a signature matchi
 URI, ASCII, ≤ 200 bytes, byte-mode QR, error correction M:
 
 ```
-bridgey://pair?v=1&p=<pid>&s=<ps>&m=<mid>&f=<mfp>
+telun://pair?v=1&p=<pid>&s=<ps>&m=<mid>&f=<mfp>
 ```
 
 | Key | Content | Encoding | Decoded size |
@@ -192,10 +192,10 @@ bridgey://pair?v=1&p=<pid>&s=<ps>&m=<mid>&f=<mfp>
 
 **Parsing (L8).** The phone parses the raw scanned string with this exact grammar, without any
 URI library and without percent-decoding:
-`"bridgey://pair?v=1&p=" B22 "&s=" B43 "&m=" B22 "&f=" B43`, where `B22`/`B43` are exactly 22/43
+`"telun://pair?v=1&p=" B22 "&s=" B43 "&m=" B22 "&f=" B43`, where `B22`/`B43` are exactly 22/43
 characters of `[A-Za-z0-9_-]` that decode to 16/32 bytes and re-encode to the same string. Key
-order is fixed. Any deviation: "Not a Bridgey pairing code", nothing stored or dialled. `v` other
-than `1` with an otherwise valid prefix: "Update Bridgey on this phone".
+order is fixed. Any deviation: "Not a Telun pairing code", nothing stored or dialled. `v` other
+than `1` with an otherwise valid prefix: "Update Telun on this phone".
 
 **Randomness (L2).** `pid` and `ps` come from `SecRandomCopyBytes`; a return value other than
 `errSecSuccess` aborts offer creation with "Could not create a pairing code" — never a fallback
@@ -653,7 +653,7 @@ link and media state, and the marks `blocked`, `forgottenThere`, `peerIdentityLo
 | IDLE | "Scan pairing code" (mode `new`) or "Re-pair <Mac>" (mode `repair(target)`); identity available | PERMISSION (if needed) → SCANNING |
 | SCANNING | valid QR (§3.2) | PRECHECK; invalid: inline message, keep scanning |
 | PRECHECK (no network) | mode `new`: `mid` pinned with SHA-256(pinned key) ≠ `mfp` → FAILED "already paired" (R3). Mode `repair`: `mid` ≠ target by UUID value → inline "This code is from another Mac", back to SCANNING (R4) | RESOLVING |
-| RESOLVING | `_bridgey._tcp.` with TXT `id` matching `mid` by UUID value | CONNECTING; 15 s: "Can't find your Mac" |
+| RESOLVING | `_telun._tcp.` with TXT `id` matching `mid` by UUID value | CONNECTING; 15 s: "Can't find your Mac" |
 | CONNECTING | TCP up (outgoing dial, mode `qr` set before sending; `eP` and the binder computed before connecting, N4) | send M1 → AWAIT_RESP |
 | AWAIT_RESP | M2 | AWAIT_MAC_AUTH; `reject`: its message; closed without reply: "Your Mac didn't respond" |
 | AWAIT_MAC_AUTH | M3 verified (`mfp`, `SIG_M`, `FIN_M`, `ID_M` deviceId = `mid` by value) | send M4, show check code → AWAIT_DONE |
@@ -778,7 +778,7 @@ Consequences: no new Mac↔Mac pairing in QR builds; existing Mac↔Mac pairs ke
 QR-capable device cannot newly pair with an old build (the work Mac on `29b7c98a` must be updated
 before a new pairing; its existing pairs keep working). An old Mac drops `qrpair.*` on a pending
 session in its routing guard (`Pairing.swift:2627–2637`) and closes it after its 8 s timer, so
-the phone reports "Update Bridgey on your Mac or try again" (L11).
+the phone reports "Update Telun on your Mac or try again" (L11).
 
 ### 8.3 Telling QR messages from legacy ones
 
@@ -812,7 +812,7 @@ nobody else within its lifetime, unless stated.
 | 9.6 | Screen capture, recording or sharing of the QR (OQ-10) | **Not prevented**, limited only by lifetime and single use | `NSWindow.sharingType = .none` gives no protection: Apple documents it as "A legacy constant that macOS no longer uses … Don't use this value to hide or omit content from being captured" ([Apple](https://developer.apple.com/tutorials/data/documentation/appkit/nswindow/sharingtype-swift.enum/none.md)); ScreenCaptureKit ignores it on macOS 15+ ([report](https://github.com/tauri-apps/tauri/issues/14200)). The design does not use it as a security boundary. The QR window offers no copy, save or share |
 | 9.7 | A1 DoS against pairing | **Limited** | Unknown `pid`, malformed M1: cheap reject, offer untouched; bad binders need the real `pid` (QR only); connection caps with oldest-first eviction (§7.3); 15 s handshake steps. A1 can always cut TCP |
 | 9.8 | Secrets in logs, diagnostics, crash reports, clipboard | **Limited by rule** | `ps`, `pid`, the URI, the QR image, ephemeral private keys, `ES`/`HS`/`MS`, derived keys, MACs and the check code are never logged, exported or copied; only state names and short reasons. The scanner library must not log decoded text (OQ-11). Zeroization is best effort |
-| 9.9 | User scans an attacker's QR | **Out of scope** | The in-app scanner is the only entry point (no `bridgey://` intent filter in `AndroidManifest.xml`); the phone shows the Mac's authenticated name |
+| 9.9 | User scans an attacker's QR | **Out of scope** | The in-app scanner is the only entry point (no `telun://` intent filter in `AndroidManifest.xml`); the phone shows the Mac's authenticated name |
 | 9.10 | Compromised paired device (A4) | **Out of scope** | Revocation is Forget |
 | 9.11 | Compromised Mac identity key | **Out of scope** | With `SK_M` and the QR an attacker can impersonate the Mac; with `SK_M` alone it lacks `ps` |
 | 9.12 | Downgrade to six-digit pairing, including via Mac↔Mac or a claimed platform | **Prevented** in QR builds | §8.2: no legacy new pairing, no exceptions |
@@ -856,10 +856,10 @@ review before phase 2 UI.
 | Entry, re-pair (R1) | "Re-pair <device>…" on that phone's row (panel Needs attention, Settings) | "Re-pair <Mac>" on that Mac's row (card, Settings) |
 | Mac↔Mac row (E1) | no Re-pair; "<Mac> can't be re-paired in this version." | — |
 | Phone row without a verified platform (E5) | no Re-pair; "To pair <device> again, forget it here, then pair it as a new phone." | — |
-| QR shown | window "Pair New Phone" / "Re-pair <device>": "Scan this code with your phone" / "…with <device>", steps "1. Open Bridgey on your Android phone. 2. Tap Scan pairing code. 3. Point the camera at this code.", "Code expires in 1:45", New Code, Cancel | scanner: "Point the camera at the code on your Mac." / "…on <Mac>." |
-| Not a code / newer version | — | "This isn't a Bridgey pairing code." / "Update Bridgey on this phone to use this code." |
+| QR shown | window "Pair New Phone" / "Re-pair <device>": "Scan this code with your phone" / "…with <device>", steps "1. Open Telun on your Android phone. 2. Tap Scan pairing code. 3. Point the camera at this code.", "Code expires in 1:45", New Code, Cancel | scanner: "Point the camera at the code on your Mac." / "…on <Mac>." |
+| Not a code / newer version | — | "This isn't a Telun pairing code." / "Update Telun on this phone to use this code." |
 | Re-pair, another Mac's code (R4) | — | inline: "This code is from another Mac. Scan the code on <Mac>." (keeps scanning) |
-| Connecting | "Connecting to a phone…" · "Keep Bridgey open on your phone." · Cancel | "Connecting to your Mac…" · "Keep both devices on the same Wi‑Fi network." · Cancel |
+| Connecting | "Connecting to a phone…" · "Keep Telun open on your phone." · Cancel | "Connecting to your Mac…" · "Keep both devices on the same Wi‑Fi network." · Cancel |
 | Check, new pairing | "Pair with “<phone>”?" · "Check code" · 482 913 · "Make sure <phone> shows the same code. If your phone shows a different code or none, click Decline." · Decline / Accept | "Check code" · 482 913 · "Make sure <Mac> shows the same code, then click Accept on the Mac." · Cancel |
 | Check, Mac refreshes (mode `new`, phone already paired with the same key, R5, Q-5) | "Pair with “<stored name>”?" · "<stored name> is already paired with this Mac. Accepting reconnects it; nothing is replaced." · Check code · Decline / Accept | normal check screen |
 | Check, Mac refreshes (repair, same key, R5) | "Re-pair “<stored name>”?" · "<stored name> is still set up with this Mac. Accepting reconnects it; nothing is replaced and its settings stay." · Check code · Decline / Accept | normal check screen; after M5 no confirmation, "Finishing…" |
@@ -867,18 +867,18 @@ review before phase 2 UI.
 | Phone replaces (repair), before M5 | "Finishing…" · "If <phone> asks you to confirm, confirm there." | "Check code" · 482 913 · "Click Accept on <Mac>." · Cancel |
 | Phone replaces (repair), after M5 (R3-3) | as above | "Replace pairing with <Mac>?" · "<Mac> accepted. The earlier pairing is replaced, and settings for <Mac> on this phone start fresh." · Replace / Cancel (variant B: a consent to the destructive replacement; comparing codes there adds nothing, §9.15b) |
 | Check, variant B (supersedes the "Make sure … same code" texts above) | prompt text "Accept only if your phone is now asking you to click Accept." (refresh/replace rows: "… if <stored name> is now asking you to click Accept"); "Check code 482 913" as a small label | "Click Accept on <Mac>" · "<Mac> is asking whether to pair with this phone." · "Check code 482 913" label · Cancel |
-| Notifications (variant B) | banner while the QR window is not in front: "Pair with “<phone>”?" / "Re-pair “<stored name>”?" · "Open Bridgey to accept or decline."; "<phone> is paired". The window comes forward for the prompt | heads-up while Bridgey is in the background: "Click Accept on <Mac>", "Replace pairing with <Mac>?" · "Open Bridgey to finish re-pairing.", "Paired with <Mac>", failures. Never the check code, the QR or its URI (N10); lock-screen version "Bridgey pairing" |
+| Notifications (variant B) | banner while the QR window is not in front: "Pair with “<phone>”?" / "Re-pair “<stored name>”?" · "Open Telun to accept or decline."; "<phone> is paired". The window comes forward for the prompt | heads-up while Telun is in the background: "Click Accept on <Mac>", "Replace pairing with <Mac>?" · "Open Telun to finish re-pairing.", "Paired with <Mac>", failures. Never the check code, the QR or its URI (N10); lock-screen version "Telun pairing" |
 | New pairing meets a paired device with another key (R3) | "“<stored name>” is already paired with this Mac" · "Nothing was changed. If you started over on <stored name>, close this window and click Re-pair <stored name>… next to it." · Close | "<Mac> is already paired with this phone" · "Nothing was changed. If you started over on <Mac>, go back and tap Re-pair <Mac>." · Close |
 | Re-pair offer scanned by another phone (R4) | "This code was only for <device>" · "Another phone scanned it. Nothing was saved." · New Code / Close | "Pairing stopped" · "Nothing was saved. Follow the steps shown on your Mac." |
 | Finishing / done (D2) | "Finishing…" → "<phone> is paired" · Done | "Finishing…" → "Paired with <Mac>" · Done; session ends first: "<Mac> didn't finish pairing" |
 | Expired / sleep / lock | "This code has expired" / "Code cancelled · This Mac went to sleep, so the code stopped working." / "…The screen was locked…" · New Code | "This code has expired · On your Mac, click New Code, then scan again." / "Pairing stopped · Nothing was saved…" |
 | Used by someone else (busy) | (prompt shows a phone the user does not hold → Decline) | "This code was already used · If your Mac is asking you to accept a phone, click Decline there. Then click New Code and scan again." |
 | Wrong Mac | — | "Couldn't confirm it's the Mac you scanned · Nothing was saved. Scan the code on your Mac again." |
-| Mac not found / no reply | — | "Can't find your Mac · Make sure your phone and Mac are on the same Wi‑Fi network, then scan again." / "Your Mac didn't respond · Make sure Bridgey is open and up to date on your Mac…" |
+| Mac not found / no reply | — | "Can't find your Mac · Make sure your phone and Mac are on the same Wi‑Fi network, then scan again." / "Your Mac didn't respond · Make sure Telun is open and up to date on your Mac…" |
 | Declined / cancelled | "Pairing declined · Nothing was saved." / "<phone> cancelled pairing · Nothing was saved." | "<Mac> declined the pairing · Nothing was saved." |
 | Save failed | "Couldn't save the pairing · Nothing was changed on this Mac…" | "Couldn't save the pairing · Nothing was changed on this phone…" |
-| Camera | — | rationale "Allow camera? · Bridgey uses the camera only to scan the pairing code on your Mac. Nothing is recorded or sent." / denied "Camera access is off" · Open settings / no camera "This phone has no camera" |
-| Own key lost (local recovery) | "This Mac needs to be set up again" · "Bridgey on this Mac can't recognise your phones anymore. Start over, then pair each phone again by scanning a code." · Start Over… | "This phone needs to be set up again" · "…Start over, then pair each Mac again by scanning its code." · Start over |
+| Camera | — | rationale "Allow camera? · Telun uses the camera only to scan the pairing code on your Mac. Nothing is recorded or sent." / denied "Camera access is off" · Open settings / no camera "This phone has no camera" |
+| Own key lost (local recovery) | "This Mac needs to be set up again" · "Telun on this Mac can't recognise your phones anymore. Start over, then pair each phone again by scanning a code." · Start Over… | "This phone needs to be set up again" · "…Start over, then pair each Mac again by scanning its code." · Start over |
 | Start Over warning (D3) | "Start Over on This Mac?" · "This Mac forgets <list of every paired device> and is set up again. Afterwards, pair each phone again by scanning a code. Nothing on your phones is deleted." + for each Mac↔Mac pair: "“<Mac>” can't be paired with this Mac again in this version." · Start Over / Cancel | "Start over on this phone?" · "This phone forgets <list> and is set up again…" · Start over / Cancel |
 | Other side may be in recovery (hint, R2, A-5) | "Waiting for <device> · If <device> says it needs to be set up again, follow the steps there. Then click Re-pair <device>… here." · Re-pair <device>… | "Waiting for <Mac> · If <Mac> says it needs to be set up again, follow the steps there. When it shows a code, tap Re-pair <Mac>." · Re-pair <Mac> |
 | Other side may have forgotten this device (hint, R2, A-5) | "Not connected · <device> may no longer be paired with this Mac. If so, click Re-pair <device>… and scan the code with <device>." | "Not connected · <Mac> may no longer be paired with this phone. If so, click Pair New Phone on the Mac, then tap Re-pair <Mac> here and scan the code." |
@@ -958,7 +958,7 @@ review requirement is in `AGENTS.md` ("Standing review requirement: QR pairing c
 | Timeouts in every state | FAILED at the stated time; QR session not closed by the 8 s generic timer |
 | 16 idle incoming sockets on the Mac, then a phone scans | oldest evicted, QR handshake completes |
 | 16 idle incoming sockets on Android, then a QR dial | dial proceeds (separate outgoing limit) |
-| Old Mac build | phone shows "Update Bridgey on your Mac or try again" after the close |
+| Old Mac build | phone shows "Update Telun on your Mac or try again" after the close |
 | Secrets in logs and diagnostic exports | grep finds no `ps`, `pid`, URI, check code |
 | Mode `new` (Mac), M4 = pinned deviceId with another key | `reject: failed`, pin unchanged, "already paired" (R3) |
 | Mode `new` (phone), scanned `mid` pinned with another `mfp` | abort before dialling, pin unchanged (R3) |
@@ -1054,7 +1054,7 @@ QR open, two phones on one code.
 | Interim "Pair Again" (Forget + six-digit pairing) offered from an unauthenticated hint | identity milestone (PAIRAGAIN-1, R3-4) | **Removed** with the legacy new pairing (§8.2, 2026-11-09) | — | — |
 | Variant B relies on the user glancing at the phone | owner decision after HW test 1 | The check code is only a label except after a stopped attempt in the same window (R7-1) | A3 + A1 with an inattentive user | — (accepted; the code stays visible) |
 
-QR Pairing v1 must not be presented as making Bridgey's communication secure against an active
+QR Pairing v1 must not be presented as making Telun's communication secure against an active
 network attacker. It makes **pairing** resistant to MITM and grinding.
 
 ## 14. Roadmap items created by this specification
@@ -1186,12 +1186,12 @@ Verdict of review 5: APPROVE WITH CONDITIONS; B-1 confirmed correct.
 
 ## 16. Sources analysed
 
-Code (at `189462f`): `macos/Sources/BridgeyMac/ProtocolCrypto.swift`, `Pairing.swift` (pairing
+Code (at `189462f`): `macos/Sources/TelunMac/ProtocolCrypto.swift`, `Pairing.swift` (pairing
 handlers, identity, listener, `accept`, timers, `saveTrust`, `Session`), `HandshakeGate.swift`,
 `DeviceCore.swift`, `MacTrustRegistry.swift`, `ChannelSecurity.swift`, `Discovery.swift`,
-`Reliability.swift`, `BridgeyApp.swift`, `BridgeySettings.swift`, `BleTransport.swift`,
-`diagnostics/macos/RetryShadow.swift`; `android/app/src/main/java/dev/bridgey/android/PairingCoordinator.kt`,
-`HandshakeGate.kt`, `DeviceCore.kt`, `BleTransport.kt`, `Reliability.kt`, `BridgeyApplication.kt`;
+`Reliability.swift`, `TelunApp.swift`, `TelunSettings.swift`, `BleTransport.swift`,
+`diagnostics/macos/RetryShadow.swift`; `android/app/src/main/java/dev/telun/android/PairingCoordinator.kt`,
+`HandshakeGate.kt`, `DeviceCore.kt`, `BleTransport.kt`, `Reliability.kt`, `TelunApplication.kt`;
 `platform/android/discovery/.../NsdDiscoveryService.kt`; `android/app/build.gradle.kts`,
 `AndroidManifest.xml`, `android/settings.gradle.kts`, `Package.swift`.
 

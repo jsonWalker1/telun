@@ -5,7 +5,7 @@ plugins {
 }
 
 android {
-    namespace = "dev.bridgey.core.tlsauth"
+    namespace = "dev.telun.core.tlsauth"
     compileSdk = 36
 
     defaultConfig { minSdk = 31 }

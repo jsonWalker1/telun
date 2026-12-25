@@ -1,7 +1,7 @@
 import XCTest
-@testable import BridgeyMac
+@testable import TelunMac
 
-/// Finder "Send to Bridgey…": what the user is asked, and that the existing MD-6 transfer path is
+/// Finder "Send to Telun…": what the user is asked, and that the existing MD-6 transfer path is
 /// called with the chosen deviceId only - never another peer.
 final class FileSendRequestTests: XCTestCase {
     private let phone = FileSendRequest.Destination(deviceID: "p", name: "S23 Ultra", detail: "Android · Connected")

@@ -1,4 +1,4 @@
-package dev.bridgey.android
+package dev.telun.android
 
 import android.os.PowerManager
 import org.junit.Assert.assertEquals

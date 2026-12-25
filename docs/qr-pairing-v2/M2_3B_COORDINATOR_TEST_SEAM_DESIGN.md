@@ -56,7 +56,7 @@ Android `PairingCoordinator.kt`: `forget` 1313, `resetDeviceState` 1337, `comple
 
 ### 3.1 New unit: `TrustTransactions`
 
-New file `android/app/src/main/java/dev/bridgey/android/TrustTransactions.kt`:
+New file `android/app/src/main/java/dev/telun/android/TrustTransactions.kt`:
 
 ```kotlin
 internal class TrustTransactions(private val registry: DeviceRegistry, private val lock: Any = Any()) {
@@ -129,7 +129,7 @@ separately so that it can be refused without losing the rest.
 
 ### 4.1 New units in one file without any `Network` import
 
-New file `macos/Sources/BridgeyMac/QrPairingCompletion.swift` (no `import Network`, no `NW*` type, no
+New file `macos/Sources/TelunMac/QrPairingCompletion.swift` (no `import Network`, no `NW*` type, no
 `PairingCoordinator` reference, so a test that uses it cannot start a listener):
 
 ```swift
@@ -187,8 +187,8 @@ B-02 code.
 
 ### 4.3 Not touching the Keychain and not starting a listener (acceptance, section 8)
 
-Tests build `MacTrustRegistry(service: "dev.bridgey.tests.<uuid>", migrating: [], persist: { _ in ... })` as the
-existing tests do: the real Keychain item `dev.bridgey.mac.trust` is never named. No test constructs
+Tests build `MacTrustRegistry(service: "dev.telun.tests.<uuid>", migrating: [], persist: { _ in ... })` as the
+existing tests do: the real Keychain item `dev.telun.mac.trust` is never named. No test constructs
 `PairingCoordinator`; the new file does not import `Network`. Acceptance includes two checks that make this
 mechanically verifiable (section 8).
 
@@ -315,7 +315,7 @@ step; run the full platform suites at the end of each platform block and once mo
 4. **Counts**: the M2.1 class sets still pass with at least the baseline counts (Android 72, macOS 110) plus the
    new tests; full platform suites pass; nothing skipped or silenced.
 5. **No Keychain, no listener**: `rg "PairingCoordinator\(" macos/Tests` is empty;
-   `rg "import Network|NWListener|NWConnection" macos/Sources/BridgeyMac/QrPairingCompletion.swift` is empty; new
+   `rg "import Network|NWListener|NWConnection" macos/Sources/TelunMac/QrPairingCompletion.swift` is empty; new
    Mac tests construct `MacTrustRegistry` only with a unique test service name and a `persist` closure.
 6. **No framework**: `android/app/build.gradle.kts` is unchanged; no `androidTest`.
 7. **Visibility and defaults**: new types are `internal` (Kotlin) or module-internal (Swift); no default values for

@@ -1,4 +1,4 @@
-# BRIDGEY — MD-11: DENÍK POC PRO OBNOVU KONEKTIVITY
+# TELUN — MD-11: DENÍK POC PRO OBNOVU KONEKTIVITY
 
 Pracovní deník části 11 (MD-11): proofs of concept pro diagnostiku konektivity, samoopravu a
 adaptivní obnovu. Každý POC má záznam s otázkou, s tím, co se postavilo, jak se to testovalo,
@@ -53,7 +53,7 @@ v telefonu uprostřed výpadku; export z obou stran.
 
 ## 1 — POC-1: Samoopravné spojení
 
-**Otázka:** pozná Bridgey funkční relaci od zastaralé, vybere správnou akci, obnoví spojení a
+**Otázka:** pozná Telun funkční relaci od zastaralé, vybere správnou akci, obnoví spojení a
 obnovu *ověří* (nejen znovu otevře socket)?
 
 **Současné chování (audit):**
@@ -67,16 +67,16 @@ obnovu *ověří* (nejen znovu otevře socket)?
   - zastaralé endpointy;
   - Mac nereaguje na změnu sítě ani na probuzení.
 
-**Postaveno:** `android/app/src/main/java/dev/bridgey/android/LinkRecoveryPoc.kt` (produkční kód
+**Postaveno:** `android/app/src/main/java/dev/telun/android/LinkRecoveryPoc.kt` (produkční kód
 ho nevolá):
 - čistý `LinkRecoveryPolicy` (OBSERVE → CLASSIFY → DECIDE);
 - stavy HEALTHY / SUSPECT / DEAD / RECOVERING / RECOVERED_VERIFIED / BLOCKED;
 - akce PROBE / CLOSE_STALE_SESSION / DIAL / WAIT_* / GIVE_UP;
 - `RecoveryGate` (jeden běžící pokus na peer);
-- nové vstupy, které Bridgey dnes nesleduje: čas odeslání probe a „provoz od připojení“.
+- nové vstupy, které Telun dnes nesleduje: čas odeslání probe a „provoz od připojení“.
 
 **Testy:** `LinkRecoveryPocTest` 9 (rozhodovací logika), `LinkRecoveryTransportPocTest` 4
-(skutečné loopback sockety, testovací řádkový protokol, ne drátový protokol Bridgey):
+(skutečné loopback sockety, testovací řádkový protokol, ne drátový protokol Telun):
 - zastaralý socket → PROBE → CLOSE → DIAL na nový endpoint → RECOVERED_VERIFIED (jedno vytočení);
 - ověřená, ale tichá nová relace se nikdy nepočítá jako obnovená;
 - peer, kterého discovery ukazuje, ale odmítá TCP → omezený počet pokusů → GIVE_UP, stabilně;
@@ -102,7 +102,7 @@ obnovy?
   - restart discovery (Android `restartNsd`, dnes spouštěný jen callbacky sítě);
   - zavření relace.
 
-**Postaveno:** `android/app/src/main/java/dev/bridgey/android/LinkRecoveryLearningPoc.kt`
+**Postaveno:** `android/app/src/main/java/dev/telun/android/LinkRecoveryLearningPoc.kt`
 (produkční kód ho nevolá):
 - zkušenost = druh výpadku (z důvodů V1) + strategie + výsledek (SUCCEEDED / FAILED včetně „příliš
   pomalé“ > 30 s / UNKNOWN / COINCIDENTAL) + čas do ověření; žádná ID, IP, BSSID ani obsah;

@@ -1,8 +1,8 @@
-# Bridgey — product facts
+# Telun — product facts
 
 Checked 2026-11-01 against `README.md`, `ARCHITECTURE.md`, feature READMEs and `docs/SECURITY_STATUS.md`.
 
-## 1. What Bridgey is
+## 1. What Telun is
 
 An open-source (MIT), **local-first** bridge between Android phones and Macs on the same local
 network: notifications, media, clipboard, files, photos, calls and more, **without accounts, a cloud
@@ -14,7 +14,7 @@ practical core of KDE Connect, for people who use an Android phone with a Mac. I
 cross-platform remote-desktop suite, not a cloud sync service, and not a device-management tool.
 
 **User problem it solves:** an Android phone and a Mac do not cooperate. Notifications, calls,
-media, links and files stay on the device where they arrived. Bridgey makes the devices you own
+media, links and files stay on the device where they arrived. Telun makes the devices you own
 work together on your own network, privately.
 
 ## 2. Stage and users
@@ -82,7 +82,7 @@ diagnostics. A human cryptographic review is required before wider use.
 ## 6. What agents must not assume
 
 - That a documented design is implemented: check the "Today" column in `ARCHITECTURE.md` and the code.
-- That Bridgey is secure against an active LAN attacker. It is not today (SECURITY_STATUS §A).
+- That Telun is secure against an active LAN attacker. It is not today (SECURITY_STATUS §A).
 - That BLE carries general traffic. It carries three media kinds only, and only in debug builds.
 - That there is a server, account, push service or App Store distribution.
 - That UI selection means routing.

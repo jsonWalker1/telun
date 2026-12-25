@@ -91,7 +91,7 @@ func linkFeatureCapabilities(_ plaintext: Data) -> [String: Bool]? {
     guard let object = try? JSONSerialization.jsonObject(with: plaintext) as? [String: Any],
           object["version"] as? Int == 1, let features = object["features"] as? [String: Any] else { return nil }
     var capabilities: [String: Bool] = [:]
-    for feature in BridgeyFeature.allCases {
+    for feature in TelunFeature.allCases {
         switch features[feature.rawValue] {
         case let value as NSNumber where CFGetTypeID(value) == CFBooleanGetTypeID(): capabilities[feature.rawValue] = value.boolValue
         case nil where !featureEnabledByLegacyPeer(feature): capabilities[feature.rawValue] = false

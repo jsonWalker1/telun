@@ -1,8 +1,8 @@
 # Security testing
 
-Bridgey is a pair of native LAN applications, not an HTTP service. Traditional
+Telun is a pair of native LAN applications, not an HTTP service. Traditional
 web DAST scanners such as OWASP ZAP would only report that there is no web
-endpoint and would not exercise the encrypted Bridgey protocol.
+endpoint and would not exercise the encrypted Telun protocol.
 
 The project therefore uses layered checks:
 
@@ -30,7 +30,7 @@ The project therefore uses layered checks:
   has its own unit tests and does not suppress results or disable queries.
 
 - Resolved CodeQL `java/android/implicit-pendingintents`: the immutable call
-  confirmation PendingIntent now targets a private, explicit Bridgey activity.
+  confirmation PendingIntent now targets a private, explicit Telun activity.
   Only the local tap launches ACTION_DIAL; the fallback does not place a call.
 - Added manifest regression coverage for the private confirmation activity and
   permission-protected Quick Settings service. No new Android uses-permission.

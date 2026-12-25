@@ -23,18 +23,18 @@ INFERRED, UNKNOWN.
 ## 2. Changed files (exact)
 
 Production, new:
-- `android/app/src/main/java/dev/bridgey/android/TrustTransactions.kt` (`TrustTransactions`, `QrPinEffects`)
-- `macos/Sources/BridgeyMac/QrPairingCompletion.swift` (`QrTrustEffects`, `QrCompletion`, `ForgetEffects`,
+- `android/app/src/main/java/dev/telun/android/TrustTransactions.kt` (`TrustTransactions`, `QrPinEffects`)
+- `macos/Sources/TelunMac/QrPairingCompletion.swift` (`QrTrustEffects`, `QrCompletion`, `ForgetEffects`,
   `QrRevocation`, `QrSessionRules.acceptsMessage`)
 
 Production, edited (these files already carried other uncommitted work; only the parts below were touched):
-- `android/app/src/main/java/dev/bridgey/android/PairingCoordinator.kt`: `trustLock` deleted; one
+- `android/app/src/main/java/dev/telun/android/PairingCoordinator.kt`: `trustLock` deleted; one
   `private val trust = TrustTransactions(registry)` after `registry`; `forget`, `completeIfConfirmed` and
   `writeQrPin` call it.
-- `macos/Sources/BridgeyMac/Pairing.swift`: `forget(deviceID:)`, `completeQrPairing`, first guard of `receiveQr`.
+- `macos/Sources/TelunMac/Pairing.swift`: `forget(deviceID:)`, `completeQrPairing`, first guard of `receiveQr`.
 
 Tests, new: `android/.../FlakyPreferences.kt`, `android/.../TrustTransactionsTest.kt`,
-`macos/Tests/BridgeyMacTests/QrTestPhone.swift`, `macos/Tests/BridgeyMacTests/QrPairingCompletionTests.swift`.
+`macos/Tests/TelunMacTests/QrTestPhone.swift`, `macos/Tests/TelunMacTests/QrPairingCompletionTests.swift`.
 Tests, edited: `ForgetReliabilityTest.kt` (its private `FlakyPreferences` moved to the shared file; 6 tests
 unchanged), `QrPairingResponderTests.swift` (the `Phone` helper moved to `QrTestPhone.swift`; `private typealias
 Phone = QrTestPhone`; 35 tests unchanged).
@@ -111,7 +111,7 @@ Commands: Android as in M2.1 with `--tests` for the classes above; macOS `swift 
 classes plus `QrPairingCompletionTests`. Logs in the session scratchpad (`m23c-android-*.log`, `m23c-mac-*.log`).
 
 Checks (VERIFIED): the new Mac source and tests contain no `import Network`, no `NW*`, no `PairingCoordinator`
-and no `dev.bridgey.mac.trust` / `trusted-devices-v1`; every test registry uses its own service name with an
+and no `dev.telun.mac.trust` / `trusted-devices-v1`; every test registry uses its own service name with an
 injected `persist:`. The stress test is supplementary; deterministic latch tests are the primary evidence.
 
 ## 6. What the tests do not cover (remaining risks)

@@ -9,7 +9,7 @@ Tags: **[V]** verified in repository/SDK · **[P]** proposed · **[U]** unknown 
 
 | | macOS | Android |
 |---|---|---|
-| Key | P-256 signing; `SecureEnclaveIdentityKey` (CryptoKit blob `TSE1‖SHA256(blob)‖pub‖blob`, Keychain item `p256-secure-enclave-v1`) or `SoftwareIdentityKey` (`p256-signing-v1`) [V] | AndroidKeyStore alias `bridgey.identity.p256.v1`, EC `secp256r1`, `PURPOSE_SIGN\|PURPOSE_VERIFY`, `DIGEST_SHA256` only, TEE, StrongBox not requested [V] |
+| Key | P-256 signing; `SecureEnclaveIdentityKey` (CryptoKit blob `TSE1‖SHA256(blob)‖pub‖blob`, Keychain item `p256-secure-enclave-v1`) or `SoftwareIdentityKey` (`p256-signing-v1`) [V] | AndroidKeyStore alias `telun.identity.p256.v1`, EC `secp256r1`, `PURPOSE_SIGN\|PURPOSE_VERIFY`, `DIGEST_SHA256` only, TEE, StrongBox not requested [V] |
 | API | `MacIdentity.publicKey`, `MacIdentity.sign` (DER ECDSA-SHA256) [V] | `TelunIdentityKey.publicKey()/sign()` (`SHA256withECDSA`) [V] |
 | Pin store | `MacTrustRegistry` (one Keychain blob `trusted-devices-v1`, Codable `MacTrustedDevice`), `replacePin` [V] | `AndroidTrustRegistry` over `SharedPreferences`, keys `peer.<id>.<suffix>` [V] |
 | Online use today | every reconnect: fresh ECDSA by the identity key over `authTranscript` (`bridgey-auth-v1`, both ephemerals) [V] | same [V] |
@@ -65,7 +65,7 @@ whether the owner accepts that bound is a decision (D17), not a default.
 
 | Platform | Finding |
 |---|---|
-| macOS | Network.framework takes a `sec_identity_t` (`sec_protocol_options_set_local_identity`) [V]. A `SecIdentity` needs a `SecKey` in a keychain [D]. No API that exposes the existing CryptoKit Secure Enclave blob as a `SecKey` was found [U, S1]. A new Secure Enclave `SecKey` is a different key and would change the pin (forbidden by D04 without a signed endorsement). A persistent Secure Enclave `SecKey` may need the data-protection keychain and a `keychain-access-groups` entitlement [D]; `macos/Resources/Bridgey.entitlements` has only `automation.apple-events` and `device.audio-input`, and `macos/build-app.sh` falls back to ad-hoc signing when no development identity exists [V]. |
+| macOS | Network.framework takes a `sec_identity_t` (`sec_protocol_options_set_local_identity`) [V]. A `SecIdentity` needs a `SecKey` in a keychain [D]. No API that exposes the existing CryptoKit Secure Enclave blob as a `SecKey` was found [U, S1]. A new Secure Enclave `SecKey` is a different key and would change the pin (forbidden by D04 without a signed endorsement). A persistent Secure Enclave `SecKey` may need the data-protection keychain and a `keychain-access-groups` entitlement [D]; `macos/Resources/Telun.entitlements` has only `automation.apple-events` and `device.audio-input`, and `macos/build-app.sh` falls back to ad-hoc signing when no development identity exists [V]. |
 | Android | The identity key is a Keystore EC key; Keystore already holds a self-signed certificate for it (`store.getCertificate(alias)` is used in `AndroidKeystoreIdentityKey.publicKey()`) [V]. Whether platform Conscrypt signs TLS 1.3 `CertificateVerify` with a `DIGEST_SHA256`-only key across vendors is [U, S2]. |
 
 A design where Android presents its identity certificate and the Mac presents something else makes verification
@@ -80,7 +80,7 @@ accepts any well-formed certificate (a software-only leaf is fine: its strength 
 not rest on it). Authentication is one message each way, inside TLS, before any application data.
 
 ```
-exp   = TLS exporter("EXPORTER-telun-auth-v1", context = "", 32)            [S3]
+exp   = TLS exporter("EXPORTER-bridgey-auth-v1", context = "", 32)            [S3]
 spkiD = SHA-256(dialer leaf SPKI)      spkiA = SHA-256(acceptor leaf SPKI)
 
 > **Superseded (2026-12-10):** the exact signed context, the message order and the acceptor rules are now specified in [wire.md](wire.md) (draft 2, §5): length-prefixed fields, the protocol `version`, both TLS leaf hashes **and** both identity-key hashes, exporter. The formula below is the earlier sketch.

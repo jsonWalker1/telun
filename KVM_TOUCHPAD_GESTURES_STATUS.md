@@ -1,4 +1,4 @@
-# Bridgey KVM Touchpad Gestures — Status (2026-09-23)
+# Telun KVM Touchpad Gestures — Status (2026-09-23)
 
 ## Status
 
@@ -24,7 +24,7 @@ macOS Screen Share window (KvmMouseCaptureView)
   -> GestureAction (semantic action only - never coordinates/velocity/duration/raw touches)
   -> existing authenticated/encrypted "input" TCP channel (InputEvent.gesture, frame type 20)
   -> Android TcpInputTransport -> KvmInputInjector.handleGesture
-  -> BridgeyAccessibilityService.handleGesture -> performGlobalAction(...)
+  -> TelunAccessibilityService.handleGesture -> performGlobalAction(...)
 ```
 
 Deliberately NOT touched by any of this: `KvmMouseCaptureView.report()`/`mouseDown`/`mouseDragged`/
@@ -39,7 +39,7 @@ for the same physical trackpad contact — enabling touch tracking does not chan
 | Gesture | Action | Android target |
 |---|---|---|
 | 2-finger: anchor finger held on the LEFT third of the trackpad, second finger swipes further left | BACK | `GLOBAL_ACTION_BACK` (1) |
-| 2-finger: anchor finger held on the RIGHT third of the trackpad, second finger swipes further right | FORWARD | **No Android equivalent** — confirmed against the real `android.jar` (`javap -p -constants`), no `GLOBAL_ACTION_FORWARD` exists. Detected and logged as unsupported (`BridgeyA11y`), never invented/approximated. |
+| 2-finger: anchor finger held on the RIGHT third of the trackpad, second finger swipes further right | FORWARD | **No Android equivalent** — confirmed against the real `android.jar` (`javap -p -constants`), no `GLOBAL_ACTION_FORWARD` exists. Detected and logged as unsupported (`TelunA11y`), never invented/approximated. |
 | 3-finger swipe DOWN | NOTIFICATIONS | `GLOBAL_ACTION_NOTIFICATIONS` (4) |
 | 4-finger swipe DOWN | RECENTS | `GLOBAL_ACTION_RECENTS` (3) |
 
@@ -110,42 +110,42 @@ dy; a physical leftward swipe is a **negative** dx.
 
 ## Files changed (all uncommitted)
 
-- `macos/Sources/BridgeyMac/KvmGestureRecognizer.swift` — **new**. The isolated state machine.
-- `macos/Tests/BridgeyMacTests/KvmGestureRecognizerTests.swift` — **new**. 24 tests.
-- `macos/Sources/BridgeyMac/InputTransport.swift` — `GestureAction` enum, `.gesture` case, codec.
-- `macos/Sources/BridgeyMac/VideoFrameFraming.swift` — frame type 20.
-- `macos/Sources/BridgeyMac/ScreenShareWindow.swift` — `onGestureEvent` threaded through
+- `macos/Sources/TelunMac/KvmGestureRecognizer.swift` — **new**. The isolated state machine.
+- `macos/Tests/TelunMacTests/KvmGestureRecognizerTests.swift` — **new**. 24 tests.
+- `macos/Sources/TelunMac/InputTransport.swift` — `GestureAction` enum, `.gesture` case, codec.
+- `macos/Sources/TelunMac/VideoFrameFraming.swift` — frame type 20.
+- `macos/Sources/TelunMac/ScreenShareWindow.swift` — `onGestureEvent` threaded through
   `ScreenShareWindowController` → `ScreenShareView` → `DisplayLayerView` → `KvmMouseCaptureView`;
   `touchesBegan/Moved/Ended/Cancelled` overrides + `forwardTouches` (thin forwarding only).
-- `macos/Sources/BridgeyMac/Pairing.swift` — wires `onGestureEvent` to `videoChannel.offerInput` +
+- `macos/Sources/TelunMac/Pairing.swift` — wires `onGestureEvent` to `videoChannel.offerInput` +
   `sendInputEvent(.gesture(...))`, mirroring the existing `onPointerEvent` pattern.
-- `android/app/src/main/java/dev/bridgey/android/InputTransport.kt` — `GestureAction` enum, `.Gesture`
+- `android/app/src/main/java/dev/telun/android/InputTransport.kt` — `GestureAction` enum, `.Gesture`
   case, codec.
-- `android/app/src/main/java/dev/bridgey/android/VideoFrameFraming.kt` — frame type 20.
-- `android/app/src/main/java/dev/bridgey/android/KvmInputInjector.kt` — `handleGesture` dispatch.
-- `android/app/src/main/java/dev/bridgey/android/BridgeyAccessibilityService.kt` — `handleGesture`:
+- `android/app/src/main/java/dev/telun/android/VideoFrameFraming.kt` — frame type 20.
+- `android/app/src/main/java/dev/telun/android/KvmInputInjector.kt` — `handleGesture` dispatch.
+- `android/app/src/main/java/dev/telun/android/TelunAccessibilityService.kt` — `handleGesture`:
   maps `GestureAction` → `GLOBAL_ACTION_*`, logs FORWARD as unsupported.
-- `android/app/src/test/java/dev/bridgey/android/InputEventCodecGestureTest.kt` — **new**. Wire
+- `android/app/src/test/java/dev/telun/android/InputEventCodecGestureTest.kt` — **new**. Wire
   round-trip tests.
-- `macos/Sources/BridgeyMac/VideoChannelController.swift` — temporary debug logging only (see below).
-- `macos/Sources/BridgeyMac/TCPInputTransport.swift` — temporary debug logging only (see below).
-- `android/app/src/main/java/dev/bridgey/android/TcpInputTransport.kt` — temporary debug logging only
+- `macos/Sources/TelunMac/VideoChannelController.swift` — temporary debug logging only (see below).
+- `macos/Sources/TelunMac/TCPInputTransport.swift` — temporary debug logging only (see below).
+- `android/app/src/main/java/dev/telun/android/TcpInputTransport.kt` — temporary debug logging only
   (see below).
 
 ## ⚠️ Temporary debug logging still in place — remove before final commit
 
 Added during a regression-debugging session (input appeared completely dead; root cause turned out to
 be an Android Accessibility Service permission issue, not a code bug — see below). All lines are marked
-`TEMPORARY BRIDGEY-INPUT-DEBUG LOGGING - DO NOT COMMIT` in-place:
+`TEMPORARY TELUN-INPUT-DEBUG LOGGING - DO NOT COMMIT` in-place:
 
-- `macos/Sources/BridgeyMac/ScreenShareWindow.swift` — `NSLog` in `report()`/`scrollWheel()` when
+- `macos/Sources/TelunMac/ScreenShareWindow.swift` — `NSLog` in `report()`/`scrollWheel()` when
   `normalizedPoint` returns nil.
-- `macos/Sources/BridgeyMac/Pairing.swift` — `NSLog` of action/outcome in `onPointerEvent`/
+- `macos/Sources/TelunMac/Pairing.swift` — `NSLog` of action/outcome in `onPointerEvent`/
   `onGestureEvent` (skips `.move` to avoid flooding).
-- `macos/Sources/BridgeyMac/VideoChannelController.swift` — `NSLog` in `teardownInput` (shows the
+- `macos/Sources/TelunMac/VideoChannelController.swift` — `NSLog` in `teardownInput` (shows the
   channel state transition).
-- `macos/Sources/BridgeyMac/TCPInputTransport.swift` — `NSLog` in `fail()`.
-- `android/app/src/main/java/dev/bridgey/android/TcpInputTransport.kt` — **`System.err.println`, not
+- `macos/Sources/TelunMac/TCPInputTransport.swift` — `NSLog` in `fail()`.
+- `android/app/src/main/java/dev/telun/android/TcpInputTransport.kt` — **`System.err.println`, not
   `android.util.Log`** in `readLoop` (logs every decoded event) and `fail()`. This is deliberate: this
   class's own unit tests (`TcpInputTransportTest`) run as plain JVM tests with no Android framework
   mock, and `android.util.Log.*` throws there (`Method d in android.util.Log not mocked`) — using
@@ -153,31 +153,31 @@ be an Android Accessibility Service permission issue, not a code bug — see bel
   works in both a plain JVM test and on-device (still visible via `adb logcat`, tagged `System.err`).
 
 **Known dead end, don't re-debug it:** the Mac-side `NSLog` calls above were confirmed, via `log show
---predicate 'eventMessage CONTAINS "BRIDGEY-INPUT-DEBUG"'` across the whole system log, to **never
+--predicate 'eventMessage CONTAINS "TELUN-INPUT-DEBUG"'` across the whole system log, to **never
 appear at all** in the unified log for this running process — despite the exact same code path
 demonstrably executing correctly (proven independently via the Android-side `System.err` receive log
 showing hundreds of correctly-decoded events). This looks like some kind of unified-logging
-capture/attribution quirk specific to how this app is launched (`open .../Bridgey.app`), not a real bug
+capture/attribution quirk specific to how this app is launched (`open .../Telun.app`), not a real bug
 in the gesture code. **The Android-side `System.err`/`adb logcat` log is the reliable diagnostic
 channel for this pipeline** — don't rely on Mac-side `log stream`/`log show` for these frames.
 
 ## ⚠️ Known gotcha: reinstalling the Android APK silently disables Accessibility Service
 
 This cost most of one debugging session. `adb install -r` on this device (Samsung S23 Ultra, One UI)
-appears to silently drop Bridgey's entry from `Settings.Secure.enabled_accessibility_services` as a
+appears to silently drop Telun's entry from `Settings.Secure.enabled_accessibility_services` as a
 security measure — the app still shows as "installed" and the toggle still exists, but
-`BridgeyAccessibilityService.instance` goes `null` and **all** input injection (click, drag, scroll,
+`TelunAccessibilityService.instance` goes `null` and **all** input injection (click, drag, scroll,
 gestures alike) silently does nothing, even though the transport/decode pipeline works perfectly and
 looks completely healthy in the logs. Confirmed symptom:
-`KvmInputInjector` logs `"KVM input received but Bridgey's Accessibility Service is not enabled"`
+`KvmInputInjector` logs `"KVM input received but Telun's Accessibility Service is not enabled"`
 (only once, due to a dedup flag).
 
 **Check first, before assuming a code regression:**
 ```sh
 adb shell settings get secure enabled_accessibility_services
-# must contain: dev.bridgey.android/dev.bridgey.android.BridgeyAccessibilityService
+# must contain: dev.telun.android/dev.telun.android.TelunAccessibilityService
 ```
-If it's missing, re-enable it from the device: Settings → Accessibility → Installed apps → Bridgey →
+If it's missing, re-enable it from the device: Settings → Accessibility → Installed apps → Telun →
 toggle on. (An attempt to fix this via `adb shell settings put secure
 enabled_accessibility_services ...` was blocked by this environment's permission classifier as a
 sensitive device-settings write — expect the same and ask the user to toggle it manually rather than
@@ -193,12 +193,12 @@ running `adb install -r`, to avoid re-triggering this every cycle.
 ```sh
 # Mac: JAVA_HOME is NOT needed for swift build/test, only for gradle.
 cd macos && swift build && swift test          # build + full suite
-./build-app.sh                                  # produces .build/debug/Bridgey.app
-# .build/debug/Bridgey.app and .build/out/Products/Debug/Bridgey.app are the SAME underlying build
+./build-app.sh                                  # produces .build/debug/Telun.app
+# .build/debug/Telun.app and .build/out/Products/Debug/Telun.app are the SAME underlying build
 # output (confirmed via matching MD5) - either path can be used interchangeably.
-pgrep -fl "BridgeyMac$"                          # find the running PID
-kill <pid>; open .build/debug/Bridgey.app        # relaunch with the new build
-# always verify: md5 the running process's binary path against .build/debug/.../BridgeyMac
+pgrep -fl "TelunMac$"                          # find the running PID
+kill <pid>; open .build/debug/Telun.app        # relaunch with the new build
+# always verify: md5 the running process's binary path against .build/debug/.../TelunMac
 
 # Android: JAVA_HOME must point at a real JDK - Android Studio's bundled JBR works when there's no
 # system java: export JAVA_HOME="/Applications/Android Studio.app/Contents/jbr/Contents/Home"
@@ -209,9 +209,9 @@ adb install -r app/build/outputs/apk/debug/app-debug.apk
 
 # Live diagnostics (both sides, simultaneously, into files so they can be grepped after a manual test):
 adb logcat -c && adb logcat -v time > android_live.log 2>&1 &
-log stream --predicate 'process == "BridgeyMac"' --style compact > mac_live.log 2>&1 &
+log stream --predicate 'process == "TelunMac"' --style compact > mac_live.log 2>&1 &
 # then ask the user to perform the test on real hardware, then grep:
-grep "BRIDGEY-INPUT-DEBUG" android_live.log
+grep "TELUN-INPUT-DEBUG" android_live.log
 ```
 
 ## Verification so far this session
@@ -238,6 +238,6 @@ grep "BRIDGEY-INPUT-DEBUG" android_live.log
 2. If the anchor+zone tuning needs adjustment (zone width, anchor drift tolerance, mover distance),
    change only the named constants in `KvmGestureThresholds` — do not change the underlying technique
    again without new real-hardware evidence that anchor+zone itself (not just its tuning) is wrong.
-3. Once the feature is confirmed stable, remove all the `TEMPORARY BRIDGEY-INPUT-DEBUG LOGGING - DO NOT
+3. Once the feature is confirmed stable, remove all the `TEMPORARY TELUN-INPUT-DEBUG LOGGING - DO NOT
    COMMIT` lines listed above before any commit.
 4. Standing instruction from the user: **do not commit** this work until explicitly told to.

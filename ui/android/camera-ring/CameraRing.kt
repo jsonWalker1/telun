@@ -1,4 +1,4 @@
-package dev.bridgey.android
+package dev.telun.android
 
 /**
  * Camera ring (reskin §5.4, Labs, off by default): Telun's notch on the phone. A thin ring around

@@ -1,5 +1,5 @@
 import XCTest
-@testable import BridgeyMac
+@testable import TelunMac
 
 /// MD-4c per-device telemetry: values belong to the peer that sent them, the subscription follows
 /// the shown peer only, and each subscriber of this device is served independently.

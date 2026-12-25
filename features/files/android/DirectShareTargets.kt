@@ -1,4 +1,4 @@
-package dev.bridgey.android
+package dev.telun.android
 
 import android.app.Person
 import android.content.Context
@@ -15,7 +15,7 @@ import android.os.Build
  * so sharing to it is one tap. Shortcuts follow the trusted list (a forgotten Mac's goes at once).
  */
 object DirectShareTargets {
-    const val CATEGORY = "dev.bridgey.android.category.SEND_TO_DEVICE"
+    const val CATEGORY = "dev.telun.android.category.SEND_TO_DEVICE"
     private const val PREFIX = "device:"
 
     fun shortcutId(deviceId: String) = PREFIX + deviceId

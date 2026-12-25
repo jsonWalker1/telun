@@ -1,5 +1,5 @@
 import XCTest
-@testable import BridgeyMac
+@testable import TelunMac
 
 /// Tests for the call-domain logic consolidated into Calls.swift.
 /// Moved verbatim from NotificationCallTests (pre-extraction) plus new coverage for

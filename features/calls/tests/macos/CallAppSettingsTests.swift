@@ -1,5 +1,5 @@
 import XCTest
-@testable import BridgeyMac
+@testable import TelunMac
 
 @MainActor
 final class CallAppSettingsTests: XCTestCase {

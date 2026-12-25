@@ -120,15 +120,15 @@ class Pure(unittest.TestCase):
                 lp.parse_task(bad)
 
     def test_forbidden_paths(self):
-        for path in ("macos/Sources/BridgeyMac/ProtocolCrypto.swift", "android/app/src/main/java/dev/bridgey/android/BleLinkLimits.kt",
-                     "android/app/src/main/java/dev/bridgey/android/BleTransport.kt", "macos/Sources/BridgeyMac/MacTrustRegistry.swift",
+        for path in ("macos/Sources/TelunMac/ProtocolCrypto.swift", "android/app/src/main/java/dev/telun/android/BleLinkLimits.kt",
+                     "android/app/src/main/java/dev/telun/android/BleTransport.kt", "macos/Sources/TelunMac/MacTrustRegistry.swift",
                      "tools/lai.py", "tools/lai-policy.json", "CLAUDE.md", "AGENTS.md", ".claude/agents/x.md", "my-doc/a.md",
                      "docs/SECURITY_STATUS.md", "android/app/build.gradle.kts", "macos/Resources/Info.plist",
                      "./.claude/settings.json", "../outside.kt", "/etc/passwd"):
             self.assertTrue(lp.forbidden_match(path, POLICY), path)
-        for path in ("android/app/src/main/java/dev/bridgey/android/PeerDelivery.kt",
-                     "android/app/src/main/java/dev/bridgey/android/PairingCoordinator.kt",
-                     "features/media/android/MediaContinuityManager.kt", "macos/Sources/BridgeyMac/Pairing.swift"):
+        for path in ("android/app/src/main/java/dev/telun/android/PeerDelivery.kt",
+                     "android/app/src/main/java/dev/telun/android/PairingCoordinator.kt",
+                     "features/media/android/MediaContinuityManager.kt", "macos/Sources/TelunMac/Pairing.swift"):
             self.assertIsNone(lp.forbidden_match(path, POLICY), path)
 
     def test_tripwire_sees_security_words_only_in_changed_lines(self):
@@ -136,7 +136,7 @@ class Pure(unittest.TestCase):
         self.assertEqual(lp.tripwire_hits(diff, POLICY), ["BLE_KINDS_MAC_TO_PHONE", "pairingKey"])
 
     def test_presets_are_allow_listed(self):
-        self.assertEqual(lp.preset("android:PeerDeliveryTest", POLICY)["cmd"][-1], "dev.bridgey.android.PeerDeliveryTest")
+        self.assertEqual(lp.preset("android:PeerDeliveryTest", POLICY)["cmd"][-1], "dev.telun.android.PeerDeliveryTest")
         for bad in ("android:Foo;rm -rf /", "android:$(id)", "bash", "mac:../x"):
             with self.assertRaises(ValueError):
                 lp.preset(bad, POLICY)

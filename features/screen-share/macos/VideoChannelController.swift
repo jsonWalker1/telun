@@ -136,7 +136,7 @@ final class VideoChannelController {
         _ = send("\(purpose).accept", ["version": 1, "channelId": channelId, "port": Int(port)])
         if isVideo { onVideoOffer(payload["source"] as? String) }
         let thread = Thread { [weak self] in self?.acceptIncoming(isVideo: isVideo, listener: listener, security: security) }
-        thread.name = "bridgey-\(purpose)-accept"
+        thread.name = "telun-\(purpose)-accept"
         thread.start()
     }
 
@@ -186,7 +186,7 @@ final class VideoChannelController {
             inputState = ChannelLifecycle.transition(inputState, .acceptReceived)
         }
         let thread = Thread { [weak self] in self?.connectOutgoing(isVideo: isVideo, host: host, port: UInt16(port), security: security) }
-        thread.name = "bridgey-\(purpose)-connect"
+        thread.name = "telun-\(purpose)-connect"
         thread.start()
     }
 
@@ -265,7 +265,7 @@ final class VideoChannelController {
         inputDirection = nil
     }
 
-    /// Hard invariant (Decision 10): called whenever the MAIN Bridgey session resets, regardless of
+    /// Hard invariant (Decision 10): called whenever the MAIN Telun session resets, regardless of
     /// either channel's current state. Immediate, unconditional.
     func reset() {
         videoState = ChannelLifecycle.transition(videoState, .sessionReset)

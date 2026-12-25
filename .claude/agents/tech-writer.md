@@ -28,5 +28,5 @@ users. Developer docs are not your job.
 - Every step must match the current UI: Grep the string or screen before describing it. If unsure,
   mark `<!-- verify -->` and list it under UNVERIFIED.
 - One task per page, numbered steps, the outcome the user sees after each important step.
-- Plain language, short sentences, no internal names (Bridgey, Core, MD-11, BLE B1).
+- Plain language, short sentences, no internal names (Telun, Core, MD-11, BLE B1).
 - Keep the chat answer short.

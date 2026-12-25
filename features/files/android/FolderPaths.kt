@@ -1,4 +1,4 @@
-package dev.bridgey.android
+package dev.telun.android
 
 /**
  * A received file's folder path from a Mac's folder send ("Holiday/Day 1"). It comes from the

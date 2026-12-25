@@ -97,7 +97,7 @@ final class PhoneAppsWindows {
         let name = title.lowercased()
         NotificationCenter.default.addObserver(forName: NSWindow.willCloseNotification, object: window, queue: .main) { _ in
             DistributedNotificationCenter.default().postNotificationName(
-                Notification.Name("dev.bridgey.mac.phoneApps.windowClosed"), object: name, userInfo: nil, deliverImmediately: true)
+                Notification.Name("dev.telun.mac.phoneApps.windowClosed"), object: name, userInfo: nil, deliverImmediately: true)
         }
         return window
     }
@@ -107,7 +107,7 @@ final class PhoneAppsWindows {
 /// cannot be chosen while a text is on its way (its answer would be lost).
 @MainActor
 final class PhoneAppsPicker: NSObject, NSToolbarDelegate, NSMenuDelegate {
-    private static let item = NSToolbarItem.Identifier("dev.bridgey.phoneApps.phone")
+    private static let item = NSToolbarItem.Identifier("dev.telun.phoneApps.phone")
     private let store: PhoneAppsStore
     private let choices: () -> [PhoneAppsChoice]
     private let choose: (String) -> Void
@@ -124,7 +124,7 @@ final class PhoneAppsPicker: NSObject, NSToolbarDelegate, NSMenuDelegate {
     func attach(to window: NSWindow, shown: Bool) {
         guard shown else { window.toolbar = nil; return }
         guard window.toolbar == nil else { return }
-        let toolbar = NSToolbar(identifier: "dev.bridgey.phoneApps.\(window.title)")
+        let toolbar = NSToolbar(identifier: "dev.telun.phoneApps.\(window.title)")
         toolbar.delegate = self
         toolbar.displayMode = .iconOnly
         window.toolbar = toolbar

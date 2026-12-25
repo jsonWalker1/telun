@@ -70,7 +70,7 @@ final class PhoneURLHandler: NSObject, NSApplicationDelegate {
         if let onFiles { onFiles(capped) } else { pendingFiles = capped }
     }
 
-    // Single-instance enforcement: two BridgeyMac processes (e.g. one launched from Xcode/an old
+    // Single-instance enforcement: two TelunMac processes (e.g. one launched from Xcode/an old
     // build output, one from /Applications) both listening on the same pairing port and both
     // dialing the phone independently caused real, confusing double-connection behavior in
     // practice - not a hypothetical. applicationWillFinishLaunching runs as early as the app
@@ -82,7 +82,7 @@ final class PhoneURLHandler: NSObject, NSApplicationDelegate {
         let others = NSRunningApplication.runningApplications(withBundleIdentifier: bundleID)
             .filter { $0.processIdentifier != myPid }
         guard let existing = others.first else { return }
-        NSLog("Bridgey: another instance (pid %d) is already running - activating it and quitting this one", existing.processIdentifier)
+        NSLog("Telun: another instance (pid %d) is already running - activating it and quitting this one", existing.processIdentifier)
         existing.activate()
         NSApp.terminate(nil)
     }

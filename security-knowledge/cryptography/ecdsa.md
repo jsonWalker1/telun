@@ -36,7 +36,7 @@ Reused or biased k reveals the private key (FIPS 186-5 §6.4.1 requires a fresh 
 FIPS 186-5 §6.4.1, §6.4.2 · RFC 9846 §4.5.2 · SP 800-57 Pt1 r5 §5.2 · Noise §14.
 Not local: CVE-2022-21449 (Java ECDSA r = s = 0) — no local source.
 
-## 6. Where to check in Bridgey
+## 6. Where to check in Telun
 - Every place an identity key signs (QR spec §5.4; legacy reconnect; BLE auth; any debug/POC
   path): list the exact signed byte string of each. Are they prefix-free relative to each other?
   Does any start with peer-controlled bytes? Compare with the RFC 9846 §4.5.2 layout (pad +

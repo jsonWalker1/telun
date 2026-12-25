@@ -68,7 +68,7 @@ and public identity keys with fixed-nonce signatures; no identity **private** ke
 `inputs`). The reference script computes with test scalars (`ecdsa_sign_fixed_k`); whether its test identity keys equal
 any real device's key is UNVERIFIED (they are patterned test values, INFERRED). `protocol/` is not part of any app
 build: the Swift package excludes every non-Swift path outside the listed sources (`everythingExcept`, CONFIRMED by
-reading it) and the Android tests read the file through a test-only system property (`bridgey.repoRoot`, build.gradle:129).
+reading it) and the Android tests read the file through a test-only system property (`telun.repoRoot`, build.gradle:129).
 
 ## 4. Answers to the security questions
 

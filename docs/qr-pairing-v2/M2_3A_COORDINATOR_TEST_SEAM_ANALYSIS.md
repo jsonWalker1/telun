@@ -46,9 +46,9 @@ behaviour that the code does not show. Line numbers are from the working tree an
 
 | Element | Where | Note |
 |---|---|---|
-| Class | `PairingCoordinator.kt:129`; constructor `(Context, localDeviceId, localDeviceName, port = 42458, BridgeySettings)` | one class of about 5,300 lines |
+| Class | `PairingCoordinator.kt:129`; constructor `(Context, localDeviceId, localDeviceName, port = 42458, TelunSettings)` | one class of about 5,300 lines |
 | Scope | `:137` `CoroutineScope(SupervisorJob() + Dispatchers.IO)` | real multi-threaded work; not injectable |
-| Registry | `:586` `DeviceRegistry(AndroidTrustRegistry(context.applicationContext.getSharedPreferences("bridgey.trust", MODE_PRIVATE)))` | created inside the constructor; not injectable |
+| Registry | `:586` `DeviceRegistry(AndroidTrustRegistry(context.applicationContext.getSharedPreferences("telun.trust", MODE_PRIVATE)))` | created inside the constructor; not injectable |
 | Session manager | `:589` `PeerSessionManager<Session>(localDeviceId)` | generic; fine to test with fakes (`PeerDeliveryTest` does) |
 | Session | `:5237` `private class Session(socket: Socket, outbox: SessionWriter)` | fields use `SystemClock.elapsedRealtime()` and `android.util.Log` |
 | Locks | `:559` `trustLock`; `coreLock`; per-session monitor (`@Synchronized`, `synchronized(current)`) | |
@@ -100,8 +100,8 @@ builds its own registry, session manager and scope.
 
 | Element | Where | Note |
 |---|---|---|
-| Class | `Pairing.swift:282` `final class PairingCoordinator: ObservableObject`; `init(local: LocalDevice, settings: BridgeySettings)` at `:547` | |
-| Registry | in `init`: `DeviceRegistry(trust: MacTrustRegistry())` | default service `dev.bridgey.mac.trust`: the **real** Keychain item; not injectable |
+| Class | `Pairing.swift:282` `final class PairingCoordinator: ObservableObject`; `init(local: LocalDevice, settings: TelunSettings)` at `:547` | |
+| Registry | in `init`: `DeviceRegistry(trust: MacTrustRegistry())` | default service `dev.telun.mac.trust`: the **real** Keychain item; not injectable |
 | Identity | `local.identity` (`MacIdentity`) | injectable: `MacIdentity(keychain:enclave:)` takes fakes; `LocalDevice` is a plain struct (`DeviceCore.swift:23`) |
 | Session manager | `PeerSessionManager(localDeviceID:)` | generic; tested with `FakeSession` (`PeerDeliveryTests.swift`) |
 | Session | `Pairing.swift:6033` `private final class Session`, wraps an `NWConnection` | `send` writes to the connection; the connection and the listener run on `.main` (`:3777`, `:3651`) |

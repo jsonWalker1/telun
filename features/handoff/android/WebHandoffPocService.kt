@@ -1,4 +1,4 @@
-package dev.bridgey.android
+package dev.telun.android
 
 import android.accessibilityservice.AccessibilityService
 import android.content.BroadcastReceiver
@@ -22,25 +22,25 @@ import kotlinx.coroutines.launch
 import org.json.JSONObject
 
 /**
- * BRIDGEY WEB HANDOFF POC - EXPERIMENTAL, NOT PRODUCTION.
+ * TELUN WEB HANDOFF POC - EXPERIMENTAL, NOT PRODUCTION.
  *
  * A separate, opt-in accessibility service (the KVM service deliberately cannot read window
- * content) that measures how much web-page context Bridgey can capture from a Chromium browser on
+ * content) that measures how much web-page context Telun can capture from a Chromium browser on
  * Android, and builds a "continuation URL" the Mac can open with no browser automation: the page
  * URL plus an HTML `#id` and/or a W3C Text Fragment (`#:~:text=`), both of which Safari and
  * Chromium scroll to (and the text fragment also highlights) on their own.
  *
  * Driven from adb for the POC (broadcasts need the shell-only DUMP permission):
- *   adb shell am broadcast -a dev.bridgey.webpoc.DUMP
- *   adb shell am broadcast -a dev.bridgey.webpoc.PICK [--ei x 500 --ei y 1200] [--ez send true]
- *   adb shell am broadcast -a dev.bridgey.webpoc.SELECTION [--ez send true]
+ *   adb shell am broadcast -a dev.telun.webpoc.DUMP
+ *   adb shell am broadcast -a dev.telun.webpoc.PICK [--ei x 500 --ei y 1200] [--ez send true]
+ *   adb shell am broadcast -a dev.telun.webpoc.SELECTION [--ez send true]
  * PICK without coordinates shows a tap overlay ("tap the element to continue on Mac").
  * Only text, roles, ids, bounds and link targets are read; password/editable fields are skipped,
  * and nothing leaves the phone unless `send` is set (then only the continuation URL is sent, via
  * the existing explicit "send link" quick action).
  *
- * Toolbar chip UX POC: [WebHandoffToolbarChip] shows a Bridgey icon over the browser's address bar;
- * `adb shell am broadcast -a dev.bridgey.webpoc.CHIP --ez on false` turns it off.
+ * Toolbar chip UX POC: [WebHandoffToolbarChip] shows a Telun icon over the browser's address bar;
+ * `adb shell am broadcast -a dev.telun.webpoc.CHIP --ez on false` turns it off.
  */
 class WebHandoffPocService : AccessibilityService() {
     private var lastSelection: JSONObject? = null
@@ -85,23 +85,23 @@ class WebHandoffPocService : AccessibilityService() {
             log = ::log,
         ).also { it.requestUpdate(0) }
         current = java.lang.ref.WeakReference(this)
-        // When Android starts the Bridgey process only to bind this service (after an update or a
+        // When Android starts the Telun process only to bind this service (after an update or a
         // reboot), nothing else starts the connection's foreground service, and Samsung's Freecess
         // then freezes the app in the background - the connection drops every few seconds and never
         // settles. A bound accessibility service may start a foreground service from the background;
-        // Only while Bridgey is on: the service stops itself when Bridgey is off, and a foreground
+        // Only while Telun is on: the service stops itself when Telun is off, and a foreground
         // service that stops before calling startForeground() crashes the app
-        // (ForegroundServiceDidNotStartInTimeException, seen after Bridgey was turned off and
+        // (ForegroundServiceDidNotStartInTimeException, seen after Telun was turned off and
         // Android rebound this service in a fresh process).
-        val app = application as BridgeyApplication
-        if (shouldStartConnectionService(app.isPrimaryUser, app.isBridgeyEnabled)) {
-            runCatching { startForegroundService(Intent(this, BridgeyConnectionService::class.java)) }
+        val app = application as TelunApplication
+        if (shouldStartConnectionService(app.isPrimaryUser, app.isTelunEnabled)) {
+            runCatching { startForegroundService(Intent(this, TelunConnectionService::class.java)) }
                 .onFailure { log("could not start the connection service: ${it.javaClass.simpleName}") }
         }
         // The chip needs a connected Mac; connection changes produce no accessibility event.
         // The Mac's feature list (Web links on/off) arrives shortly after the connection itself.
         connectionWatch = stateScope.launch {
-            val pairing = (application as BridgeyApplication).pairing
+            val pairing = (application as TelunApplication).pairing
             // MD-7: the chip follows whether any Mac can take a handoff (per-peer directory changes too).
             kotlinx.coroutines.flow.merge(pairing.state, pairing.remoteFeatures, pairing.deviceDirectoryRevision)
                 .collect { chip?.requestUpdate(0) }
@@ -458,13 +458,13 @@ class WebHandoffPocService : AccessibilityService() {
     private fun isDescendant(node: AccessibilityNodeInfo, ancestor: AccessibilityNodeInfo): Boolean =
         generateSequence(node.parent) { it.parent }.take(64).any { it == ancestor }
 
-    private fun log(message: String) { android.util.Log.i("BridgeyWebPoc", message) }
+    private fun log(message: String) { android.util.Log.i("TelunWebPoc", message) }
 
     companion object {
-        const val ACTION_DUMP = "dev.bridgey.webpoc.DUMP"
-        const val ACTION_PICK = "dev.bridgey.webpoc.PICK"
-        const val ACTION_SELECTION = "dev.bridgey.webpoc.SELECTION"
-        const val ACTION_CHIP = "dev.bridgey.webpoc.CHIP"
+        const val ACTION_DUMP = "dev.telun.webpoc.DUMP"
+        const val ACTION_PICK = "dev.telun.webpoc.PICK"
+        const val ACTION_SELECTION = "dev.telun.webpoc.SELECTION"
+        const val ACTION_CHIP = "dev.telun.webpoc.CHIP"
         /** The running service, for Share → "Continue on Mac" context (null when not enabled). */
         @Volatile internal var current: java.lang.ref.WeakReference<WebHandoffPocService>? = null
         val BROWSERS = setOf("com.brave.browser", "com.android.chrome", "com.sec.android.app.sbrowser")

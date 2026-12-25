@@ -35,7 +35,7 @@ practical impact is smaller, but validation is still a MUST in RFC 9846.
 ## 5. Sources
 RFC 9846 §4.3.8.2, §7.4.2 · SP 800-56A r3 §5.6.2.3.3, §5.6.2.3.4, §5.7.1.2 · RFC 7748 §6 (X25519 only).
 
-## 6. Where to check in Bridgey
+## 6. Where to check in Telun
 - QR spec §5.2 / §6.3 and both implementations: is every peer public key (ephemeral **and**
   identity) validated before use, with which routine (full vs partial — partial is for ephemeral
   keys only)? At which step of the validation order?

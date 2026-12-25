@@ -18,7 +18,7 @@ code." and label every finding `pre-existing?`.
 1. **Behaviour vs goal:** does the code do what the goal says, on every branch including error paths?
 2. **Regression:** what did the removed or changed lines guarantee? Who relied on it? Search tests
    and comments that mention the old behaviour (they often name a finding ID).
-3. **Checklist:** apply `BRIDGEY_DEFECT_CHECKLIST.md` items relevant to the touched code.
+3. **Checklist:** apply `TELUN_DEFECT_CHECKLIST.md` items relevant to the touched code.
 4. **Platform pair:** if the rule exists on the other platform, compare both (C4).
 5. **Architecture:** `ARCHITECTURE_CONFORMANCE.md` for new files, moved code and new dependencies.
 6. **Security-relevant?** If a finding needs an attacker model, report the location and mechanism,

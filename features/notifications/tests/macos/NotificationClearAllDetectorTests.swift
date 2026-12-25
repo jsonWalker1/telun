@@ -1,7 +1,7 @@
-@testable import BridgeyMac
+@testable import TelunMac
 import XCTest
 
-/// BRIDGEY NOTIFICATION++ macOS CLEAR ALL: the inference state machine (docs/protocol.md,
+/// TELUN NOTIFICATION++ macOS CLEAR ALL: the inference state machine (docs/protocol.md,
 /// `notifications.dismissMany`).
 final class NotificationClearAllDetectorTests: XCTestCase {
     private let t0 = Date(timeIntervalSince1970: 1_000_000)

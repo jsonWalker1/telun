@@ -1,4 +1,4 @@
-package dev.bridgey.android
+package dev.telun.android
 
 // PER-DEVICE TELEMETRY (MD-4c)
 //
@@ -28,12 +28,12 @@ data class DeviceTelemetry(
     }
 }
 
-enum class TelemetryMetric(val feature: BridgeyFeature) {
-    BATTERY(BridgeyFeature.BATTERY),
-    STORAGE(BridgeyFeature.STORAGE),
-    MEMORY(BridgeyFeature.MEMORY),
-    CPU(BridgeyFeature.CPU),
-    TEMPERATURE(BridgeyFeature.TEMPERATURE),
+enum class TelemetryMetric(val feature: TelunFeature) {
+    BATTERY(TelunFeature.BATTERY),
+    STORAGE(TelunFeature.STORAGE),
+    MEMORY(TelunFeature.MEMORY),
+    CPU(TelunFeature.CPU),
+    TEMPERATURE(TelunFeature.TEMPERATURE),
 }
 
 /** Pure transitions of the deviceId -> telemetry map (held in a StateFlow by the coordinator). */

@@ -4,7 +4,7 @@ Tohle je první dokument, který si otevři, když přijdeš k projektu (nebo se
 Za deset minut bys měl vědět, co Telun je, jak je postavený, na čem se pracuje a jak se v projektu
 pracuje. Detaily jsou v odkazovaných dokumentech; tady je jen to, co potřebuješ, abys věděl, kam sáhnout.
 
-> Kód, balíčky a repozitář se pořád jmenují **Bridgey**. Produkt se jmenuje **Telun**. Nepřejmenovávej
+> Kód, balíčky a repozitář se pořád jmenují **Telun**. Produkt se jmenuje **Telun**. Nepřejmenovávej
 > kód ani balíček — identita aplikace (`applicationId`) je otevřené rozhodnutí.
 
 ## Obsah
@@ -77,13 +77,13 @@ a [SECURITY_STATUS.md](SECURITY_STATUS.md).
 
 | Kde | Co tam je |
 |---|---|
-| `macos/Sources/BridgeyMac/` | Mac aplikace a její jádro; testy v `macos/Tests/BridgeyMacTests/` |
-| `android/app/src/main/java/dev/bridgey/android/` | Android aplikace a její jádro; testy v `android/app/src/test/…` |
+| `macos/Sources/TelunMac/` | Mac aplikace a její jádro; testy v `macos/Tests/TelunMacTests/` |
+| `android/app/src/main/java/dev/telun/android/` | Android aplikace a její jádro; testy v `android/app/src/test/…` |
 | `features/<název>/{android,macos}` | jednotlivé funkce (calls, clipboard, files, find, handoff, media, notifications, phone-apps, photos, ping, screen-share, telemetry); testy ve `features/<název>/tests/` |
 | `core/`, `platform/`, `diagnostics/` | návrh jádra po doménách, OS adaptéry (např. `platform/android/discovery`), diagnostika bez obsahu |
 | `protocol/`, `docs/protocol.md` | drátový protokol a testovací vektory |
 | `docs/` | průřezová technická dokumentace: protokol, bezpečnost, release |
-| `BRIDGEY_*_STATE.md`, `features/*/README.md` | stav a návrh jednotlivých funkcí |
+| `TELUN_*_STATE.md`, `features/*/README.md` | stav a návrh jednotlivých funkcí |
 | `tools/` | `release.py` (verze), `gen-repo-index.sh` (index), `lai.py` (lokální AI) a jejich testy |
 | `.claude/agents/`, `agent-knowledge/` | AI agenti a jejich znalosti |
 | `AGENTS.md`, `CLAUDE.md`, `OPENCODE.md` | pravidla pro AI (pro lidi je tahle příručka) |
@@ -113,7 +113,7 @@ Telefon jde připojit i bez kabelu: na telefonu zapni *Možnosti vývojáře →
 a `adb tcpip 5555`.
 
 Debug build má ve verzi commit, ze kterého vznikl (např. `0.6.0-rc.3+g72bc804`). Uvidíš ho v exportu
-diagnostiky (`appVersion`) a přes `adb shell dumpsys package dev.bridgey.android | grep versionName` —
+diagnostiky (`appVersion`) a přes `adb shell dumpsys package dev.telun.android | grep versionName` —
 takže vždycky víš, co na telefonu běží.
 
 ## Jak se tu pracuje
@@ -242,7 +242,7 @@ checklist: [testing-0.6.md](testing-0.6.md); bezpečnostní testy: [security-tes
 | Architektura | [ARCHITECTURE.md](../ARCHITECTURE.md), `core/*/README.md`, `features/*/README.md` |
 | Drátový protokol | [protocol.md](protocol.md) |
 | Bezpečnostní nálezy | [SECURITY_STATUS.md](SECURITY_STATUS.md) |
-| Stav jednotlivých funkcí | `BRIDGEY_*_STATE.md`, `features/*/README.md` |
+| Stav jednotlivých funkcí | `TELUN_*_STATE.md`, `features/*/README.md` |
 | Chyby z HW | osobní buglog mimo repo (`~/projekty/telun/poznamky/buglog.md`) |
 | Pravidla pro AI agenty | [AGENTS.md](../AGENTS.md), [CLAUDE.md](../CLAUDE.md), [AGENT_NETWORK.md](../agent-knowledge/shared/AGENT_NETWORK.md) |
 | Seznam souborů | `REPO_INDEX.md` (generuje `tools/gen-repo-index.sh`) |

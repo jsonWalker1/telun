@@ -15,7 +15,7 @@ enum IncomingFileError: Error {
     case outOfSequence, chunkTooLarge, exceedsOffer, verificationFailed
 }
 
-/// One file being received (files.v1): chunks in strict sequence into `<name>.bridgey-part`, hashed on the way, renamed
+/// One file being received (files.v1): chunks in strict sequence into `<name>.telun-part`, hashed on the way, renamed
 /// to the final name only when the size and the SHA-256 match the offer. The partial file is quarantined before its
 /// first byte (M1), so what a received app or script does is Gatekeeper's call from the start.
 final class IncomingFileTransfer {
@@ -99,7 +99,7 @@ final class IncomingFileTransfer {
 
     /// The first name in `directory` that is free as a file and as a partial file: "a.txt", "a 2.txt", "a 3.txt", …
     private static func freeNames(for name: String, in directory: URL) -> (final: URL, partial: URL) {
-        func names(_ url: URL) -> (URL, URL) { (url, url.appendingPathExtension("bridgey-part")) }
+        func names(_ url: URL) -> (URL, URL) { (url, url.appendingPathExtension("telun-part")) }
         func isFree(_ pair: (URL, URL)) -> Bool {
             !FileManager.default.fileExists(atPath: pair.0.path) && !FileManager.default.fileExists(atPath: pair.1.path)
         }

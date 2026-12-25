@@ -24,7 +24,7 @@ enum TelemetryMetric: CaseIterable {
     case battery, storage, memory, cpu, temperature
 
     /// The existing feature / capability key of this metric.
-    var feature: BridgeyFeature {
+    var feature: TelunFeature {
         switch self {
         case .battery: .battery
         case .storage: .storage

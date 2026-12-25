@@ -1,4 +1,4 @@
-package dev.bridgey.android
+package dev.telun.android
 
 import android.content.Context
 import android.os.Build
@@ -58,7 +58,7 @@ fun currentAndroidCpuTemperatureCelsius(): Int? {
     val zones = try {
         File("/sys/class/thermal").listFiles { f -> f.name.startsWith("thermal_zone") }
     } catch (e: Exception) {
-        android.util.Log.w("Bridgey", "TEMPERATURE zone listing failed: ${e.message}")
+        android.util.Log.w("Telun", "TEMPERATURE zone listing failed: ${e.message}")
         null
     } ?: return null
     val readings = zones.mapNotNull { zone ->
@@ -68,7 +68,7 @@ fun currentAndroidCpuTemperatureCelsius(): Int? {
             type to milli
         } catch (e: Exception) {
             if (firstZoneReadFailure(zone.name)) {
-                android.util.Log.w("Bridgey", "TEMPERATURE zone read failed for ${zone.name}: ${e.message}")
+                android.util.Log.w("Telun", "TEMPERATURE zone read failed for ${zone.name}: ${e.message}")
             }
             null
         }
@@ -76,7 +76,7 @@ fun currentAndroidCpuTemperatureCelsius(): Int? {
     return maxCpuTemperatureCelsius(readings)
 }
 
-/// PowerManager.getCurrentThermalStatus() needs API 29+ (Bridgey's minSdk is 26) - reports explicit
+/// PowerManager.getCurrentThermalStatus() needs API 29+ (Telun's minSdk is 26) - reports explicit
 /// Unavailable below that rather than guessing.
 fun currentAndroidTemperatureStatus(context: Context): TemperatureStatus {
     if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return TemperatureStatus.Unavailable

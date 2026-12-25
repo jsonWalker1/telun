@@ -9,7 +9,7 @@ function renderBoards() {
 }
 window.addEventListener('load', () => {
   renderBoards();
-  bridgeyFixIcons();
+  telunFixIcons();
   setTimeout(() => { document.documentElement.setAttribute('data-h', Math.ceil(document.querySelector('.board').getBoundingClientRect().height)); }, 50);
 });
 

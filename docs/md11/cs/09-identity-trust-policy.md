@@ -16,16 +16,16 @@ ně jen odkazuje.
 
 ## 1. Vrstvy identity (co dnes existuje)
 
-| Vrstva | Co to v Bridgey je | Kde |
+| Vrstva | Co to v Telun je | Kde |
 |---|---|---|
-| Uživatel | **nic**, Bridgey nemá pojem uživatele ani účtu | — |
+| Uživatel | **nic**, Telun nemá pojem uživatele ani účtu | — |
 | Účet (Google / Apple) | **nic**, nikde se nepoužívá | — |
-| Device id | náhodné UUID, deklarované samotným zařízením, neodvozené z klíče | Android `BridgeyApplication.kt:51` (SharedPreferences `device_id`); Mac `DeviceCore.swift:37` (UserDefaults `deviceID`) |
-| Klíč identity zařízení | P-256 **podpisový** klíč, vygenerovaný jednou na instalaci | Android `AndroidIdentity` (`PairingCoordinator.kt:3359`, alias AndroidKeyStore `bridgey.identity.p256.v1`, `PURPOSE_SIGN/VERIFY`, bez StrongBoxu, bez atestace); Mac `MacIdentity` (`Pairing.swift:3927`, generic password v Keychainu `dev.bridgey.identity` / `p256-signing-v1`, `AfterFirstUnlockThisDeviceOnly`, softwarový klíč, ne Secure Enclave) |
-| Důvěra | připnutý klíč identity pro každé device id | Android `AndroidTrustRegistry` (`DeviceCore.kt:100`, SharedPreferences `bridgey.trust`); Mac `MacTrustRegistry` (Keychain `dev.bridgey.mac.trust` / `trusted-devices-v1`) |
+| Device id | náhodné UUID, deklarované samotným zařízením, neodvozené z klíče | Android `TelunApplication.kt:51` (SharedPreferences `device_id`); Mac `DeviceCore.swift:37` (UserDefaults `deviceID`) |
+| Klíč identity zařízení | P-256 **podpisový** klíč, vygenerovaný jednou na instalaci | Android `AndroidIdentity` (`PairingCoordinator.kt:3359`, alias AndroidKeyStore `telun.identity.p256.v1`, `PURPOSE_SIGN/VERIFY`, bez StrongBoxu, bez atestace); Mac `MacIdentity` (`Pairing.swift:3927`, generic password v Keychainu `dev.telun.identity` / `p256-signing-v1`, `AfterFirstUnlockThisDeviceOnly`, softwarový klíč, ne Secure Enclave) |
+| Důvěra | připnutý klíč identity pro každé device id | Android `AndroidTrustRegistry` (`DeviceCore.kt:100`, SharedPreferences `telun.trust`); Mac `MacTrustRegistry` (Keychain `dev.telun.mac.trust` / `trusted-devices-v1`) |
 | Klíč relace | ECDH pro každou relaci (čerstvý efemérní P-256 na obou stranách) → HKDF (salt = SHA-256(sessionId)) → `pairingKey`; AES-GCM pro všechny payloady | Android `Crypto.pairingMaterial` (`PairingCoordinator.kt:3274`); Mac `ProtocolCrypto.swift:8` |
 | Přítomnost v síti | mDNS inzerát s **neověřenou** nápovědou device id, hostem a portem | Android `DevicePresence.group` (`DeviceCore.kt:65`); Mac `Discovery.swift` |
-| Autorizace | přepínače funkcí: globální × pro zařízení; nové zařízení má **zapnuté** všechny funkce kromě Remote Start a KVM (opt-in) | Android `BridgeySettings.kt:45,63,183`; Mac `BridgeySettings.swift:177–183` |
+| Autorizace | přepínače funkcí: globální × pro zařízení; nové zařízení má **zapnuté** všechny funkce kromě Remote Start a KVM (opt-in) | Android `TelunSettings.kt:45,63,183`; Mac `TelunSettings.swift:177–183` |
 
 **[K]** Vrstvy už jsou dobře oddělené:
 - přítomnost nikdy nemění identitu (`recordConnection` aktualizuje jen metadata);
@@ -79,7 +79,7 @@ pro každou relaci.
   stranu do výzvy jen s kódem.
   - Nejmenší oprava: vzdálená strana neukáže SAS, pokud uživatel nezahájil párování lokálně
     (výslovné okno „Přidat zařízení“). Nevyžádaná nabídka od neznámého zařízení se změní na
-    notifikaci „Mac X se chce spárovat — otevřete Bridgey“ a párování začne odtud, s kódy na
+    notifikaci „Mac X se chce spárovat — otevřete Telun“ a párování začne odtud, s kódy na
     **obou** obrazovkách.
   - K tomu musí strana s připnutým klíčem ukázat svůj kód, když je druhá strana ve stavu ověřování.
 - Jestli to vyžaduje zprávu protokolu, je potřeba zjistit před jakoukoli změnou. **[N]** Možná půjde
@@ -194,7 +194,7 @@ pro každou relaci.
 | Reinstalace Androidu / „Vymazat data“ | nové `device_id`; klíč v Keystore se **[N]** smaže s daty aplikace (při odinstalaci se to čeká, u „Vymazat data“ neověřeno); Mac vidí nové zařízení; starý záznam zůstane | F9; spárovat jako nové zařízení |
 | Reinstalace aplikace na Macu (smazat jen aplikaci) | UserDefaults + Keychain obvykle přežijí → stejná identita **[N]** (na hardwaru neověřeno) | zdokumentovat |
 | Ztracená položka v Keychainu Macu, `deviceID` zůstalo | nový klíč pod starým id → telefony navždy odmítají (`auth_error`), smyčka reconnectů | F3 |
-| Nový Google / Apple účet na zařízení | žádný vliv: Bridgey účty nepoužívá | — |
+| Nový Google / Apple účet na zařízení | žádný vliv: Telun účty nepoužívá | — |
 | Kompromitované zařízení (malware s právy aplikace, root) | softwarové klíče jde použít nebo zkopírovat; na Androidu (root) jde změnit připnuté klíče | F7 (hardwarové klíče omezí kopírování, ne použití); uživatel musí zařízení zapomenout na peerech |
 | Ztracené / ukradené zařízení | peer mu věří, dokud ho na peeru nezapomene; jen LAN omezuje dosah | F2: zdokumentovat „zapomeňte ho na ostatních zařízeních“ |
 | Uživatel zapomene zařízení jen na jedné straně | druhá strana dál vytáčí → nevyžádaná výzva s kódem | F1 + F2 |
@@ -243,4 +243,4 @@ F3). Bod 3 je splněný technicky, ale výchozí nastavení zůstává otevřen�
 - S23 má StrongBox; Mac umí použít Secure Enclave bez dalších entitlementů (04, E2).
 - Žádné současné UI neukazuje kód na straně, která potvrzuje automaticky. Zkontrolováno: Android
   `MainActivity.kt:637`; Mac ukazuje `.verification` jen pro svůj vlastní stav ověřování
-  (`BridgeyApp.swift:142`).
+  (`TelunApp.swift:142`).

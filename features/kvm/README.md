@@ -5,7 +5,7 @@ Moved here from the platform folders on 2026-12-19, **file move only, no change 
 
 | | Files |
 |---|---|
-| Android | `android/` — `KvmInputInjector`, `KvmCoordinateMapper`, `KvmCursorOverlay`, `KvmKeyboardSwitcher`, `ScrollGestureAccumulator`, `InputTransport`, `TcpInputTransport`, `BridgeyAccessibilityService`, `BridgeyInputMethodService` |
+| Android | `android/` — `KvmInputInjector`, `KvmCoordinateMapper`, `KvmCursorOverlay`, `KvmKeyboardSwitcher`, `ScrollGestureAccumulator`, `InputTransport`, `TcpInputTransport`, `TelunAccessibilityService`, `TelunInputMethodService` |
 | macOS | `macos/` — `KvmGestureRecognizer`, `KvmKeyMapping`, `KvmPointerCalibration`, `InputTransport`, `TCPInputTransport` |
 
 The message handlers are still in the coordinators. Dependencies: kvm → clipboard (paste), kvm → [screen-share](../screen-share/README.md) (`VideoContentGeometry`).

@@ -1,4 +1,4 @@
-package dev.bridgey.android
+package dev.telun.android
 
 import android.app.Activity
 import android.app.Notification
@@ -14,7 +14,7 @@ import android.provider.DocumentsContract
 import android.widget.Toast
 
 object ReceivedFileNotifier {
-    private const val CHANNEL_ID = "bridgey_received_files_v1"
+    private const val CHANNEL_ID = "telun_received_files_v1"
 
     /** [from] is the peer that sent the file (MD-6). */
     fun show(context: Context, name: String, mimeType: String, uri: Uri, from: String) {
@@ -62,7 +62,7 @@ object ReceivedFileNotifier {
             id,
             Notification.Builder(context, CHANNEL_ID)
                 .setGroup(group)
-                .setSmallIcon(dev.bridgey.android.R.drawable.ic_bridgey_notification)
+                .setSmallIcon(dev.telun.android.R.drawable.ic_telun_notification)
                 .setColor(Ink.FILAMENT.toInt())
                 .setContentTitle(name)
                 .setContentText("From $from")
@@ -80,7 +80,7 @@ object ReceivedFileNotifier {
             manager.notify(
                 summaryId(group),
                 Notification.Builder(context, CHANNEL_ID)
-                    .setSmallIcon(dev.bridgey.android.R.drawable.ic_bridgey_notification)
+                    .setSmallIcon(dev.telun.android.R.drawable.ic_telun_notification)
                     .setColor(Ink.FILAMENT.toInt())
                     .setContentTitle(receivedSummary(count, from))
                     .setSubText("Download › ${ProductName.DISPLAY}")
@@ -113,7 +113,7 @@ object ReceivedFileNotifier {
         manager.notify(
             id,
             Notification.Builder(context, CHANNEL_ID)
-                .setSmallIcon(dev.bridgey.android.R.drawable.ic_bridgey_notification)
+                .setSmallIcon(dev.telun.android.R.drawable.ic_telun_notification)
                 .setColor(Ink.FILAMENT.toInt())
                 .setContentTitle(folder)
                 .setContentText("${if (count == 1) "1 file" else "$count files"} from $from")
@@ -159,7 +159,7 @@ class OpenReceivedFileActivity : Activity() {
             .setPackage(FilesApp.MY_FILES_PACKAGE)
             .putExtra("samsung.myfiles.intent.extra.START_PATH", "${android.os.Environment.getExternalStorageDirectory().path}/$relative")
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-        val app = FilesApp.resolve(this, (application as BridgeyApplication).settings.state.value.filesApp)
+        val app = FilesApp.resolve(this, (application as TelunApplication).settings.state.value.filesApp)
         val chosen = when (app) {
             FilesApp.MY_FILES -> myFiles
             FilesApp.GOOGLE_FILES -> Intent(folderIntent).setPackage(FilesApp.GOOGLE_FILES_PACKAGE)
@@ -175,8 +175,8 @@ class OpenReceivedFileActivity : Activity() {
     }
 
     companion object {
-        const val EXTRA_MIME_TYPE = "dev.bridgey.android.extra.MIME_TYPE"
-        const val EXTRA_FOLDER = "dev.bridgey.android.extra.OPEN_FOLDER"
-        const val EXTRA_SUBFOLDER = "dev.bridgey.android.extra.SUBFOLDER"
+        const val EXTRA_MIME_TYPE = "dev.telun.android.extra.MIME_TYPE"
+        const val EXTRA_FOLDER = "dev.telun.android.extra.OPEN_FOLDER"
+        const val EXTRA_SUBFOLDER = "dev.telun.android.extra.SUBFOLDER"
     }
 }

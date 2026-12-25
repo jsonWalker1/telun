@@ -17,7 +17,7 @@ enum FeatureStateMessage: Equatable {
               let values = object["features"] as? [String: Any] else { return .broken }
         guard let version = object["version"], !isBoolean(version), (version as? Int) == 1 else { return .unknownVersion }
         var capabilities: [String: Bool] = [:]
-        for feature in BridgeyFeature.allCases {
+        for feature in TelunFeature.allCases {
             guard let value = values[feature.rawValue] else {
                 if featureEnabledByLegacyPeer(feature) { return .broken }
                 capabilities[feature.rawValue] = false

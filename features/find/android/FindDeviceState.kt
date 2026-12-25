@@ -1,4 +1,4 @@
-package dev.bridgey.android
+package dev.telun.android
 
 /**
  * Find Device state per device (MD-3), from this device's point of view:

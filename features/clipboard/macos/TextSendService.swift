@@ -16,9 +16,9 @@ enum ClipboardSensitivity {
 @MainActor
 final class TextSendServiceProvider: NSObject {
     private weak var pairing: PairingCoordinator?
-    private let settings: BridgeySettings
+    private let settings: TelunSettings
 
-    init(pairing: PairingCoordinator, settings: BridgeySettings) {
+    init(pairing: PairingCoordinator, settings: TelunSettings) {
         self.pairing = pairing
         self.settings = settings
     }

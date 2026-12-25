@@ -6,7 +6,7 @@ Short and binding. Agent definitions refer to sections of this file by number.
 
 Severity describes **consequence**, not how surprising or complicated the finding is.
 
-| Level | Meaning | Bridgey anchors |
+| Level | Meaning | Telun anchors |
 |---|---|---|
 | **Critical** | Loss of a trust guarantee or silent loss/corruption of user data, reachable without unusual user error | session key or pin obtainable by a LAN/BLE attacker; a forgotten device keeps access; data sent to the wrong peer |
 | **High** | Breaks a documented guarantee or a core flow for realistic users or attackers, or a crash on a common path | pairing, reconnect, notifications, clipboard, files or media broken; release build fails; a fixed security finding reopened |
@@ -63,7 +63,7 @@ Known IDs come from `docs/SECURITY_STATUS.md` (SV2-F1…F17, MD11-F…).
 ## 6. Substantial recommendations: the five questions
 
 Any recommendation that would change code, protocol, UX or scope answers:
-1. Why does it matter for **Bridgey** (not in general)?
+1. Why does it matter for **Telun** (not in general)?
 2. Which component or workflow does it affect (cite it)?
 3. What are the trade-offs (complexity, battery, permissions, privacy, compatibility)?
 4. What evidence supports it?

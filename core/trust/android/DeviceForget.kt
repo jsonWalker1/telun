@@ -1,4 +1,4 @@
-package dev.bridgey.android
+package dev.telun.android
 
 /**
  * N4: Forget as a durable, ordered, verifiable operation across the stores that hold trust and
@@ -7,9 +7,9 @@ package dev.bridgey.android
  * Order (each step is a synchronous `commit()` whose result is checked):
  *  1. record the revocation in the [RevocationLedger]. If this cannot be written nothing has changed and the
  *     result is [Result.NotStarted]: Forget is refused explicitly, never faked.
- *  2. delete the pin and every `peer.<id>.*` key (`bridgey.trust`). From step 1 on the registry already treats
+ *  2. delete the pin and every `peer.<id>.*` key (`telun.trust`). From step 1 on the registry already treats
  *     the device as untrusted, so the pin cannot authenticate anything even if this step fails.
- *  3. delete the grants, BLE capability record, Phone & Messages grant and routing reference (`bridgey.settings`).
+ *  3. delete the grants, BLE capability record, Phone & Messages grant and routing reference (`telun.settings`).
  *  4. drop what was queued for the device (`outbox/`).
  *  5. re-read every store; only if nothing of the device is left, remove the ledger entry.
  * A failure in 2–5 leaves the ledger entry in place ([Result.Pending]); [resumePending] repeats the steps at
@@ -22,7 +22,7 @@ package dev.bridgey.android
 internal class DeviceForget(
     private val ledger: RevocationLedger,
     private val registry: DeviceRegistry,
-    private val settings: BridgeySettings,
+    private val settings: TelunSettings,
     private val clearQueuedFiles: (String) -> Unit,
 ) {
     sealed interface Result {

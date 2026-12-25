@@ -1,4 +1,4 @@
-package dev.bridgey.android
+package dev.telun.android
 
 import android.annotation.SuppressLint
 import android.content.BroadcastReceiver
@@ -149,11 +149,11 @@ internal class CameraStreamManager(
         context.registerReceiver(batteryReceiver, IntentFilter(Intent.ACTION_BATTERY_CHANGED))
         runCatching { power.addThermalStatusListener(context.mainExecutor, thermalListener) }
         listenForCalls()
-        val thread = HandlerThread("bridgey-camera").apply { start() }
+        val thread = HandlerThread("telun-camera").apply { start() }
         cameraThread = thread
         handler = Handler(thread.looper)
         displays.registerDisplayListener(displayListener, Handler(Looper.getMainLooper()))
-        Thread({ runPipeline(first) }, "bridgey-camera-encode").apply { isDaemon = true; start() }
+        Thread({ runPipeline(first) }, "telun-camera-encode").apply { isDaemon = true; start() }
         return true
     }
 
@@ -382,7 +382,7 @@ internal class CameraStreamManager(
     }
 
     companion object {
-        private const val TAG = "BridgeyWebcam"
+        private const val TAG = "TelunWebcam"
         private const val FPS = 30
         private const val BITRATE = 8_000_000
         /** Stream id bits the Mac applies to the picture (Screen Share always sends 0). */

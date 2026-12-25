@@ -14,5 +14,5 @@ Cross-cutting documentation only. Domain knowledge lives next to the code
 | [architecture.md](architecture.md) | historical: the original target design and feature behaviour notes — superseded by ARCHITECTURE.md |
 | [testing-0.6.md](testing-0.6.md) | historical: 0.6 acceptance checklist |
 
-Planned: root `BRIDGEY_*_STATE.md` → `status/`, `KVM_*.md` reports → `reports/kvm/`, historical
+Planned: root `TELUN_*_STATE.md` → `status/`, `KVM_*.md` reports → `reports/kvm/`, historical
 documents → `archive/`.

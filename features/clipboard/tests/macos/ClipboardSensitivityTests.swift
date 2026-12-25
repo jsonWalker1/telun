@@ -1,6 +1,6 @@
 import AppKit
 import XCTest
-@testable import BridgeyMac
+@testable import TelunMac
 
 /// Passwords are never sent; recently received files are newest first and bounded.
 final class ClipboardSensitivityTests: XCTestCase {

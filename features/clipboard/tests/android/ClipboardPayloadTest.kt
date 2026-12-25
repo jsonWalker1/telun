@@ -1,4 +1,4 @@
-package dev.bridgey.android
+package dev.telun.android
 
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull

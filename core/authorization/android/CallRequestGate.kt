@@ -1,4 +1,4 @@
-package dev.bridgey.android
+package dev.telun.android
 
 // CALL REQUESTS FROM A MAC (S1, security review 2026-11-25; attention review 2026-11-30, A1)
 //

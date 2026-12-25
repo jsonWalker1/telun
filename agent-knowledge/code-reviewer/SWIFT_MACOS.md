@@ -1,8 +1,8 @@
-# Swift / macOS review notes (applied to Bridgey)
+# Swift / macOS review notes (applied to Telun)
 
-Bridgey facts verified 2026-11-01. External sources in `SOURCE_REGISTER.md`.
+Telun facts verified 2026-11-01. External sources in `SOURCE_REGISTER.md`.
 
-## Bridgey's macOS shape (verify before citing)
+## Telun's macOS shape (verify before citing)
 - SwiftUI app with AppKit where needed; `MenuBarExtra` (`.window` style) + Settings `Form`.
 - `Pairing.swift` (>4,700 lines) holds sessions, handshake and much feature glue; most state is
   confined to the **main queue** (≈50 `DispatchQueue.main`/`@MainActor` uses on 2026-11-01).

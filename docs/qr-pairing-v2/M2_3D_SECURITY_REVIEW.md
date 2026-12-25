@@ -28,7 +28,7 @@ Read: `TrustTransactions.kt` (whole), `git diff` of `PairingCoordinator.kt` (tru
 `QrPairingCompletion.swift` (whole); and the surrounding code those depend on: `DeviceRegistry`/
 `AndroidTrustRegistry` (`evaluate`, `remember`, `replacePin`, `remove`, `updateMetadata`), `PeerSessionManager`
 (`markConnected`, `remove`, `connectedSession`), `PeerLifecycle.sessionStarted`, `endSession`,
-`BridgeySettings.removeDevice/setDirectCallDevice`, `MacTrustRegistry.replacePin/remember`, `DeviceRegistry.forget`
+`TelunSettings.removeDevice/setDirectCallDevice`, `MacTrustRegistry.replacePin/remember`, `DeviceRegistry.forget`
 (Mac). Not read: every message handler of the Android coordinator (UNKNOWN items marked).
 
 ## 3. Findings
@@ -47,7 +47,7 @@ No finding is caused by M2.3c. R-1, R-2, R-3 and R-4 exist in HEAD or in the ear
 
 Place: `PairingCoordinator.kt`, `completeIfConfirmed`, after `trust.confirmSession(...)` returns true:
 `if (settings.state.value.directCallDeviceId == null) settings.setDirectCallDevice(id)`; and `forget` →
-`resetDeviceState` → `settings.removeDevice(deviceId)` (`BridgeySettings.kt`, removes `directCallDeviceId` when it
+`resetDeviceState` → `settings.removeDevice(deviceId)` (`TelunSettings.kt`, removes `directCallDeviceId` when it
 equals the id, lines 272–286).
 
 Interleaving: (1) completion thread passes the guard; (2) the user's Forget runs `trust.forget` and
@@ -157,8 +157,8 @@ comment at `DeviceCore.kt:626` says the sender is resolved only for a connected 
 
 **8. Are the new macOS units isolated from the production Keychain and a listener? — Confirmed.**
 `QrPairingCompletion.swift` imports only `Foundation`; no `Network`, no `NW*`, no coordinator type, no Keychain
-call. The tests create `MacTrustRegistry(service: "dev.bridgey.tests.qrcompletion.<uuid>", migrating: [], persist:)`
-with an injected `persist`, never the item `dev.bridgey.mac.trust`. `rg` for `dev.bridgey.mac.trust`,
+call. The tests create `MacTrustRegistry(service: "dev.telun.tests.qrcompletion.<uuid>", migrating: [], persist:)`
+with an injected `persist`, never the item `dev.telun.mac.trust`. `rg` for `dev.telun.mac.trust`,
 `trusted-devices-v1`, `import Network`, `NW`, `PairingCoordinator` in the new Mac source and tests found nothing.
 Unknown: whether `MacTrustRegistry.init` reads the Keychain under the *test* service name (it does, harmless, empty,
 the same as the existing tests).

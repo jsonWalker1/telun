@@ -1,5 +1,5 @@
 import XCTest
-@testable import BridgeyMac
+@testable import TelunMac
 
 final class NotificationIdentityTests: XCTestCase {
     func testTheRequestIdentifierIsStableAndNamespacedByPhone() {
@@ -7,7 +7,7 @@ final class NotificationIdentityTests: XCTestCase {
         XCTAssertEqual(first, remoteNotificationRequestIdentifier(deviceID: "phone-a", notificationID: "n1"))
         XCTAssertNotEqual(first, remoteNotificationRequestIdentifier(deviceID: "phone-b", notificationID: "n1"))
         XCTAssertNotEqual(first, remoteNotificationRequestIdentifier(deviceID: "phone-a", notificationID: "n2"))
-        XCTAssertTrue(first.hasPrefix("bridgey.android."))
+        XCTAssertTrue(first.hasPrefix("telun.android."))
     }
 
     func testTwoIdsCannotRunTogetherIntoAnother() {
@@ -22,7 +22,7 @@ final class NotificationIdentityTests: XCTestCase {
         XCTAssertEqual(category(["x"]), category(["x"]))
         XCTAssertNotEqual(category(["x"]), category(["y"]))
         XCTAssertNotEqual(category(["x", "y"]), category(["y", "x"]))
-        XCTAssertTrue(category([]).hasPrefix("bridgey.android.actions."))
+        XCTAssertTrue(category([]).hasPrefix("telun.android.actions."))
     }
 
     func testOnlyABoundedPngIsAnIcon() {

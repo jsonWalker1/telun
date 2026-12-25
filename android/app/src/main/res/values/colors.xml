@@ -1,5 +1,5 @@
 <resources>
-    <color name="bridgey_icon_background">#0F1014</color>
+    <color name="telun_icon_background">#0F1014</color>
     <!-- Ink paper (InkTheme.kt): the window background before Compose draws, so no light flash. -->
     <color name="ink_paper">#0E0F12</color>
 </resources>

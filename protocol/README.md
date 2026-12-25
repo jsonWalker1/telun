@@ -1,6 +1,6 @@
 # Protocol
 
-The wire contract between Bridgey devices: framing, envelope, handshake, discovery advert,
+The wire contract between Telun devices: framing, envelope, handshake, discovery advert,
 compatibility/versioning and test vectors. **No runtime code** lives here; the implementation is
 in [core/connection](../core/connection/README.md), payload semantics in each feature.
 

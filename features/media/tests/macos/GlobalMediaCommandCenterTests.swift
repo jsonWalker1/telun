@@ -1,6 +1,6 @@
 import AppKit
 import XCTest
-@testable import BridgeyMac
+@testable import TelunMac
 
 /// Constructs real NSEvent.systemDefined hardware-media-key events (the same technique the OS uses
 /// to deliver Play/Pause/Next/Previous key presses) to verify GlobalMediaCommandCenter's routing

@@ -1,4 +1,4 @@
-package dev.bridgey.android
+package dev.telun.android
 
 import android.content.Context
 import android.content.Intent
@@ -46,7 +46,7 @@ class WebcamActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
-        val webcam = (application as BridgeyApplication).pairing.webcam
+        val webcam = (application as TelunApplication).pairing.webcam
         val lenses = webcam.lenses()
         // From the Mac's request notification: this screen is in the foreground, so the camera may start.
         if (savedInstanceState == null && intent.getBooleanExtra(EXTRA_START, false) && !webcam.isActive.value) {

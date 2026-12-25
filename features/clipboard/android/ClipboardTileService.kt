@@ -1,4 +1,4 @@
-package dev.bridgey.android
+package dev.telun.android
 
 import android.app.PendingIntent
 import android.content.Intent
@@ -22,7 +22,7 @@ class ClipboardTileService : TileService() {
     private var listening: Job? = null
     override fun onStartListening() {
         super.onStartListening()
-        val app = application as BridgeyApplication
+        val app = application as TelunApplication
         if (!app.isPrimaryUser) { qsTile?.apply { state = Tile.STATE_UNAVAILABLE; updateTile() }; return }
         listening?.cancel()
         listening = scope.launch {
@@ -37,8 +37,8 @@ class ClipboardTileService : TileService() {
             }
         }
     }
-    private fun target(app: BridgeyApplication): DeviceState? =
-        if (!app.isBridgeyEnabled) null
+    private fun target(app: TelunApplication): DeviceState? =
+        if (!app.isTelunEnabled) null
         else SendToMac.target(AppStateStore(app.pairing, app.discovery, app.settings).current())
 
     override fun onStopListening() { listening?.cancel(); listening = null; super.onStopListening() }
@@ -49,7 +49,7 @@ class ClipboardTileService : TileService() {
     override fun onClick() {
         super.onClick()
         unlockAndRun {
-            val app = application as BridgeyApplication
+            val app = application as TelunApplication
             if (!app.isPrimaryUser) return@unlockAndRun
             val activity = if (target(app) != null) SendToMacActivity::class.java else MainActivity::class.java
             val intent = Intent(this, activity).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)

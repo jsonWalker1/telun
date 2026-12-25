@@ -68,27 +68,27 @@ Fixed (tests and comments only; no production logic changed):
 
 **Not fixed, owner's decision:**
 - Security finding 2: on the Mac, `TrustLifecycle` calls `qrDeviceForgotten` *before* `registry.forget` and also when the Forget does not start (`.notStarted`), while on Android the QR repair is cancelled only when the Forget took effect. Effect: availability only. Needs the owner's decision (align with Android or declare intended); it is Durable Forget's code.
-- Security finding 3: an unreadable `bridgey.revoked` file on Android looks like an empty ledger (a platform limit; needs a modified app file).
+- Security finding 3: an unreadable `telun.revoked` file on Android looks like an empty ledger (a platform limit; needs a modified app file).
 - Residual (code review): disk I/O now happens under the trust lock; macOS `MacTrustRegistry` has no lock of its own and relies on the main actor (not verified that every caller is on main); docs/architecture/security/tls13/migration.md still mentions `METADATA_SUFFIXES` (Durable Forget's document); M2_3E/F/G reports still describe the old rollback rule.
 
 ## 10. Review round 2 (2026-12-08)
 Second round of the same two agent reviews on the fixes of section 9 (model output, not a human review): **security-reviewer SHIP** (no new finding; findings 2 and 3 stay low; no new test encodes an unsafe expectation); **code-reviewer MERGE** (approves landing in slices; no blocking finding).
 Small follow-ups done after round 2 (docs/comments only): the remaining `trustLock` mentions in `docs/QR_PAIRING_V1.md` (3) and `docs/SECURITY_STATUS.md` (1) now say `TrustTransactions.lock`; `ForgetLedgerFailureTest` states its assumption that `RevocationLedger.begin` commits once. Android re-run after these edits: see the count in the owner's summary; the patch was exported again.
 Deliberately **not** done: the suggestion to assert `isPending == false` after a failed `begin` (the simulated storage keeps the in-memory entry after a failed commit, finding 1A: it would assert the opposite of what happens); the suggestion to weaken `assertNull(identityKey)` (it is masked by the pending guard, the other assertions carry the proof, noted by both reviewers).
-Still open (owner): Mac `qrDeviceForgotten` order for `.notStarted` (both reviewers name it as the single most valuable remaining fix, low impact: availability only); unreadable `bridgey.revoked` on Android (document, perhaps log a warning); disk I/O under the trust lock; `tls13/migration.md` and `remediation.md` still mention `METADATA_SUFFIXES` (Durable Forget's documents); the M2_3E/F/G reports still describe the old Forget rollback rule.
+Still open (owner): Mac `qrDeviceForgotten` order for `.notStarted` (both reviewers name it as the single most valuable remaining fix, low impact: availability only); unreadable `telun.revoked` on Android (document, perhaps log a warning); disk I/O under the trust lock; `tls13/migration.md` and `remediation.md` still mention `METADATA_SUFFIXES` (Durable Forget's documents); the M2_3E/F/G reports still describe the old Forget rollback rule.
 
 ## 11. Mac QR order aligned, docs updated, built and deployed (2026-12-08)
 Owner's instructions: do finding 2 by my own judgement; leave finding 3 ("pass"); update the stale documents; **no commit**; build via `./build.sh` and deploy to all platforms; basic tests.
 
 **Finding 2 done (production change, small):** `TrustLifecycle.forget` (macOS) now records the Forget first and calls `qrDeviceForgotten` only when the outcome took effect (`.completed` or `.incomplete`); `.notStarted` changes nothing and leaves the QR offer and the session alone: the same rule as the phone. The function's own comment already said "`.notStarted` changes nothing and keeps the session". A QR write in flight meets the pending revocation (QR pin write is refused while a Forget is pending: tested on both platforms). New tests in `TrustLifecycleTests`: `testAForgetThatDidNotStartLeavesTheQrOfferAndTheSessionAlone`, `testAForgetThatTookEffectEndsTheQrOffer`. **This changes Durable Forget's code and is not covered by a third review round** (the two reviews of section 10 preceded it).
-**Finding 3** (unreadable `bridgey.revoked` on Android): not changed, as instructed.
+**Finding 3** (unreadable `telun.revoked` on Android): not changed, as instructed.
 **Docs updated:** `docs/architecture/security/tls13/migration.md` (N4 note on `METADATA_SUFFIXES`), supersession banners on `M2_3C/E/F/G`, `M2_3D`, `M2_4_TEST_COVERAGE_COMPLETION`, `M2_4_FINAL_CLOSURE_AUDIT`; `tls13/remediation.md` line 20 left as it describes the review finding R6 as such.
 
 **Test counts after these edits (integration tree):** macOS 1152, Android 1098, 0 failures (macOS re-run after the QR change; Android unchanged since the previous run).
 
 **Builds (made with `./build.sh` from the integration worktree; branch label "detached", commit `32ca147`, dirty):**
 - Android: `~/projekty/telun/builds/android/Telun-Android-detached-debug-2026-12-08-32ca147-dirty.apk`, installed with `adb install -r` on the S23 Ultra (serial `R5CTC1AC2MB`) at 21:02. **Its versionName is the same as the previous build on the phone (`0.6.0-rc.3+g32ca147`)**: the two builds are told apart only by the file name, the install time and the manifest, until a real commit exists.
-- macOS: `~/projekty/telun/builds/macos/Telun-macOS-detached-debug-2026-12-08-32ca147-dirty.app`, copied to `/Applications/Telun.app` after quitting the running app. Same identifier `dev.bridgey.mac`, team, hardened runtime and entitlements as the replaced app. **Backup of the replaced app:** `~/projekty/telun/backup/installed-before-integration/Telun.app`.
+- macOS: `~/projekty/telun/builds/macos/Telun-macOS-detached-debug-2026-12-08-32ca147-dirty.app`, copied to `/Applications/Telun.app` after quitting the running app. Same identifier `dev.telun.mac`, team, hardened runtime and entitlements as the replaced app. **Backup of the replaced app:** `~/projekty/telun/backup/installed-before-integration/Telun.app`.
 - `./build.sh macos` has no install step; the install on the Mac was `ditto` into `/Applications` (done by hand, not by the script).
 - The second Mac ("MacBook Air - pracovní") is not on this machine and was **not** updated: it still runs its old build.
 

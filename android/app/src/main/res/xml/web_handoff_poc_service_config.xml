@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- BRIDGEY WEB HANDOFF POC (experimental): reads web content of supported browsers only, to measure
+<!-- TELUN WEB HANDOFF POC (experimental): reads web content of supported browsers only, to measure
      how much page context can be handed off to the Mac. Books Handoff Alpha: also Google Play Books,
      whose book title and position are read only when the user taps "Continue reading on Mac". Separate from the KVM service, which keeps
      canRetrieveWindowContent=false. -->

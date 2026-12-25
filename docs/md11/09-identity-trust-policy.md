@@ -11,16 +11,16 @@ Legend: **[K]** current behaviour shown by code · **[R]** security risk or gap 
 
 ## 1. Identity layers (what exists today)
 
-| Layer | What it is in Bridgey | Where |
+| Layer | What it is in Telun | Where |
 |---|---|---|
-| User | **none** — Bridgey has no user or account concept | — |
+| User | **none** — Telun has no user or account concept | — |
 | Account (Google / Apple) | **none** — not used anywhere | — |
-| Device id | random UUID, self-asserted, not derived from the key | Android `BridgeyApplication.kt:51` (SharedPreferences `device_id`); Mac `DeviceCore.swift:37` (UserDefaults `deviceID`) |
-| Device identity key | P-256 **signing** key, generated once per install | Android `AndroidIdentity` (`PairingCoordinator.kt:3359`, AndroidKeyStore alias `bridgey.identity.p256.v1`, `PURPOSE_SIGN/VERIFY`, no StrongBox, no attestation); Mac `MacIdentity` (`Pairing.swift:3927`, Keychain generic password `dev.bridgey.identity` / `p256-signing-v1`, `AfterFirstUnlockThisDeviceOnly`, software key, not Secure Enclave) |
-| Trust | pinned identity key per device id | Android `AndroidTrustRegistry` (`DeviceCore.kt:100`, SharedPreferences `bridgey.trust`); Mac `MacTrustRegistry` (Keychain `dev.bridgey.mac.trust` / `trusted-devices-v1`) |
+| Device id | random UUID, self-asserted, not derived from the key | Android `TelunApplication.kt:51` (SharedPreferences `device_id`); Mac `DeviceCore.swift:37` (UserDefaults `deviceID`) |
+| Device identity key | P-256 **signing** key, generated once per install | Android `AndroidIdentity` (`PairingCoordinator.kt:3359`, AndroidKeyStore alias `telun.identity.p256.v1`, `PURPOSE_SIGN/VERIFY`, no StrongBox, no attestation); Mac `MacIdentity` (`Pairing.swift:3927`, Keychain generic password `dev.telun.identity` / `p256-signing-v1`, `AfterFirstUnlockThisDeviceOnly`, software key, not Secure Enclave) |
+| Trust | pinned identity key per device id | Android `AndroidTrustRegistry` (`DeviceCore.kt:100`, SharedPreferences `telun.trust`); Mac `MacTrustRegistry` (Keychain `dev.telun.mac.trust` / `trusted-devices-v1`) |
 | Session key | per-session ECDH (fresh ephemeral P-256 on both sides) → HKDF (salt = SHA-256(sessionId)) → `pairingKey`; AES-GCM for all payloads | Android `Crypto.pairingMaterial` (`PairingCoordinator.kt:3274`); Mac `ProtocolCrypto.swift:8` |
 | Network presence | mDNS advert with an **unauthenticated** device-id hint, host, port | Android `DevicePresence.group` (`DeviceCore.kt:65`); Mac `Discovery.swift` |
-| Authorization | per-feature switches: global × per-device; all features **on** for a new device except Remote Start and KVM (opt-in) | Android `BridgeySettings.kt:45,63,183`; Mac `BridgeySettings.swift:177–183` |
+| Authorization | per-feature switches: global × per-device; all features **on** for a new device except Remote Start and KVM (opt-in) | Android `TelunSettings.kt:45,63,183`; Mac `TelunSettings.swift:177–183` |
 
 **[K]** These layers are already well separated: presence never changes identity (`recordConnection`
 only updates metadata), trust is keyed by device id + pinned key, authorization is a separate
@@ -66,7 +66,7 @@ Feature messages are deduplicated per session by `messageId` (last 256, `:3067�
   code-only prompt:
   - Smallest fix: the remote side does not show a SAS unless the user started pairing locally
     (an explicit "Add device" window). An unsolicited offer from an unknown device becomes a
-    notification "Mac X wants to pair — open Bridgey to pair", and pairing starts from there with
+    notification "Mac X wants to pair — open Telun to pair", and pairing starts from there with
     codes on **both** screens.
   - This also needs the pinned side to show its code when the other side is in a verifying state.
   - Whether that needs a protocol message must be checked before any change. **[N]** It might be
@@ -182,7 +182,7 @@ Feature messages are deduplicated per session by `messageId` (last 256, `:3067�
 | Android reinstall / "Clear data" | new `device_id`; Keystore key **[N]** deleted with app data (expected on uninstall; on "Clear data" not verified); Mac sees a new device; old record stays | F9; pair as new device |
 | Mac app reinstall (delete app only) | UserDefaults + Keychain usually survive → same identity **[N]** (not verified on hardware) | document |
 | Mac Keychain item lost, `deviceID` kept | new key under the old id → phones reject (`auth_error`) forever, reconnect loop | F3 |
-| New Google / Apple account on the device | no effect: Bridgey uses no account | — |
+| New Google / Apple account on the device | no effect: Telun uses no account | — |
 | Device compromised (malware with app privileges, root) | software keys can be used or copied; pins can be changed on Android (root) | F7 (hardware keys limit copying, not use); user must forget the device on the peers |
 | Device lost / stolen | the peer trusts it until forgotten on the peer; LAN-only reduces reach | F2: document "forget on your other devices" |
 | User forgets the device on one side only | the other side keeps dialing → unsolicited code prompt | F1 + F2 |
@@ -231,4 +231,4 @@ Point 3 is met technically, but the defaults are open (F8).
 - F1 can be fixed without a new protocol message.
 - The S23 has StrongBox; the Mac can use Secure Enclave without extra entitlements (04, E2).
 - No current UI shows the code on the auto-confirming side (checked Android `MainActivity.kt:637`; the
-  Mac shows `.verification` only for its own verifying state, `BridgeyApp.swift:142`).
+  Mac shows `.verification` only for its own verifying state, `TelunApp.swift:142`).

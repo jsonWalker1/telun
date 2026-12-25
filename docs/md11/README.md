@@ -22,12 +22,12 @@ All MD-11 POCs, audits and research in one place. A Czech translation of every d
 ## Code (stays in the source tree, uncommitted)
 - **Diagnostics V1** (wired into the app, diagnostics only):
   `diagnostics/android/LinkDiagnostics.kt`, `diagnostics/macos/LinkDiagnostics.swift`,
-  changes in `BridgeyDiagnostics.{kt,swift}`, `PairingCoordinator.kt`, `Pairing.swift`,
+  changes in `TelunDiagnostics.{kt,swift}`, `PairingCoordinator.kt`, `Pairing.swift`,
   `diagnostics/README.md`; tests `diagnostics/tests/android/LinkDiagnosticsTest.kt`,
   `diagnostics/tests/macos/LinkDiagnosticsTests.swift`.
-- **POC-1** (isolated): `android/app/src/main/java/dev/bridgey/android/LinkRecoveryPoc.kt`;
+- **POC-1** (isolated): `android/app/src/main/java/dev/telun/android/LinkRecoveryPoc.kt`;
   tests `LinkRecoveryPocTest.kt`, `LinkRecoveryTransportPocTest.kt`.
-- **POC-2** (isolated): `android/app/src/main/java/dev/bridgey/android/LinkRecoveryLearningPoc.kt`;
+- **POC-2** (isolated): `android/app/src/main/java/dev/telun/android/LinkRecoveryLearningPoc.kt`;
   test `LinkRecoveryLearningPocTest.kt` (includes the simulation).
 
 Branch `feature/multi-device`, base `a568282`.

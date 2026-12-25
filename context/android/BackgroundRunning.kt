@@ -1,4 +1,4 @@
-package dev.bridgey.android
+package dev.telun.android
 
 import android.annotation.SuppressLint
 import android.content.Context
@@ -8,12 +8,12 @@ import android.os.PowerManager
 import android.provider.Settings
 
 /**
- * Battery-optimization exemption ("run in background without restrictions"). Bridgey keeps a
+ * Battery-optimization exemption ("run in background without restrictions"). Telun keeps a
  * foreground service for the Mac connection; the exemption is the safety net for the moments it is
  * not running (e.g. right after an update), when Samsung's Freecess would otherwise freeze the app.
  */
 internal object BackgroundRunning {
-    private const val PREFS = "bridgey_background"
+    private const val PREFS = "telun_background"
     private const val ASKED = "asked_ignore_battery_optimizations"
 
     fun isUnrestricted(context: Context): Boolean =

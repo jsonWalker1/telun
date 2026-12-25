@@ -25,7 +25,7 @@ Attacker with A's key poses as any peer to A.
 ## 5. Sources
 RFC 9846 App. F.1 · Noise §7.7 · X3DH §4.6. Not local: Hlauschek et al. WOOT 2015 (`hlauschek-kci-2015`).
 
-## 6. Where to check in Bridgey
+## 6. Where to check in Telun
 - QR pairing: for each direction, which secret authenticates the peer — the peer's own private
   key, the shared QR secret, or both? Walk through: stolen phone key; stolen Mac key; known QR secret.
 - Anyone holding the QR secret can act as "a phone" towards the Mac until the offer locks — how

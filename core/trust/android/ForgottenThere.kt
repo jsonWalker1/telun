@@ -1,4 +1,4 @@
-package dev.bridgey.android
+package dev.telun.android
 
 /**
  * TLS-30: what this phone knows about Macs that forgot it. Pure and in memory only; mirrored by the Mac's `ForgottenThere`.

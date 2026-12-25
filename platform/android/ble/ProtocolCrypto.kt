@@ -1,4 +1,4 @@
-package dev.bridgey.android
+package dev.telun.android
 
 import java.math.BigInteger
 import java.security.AlgorithmParameters

@@ -128,7 +128,7 @@ shows that the assumption is not needed for correctness.
 
 - **Synchronisation preserved:** `@Synchronized` on `replacePin` unchanged; the restore runs inside the same
   monitor. `save`, `updateMetadata` and `remove` are also `@Synchronized` on the same object (CONFIRMED), and the
-  only code that holds the trust preferences object is `AndroidTrustRegistry` (`getSharedPreferences("bridgey.trust")`
+  only code that holds the trust preferences object is `AndroidTrustRegistry` (`getSharedPreferences("telun.trust")`
   appears once, `PairingCoordinator.kt:584`). So no writer can change state between the snapshot and the restore.
 - **No overwrite of a newer state:** the restore restores only keys of this `id`, from a snapshot taken in the same
   monitor hold; nothing else can have changed them (CONFIRMED). `apply()` writes queued earlier by the same monitor

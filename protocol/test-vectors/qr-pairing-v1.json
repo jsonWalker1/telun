@@ -18,7 +18,7 @@
     "phoneSignature": "MEQCIAu7xei8hL0z0dPOA/+smnR/TBmT/dsuyTpBFqhvAip3AiAvAp5GNYoPgJKV7ZV7CheNT7Xd1lSXQPbeaCphqkF+8w=="
   },
   "expected": {
-    "uri": "bridgey://pair?v=1&p=oKGio6SlpqeoqaqrrK2urw&s=EBESExQVFhcYGRobHB0eHyAhIiMkJSYnKCkqKywtLi8&m=_xhfGjk3RsevAqSCZdrsvw&f=CLpRvv2wygKvb3ZTSA9JWNudvXyLz7pSMS_w26SPoRM",
+    "uri": "telun://pair?v=1&p=oKGio6SlpqeoqaqrrK2urw&s=EBESExQVFhcYGRobHB0eHyAhIiMkJSYnKCkqKywtLi8&m=_xhfGjk3RsevAqSCZdrsvw&f=CLpRvv2wygKvb3ZTSA9JWNudvXyLz7pSMS_w26SPoRM",
     "mid": "/xhfGjk3RsevAqSCZdrsvw==",
     "mfp": "CLpRvv2wygKvb3ZTSA9JWNudvXyLz7pSMS/w26SPoRM=",
     "phoneEphemeralKey": "BFFcPW6545a5BNP+yn9U/c0MwemXvzddylFa0KbDtANfRTa+OlDzGPv5pUdZAqIhUCvvDVfgjFOyzApW8X2fk1Q=",

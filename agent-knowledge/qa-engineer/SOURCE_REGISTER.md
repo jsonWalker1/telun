@@ -1,6 +1,6 @@
 # qa-engineer source register
 
-| # | Title | Issuer | URL | Version / date | Licence | Stored | Why for Bridgey | Capability |
+| # | Title | Issuer | URL | Version / date | Licence | Stored | Why for Telun | Capability |
 |---|---|---|---|---|---|---|---|---|
 | QA-S1 | Optimize for Doze and App Standby (testing section) | Google | https://developer.android.com/training/monitoring-device-state/doze-standby | updated 2026-10-22, read | Apache 2.0 | commands summarised | Reconnect under Doze | Lifecycle fault injection |
 | QA-S2 | Test Kotlin coroutines on Android | Google | https://developer.android.com/kotlin/coroutines/test | updated 2026-09-22, read | Apache 2.0 | summary | Deterministic timer tests | Unit timing |

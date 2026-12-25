@@ -3,11 +3,11 @@ plugins {
 }
 
 android {
-    namespace = "dev.bridgey.tlsspike"
+    namespace = "dev.telun.tlsspike"
     compileSdk = 36
 
     defaultConfig {
-        applicationId = "dev.bridgey.tlsspike"
+        applicationId = "dev.telun.tlsspike"
         minSdk = 31 // android.net.ssl.SSLSockets.exportKeyingMaterial is API 31
         targetSdk = 36
         versionCode = 1

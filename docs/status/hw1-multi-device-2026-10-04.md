@@ -10,7 +10,7 @@ Builds: Mac and Android from `feature/multi-device` at `3eed362` (P0 #1 per-sess
 
 | Device | deviceId | Build |
 |---|---|---|
-| MacBook Air M4 ("Tomáš MacBook Air M4 můj") — local Mac | `ff185f1a…` | new, `/Applications/Bridgey.app` |
+| MacBook Air M4 ("Tomáš MacBook Air M4 můj") — local Mac | `ff185f1a…` | new, `/Applications/Telun.app` |
 | MacBook Air ("MacBook Air - pracovní") — second Mac | `fdc4c4d5…` | new, copied via scp |
 | Samsung Galaxy S23 Ultra (SM-S918B) | `25b15cab…` | new APK via adb |
 
@@ -40,13 +40,13 @@ Second Mac session: connected once at 13:53:34 and never dropped during four S23
 
 ## Findings
 
-1. **S23 reconnect delay is the phone's network stack, not Bridgey.** After Wi-Fi returns,
-   Bridgey on the phone rediscovered the Mac within 2 s and retried with backoff, but Android
+1. **S23 reconnect delay is the phone's network stack, not Telun.** After Wi-Fi returns,
+   Telun on the phone rediscovered the Mac within 2 s and retried with backoff, but Android
    returned `EHOSTUNREACH` for ~75 s (known S23 behaviour after a Wi-Fi change). Mac → phone
    dials never succeed on this phone (inbound blocked/unreachable); the phone always initiates.
    The 30-minute gap at 13:11 is most likely the same condition (phone logs for that window
    were no longer available).
-2. **Fixed: Android crash on process restart while Bridgey is off** (`4db1c30`). The Web
+2. **Fixed: Android crash on process restart while Telun is off** (`4db1c30`). The Web
    Handoff accessibility service started the connection foreground service unconditionally;
    it stopped itself without `startForeground()` → `ForegroundServiceDidNotStartInTimeException`.
    Verified on the S23 after the fix (disabled + rebind: no crash; enabled + rebind: service runs).

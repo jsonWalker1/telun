@@ -1,6 +1,6 @@
-# Bridgey security knowledge base (v1, P0)
+# Telun security knowledge base (v1, P0)
 
-Curated, versioned primary sources for reviewing Bridgey's cryptography and protocols
+Curated, versioned primary sources for reviewing Telun's cryptography and protocols
 **offline**. Built 2026-10-31. Registry: [`sources.yaml`](sources.yaml) (40 entries).
 
 ## Rules for using this base
@@ -46,7 +46,7 @@ Curated, versioned primary sources for reviewing Bridgey's cryptography and prot
 
 ## RFC 8446 → RFC 9846 section mapping (verified from headings, 2026-10-31)
 
-RFC 9846 (July 2026) obsoletes RFC 8446 and **renumbers** sections. Older Bridgey
+RFC 9846 (July 2026) obsoletes RFC 8446 and **renumbers** sections. Older Telun
 documents cite RFC 8446.
 
 | Topic | RFC 8446 | RFC 9846 |

@@ -1,4 +1,4 @@
-package dev.bridgey.android
+package dev.telun.android
 
 import android.content.Context
 import android.graphics.Canvas
@@ -37,7 +37,7 @@ internal fun cursorPositionChanged(oldX: Float, oldY: Float, newX: Float, newY: 
  * PocketGuard (already-granted SYSTEM_ALERT_WINDOW permission - no new permission needed), but with
  * the OPPOSITE touch flags: FLAG_NOT_TOUCHABLE + FLAG_NOT_FOCUSABLE, since this view must never
  * intercept a real touch - actual input injection happens separately via
- * BridgeyAccessibilityService.dispatchGesture, not by this overlay consuming anything.
+ * TelunAccessibilityService.dispatchGesture, not by this overlay consuming anything.
  */
 internal class KvmCursorOverlay(private val context: Context) {
     private val windowManager: WindowManager? = context.getSystemService(WindowManager::class.java)
@@ -49,7 +49,7 @@ internal class KvmCursorOverlay(private val context: Context) {
         val cursorView = CursorView(context)
         // KVM COORDINATE FIX (reverted): a prior attempt added FLAG_LAYOUT_IN_SCREEN /
         // FLAG_LAYOUT_NO_LIMITS / layoutInDisplayCutoutMode here to make this window's local (0,0)
-        // land on the true absolute screen origin, matching BridgeyAccessibilityService.dispatchGesture's
+        // land on the true absolute screen origin, matching TelunAccessibilityService.dispatchGesture's
         // coordinate space directly. That broke the *visual* cursor position: KvmPointerCalibration's
         // live-tuned offsets were dialed in by eye against THIS window's natural (status-bar-inset)
         // placement, so removing that inset here moved the dot without moving what calibration expects.

@@ -1,8 +1,8 @@
-diff --git a/android/app/src/main/java/dev/bridgey/android/BridgeyAccessibilityService.kt b/android/app/src/main/java/dev/bridgey/android/BridgeyAccessibilityService.kt
+diff --git a/android/app/src/main/java/dev/telun/android/TelunAccessibilityService.kt b/android/app/src/main/java/dev/telun/android/TelunAccessibilityService.kt
 index 70657ae..7948539 100644
---- a/android/app/src/main/java/dev/bridgey/android/BridgeyAccessibilityService.kt
-+++ b/android/app/src/main/java/dev/bridgey/android/BridgeyAccessibilityService.kt
-@@ -97,7 +97,9 @@ class BridgeyAccessibilityService : AccessibilityService() {
+--- a/android/app/src/main/java/dev/telun/android/TelunAccessibilityService.kt
++++ b/android/app/src/main/java/dev/telun/android/TelunAccessibilityService.kt
+@@ -97,7 +97,9 @@ class TelunAccessibilityService : AccessibilityService() {
      }
  
      override fun onAccessibilityEvent(event: AccessibilityEvent?) {
@@ -13,11 +13,11 @@ index 70657ae..7948539 100644
      }
  
      override fun onInterrupt() {}
-diff --git a/android/app/src/main/java/dev/bridgey/android/BridgeySettings.kt b/android/app/src/main/java/dev/bridgey/android/BridgeySettings.kt
+diff --git a/android/app/src/main/java/dev/telun/android/TelunSettings.kt b/android/app/src/main/java/dev/telun/android/TelunSettings.kt
 index acd3ab2..ef53954 100644
---- a/android/app/src/main/java/dev/bridgey/android/BridgeySettings.kt
-+++ b/android/app/src/main/java/dev/bridgey/android/BridgeySettings.kt
-@@ -58,6 +58,8 @@ data class BridgeySettingsState(
+--- a/android/app/src/main/java/dev/telun/android/TelunSettings.kt
++++ b/android/app/src/main/java/dev/telun/android/TelunSettings.kt
+@@ -58,6 +58,8 @@ data class TelunSettingsState(
      val refuseSensitiveClipboard: Boolean = true,
      /** Labs: the camera ring + island (reskin §5.4); needs the accessibility service. Off by default. */
      val cameraRingEnabled: Boolean = false,
@@ -26,7 +26,7 @@ index acd3ab2..ef53954 100644
      val autoPocketDetectionEnabled: Boolean,
      /** Multi-device routing preference (no UI yet). Routing only: never identity or trust. */
      val deviceRoutingMode: DeviceRoutingMode = DeviceRoutingMode.SINGLE_ACTIVE,
-@@ -154,6 +156,11 @@ class BridgeySettings internal constructor(private val preferences: SharedPrefer
+@@ -154,6 +156,11 @@ class TelunSettings internal constructor(private val preferences: SharedPrefer
          if (!enabled) setAutoPocketDetectionEnabled(false)
      }
  
@@ -38,7 +38,7 @@ index acd3ab2..ef53954 100644
      fun setCameraRingEnabled(enabled: Boolean) {
          preferences.edit().putBoolean(KEY_CAMERA_RING_ENABLED, enabled).apply()
          mutableState.value = mutableState.value.copy(cameraRingEnabled = enabled)
-@@ -250,6 +257,7 @@ class BridgeySettings internal constructor(private val preferences: SharedPrefer
+@@ -250,6 +257,7 @@ class TelunSettings internal constructor(private val preferences: SharedPrefer
              pocketModeEnabled = preferences.getBoolean(KEY_POCKET_MODE_ENABLED, false),
              refuseSensitiveClipboard = preferences.getBoolean(KEY_REFUSE_SENSITIVE_CLIPBOARD, true),
              cameraRingEnabled = preferences.getBoolean(KEY_CAMERA_RING_ENABLED, false),
@@ -46,7 +46,7 @@ index acd3ab2..ef53954 100644
              autoPocketDetectionEnabled = preferences.getBoolean(KEY_AUTO_POCKET_DETECTION_ENABLED, false),
              deviceRoutingMode = DeviceRoutingMode.fromKey(preferences.getString(KEY_ROUTING_MODE, null)),
              preferredDeviceId = preferences.getString(KEY_PREFERRED_DEVICE_ID, null),
-@@ -268,6 +276,7 @@ class BridgeySettings internal constructor(private val preferences: SharedPrefer
+@@ -268,6 +276,7 @@ class TelunSettings internal constructor(private val preferences: SharedPrefer
          private const val KEY_POCKET_MODE_ENABLED = "pocket_mode.enabled"
          private const val KEY_REFUSE_SENSITIVE_CLIPBOARD = "clipboard.refuse_sensitive"
          private const val KEY_CAMERA_RING_ENABLED = "camera_ring.enabled"
@@ -54,10 +54,10 @@ index acd3ab2..ef53954 100644
          private const val KEY_AUTO_POCKET_DETECTION_ENABLED = "pocket_mode.auto_detection_enabled"
          private const val KEY_ROUTING_MODE = "routing.mode"
          private const val KEY_BLE_TRANSPORT_ENABLED = "transport.ble.enabled"
-diff --git a/android/app/src/main/java/dev/bridgey/android/CameraRingOverlay.kt b/android/app/src/main/java/dev/bridgey/android/CameraRingOverlay.kt
+diff --git a/android/app/src/main/java/dev/telun/android/CameraRingOverlay.kt b/android/app/src/main/java/dev/telun/android/CameraRingOverlay.kt
 index a96731b..11192f9 100644
---- a/android/app/src/main/java/dev/bridgey/android/CameraRingOverlay.kt
-+++ b/android/app/src/main/java/dev/bridgey/android/CameraRingOverlay.kt
+--- a/android/app/src/main/java/dev/telun/android/CameraRingOverlay.kt
++++ b/android/app/src/main/java/dev/telun/android/CameraRingOverlay.kt
 @@ -10,6 +10,7 @@ import android.graphics.PixelFormat
  import android.net.Uri
  import android.provider.Settings
@@ -152,7 +152,7 @@ index a96731b..11192f9 100644
 +        val from = event.fromIndex
 +        val to = event.toIndex
 +        // Lengths only, never the text.
-+        android.util.Log.d("Bridgey", "RING selection pkg=${event.packageName} length=${to - from} password=${event.isPassword}")
++        android.util.Log.d("Telun", "RING selection pkg=${event.packageName} length=${to - from} password=${event.isPassword}")
 +        // Never a password field; at least 3 characters; nothing while the island or a drag shows.
 +        if (event.isPassword || from < 0 || to - from < MIN_SELECTION || ui.open || ui.dropTo != null) {
 +            if (!selectionBusy) hideSelection(dismissed = false)
@@ -427,11 +427,11 @@ index a96731b..11192f9 100644
              )
          }
      }
-diff --git a/android/app/src/main/java/dev/bridgey/android/MainActivity.kt b/android/app/src/main/java/dev/bridgey/android/MainActivity.kt
+diff --git a/android/app/src/main/java/dev/telun/android/MainActivity.kt b/android/app/src/main/java/dev/telun/android/MainActivity.kt
 index 4248df6..46aa610 100644
---- a/android/app/src/main/java/dev/bridgey/android/MainActivity.kt
-+++ b/android/app/src/main/java/dev/bridgey/android/MainActivity.kt
-@@ -632,6 +632,7 @@ private fun BridgeyApp(
+--- a/android/app/src/main/java/dev/telun/android/MainActivity.kt
++++ b/android/app/src/main/java/dev/telun/android/MainActivity.kt
+@@ -632,6 +632,7 @@ private fun TelunApp(
                  onAutoPocketDetectionChanged = settings::setAutoPocketDetectionEnabled,
                  onRefuseSensitiveClipboardChanged = settings::setRefuseSensitiveClipboard,
                  onCameraRingChanged = settings::setCameraRingEnabled,

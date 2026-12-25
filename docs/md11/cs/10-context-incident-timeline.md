@@ -4,7 +4,7 @@ Audit + návrh jen ke čtení, 2026-10-13, základ `a568282` + necommitnutá Dia
 03 (co existovalo před V1) a 08 §5–7 (co V1 umí a neumí změřit, minimální datový model) a ty
 neopakuje.
 
-Odpovídá na jedinou otázku: co musí stávající `BridgeyDiagnostics` + `LinkDiagnostics` doplnit, aby
+Odpovídá na jedinou otázku: co musí stávající `TelunDiagnostics` + `LinkDiagnostics` doplnit, aby
 Health Engine dokázal zrekonstruovat celý incident? Žádný nový subsystém, žádný paralelní
 logovací framework.
 
@@ -18,7 +18,7 @@ logovací framework.
 
 ## 1. Co dnes zaznamenáváme (inventura z kódu)
 
-Kruhový buffer: `BridgeyDiagnostics`, 200 událostí v paměti, ztratí se při restartu, exportuje se
+Kruhový buffer: `TelunDiagnostics`, 200 událostí v paměti, ztratí se při restartu, exportuje se
 ručně.
 
 | Vrstva | Události na Androidu | Události na macOS |
@@ -32,7 +32,7 @@ ručně.
 | Funkce | `feature/resynced` (notifikace / média, **žádost odeslána**), události notifikací / médií / hovorů / přenosů / routingu | události notifikací / médií / hovorů / schránky / přenosů; `feature/resynced` chybí |
 
 Persistuje se jen `OutageSummary`, tedy **poslední** výpadek každého důvěryhodného peeru:
-- Android: SharedPreferences `bridgey.diagnostics`, klíč `outage.<deviceId>`;
+- Android: SharedPreferences `telun.diagnostics`, klíč `outage.<deviceId>`;
 - Mac: UserDefaults `diagnostics.outage.*`.
 
 Při zapomenutí zařízení se smaže.
@@ -63,7 +63,7 @@ Export: schéma 2.
    živost ale monotónní čas (`elapsedRealtime`). Změna hodin během výpadku zkreslí `durationMs`.
    **[R]** nízké.
 2. **Text u tlačítka exportu.** Na obou platformách pořád tvrdí, že log neobsahuje „device
-   identifiers“ (Android `MainActivity.kt:1043`, Mac `BridgeyApp.swift:819`). Schéma 2 ale přidává
+   identifiers“ (Android `MainActivity.kt:1043`, Mac `TelunApp.swift:819`). Schéma 2 ale přidává
    8znakové prefixy. **[D]** Před commitem V1 text upravit (např. „…addresses, or full device
    identifiers“), nebo prefix brát jako pseudonymní štítek.
 

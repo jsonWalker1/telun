@@ -34,7 +34,7 @@ struct RemoteCallStatus: Equatable {
     let type: String
     let actions: [RemoteCallAction]
     let source: RemoteCallSource
-    // BRIDGEY CALL CONTINUITY: routes Android actually reports as available right now (never
+    // TELUN CALL CONTINUITY: routes Android actually reports as available right now (never
     // hardcoded - see CallsController.availableAudioRoutes on the Android side).
     var availableAudioRoutes: [String] = []
     var bluetoothRouteName: String? = nil
@@ -139,7 +139,7 @@ func isKnownRemoteCallState(_ value: String) -> Bool { knownRemoteCallStates.con
 
 func isKnownCallAction(_ value: String) -> Bool { knownCallActions.contains(value) }
 
-// BRIDGEY CALL CONTINUITY: audio route selection. `nil` (no route requested) is valid - existing
+// TELUN CALL CONTINUITY: audio route selection. `nil` (no route requested) is valid - existing
 // clients/sessions that never send a route keep today's default behavior unchanged.
 private let knownAudioRoutes: Set<String> = ["EARPIECE", "SPEAKER", "BLUETOOTH"]
 

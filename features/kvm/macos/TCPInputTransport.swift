@@ -62,7 +62,7 @@ final class TCPInputTransport: InputTransport {
             default: break
             }
         }
-        connection.start(queue: DispatchQueue(label: "bridgey.input.connect"))
+        connection.start(queue: DispatchQueue(label: "telun.input.connect"))
         _ = semaphore.wait(timeout: .now() + timeout)
         return ok
     }
@@ -82,11 +82,11 @@ final class TCPInputTransport: InputTransport {
         recvSequence = 0
         closedLock.withLock { closed = false }
         let reader = Thread { [weak self] in self?.readLoop() }
-        reader.name = "bridgey-input-reader"
+        reader.name = "telun-input-reader"
         reader.start()
         readerThread = reader
         let writer = Thread { [weak self] in self?.writeLoop() }
-        writer.name = "bridgey-input-writer"
+        writer.name = "telun-input-writer"
         writer.start()
         writerThread = writer
         return true

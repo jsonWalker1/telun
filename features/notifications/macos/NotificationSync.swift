@@ -1,6 +1,6 @@
 import Foundation
 
-// BRIDGEY NOTIFICATION++ RECONCILIATION (`notifications.sync`, docs/protocol.md)
+// TELUN NOTIFICATION++ RECONCILIATION (`notifications.sync`, docs/protocol.md)
 
 let maximumNotificationSyncIDsPerPart = 256
 let maximumNotificationSyncParts = 32

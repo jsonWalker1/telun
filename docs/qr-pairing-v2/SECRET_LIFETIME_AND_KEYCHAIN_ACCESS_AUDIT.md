@@ -23,15 +23,15 @@ Effects (INFERENCE): a memory dump or debugger on a compromised device during or
 
 ## 3. macOS: who can use the identity item
 ### 3.1 Item and ACL (VERIFIED ON DEVICE, `security dump-keychain -a`, login keychain)
-- Item: generic password, service `dev.bridgey.identity`, legacy file-based login keychain (no `kSecUseDataProtectionKeychain`; `Pairing.swift:6574` sets only `AfterFirstUnlockThisDeviceOnly`, no `kSecAttrAccessGroup`, no custom `SecAccess`).
-- Entry 0 (decrypt/derive/export_clear/export_wrapped/mac/sign, don't-require-password): trusted application list has **one** entry with requirement `identifier "dev.bridgey.mac" and anchor apple generic and certificate leaf[subject.CN] = "Apple Development: <owner> (...)"` (the path recorded is the old `/Applications/Bridgey.app`; the tool printed status -67068 for that path; the meaning of that status was not looked up. The requirement is identity based, not path based, so the renamed `Telun.app` with the same bundle id and certificate satisfies it: INFERENCE).
+- Item: generic password, service `dev.telun.identity`, legacy file-based login keychain (no `kSecUseDataProtectionKeychain`; `Pairing.swift:6574` sets only `AfterFirstUnlockThisDeviceOnly`, no `kSecAttrAccessGroup`, no custom `SecAccess`).
+- Entry 0 (decrypt/derive/export_clear/export_wrapped/mac/sign, don't-require-password): trusted application list has **one** entry with requirement `identifier "dev.telun.mac" and anchor apple generic and certificate leaf[subject.CN] = "Apple Development: <owner> (...)"` (the path recorded is the old `/Applications/Telun.app`; the tool printed status -67068 for that path; the meaning of that status was not looked up. The requirement is identity based, not path based, so the renamed `Telun.app` with the same bundle id and certificate satisfies it: INFERENCE).
 - Entry 3: partition list `teamid:YLZAY7AFSU`: only code signed by this developer team (or Apple, by the usual rule) may use the item without a prompt (DOCUMENTED PLATFORM CAPABILITY).
 - Entry 4: `change_acl` has an empty application list, so changing the ACL needs the user's login keychain password/prompt.
 - Reading the ACL did not touch the secret value.
 
 ### 3.2 What that means (INFERENCE from 3.1)
 - A different app of the same user is not in the ACL, so reading the item triggers a keychain prompt (or fails in a non-interactive context). The user clicking "Always allow" would add it.
-- **CORRECTION (2026-12-08, M10 in `MAC_KEY_AUTH_LAB_PROTOCOL.md`):** the original text here said that any code signed by the same Apple Development certificate matches the ACL requirement. The ACL requirement also names the identifier `dev.bridgey.mac`; in the lab a same-team app with a **different identifier was blocked by a dialog** (OBSERVED, n = 1). Code that carries the same identifier and the same certificate would match (INFERRED from the requirement, not tested). Original statement, now superseded: Any code that is signed by the same Apple Development certificate/team YLZAY7AFSU matches the ACL requirement without a prompt. Your own other builds or tools signed with that certificate are therefore trusted by the item. Not a defect, but it is the trust boundary: the signing certificate.
+- **CORRECTION (2026-12-08, M10 in `MAC_KEY_AUTH_LAB_PROTOCOL.md`):** the original text here said that any code signed by the same Apple Development certificate matches the ACL requirement. The ACL requirement also names the identifier `dev.telun.mac`; in the lab a same-team app with a **different identifier was blocked by a dialog** (OBSERVED, n = 1). Code that carries the same identifier and the same certificate would match (INFERRED from the requirement, not tested). Original statement, now superseded: Any code that is signed by the same Apple Development certificate/team YLZAY7AFSU matches the ACL requirement without a prompt. Your own other builds or tools signed with that certificate are therefore trusted by the item. Not a defect, but it is the trust boundary: the signing certificate.
 - **Debuggers/injection:** `codesign` shows the hardened runtime flag on `/Applications/Telun.app` (flags=0x10000 runtime), which blocks attaching and library injection unless an entitlement allows it. Entitlements were not dumped, so `get-task-allow`/library-validation exceptions: UNKNOWN. A debug build signed with `get-task-allow` would weaken this.
 - **Root:** a root process can read the login keychain files but they are encrypted with the user's keychain key; with the user logged in it can request access paths a normal app cannot. Not measured: UNKNOWN.
 
@@ -40,7 +40,7 @@ The stored value is CryptoKit's `dataRepresentation` (IdentityKey.swift:54-59, :
 
 ## 4. Android
 - `allowBackup="false"` (AndroidManifest.xml:93): app data and prefs are not in cloud/ADB backup (VERIFIED IN SOURCE). Keystore keys do not enter backups anyway (DOCUMENTED PLATFORM CAPABILITY).
-- Keystore key use is limited to the app's UID by the platform; another app cannot use alias `bridgey.identity.p256.v1` (DOCUMENTED PLATFORM CAPABILITY). Root or a compromised OS can ask for signatures (main audit, section 12.2).
+- Keystore key use is limited to the app's UID by the platform; another app cannot use alias `telun.identity.p256.v1` (DOCUMENTED PLATFORM CAPABILITY). Root or a compromised OS can ask for signatures (main audit, section 12.2).
 - Whether the release build is non-debuggable: the manifest has no `android:debuggable`; the Gradle build type was not read (UNKNOWN). A debuggable build allows `run-as` into the app's memory and files on an unrooted device.
 - Session keys in `RecordKeySchedule`/`RecordDirectionKeys` are plain `ByteArray`s (RecordLayerV2.kt:109-124): same remarks as section 2.
 
@@ -59,14 +59,14 @@ The stored value is CryptoKit's `dataRepresentation` (IdentityKey.swift:54-59, :
 ## 7. Follow-up readings (2026-12-07), closing UNKNOWNs of sections 3.2, 4, 6 (read only)
 
 ### 7.1 macOS entitlements of the installed app (VERIFIED ON DEVICE, `codesign -d --entitlements -`)
-- `/Applications/Telun.app`: identifier `dev.bridgey.mac`, team `YLZAY7AFSU`, Apple Development signature, hardened runtime (`flags=0x10000`).
+- `/Applications/Telun.app`: identifier `dev.telun.mac`, team `YLZAY7AFSU`, Apple Development signature, hardened runtime (`flags=0x10000`).
 - Entitlements: only `com.apple.security.automation.apple-events` and `com.apple.security.device.audio-input`. **No `get-task-allow`, no `disable-library-validation`, no JIT/dyld exceptions.** So the installed build is not debugger-attachable and does not allow unsigned library injection (DOCUMENTED PLATFORM CAPABILITY of the hardened runtime). Section 3.2's UNKNOWN is closed for this build.
 - The SwiftPM debug build products (`macos/.build/...Entitlements.plist`) **do** carry `get-task-allow`: debug/test builds are attachable. Relevant only if one of those is signed with the same certificate and run (they then match the Keychain ACL, section 3.1). VERIFIED IN SOURCE (build artefacts), not run.
 
 ### 7.2 Android build type (VERIFIED ON DEVICE / IN SOURCE)
 - `build.gradle.kts:60-69`: `release` does not set `debuggable` (platform default is false) and is minified; `debug` is the default debuggable type.
-- **The build installed on the owner's phone is DEBUGGABLE:** `dumpsys package dev.bridgey.android` shows `pkgFlags=[ DEBUGGABLE HAS_CODE ALLOW_CLEAR_USER_DATA ]`, `versionName=0.6.0-rc.3+g32ca147`.
-- Consequence (INFERENCE from the platform): anyone with the phone unlocked and USB debugging authorised (or a PC the phone trusts) can `adb shell run-as dev.bridgey.android` into the app's private files and attach a debugger, i.e. read prefs (pins, not secrets) and process memory (session keys, 7.2 of section 2) and make the app sign. The identity key itself still cannot be exported (hardware), but use is possible through the app. This is a property of the test build, not of a release build. Whether a release build is non-debuggable is only shown by its manifest/package flags after building: not checked (no build allowed).
+- **The build installed on the owner's phone is DEBUGGABLE:** `dumpsys package dev.telun.android` shows `pkgFlags=[ DEBUGGABLE HAS_CODE ALLOW_CLEAR_USER_DATA ]`, `versionName=0.6.0-rc.3+g32ca147`.
+- Consequence (INFERENCE from the platform): anyone with the phone unlocked and USB debugging authorised (or a PC the phone trusts) can `adb shell run-as dev.telun.android` into the app's private files and attach a debugger, i.e. read prefs (pins, not secrets) and process memory (session keys, 7.2 of section 2) and make the app sign. The identity key itself still cannot be exported (hardware), but use is possible through the app. This is a property of the test build, not of a release build. Whether a release build is non-debuggable is only shown by its manifest/package flags after building: not checked (no build allowed).
 - Note: no release APK was inspected.
 
 ### 7.3 Proposed changes (design only, nothing implemented; each needs owner approval and a security review)

@@ -17,9 +17,9 @@ it can and cannot simulate.
 | Fault | Technique |
 |---|---|
 | Android Doze | `adb shell dumpsys deviceidle force-idle` / `adb shell dumpsys deviceidle unforce` / `adb shell dumpsys battery reset` |
-| Android App Standby | `adb shell dumpsys battery unplug`; `adb shell am set-inactive dev.bridgey.android true` (then `false`) |
-| Process death | `adb shell am kill dev.bridgey.android` (background) or `adb shell am force-stop` (also stops services) |
-| Permission revoked mid-session | `adb shell pm revoke dev.bridgey.android <perm>`; macOS: System Settings › Privacy & Security |
+| Android App Standby | `adb shell dumpsys battery unplug`; `adb shell am set-inactive dev.telun.android true` (then `false`) |
+| Process death | `adb shell am kill dev.telun.android` (background) or `adb shell am force-stop` (also stops services) |
+| Permission revoked mid-session | `adb shell pm revoke dev.telun.android <perm>`; macOS: System Settings › Privacy & Security |
 | Permission permanently denied | Deny twice; reset with `adb shell pm clear-permission-flags <pkg> <perm> user-set user-fixed` |
 | Mac sleep/wake | `pmset sleepnow`; lid close; check timers and sockets after wake |
 | Mac app quit/relaunch, login item | Quit from menu; `kill`; relaunch |

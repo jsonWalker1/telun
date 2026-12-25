@@ -1,4 +1,4 @@
-package dev.bridgey.android
+package dev.telun.android
 
 // P4 DELIVERY CLASS: what a message requires of its transport, declared by the feature that sends it
 // (a fixed property of the message or the call - never chosen at runtime by a Health Engine or by

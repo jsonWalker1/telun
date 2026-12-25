@@ -1,5 +1,5 @@
 import XCTest
-@testable import BridgeyMac
+@testable import TelunMac
 
 /// MD-7 handoff per peer: links from any connected peer, media only from the routed one, cards
 /// per sender, explicit targets with no fallback.

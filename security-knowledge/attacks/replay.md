@@ -27,7 +27,7 @@ exhaustion (burning single-use offers).
 ## 5. Sources
 RFC 9846 §8, §8.1, §4.5.3 · SP 800-38D App. D · X3DH §4.2, §4.3.
 
-## 6. Where to check in Bridgey
+## 6. Where to check in Telun
 - QR pairing: what makes a second copy of each message (M1…M6) distinguishable — offer lock,
   fresh ephemeral keys and nonces in the transcript, per-socket session ids? Can a replayed first
   message consume a single-use offer (availability) even if it cannot complete?

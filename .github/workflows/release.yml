@@ -23,25 +23,25 @@ jobs:
       - name: Restore Android signing key
         env:
           KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
-        run: echo "$KEYSTORE_BASE64" | base64 --decode > "$RUNNER_TEMP/bridgey-release.jks"
+        run: echo "$KEYSTORE_BASE64" | base64 --decode > "$RUNNER_TEMP/telun-release.jks"
       - run: chmod +x android/gradlew
       - name: Build signed APK
         working-directory: android
         env:
-          BRIDGEY_ANDROID_KEYSTORE: ${{ runner.temp }}/bridgey-release.jks
-          BRIDGEY_ANDROID_STORE_PASSWORD: ${{ secrets.ANDROID_STORE_PASSWORD }}
-          BRIDGEY_ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
-          BRIDGEY_ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+          TELUN_ANDROID_KEYSTORE: ${{ runner.temp }}/telun-release.jks
+          TELUN_ANDROID_STORE_PASSWORD: ${{ secrets.ANDROID_STORE_PASSWORD }}
+          TELUN_ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          TELUN_ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
         run: ./gradlew :app:assembleRelease :app:testDebugUnitTest
       - name: Name and checksum APK
         run: |
-          cp android/app/build/outputs/apk/release/app-release.apk Bridgey-Android.apk
-          shasum -a 256 Bridgey-Android.apk > SHA256SUMS-Android.txt
+          cp android/app/build/outputs/apk/release/app-release.apk Telun-Android.apk
+          shasum -a 256 Telun-Android.apk > SHA256SUMS-Android.txt
       - uses: actions/upload-artifact@v7
         with:
-          name: Bridgey-Android
+          name: Telun-Android
           path: |
-            Bridgey-Android.apk
+            Telun-Android.apk
             SHA256SUMS-Android.txt
 
   macos:
@@ -57,8 +57,8 @@ jobs:
           CERTIFICATE_PASSWORD: ${{ secrets.MACOS_CERTIFICATE_PASSWORD }}
           KEYCHAIN_PASSWORD: ${{ github.run_id }}-${{ github.run_attempt }}
         run: |
-          CERTIFICATE_PATH="$RUNNER_TEMP/bridgey-certificate.p12"
-          KEYCHAIN_PATH="$RUNNER_TEMP/bridgey-signing.keychain-db"
+          CERTIFICATE_PATH="$RUNNER_TEMP/telun-certificate.p12"
+          KEYCHAIN_PATH="$RUNNER_TEMP/telun-signing.keychain-db"
           echo "$MACOS_CERTIFICATE_BASE64" | base64 --decode > "$CERTIFICATE_PATH"
           security create-keychain -p "$KEYCHAIN_PASSWORD" "$KEYCHAIN_PATH"
           security set-keychain-settings -lut 21600 "$KEYCHAIN_PATH"
@@ -82,7 +82,7 @@ jobs:
         run: ./package-release.sh
       - uses: actions/upload-artifact@v7
         with:
-          name: Bridgey-macOS
+          name: Telun-macOS
           path: macos/dist/*
 
   publish:

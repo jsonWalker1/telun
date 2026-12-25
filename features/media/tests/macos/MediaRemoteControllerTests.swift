@@ -1,6 +1,6 @@
 import CryptoKit
 import XCTest
-@testable import BridgeyMac
+@testable import TelunMac
 
 final class MediaRemoteControllerTests: XCTestCase {
 

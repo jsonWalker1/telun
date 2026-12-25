@@ -1,4 +1,4 @@
-package dev.bridgey.android
+package dev.telun.android
 
 import java.math.BigInteger
 import java.security.AlgorithmParameters
@@ -11,7 +11,7 @@ import java.security.spec.ECPoint
 import java.security.spec.ECPublicKeySpec
 import java.util.Base64
 
-// The QR payload of docs/QR_PAIRING_V1.md §3.2 (`bridgey://pair?v=1&…`) that the phone scans, and the point, signature, UUID and
+// The QR payload of docs/QR_PAIRING_V1.md §3.2 (`telun://pair?v=1&…`) that the phone scans, and the point, signature, UUID and
 // base64 checks pair-v1 uses. Since TLS step 5 the pairing itself is pair-v1 over TLS (docs/architecture/security/tls13/pairing-tls.md);
 // the QR v1 handshake, its key schedule and the qrpair.* messages are gone. The payload bytes are still pinned by
 // protocol/test-vectors/qr-pairing-v1.json. The Mac mirror is QrPairingV1.swift.
@@ -30,14 +30,14 @@ internal object QrPairingV1 {
         val macFingerprint: ByteArray,
     ) {
         val uri: String
-            get() = "bridgey://pair?v=1&p=${base64Url(pid)}&s=${base64Url(secret)}&m=${base64Url(macId)}&f=${base64Url(macFingerprint)}"
+            get() = "telun://pair?v=1&p=${base64Url(pid)}&s=${base64Url(secret)}&m=${base64Url(macId)}&f=${base64Url(macFingerprint)}"
     }
 
     sealed interface ScanResult {
         class Code(val payload: Payload) : ScanResult
-        /** Anything that is not exactly this grammar: "Not a Bridgey pairing code". */
-        data object NotBridgey : ScanResult
-        /** A Bridgey pairing code of another version: "Update Bridgey on this phone". */
+        /** Anything that is not exactly this grammar: "Not a Telun pairing code". */
+        data object NotTelun : ScanResult
+        /** A Telun pairing code of another version: "Update Telun on this phone". */
         data object NewerVersion : ScanResult
     }
 
@@ -46,19 +46,19 @@ internal object QrPairingV1 {
      * order, canonical unpadded base64url of exact sizes (L8).
      */
     fun scan(raw: String): ScanResult {
-        val prefix = "bridgey://pair?v="
-        if (!raw.startsWith(prefix)) return ScanResult.NotBridgey
+        val prefix = "telun://pair?v="
+        if (!raw.startsWith(prefix)) return ScanResult.NotTelun
         val rest = raw.substring(prefix.length)
         if (!rest.startsWith("1&")) {
-            // Same prefix, another version number: a newer Bridgey made this code.
+            // Same prefix, another version number: a newer Telun made this code.
             val digits = rest.takeWhile { it in '0'..'9' }
-            return if (digits.isNotEmpty() && rest.drop(digits.length).startsWith("&")) ScanResult.NewerVersion else ScanResult.NotBridgey
+            return if (digits.isNotEmpty() && rest.drop(digits.length).startsWith("&")) ScanResult.NewerVersion else ScanResult.NotTelun
         }
         val fields = rest.substring(2).split("&")
-        if (fields.size != 4) return ScanResult.NotBridgey
+        if (fields.size != 4) return ScanResult.NotTelun
         val values = fields.zip(listOf("p" to 16, "s" to 32, "m" to 16, "f" to 32)).map { (field, spec) ->
-            if (!field.startsWith("${spec.first}=")) return ScanResult.NotBridgey
-            decodeBase64Url(field.substring(2), spec.second) ?: return ScanResult.NotBridgey
+            if (!field.startsWith("${spec.first}=")) return ScanResult.NotTelun
+            decodeBase64Url(field.substring(2), spec.second) ?: return ScanResult.NotTelun
         }
         return ScanResult.Code(Payload(values[0], values[1], values[2], values[3]))
     }

@@ -172,7 +172,7 @@ All nine are outstanding; none has an entry saying "run". Nothing here may be re
    pairing; H3 reconnects without a restart.
 3. **No isolation warning.** Backlog HW-23 (VERIFIED by reading it) states that test builds are **not** isolated from
    production: the debug APK has the production `applicationId`, the Mac build the production bundle id and the
-   Keychain service `dev.bridgey.mac.trust`, so a destructive test (Forget, Reset Identity) on a normal device
+   Keychain service `dev.telun.mac.trust`, so a destructive test (Forget, Reset Identity) on a normal device
    would damage a real pairing or identity. HW-23 prescribes a separate macOS account or test Mac and a separate test phone.
 4. **Relation to the "Durable Forget" stream (discrepancy to resolve, not to reconcile here).** The backlog (HW-5, HW-24) and
    `plan/specs/durable-forget-hw-verification.md` plan hardware verification of **Durable Forget** on the branch

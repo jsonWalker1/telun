@@ -3,7 +3,7 @@ plugins {
 }
 
 android {
-    namespace = "dev.bridgey.core.discovery"
+    namespace = "dev.telun.core.discovery"
     compileSdk = 36
 
     defaultConfig { minSdk = 31 }

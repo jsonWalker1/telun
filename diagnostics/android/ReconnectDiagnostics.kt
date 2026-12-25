@@ -1,4 +1,4 @@
-package dev.bridgey.android
+package dev.telun.android
 
 // RECONNECT DIAGNOSTICS (Android): discovery presence of trusted peers and why a trusted peer is
 // not dialled. Observation only - nothing here decides whether to dial; the reasons mirror

@@ -15,7 +15,7 @@ input injection (kvm).
 |---|---|
 | `android/` | `ScreenCaptureManager`, `ScreenCaptureService`, `PocketGuard` |
 | `macos/` | `ScreenStreamDecoder`, `VideoContentGeometry` |
-| still in `macos/Sources/BridgeyMac` | `ScreenShareWindow.swift` — also contains the frozen KVM capture view (`KvmMouseCaptureView`); split pending a KVM decision |
+| still in `macos/Sources/TelunMac` | `ScreenShareWindow.swift` — also contains the frozen KVM capture view (`KvmMouseCaptureView`); split pending a KVM decision |
 | still in the platform folders | `VideoFrameFraming.*` — framing used by the channel transport (`TCPVideoTransport`), ownership pending |
 
 ## Rules

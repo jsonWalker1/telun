@@ -1,4 +1,4 @@
-# AGENTS.md — Telun (Bridgey): rules for every AI agent
+# AGENTS.md — Telun (Telun): rules for every AI agent
 
 Shared by Claude Code and OpenCode. OpenCode's local model team: OPENCODE.md.
 
@@ -16,7 +16,7 @@ Shared by Claude Code and OpenCode. OpenCode's local model team: OPENCODE.md.
    What "tests green" must mean for a task: Engineering procedure below.
 
 ## The project
-Telun (working name; the code, package and repo are still called Bridgey — never
+Telun (working name; the code, package and repo are still called Telun — never
 rename) is a local-first, open-source bridge between Android phones and Macs on
 one LAN: notifications synced as state, media continuity, clipboard, files,
 photos, calls, device status, find & ping, web/Books handoff, BLE fallback,
@@ -129,16 +129,16 @@ Canonical statement (referenced from docs/QR_PAIRING_V1.md §11.1; do not copy i
   checked. The source scans in `QrPairingVectorReplayTest(s)` are a supplementary safeguard, not a substitute.
 
 ## Where things are
-- Mac core + app: macos/Sources/BridgeyMac/*.swift,
-  tests macos/Tests/BridgeyMacTests/
-- Android core + app: android/app/src/main/java/dev/bridgey/android/*.kt,
-  tests android/app/src/test/java/dev/bridgey/android/
+- Mac core + app: macos/Sources/TelunMac/*.swift,
+  tests macos/Tests/TelunMacTests/
+- Android core + app: android/app/src/main/java/dev/telun/android/*.kt,
+  tests android/app/src/test/java/dev/telun/android/
 - Features: features/<name>/{android,macos}, tests features/<name>/tests/…;
   names: calls clipboard files find handoff media notifications photos ping
   screen-share telemetry. KVM is still in the core dirs (Kvm*).
 - core/<domain>/README.md design docs; platform/ adapters; diagnostics/.
 - Docs: docs/protocol.md, docs/SECURITY_STATUS.md (findings like SV2-F8),
-  docs/QR_PAIRING_V1.md, SECURITY.md; feature notes BRIDGEY_*_STATE.md.
+  docs/QR_PAIRING_V1.md, SECURITY.md; feature notes TELUN_*_STATE.md.
 - Ignore: design*, branding/, website/, my-doc/, logs/, experiments/,
   docs/md11/, docs/agent-*, build dirs, images, *.zip.
 - REPO_INDEX.md: every file + its types/functions (regen: tools/gen-repo-index.sh).
@@ -149,12 +149,12 @@ Topic → files (same name on Mac .swift and Android .kt unless noted):
 - identity, trust, pairing: IdentityKey, MacTrustRegistry (Mac), Pairing.swift,
   PairingCoordinator.kt, QrPairing*
 - connection, reconnect, devices: DeviceCore, DeviceList, Discovery (Mac),
-  ChannelLifecycle, Reliability, PeerDelivery, BridgeyConnectionService.kt
+  ChannelLifecycle, Reliability, PeerDelivery, TelunConnectionService.kt
 - BLE: BleTransport (both), BleCentral + BleLinkLifecycle (Mac),
   BlePeripheral + BleLinkLimits (Android: admission slots, tokens, timers)
-- KVM: Kvm*, InputTransport, TCPInputTransport, BridgeyAccessibilityService.kt
-- UI: BridgeyApp.swift, MenuBarPanelSurface.swift, *View.swift, MainActivity.kt
-- settings: BridgeySettings
+- KVM: Kvm*, InputTransport, TCPInputTransport, TelunAccessibilityService.kt
+- UI: TelunApp.swift, MenuBarPanelSurface.swift, *View.swift, MainActivity.kt
+- settings: TelunSettings
 
 Code patterns to respect:
 - BLE/connection callbacks carry a token (generation); stale tokens must never

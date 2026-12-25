@@ -1,7 +1,7 @@
 <!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Bridgey Prototype</title>
-<link rel="stylesheet" href="../assets/bridgey.css">
+<title>Telun Prototype</title>
+<link rel="stylesheet" href="../assets/telun.css">
 <script src="../assets/components.js"></script>
 <style>
   :root { --ui-bg:#EEF0F5; --ui-fg:#0E1630; --ui-mut:#5A6488; --ui-card:#fff; --ui-line:rgba(14,22,48,.1); }
@@ -30,7 +30,7 @@
 </style></head>
 <body>
 <header>
-  <h1><img src="../assets/icon.png" alt="">Bridgey · interactive prototype</h1>
+  <h1><img src="../assets/icon.png" alt="">Telun · interactive prototype</h1>
   <span class="lbl">Scenario</span>
   <div class="seg" id="scen">
     <button data-s="connected" class="on">Connected</button><button data-s="transfer">Transfer</button><button data-s="call">Incoming call</button><button data-s="multi">Several devices</button><button data-s="ble">Bluetooth only</button><button data-s="offline">Not connected</button><button data-s="empty">Pair end‑to‑end</button>
@@ -47,7 +47,7 @@
       <div id="macMore"></div>
       <div class="toast" id="macToast"></div>
     </div>
-    <p class="hint">Click the Bridgey glyph in the menu bar to open or close the panel. Try <b>Settings…</b>, the <b>+</b> and <b>⋯</b> buttons, the actions, and in Settings the tabs and <b>Forget…</b>. “Pair end‑to‑end” walks both devices through QR pairing: Mac → phone camera (tap the viewfinder) → Allow on the Mac.</p>
+    <p class="hint">Click the Telun glyph in the menu bar to open or close the panel. Try <b>Settings…</b>, the <b>+</b> and <b>⋯</b> buttons, the actions, and in Settings the tabs and <b>Forget…</b>. “Pair end‑to‑end” walks both devices through QR pairing: Mac → phone camera (tap the viewfinder) → Allow on the Mac.</p>
   </div>
   <div style="position:relative">
     <div id="phone"></div>
@@ -74,7 +74,7 @@ function render() {
   $('#settingsWrap').innerHTML = S.settings ? B.macSettings(S.settings, { sheet: S.sheet, w: 700, h: 720 }) : '';
   $('#phone').innerHTML = B.phone(S.and, { dark: S.dark, opts: S.andOpts });
   if (S.dialog) $('#phone .phone-screen').insertAdjacentHTML('beforeend', `<div class="and-scrim"></div><div class="and-dialog and"><div class="headline-s" style="font-size:22px">Forget MacBook Air?</div><div class="body-m var" style="margin-top:14px">This phone stops connecting to MacBook Air and removes its settings. To use it again, pair both devices again. MacBook Air keeps listing this phone until you forget it there too.</div><div style="display:flex;justify-content:flex-end;gap:8px;margin-top:22px"><span class="and-btn text" data-and="cancel-dialog">Cancel</span><span class="and-btn text err" data-and="forget">Forget</span></div></div>`);
-  bridgeyFixIcons(document, '../assets/icon.png');
+  telunFixIcons(document, '../assets/icon.png');
   wire();
 }
 

@@ -1,4 +1,4 @@
-package dev.bridgey.android
+package dev.telun.android
 
 import android.content.Context
 import android.content.Intent
@@ -46,7 +46,7 @@ data class MacMediaState(
 class QuickActions(
     private val context: Context,
     private val scope: CoroutineScope,
-    private val available: (BridgeyFeature) -> Boolean,
+    private val available: (TelunFeature) -> Boolean,
     private val send: (String, JSONObject) -> Boolean,
     /** One message on exactly this peer's session (no routed fallback). */
     private val sendTo: (String, JSONObject, String) -> Boolean,
@@ -81,7 +81,7 @@ class QuickActions(
     private fun linksKey(deviceId: String) = "links|$deviceId"
 
     /** Mac media (routed peer). Returns true only when the request was actually sent. */
-    @Synchronized fun request(feature: BridgeyFeature, action: String, value: String = ""): Boolean {
+    @Synchronized fun request(feature: TelunFeature, action: String, value: String = ""): Boolean {
         if (!available(feature)) { mutableStatus.value = "Feature is unavailable on one of your devices"; return false }
         return start(feature.key, feature.key, action, value, { mutableStatus.value = it }) { kind, payload -> send(kind, payload) }
     }
@@ -90,7 +90,7 @@ class QuickActions(
     @Synchronized private fun requestTo(deviceId: String, action: String, value: String): Boolean {
         if (!networkReady(deviceId)) return false
         if (!sendable(deviceId)) { linkStatus(deviceId, "Web links are unavailable on ${peerName(deviceId)}"); return false }
-        return start(linksKey(deviceId), BridgeyFeature.LINKS.key, action, value, { linkStatus(deviceId, it) }) { kind, payload ->
+        return start(linksKey(deviceId), TelunFeature.LINKS.key, action, value, { linkStatus(deviceId, it) }) { kind, payload ->
             sendTo(kind, payload, deviceId)
         }
     }
@@ -166,7 +166,7 @@ class QuickActions(
                 }
             }
             "media.state" -> {
-                if (!available(BridgeyFeature.MEDIA)) return
+                if (!available(TelunFeature.MEDIA)) return
                 val position = payload.opt("position") as? Int ?: return
                 val duration = payload.opt("duration") as? Int ?: return
                 val volume = payload.opt("volume") as? Int ?: return
@@ -194,10 +194,10 @@ class QuickActions(
 
     @Synchronized fun policyChanged() {
         mutableLinks.update { links -> links.filterKeys(granted) }
-        if (!available(BridgeyFeature.MEDIA)) mutableMedia.value = MacMediaState()
+        if (!available(TelunFeature.MEDIA)) mutableMedia.value = MacMediaState()
         pending.entries.removeAll { (key, operation) ->
             val disabled = if (key.startsWith("links|")) !sendable(key.removePrefix("links|"))
-            else BridgeyFeature.entries.find { it.key == key }?.let { !available(it) } ?: true
+            else TelunFeature.entries.find { it.key == key }?.let { !available(it) } ?: true
             if (disabled) { operation.second.cancel(); mutableStatus.value = null }
             disabled
         }
@@ -205,7 +205,7 @@ class QuickActions(
 
     /** The routed peer changed: only the media state (which belongs to it) goes. */
     @Synchronized fun routedPeerChanged() {
-        pending.remove(BridgeyFeature.MEDIA.key)?.second?.cancel()
+        pending.remove(TelunFeature.MEDIA.key)?.second?.cancel()
         mutableMedia.value = MacMediaState()
     }
 
@@ -216,7 +216,7 @@ class QuickActions(
         }
     }
 
-    /** Bridgey paused or stopped: everything goes. */
+    /** Telun paused or stopped: everything goes. */
     @Synchronized fun reset() {
         pending.values.forEach { it.second.cancel() }; pending.clear()
         mutableLinks.value = emptyMap(); mutableLinkStatus.value = emptyMap()

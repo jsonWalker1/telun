@@ -3,7 +3,7 @@ import Foundation
 import SwiftUI
 import UniformTypeIdentifiers
 
-// BRIDGEY NOTIFICATION ACTION ROUTING
+// TELUN NOTIFICATION ACTION ROUTING
 //
 // What a click on a mirrored Android notification in macOS Notification Center does, configured
 // per Android app in Settings. Routing order: explicit per-app rule -> global default -> safe

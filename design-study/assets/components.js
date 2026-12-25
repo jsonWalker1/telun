@@ -1,4 +1,4 @@
-/* Bridgey Design Study 2026 — UI components rendered as HTML strings.
+/* Telun Design Study 2026 — UI components rendered as HTML strings.
    Shared by the boards (static renders) and the interactive prototype.
    Design artefact only: copy, data and device names are illustrative. */
 
@@ -148,7 +148,7 @@ const DEV = {
   mini: { id: 'mini', name: 'Mac mini', short: 'Mac mini', kind: 'desktop', os: 'macOS' },
 };
 
-function macHeader(title = 'Bridgey', { back = false, right = true } = {}) {
+function macHeader(title = 'Telun', { back = false, right = true } = {}) {
   return `<div class="mac-row" style="height:26px;padding:0 2px">
     ${back ? `<span class="mac-iconbtn" style="margin-left:-6px">${I('chevL', 's14')}</span>` : ''}
     <span class="t-title3" style="flex:1">${title}</span>
@@ -291,7 +291,7 @@ function macPanel(state = 'connected') {
       body = macHeader() +
         deviceHero(DEV.s23, { mode: 'off', status: statusLine('off', 'Not connected · last seen 12 min ago'), meta: telemetryMeta({ battery: 61, charging: false, ago: 'as of 12 min ago' }) }) +
         `<div class="mac-card" style="padding:11px 12px">
-          <div class="mac-row" style="gap:8px"><span class="t-headline" style="flex:1">Bridgey keeps trying</span><span class="t-caption">next try in 0:24</span></div>
+          <div class="mac-row" style="gap:8px"><span class="t-headline" style="flex:1">Telun keeps trying</span><span class="t-caption">next try in 0:24</span></div>
           <div class="t-caption" style="margin-top:4px;line-height:1.45">Usually this means the phone is asleep, in Power saving, or on a different Wi‑Fi network.</div>
           <div class="mac-row" style="gap:6px;margin-top:9px"><span class="mac-btn">${I('refresh', 's12')}Try Now</span><span class="mac-btn">Troubleshoot…</span></div>
         </div>` +
@@ -320,7 +320,7 @@ function macPanel(state = 'connected') {
           <div class="mac-row" style="gap:6px;margin-top:12px">${ring(.82)}<span class="t-caption" style="font-variant-numeric:tabular-nums">Expires in 1:38</span></div>
         </div>` +
         `<div style="padding:0 4px">
-          ${[['1', 'Open Bridgey on your Android phone.'], ['2', 'Tap <b>Pair with Mac</b>.'], ['3', 'Point the camera at this code.']].map(([n, t]) =>
+          ${[['1', 'Open Telun on your Android phone.'], ['2', 'Tap <b>Pair with Mac</b>.'], ['3', 'Point the camera at this code.']].map(([n, t]) =>
           `<div class="mac-row" style="gap:9px;padding:4px 0;font-size:12.5px"><span style="width:18px;height:18px;border-radius:50%;background:var(--mac-fill2);font-size:11px;font-weight:600;display:flex;align-items:center;justify-content:center">${n}</span><span>${t}</span></div>`).join('')}
         </div>
         <div class="t-caption" style="padding:0 4px;line-height:1.45">The code works once and stops when this Mac sleeps or locks. You'll approve the phone here before anything is shared.</div>
@@ -351,14 +351,14 @@ function macPanel(state = 'connected') {
       break;
     case 'empty':
     default:
-      body = macHeader('Bridgey', { right: false }) +
+      body = macHeader('Telun', { right: false }) +
         `<div class="mac-card" style="padding:20px 16px 16px;text-align:center">
           <div style="display:flex;justify-content:center;color:var(--mac-label);margin-bottom:12px">${linkGlyph({ mode: 'off', w: 220, h: 48, badge: false })}</div>
           <div class="t-title2">Bring your phone to your Mac</div>
           <div class="t-caption" style="margin:6px 6px 0;line-height:1.5;font-size:12px">Notifications, calls, media and files from your Android phone — directly over your Wi‑Fi. No account, no cloud.</div>
           <div style="margin-top:14px"><span class="mac-btn lg primary wide">${I('qr', 's14')}Pair a Phone…</span></div>
         </div>
-        <div class="t-caption" style="padding:0 4px;line-height:1.45">Needs Bridgey on the phone (Android 8+) and both devices on the same Wi‑Fi. Pairing a second Mac isn't available yet.</div>` +
+        <div class="t-caption" style="padding:0 4px;line-height:1.45">Needs Telun on the phone (Android 8+) and both devices on the same Wi‑Fi. Pairing a second Mac isn't available yet.</div>` +
         panelFooter('Nothing leaves your network');
   }
   return `<div class="mac-panel">${body}</div>`;
@@ -372,10 +372,10 @@ function macMoreMenu() {
     <div class="mac-menuitem">${I('screen', 's14')}Show Phone Screen<span class="kbd">Labs</span></div>
     <div class="mac-sep" style="margin:4px 0"></div>
     <div class="mac-menuitem">${I('stethoscope', 's14')}Connection Check…</div>
-    <div class="mac-menuitem">Pause Bridgey for 1 Hour</div>
+    <div class="mac-menuitem">Pause Telun for 1 Hour</div>
     <div class="mac-sep" style="margin:4px 0"></div>
     <div class="mac-menuitem">Settings…<span class="kbd">⌘,</span></div>
-    <div class="mac-menuitem">Quit Bridgey<span class="kbd">⌘Q</span></div>
+    <div class="mac-menuitem">Quit Telun<span class="kbd">⌘Q</span></div>
   </div>`;
 }
 
@@ -383,7 +383,7 @@ function macMenubar({ mode = 'wifi', active = false, dark = false, extra = '' } 
   return `<div class="mac-menubar ${dark ? 'dark' : ''}">
     <span style="font-size:15px"></span><b style="font-weight:600">Finder</b><span>File</span><span>Edit</span><span>View</span>
     <div class="right">${extra}
-      <span class="extra ${active ? 'active' : ''}" title="Bridgey">${menuGlyph(mode, dark ? '#fff' : '#111')}</span>
+      <span class="extra ${active ? 'active' : ''}" title="Telun">${menuGlyph(mode, dark ? '#fff' : '#111')}</span>
       <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">${P.wifi}</svg>
       <span style="font-variant-numeric:tabular-nums;white-space:nowrap">10:26</span>
     </div>
@@ -452,18 +452,18 @@ function settingsDevices({ sheet = false } = {}) {
           ${capRow('callFill', 'Calls', 'Ring here; answer, decline and dial from this Mac', true)}
           ${capRow('music', 'Media', 'Now playing in the menu bar; media keys control the phone', true, 'perm')}
           ${capRow('clipboard', 'Clipboard and links', 'Only when you send them — never automatically', true)}
-          ${capRow('send', 'Files', 'Received files go to Downloads › Bridgey', true)}
-          ${capRow('photo', 'Photo sync', 'New photos copy to Pictures › Bridgey', true, 'remote-off')}
+          ${capRow('send', 'Files', 'Received files go to Downloads › Telun', true)}
+          ${capRow('photo', 'Photo sync', 'New photos copy to Pictures › Telun', true, 'remote-off')}
           ${capRow('battery', 'Device status', 'Battery, storage, memory and temperature while you look', true)}
         </div>
-        <div class="t-caption" style="padding:6px 4px 0;line-height:1.45">${I('info', 's12')} Photo sync is on here but off on Galaxy S23 Ultra. A feature works only when both devices allow it — turn it on in Bridgey on the phone.</div>
+        <div class="t-caption" style="padding:6px 4px 0;line-height:1.45">${I('info', 's12')} Photo sync is on here but off on Galaxy S23 Ultra. A feature works only when both devices allow it — turn it on in Telun on the phone.</div>
       </div>
       <div class="mac-form-group"><div class="mac-form-row"><div class="grow">Use for calls, media and screen sharing<div class="t-caption">When several phones are connected, one of them handles these.</div></div><span class="mac-btn">Galaxy S23 Ultra ${I('updown', 's12')}</span></div></div>
       <div class="mac-row" style="margin-top:auto"><span class="mac-btn danger">Forget Galaxy S23 Ultra…</span><span style="flex:1"></span><span class="t-caption">ID 4F2A·91C0</span></div>
     </div>
   </div>
   ${sheet ? `<div class="mac-scrim"></div><div class="mac-sheet">
-      <img src="BRIDGEY_ICON" style="width:56px;height:56px;margin:0 auto 10px;display:block" alt=""/>
+      <img src="TELUN_ICON" style="width:56px;height:56px;margin:0 auto 10px;display:block" alt=""/>
       <div class="t-headline" style="font-size:13.5px">Forget “Galaxy S23 Ultra”?</div>
       <div style="font-size:11.5px;line-height:1.45;margin-top:8px;color:var(--mac-label)">This Mac stops connecting to Galaxy S23 Ultra and removes its settings. To use it again, pair both devices again.</div>
       <div class="t-caption" style="font-size:11.5px;line-height:1.45;margin-top:6px">Galaxy S23 Ultra keeps listing this Mac until you forget it there too.</div>
@@ -480,12 +480,12 @@ function settingsGeneral() {
       ${row('Show in menu bar', '<span class="mac-btn">Always ' + I('updown', 's12') + '</span>')}
     </div>
     <div class="mac-form-group">
-      ${row('Received files', '<span class="mac-btn">' + I('folder', 's12') + ' Bridgey ' + I('updown', 's12') + '</span>', 'Downloads › Bridgey')}
+      ${row('Received files', '<span class="mac-btn">' + I('folder', 's12') + ' Telun ' + I('updown', 's12') + '</span>', 'Downloads › Telun')}
       ${row('Synced photos', '<span class="mac-btn">Photos library ' + I('updown', 's12') + '</span>')}
-      ${row('Phone links (tel:)', '<span class="mac-btn">Use Bridgey</span>', 'Call numbers from Safari, Contacts and other apps')}
+      ${row('Phone links (tel:)', '<span class="mac-btn">Use Telun</span>', 'Call numbers from Safari, Contacts and other apps')}
     </div>
     <div class="mac-form-group">
-      ${row('Keyboard shortcut', '<span class="mac-btn">⌃⌥B</span>', 'Open the Bridgey panel from anywhere')}
+      ${row('Keyboard shortcut', '<span class="mac-btn">⌃⌥B</span>', 'Open the Telun panel from anywhere')}
       ${row('Media keys control the phone', '<span class="mac-toggle on"></span>', 'Only while the phone is playing')}
     </div>
   </div>`;
@@ -494,7 +494,7 @@ function settingsGeneral() {
 function settingsPrivacy() {
   const r = (i, t, s, where) => `<div class="mac-form-row"><span class="sec">${I(i, 's14')}</span><div class="grow">${t}<div class="t-caption">${s}</div></div><span class="t-caption">${where}</span></div>`;
   return `<div style="padding:20px 48px;display:flex;flex-direction:column;gap:14px">
-    <div><div class="t-headline">What leaves this Mac</div><div class="t-caption" style="margin-top:2px">Bridgey talks only to devices you paired, directly over your local network. There is no Bridgey server and no account.</div></div>
+    <div><div class="t-headline">What leaves this Mac</div><div class="t-caption" style="margin-top:2px">Telun talks only to devices you paired, directly over your local network. There is no Telun server and no account.</div></div>
     <div class="mac-form-group">
       ${r('clipboard', 'Clipboard and links', 'Only when you press Clipboard or Send Link', 'To the device you choose')}
       ${r('send', 'Files', 'Only files you send', 'To the device you choose')}
@@ -562,7 +562,7 @@ function andHome({ state = 'ok' } = {}) {
   const st = state === 'off' ? andStatus('off', 'Not connected · last seen 12 min ago') : state === 'ble' ? andStatus('warn', 'Bluetooth only · media controls') : andStatus('ok', 'Connected · Wi‑Fi');
   const dis = state === 'off' ? 'dis' : '';
   return `${statusBar()}
-  <div class="and-topbar"><span class="title">Bridgey</span><span class="and-iconbtn">${M('qr_code_scanner')}</span><span class="and-iconbtn">${M('more_vert')}</span></div>
+  <div class="and-topbar"><span class="title">Telun</span><span class="and-iconbtn">${M('qr_code_scanner')}</span><span class="and-iconbtn">${M('more_vert')}</span></div>
   <div class="and-scroll" style="padding:0 16px">
     <div style="display:flex;gap:8px;margin:0 0 14px"><span class="and-chip sel">${M('check')}MacBook Air</span><span class="and-chip">${M('desktop_mac')}Mac mini</span><span class="and-chip">${M('add')}</span></div>
     <div class="and-card" style="background:${state === 'off' ? 'var(--md-surface-c-high)' : 'linear-gradient(160deg,var(--md-primary-container) 0%,var(--md-surface-c-high) 85%)'};border-radius:28px;padding:18px 20px 18px">
@@ -574,7 +574,7 @@ function andHome({ state = 'ok' } = {}) {
     </div>
     ${state === 'off' ? `<div class="and-card" style="margin-top:12px;border-radius:20px;display:flex;gap:12px">
       <span style="color:var(--md-on-surface-var)">${M('sync_problem')}</span>
-      <div style="flex:1"><div class="title-s">Bridgey keeps trying</div><div class="body-m var" style="margin-top:2px">Usually the Mac is asleep or on another Wi‑Fi network.</div>
+      <div style="flex:1"><div class="title-s">Telun keeps trying</div><div class="body-m var" style="margin-top:2px">Usually the Mac is asleep or on another Wi‑Fi network.</div>
       <div style="display:flex;gap:8px;margin-top:10px"><span class="and-btn tonal" style="height:36px;padding:0 16px">Try now</span><span class="and-btn text" style="height:36px">Troubleshoot</span></div></div></div>` : ''}
     <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-top:12px">
       ${[['upload_file', 'Send files', 'To MacBook Air'], ['content_paste', 'Send clipboard', 'Text you copied'], ['notifications_active', 'Ring Mac', 'Play a sound'], ['open_in_browser', 'Open link', 'From your clipboard']].map(([ic, t, s]) =>
@@ -619,7 +619,7 @@ function andActivity() {
     <div class="and-section">Now</div>
     <div class="and-list-item"><span class="and-lead">${M('upload')}</span><div class="grow"><div class="body-l">3 photos to MacBook Air</div><div class="and-progress" style="margin:7px 0 5px"><i style="width:36%"></i></div><div class="body-s var">42 of 118 MB · about 20 s left</div></div><span class="and-iconbtn">${M('close')}</span></div>
     <div class="and-section">Needs attention</div>
-    <div style="margin:0 16px" class="and-card"><div style="display:flex;gap:12px"><span style="color:var(--md-error)">${M('error')}</span><div style="flex:1"><div class="title-s">4 photos weren't sent</div><div class="body-m var" style="margin-top:2px">File transfer is off on MacBook Air. Turn it on in Bridgey on the Mac (Settings › Devices), then send again.</div>
+    <div style="margin:0 16px" class="and-card"><div style="display:flex;gap:12px"><span style="color:var(--md-error)">${M('error')}</span><div style="flex:1"><div class="title-s">4 photos weren't sent</div><div class="body-m var" style="margin-top:2px">File transfer is off on MacBook Air. Turn it on in Telun on the Mac (Settings › Devices), then send again.</div>
       <div style="display:flex;gap:8px;margin-top:10px"><span class="and-btn tonal" style="height:36px;padding:0 16px">Send again</span><span class="and-btn text" style="height:36px">Dismiss</span></div></div></div></div>
     <div class="and-section">Today</div>
     <div class="and-list-item"><span class="and-lead" style="background:var(--md-surface-c-high);color:var(--md-on-surface-var)">${M('download')}</span><div class="grow"><div class="body-l">Invoice-Oct.pdf</div><div class="body-m var">From MacBook Air · 09:12</div></div><span class="and-btn text" style="height:36px">Open</span></div>
@@ -634,15 +634,15 @@ function andSettings() {
   return `${statusBar()}
   <div style="padding:20px 24px 12px" class="headline-m">Settings</div>
   <div class="and-scroll">
-    <div style="margin:0 16px 8px" class="and-card"><div style="display:flex;gap:12px"><span style="color:#E08600">${M('battery_alert')}</span><div style="flex:1"><div class="title-s">Battery optimisation may pause Bridgey</div><div class="body-m var" style="margin-top:2px">Samsung can stop Bridgey in the background. Allowing it keeps calls and notifications on time.</div><span class="and-btn tonal" style="height:36px;padding:0 16px;margin-top:10px">Allow in background</span></div></div></div>
+    <div style="margin:0 16px 8px" class="and-card"><div style="display:flex;gap:12px"><span style="color:#E08600">${M('battery_alert')}</span><div style="flex:1"><div class="title-s">Battery optimisation may pause Telun</div><div class="body-m var" style="margin-top:2px">Samsung can stop Telun in the background. Allowing it keeps calls and notifications on time.</div><span class="and-btn tonal" style="height:36px;padding:0 16px;margin-top:10px">Allow in background</span></div></div></div>
     ${it('smartphone', 'This phone', 'Galaxy S23 Ultra')}
     ${it('notifications', 'Notification access', 'Allowed · 14 apps forwarded')}
     ${it('tune', 'Defaults for new devices', 'Notifications, calls, media')}
-    ${it('folder', 'Received files', 'Download › Bridgey')}
+    ${it('folder', 'Received files', 'Download › Telun')}
     ${it('shield_lock', 'Privacy and diagnostics', 'What leaves this phone')}
     ${it('science', 'Labs', 'Touchpad, screen sharing, Pocket mode')}
-    ${it('info', 'About Bridgey', 'Version 0.7 · open source')}
-    <div style="padding:16px 16px"><span class="and-btn outlined" style="width:100%;color:var(--md-error);box-shadow:inset 0 0 0 1px var(--md-outline-var)">${M('power_settings_new')}Turn off Bridgey</span></div>
+    ${it('info', 'About Telun', 'Version 0.7 · open source')}
+    <div style="padding:16px 16px"><span class="and-btn outlined" style="width:100%;color:var(--md-error);box-shadow:inset 0 0 0 1px var(--md-outline-var)">${M('power_settings_new')}Turn off Telun</span></div>
   </div>
   ${navBar('Settings')}<div class="gesturebar" style="background:var(--md-surface-c)"></div>`;
 }
@@ -664,7 +664,7 @@ function andPairScan() {
       <div class="handle"></div>
       <div style="padding:4px 24px 0">
         <div class="title-l">Point at the code on your Mac</div>
-        <div class="body-m var" style="margin-top:8px">On the Mac, click <b style="color:var(--md-on-surface)">Bridgey</b> in the menu bar, then <b style="color:var(--md-on-surface)">Pair a Phone</b>.</div>
+        <div class="body-m var" style="margin-top:8px">On the Mac, click <b style="color:var(--md-on-surface)">Telun</b> in the menu bar, then <b style="color:var(--md-on-surface)">Pair a Phone</b>.</div>
         <div style="display:flex;gap:10px;margin-top:16px;align-items:center" class="body-s var">${M('lock', 's18')}Codes work once and expire after 2 minutes. Nothing is shared until you approve on the Mac.</div>
       </div>
     </div>
@@ -701,7 +701,7 @@ function andPermission() {
     <div style="padding:8px 24px 0">
       <div style="width:56px;height:56px;border-radius:18px;background:var(--md-primary-container);color:var(--md-on-primary-container);display:flex;align-items:center;justify-content:center;margin-bottom:16px">${M('notifications', 's28')}</div>
       <div class="headline-s">Show notifications on MacBook Air</div>
-      <div class="body-m var" style="margin-top:10px">Bridgey needs <b style="color:var(--md-on-surface)">Notification access</b>. Android will ask on the next screen.</div>
+      <div class="body-m var" style="margin-top:10px">Telun needs <b style="color:var(--md-on-surface)">Notification access</b>. Android will ask on the next screen.</div>
       <div style="margin-top:16px;display:flex;flex-direction:column;gap:12px">
         ${[['send_to_mobile', 'Sent only to MacBook Air', 'Directly over your Wi‑Fi. No server, no account.'], ['visibility', 'App name, title and text', 'Not photos or attachments. Pick apps later.'], ['undo', 'Turn it off any time', 'Here or in Android settings.']].map(([i, t, s]) => `<div style="display:flex;gap:14px"><span class="var">${M(i)}</span><div><div class="title-s">${t}</div><div class="body-s var">${s}</div></div></div>`).join('')}
       </div>
@@ -720,7 +720,7 @@ function andShare() {
       <div style="width:48px;height:48px;border-radius:10px;background:${ART.c}"></div>
       <div style="flex:1"><div class="title-m">IMG_2044.jpg</div><div class="body-s var">4.2 MB · photo</div></div>
     </div>
-    <div class="and-section" style="padding-top:14px">Send with Bridgey to</div>
+    <div class="and-section" style="padding-top:14px">Send with Telun to</div>
     ${[['laptop_mac', 'MacBook Air', 'Connected · Wi‑Fi', true, false], ['desktop_mac', 'Mac mini', 'Not connected · sends when it’s back', false, false]].map(([i, t, s, sel]) => `<div class="and-list-item" style="${sel ? 'background:var(--md-secondary-container);margin:0 12px;border-radius:28px;padding-left:12px' : 'margin:0 12px;padding-left:12px'}"><span class="and-lead" style="${sel ? 'background:var(--md-primary);color:var(--md-on-primary)' : ''}">${M(i)}</span><div class="grow"><div class="body-l">${t}</div><div class="body-m var">${s}</div></div>${sel ? M('check_circle', 'f') : ''}</div>`).join('')}
     <div style="padding:18px 24px 0;display:flex;justify-content:flex-end;gap:8px"><span class="and-btn text">Cancel</span><span class="and-btn filled">${M('send')}Send</span></div>
   </div>`;
@@ -733,16 +733,16 @@ function andShade() {
   <div style="padding:8px 16px 0" class="body-m var">Sun, 1 Nov</div>
   <div style="padding:12px 12px 0;display:flex;flex-direction:column;gap:10px">
     <div style="display:flex;gap:10px">${tile('wifi', 'Home 5G', 'Connected', true)}${tile('bluetooth', 'Bluetooth', 'On', true)}</div>
-    <div style="display:flex;gap:10px">${tile('content_paste_go', 'Bridgey', 'Send clipboard', false)}${tile('do_not_disturb_on', 'Do not disturb', 'Off', false)}</div>
+    <div style="display:flex;gap:10px">${tile('content_paste_go', 'Telun', 'Send clipboard', false)}${tile('do_not_disturb_on', 'Do not disturb', 'Off', false)}</div>
   </div>
   <div style="padding:20px 12px 0;display:flex;flex-direction:column;gap:3px">
     <div style="background:var(--md-surface-c-high);border-radius:24px 24px 6px 6px;padding:14px 16px">
-      <div style="display:flex;align-items:center;gap:8px" class="body-s var"><span style="width:20px;height:20px;border-radius:50%;background:var(--md-primary);color:var(--md-on-primary);display:flex;align-items:center;justify-content:center;font-size:12px;font-weight:700">B</span>Bridgey · MacBook Air</div>
+      <div style="display:flex;align-items:center;gap:8px" class="body-s var"><span style="width:20px;height:20px;border-radius:50%;background:var(--md-primary);color:var(--md-on-primary);display:flex;align-items:center;justify-content:center;font-size:12px;font-weight:700">B</span>Telun · MacBook Air</div>
       <div style="display:flex;align-items:center;gap:10px;margin-top:8px"><div style="flex:1"><div class="title-s">Connected to MacBook Air</div><div class="body-m var">Notifications, calls and media are shared</div></div><div style="color:var(--md-on-surface)">${linkGlyph({ left: 'phone', right: 'laptop', w: 120, h: 30, badge: false })}</div></div>
       <div style="display:flex;gap:8px;margin-top:12px"><span class="and-btn tonal" style="height:32px;padding:0 14px;font-size:13px">Send clipboard</span><span class="and-btn tonal" style="height:32px;padding:0 14px;font-size:13px">Ring Mac</span></div>
     </div>
     <div style="background:var(--md-surface-c-high);border-radius:6px 6px 24px 24px;padding:14px 16px">
-      <div style="display:flex;align-items:center;gap:8px" class="body-s var"><span style="width:20px;height:20px;border-radius:50%;background:var(--md-primary);color:var(--md-on-primary);display:flex;align-items:center;justify-content:center;font-size:12px;font-weight:700">B</span>Bridgey · now</div>
+      <div style="display:flex;align-items:center;gap:8px" class="body-s var"><span style="width:20px;height:20px;border-radius:50%;background:var(--md-primary);color:var(--md-on-primary);display:flex;align-items:center;justify-content:center;font-size:12px;font-weight:700">B</span>Telun · now</div>
       <div class="title-s" style="margin-top:8px">Sending 3 photos to MacBook Air</div>
       <div class="and-progress" style="margin:8px 0 6px"><i style="width:36%"></i></div>
       <div style="display:flex;align-items:center"><span class="body-s var" style="flex:1">42 of 118 MB</span><span class="and-btn text" style="height:28px;padding:0 6px;font-size:13px">Cancel</span></div>
@@ -760,7 +760,7 @@ function phone(screen = 'home', { dark = false, opts = {} } = {}) {
 // Current-state recreations used on the audit board (simplified, for annotation only).
 function currentMacPanel() {
   return `<div class="mac-panel mac" style="gap:12px;padding:16px">
-    <div class="mac-row" style="gap:10px"><img src="BRIDGEY_ICON" style="width:34px;height:34px;border-radius:8px" alt=""><div style="flex:1"><div class="t-headline">Bridgey</div><div class="t-caption">Connected to Galaxy S23 Ultra</div></div><span class="status-dot" style="background:var(--mac-green)"></span></div>
+    <div class="mac-row" style="gap:10px"><img src="TELUN_ICON" style="width:34px;height:34px;border-radius:8px" alt=""><div style="flex:1"><div class="t-headline">Telun</div><div class="t-caption">Connected to Galaxy S23 Ultra</div></div><span class="status-dot" style="background:var(--mac-green)"></span></div>
     <div class="mac-card" style="border-radius:14px">
       <div class="mac-row" style="gap:10px"><div style="width:42px;height:42px;border-radius:10px;background:var(--mac-accent);color:#fff;display:flex;align-items:center;justify-content:center">${I('phone', 's20')}</div><div style="flex:1"><div class="t-headline">Galaxy S23 Ultra</div><div class="t-caption2">Android · Phone</div><div class="t-caption">▮ 82% · Charging</div><div class="t-caption">◫ 118 GB free</div><div class="t-caption">🧠 3.1 GB free · ⚙ 12% CPU · 🌡 31°C</div></div><span class="sec">${I('chevR', 's12')}</span><span class="sec">${I('xCircle', 's14')}</span></div>
       <div class="mac-card" style="margin-top:10px;background:rgba(10,132,255,.08)"><div class="t-caption2">SPOTIFY · GALAXY S23 ULTRA</div><div class="t-headline">Midnight City</div><div class="t-caption">M83</div><div class="mac-progress" style="margin:8px 0"><i style="width:38%"></i></div></div>
@@ -769,7 +769,7 @@ function currentMacPanel() {
     </div>
     <div class="t-caption" style="line-height:1.4">Files, media, calls, links and screen share currently use Galaxy S23 Ultra. <span style="color:var(--mac-accent)">Use Pixel 8 for these features</span></div>
     <div class="mac-sep"></div>
-    <div class="mac-row t-caption"><span style="color:var(--mac-label)">${I('gear', 's12')} Settings</span><span style="flex:1"></span>Quit Bridgey</div>
+    <div class="mac-row t-caption"><span style="color:var(--mac-label)">${I('gear', 's12')} Settings</span><span style="flex:1"></span>Quit Telun</div>
   </div>`;
 }
 
@@ -777,6 +777,6 @@ return { I, M, P, linkGlyph, menuGlyph, qr, ring, macPanel, macMoreMenu, macMenu
 })();
 
 // Resolve the brand icon path relative to the including page.
-function bridgeyFixIcons(root = document, path = '../assets/icon.png') {
-  root.querySelectorAll('img[src="BRIDGEY_ICON"]').forEach(img => { img.src = path; });
+function telunFixIcons(root = document, path = '../assets/icon.png') {
+  root.querySelectorAll('img[src="TELUN_ICON"]').forEach(img => { img.src = path; });
 }

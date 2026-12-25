@@ -1,4 +1,4 @@
-package dev.bridgey.android
+package dev.telun.android
 
 // Minimal transport abstraction (frozen spec, section 3): expresses transport semantics, not TCP
 // specifics. TcpVideoTransport is implementation #1; a future UDP/QUIC implementation satisfies the

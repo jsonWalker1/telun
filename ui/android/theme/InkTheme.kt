@@ -1,4 +1,4 @@
-package dev.bridgey.android
+package dev.telun.android
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -22,7 +22,7 @@ object ProductName {
     const val DISPLAY = "Telun"
 }
 
-/** Reskin (docs/reskin.md §3): the Telun Ink palette, always dark. Every Bridgey colour comes from here. */
+/** Reskin (docs/reskin.md §3): the Telun Ink palette, always dark. Every Telun colour comes from here. */
 object Ink {
     const val PAPER = 0xFF0E0F12
     const val PANEL = 0xFF16171B

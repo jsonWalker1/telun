@@ -1,7 +1,7 @@
-// HFP AUDIO POC (experiment only, not part of Bridgey): can this Mac be the phone's Bluetooth
+// HFP AUDIO POC (experiment only, not part of Telun): can this Mac be the phone's Bluetooth
 // hands-free unit, so a call's audio plays on the Mac speaker and uses the Mac microphone?
 // Uses the public IOBluetoothHandsFreeDevice API (Mac = HFP Hands-Free, phone = Audio Gateway).
-// No Bridgey code, protocol, pairing or crypto involved: the phone must already be paired with
+// No Telun code, protocol, pairing or crypto involved: the phone must already be paired with
 // this Mac in System Settings -> Bluetooth.
 //
 // Build: swiftc -O -o hfp-poc experiments/hfp-audio-poc/HfpPoc.swift -framework IOBluetooth

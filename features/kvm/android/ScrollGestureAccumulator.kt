@@ -1,4 +1,4 @@
-package dev.bridgey.android
+package dev.telun.android
 
 /** Default cap on how far a single coalesced scroll gesture can drag, in pixels. Conservative on
  * purpose (see KVM_MOUSE_V2_PHASE1.md phase 2 report): this exists only to keep a pathological

@@ -1,4 +1,4 @@
-package dev.bridgey.android
+package dev.telun.android
 
 /**
  * How many dropped messages one session may produce before it is ended. A message that fails its checks is dropped and

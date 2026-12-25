@@ -43,8 +43,8 @@ the analyses: see `dfgs-tls13-2020`, not read).
 ## 5. Sources
 RFC 9846 §7.1, §7.3, §4.5, §4.5.3, App. F.1.1 · RFC 5869 §2.2, §2.3, §3 · SP 800-56C r2 §5.
 
-## 6. Where to check in Bridgey
-Cards do not describe the current state of any Bridgey document — read the document itself.
+## 6. Where to check in Telun
+Cards do not describe the current state of any Telun document — read the document itself.
 - QR pairing spec §5.1–§5.2 (key schedule), compared line by line with RFC 9846 Figure 5:
   label prefix and HkdfLabel layout; the empty-context value; every Extract followed by an Expand
   (App. F.1.1); one secret per sender for key/iv/finished (§7.3, §4.5); distinct labels and

@@ -32,7 +32,7 @@ key's lifetime (RFC 5116 §5.1.1).
 SP 800-38D §5.2.1.2, §8, §8.1–§8.3, App. A, App. D · RFC 5116 §3.1, §5.1.1 · RFC 9846 §5.3, §7.3.
 Not local: Joux 2006 (`joux-gcm-2006`), Böck et al. 2016 (`boeck-nonce-disrespecting-2016`).
 
-## 6. Where to check in Bridgey
+## 6. Where to check in Telun
 - QR handshake records: how many records are sealed under each (key, IV)? Are keys and IVs
   distinct per direction? Can a record ever be rebuilt and sealed again (ECDSA signatures are
   randomized, so a rebuilt plaintext differs)? Is the tag length fixed?

@@ -1,5 +1,5 @@
 import XCTest
-@testable import BridgeyMac
+@testable import TelunMac
 
 final class DiagnosticLogTests: XCTestCase {
     private final class MemoryShadowStore: ShadowStore {
@@ -12,7 +12,7 @@ final class DiagnosticLogTests: XCTestCase {
     private var root: URL!
 
     override func setUpWithError() throws {
-        root = FileManager.default.temporaryDirectory.appendingPathComponent("bridgey-diag-\(UUID().uuidString)")
+        root = FileManager.default.temporaryDirectory.appendingPathComponent("telun-diag-\(UUID().uuidString)")
     }
 
     override func tearDownWithError() throws {
@@ -32,13 +32,13 @@ final class DiagnosticLogTests: XCTestCase {
 
     func testEventsArePersistedAndSurviveARestart() {
         let firstLog = DiagnosticLog(directory: directory)
-        let first = BridgeyDiagnostics(log: firstLog, runID: "run00001")
+        let first = TelunDiagnostics(log: firstLog, runID: "run00001")
         first.recordStart(appVersion: "1.0", platformVersion: "test")
         first.record(category: "session", event: "lost", outcome: "heartbeat", peer: "25b15cab-aaaa", session: "0a1b2c3d")
         first.recordStop()
 
         let restartedLog = DiagnosticLog(directory: directory)
-        let second = BridgeyDiagnostics(log: restartedLog, runID: "run00002")
+        let second = TelunDiagnostics(log: restartedLog, runID: "run00002")
         second.recordStart(appVersion: "1.0", platformVersion: "test")
         let events = history(restartedLog)
 
@@ -53,17 +53,17 @@ final class DiagnosticLogTests: XCTestCase {
 
     func testARunWithoutStopIsReportedAsSuch() {
         let firstLog = DiagnosticLog(directory: directory)
-        BridgeyDiagnostics(log: firstLog, runID: "run00001").record(category: "session", event: "authenticated")
+        TelunDiagnostics(log: firstLog, runID: "run00001").record(category: "session", event: "authenticated")
         XCTAssertTrue(firstLog.flush())
         let log = DiagnosticLog(directory: directory)
-        BridgeyDiagnostics(log: log).recordStart(appVersion: "1.0", platformVersion: "test")
+        TelunDiagnostics(log: log).recordStart(appVersion: "1.0", platformVersion: "test")
         XCTAssertEqual((history(log).last?["data"] as? [String: Any])?["previousRunEnd"] as? String, "ended_without_stop")
     }
 
     func testRotationKeepsTheTotalSizeBounded() throws {
         let config = DiagnosticLogConfig(eventFileBytes: 2_000, eventFiles: 3, incidentFileBytes: 1_000, incidentFiles: 2)
         let log = DiagnosticLog(directory: directory, config: config)
-        let diagnostics = BridgeyDiagnostics(log: log)
+        let diagnostics = TelunDiagnostics(log: log)
         for index in 0..<500 { diagnostics.record(category: "session", event: "lost", outcome: "heartbeat", peer: "peer\(index)", attempts: index) }
         XCTAssertTrue(log.flush())
 
@@ -80,7 +80,7 @@ final class DiagnosticLogTests: XCTestCase {
     func testAFailedRotationNeverDeletesMoreHistory() throws {
         let config = DiagnosticLogConfig(eventFileBytes: 1_000, eventFiles: 3, incidentFileBytes: 100_000, incidentFiles: 2)
         let log = DiagnosticLog(directory: directory, config: config)
-        let diagnostics = BridgeyDiagnostics(log: log)
+        let diagnostics = TelunDiagnostics(log: log)
         for index in 0..<20 { diagnostics.record(category: "transfer", event: "send_started", attempts: index) }
         XCTAssertTrue(log.flush())
         let eventFiles = { Set(self.files().map(\.lastPathComponent).filter { $0.hasPrefix("events") }) }
@@ -99,7 +99,7 @@ final class DiagnosticLogTests: XCTestCase {
     func testIncidentsOutliveTheBusierEventChannel() {
         let config = DiagnosticLogConfig(eventFileBytes: 1_500, eventFiles: 2, incidentFileBytes: 5_000, incidentFiles: 2)
         let log = DiagnosticLog(directory: directory, config: config)
-        let diagnostics = BridgeyDiagnostics(log: log)
+        let diagnostics = TelunDiagnostics(log: log)
         diagnostics.record(category: "link", event: "outage_started", outcome: "host_unreachable", peer: "fdc4c4d5")
         for _ in 0..<200 { diagnostics.record(category: "transfer", event: "send_started") }
         XCTAssertTrue(log.flush())
@@ -135,7 +135,7 @@ final class DiagnosticLogTests: XCTestCase {
 
     func testATornLastLineIsSkippedAndNeverHidesOlderOrNewerLines() throws {
         let log = DiagnosticLog(directory: directory)
-        BridgeyDiagnostics(log: log, runID: "run00001").record(category: "session", event: "authenticated")
+        TelunDiagnostics(log: log, runID: "run00001").record(category: "session", event: "authenticated")
         XCTAssertTrue(log.flush())
         let handle = try FileHandle(forWritingTo: directory.appendingPathComponent("events.jsonl"))
         try handle.seekToEnd()
@@ -144,7 +144,7 @@ final class DiagnosticLogTests: XCTestCase {
 
         let restarted = DiagnosticLog(directory: directory)
         XCTAssertEqual(restarted.previousRun?["run"] as? String, "run00001")
-        BridgeyDiagnostics(log: restarted, runID: "run00002").record(category: "session", event: "lost", outcome: "heartbeat")
+        TelunDiagnostics(log: restarted, runID: "run00002").record(category: "session", event: "lost", outcome: "heartbeat")
         XCTAssertTrue(restarted.flush())
         let read = restarted.read()
         XCTAssertEqual(read.corruptLines, 1)
@@ -155,7 +155,7 @@ final class DiagnosticLogTests: XCTestCase {
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
         try Data("not a directory".utf8).write(to: directory) // the log directory cannot be created
         let log = DiagnosticLog(directory: directory)
-        let diagnostics = BridgeyDiagnostics(log: log)
+        let diagnostics = TelunDiagnostics(log: log)
         diagnostics.record(category: "session", event: "lost", outcome: "heartbeat")
         XCTAssertTrue(log.flush())
         // The store_error event is recorded on the main queue.
@@ -168,7 +168,7 @@ final class DiagnosticLogTests: XCTestCase {
 
     func testExportContainsHistoryIncidentsAndMetadata() throws {
         let log = DiagnosticLog(directory: directory)
-        let diagnostics = BridgeyDiagnostics(log: log)
+        let diagnostics = TelunDiagnostics(log: log)
         diagnostics.recordStart(appVersion: "1.0", platformVersion: "test")
         diagnostics.record(category: "heartbeat", event: "timeout", peer: "25b15cab", data: ["sinceLastReceivedMs": Int64(31_400)])
         let data = try diagnostics.report(connectionState: "connected", transfers: [], localFeatures: [:], remoteFeatures: [:])
@@ -182,17 +182,17 @@ final class DiagnosticLogTests: XCTestCase {
         XCTAssertEqual((persistent["incidents"] as? [Any])?.count, 2)
         let status = try XCTUnwrap(persistent["status"] as? [String: Any])
         XCTAssertEqual((status["limits"] as? [String: Any])?["totalBytes"] as? Int, DiagnosticLogConfig().totalBytes)
-        XCTAssertEqual(BridgeyDiagnostics().persistentLogJSON()["reason"] as? String, "not_configured")
+        XCTAssertEqual(TelunDiagnostics().persistentLogJSON()["reason"] as? String, "not_configured")
     }
 
     func testAttemptsAreCorrelatedAcrossStagesPerPeer() {
         let log = DiagnosticLog(directory: directory)
-        let diagnostics = BridgeyDiagnostics(log: log)
+        let diagnostics = TelunDiagnostics(log: log)
         var mono: Int64 = 1_000
         let shadow = RetryShadow(
             store: MemoryShadowStore(), writes: DiagnosticWriteCounter(), diagnosticsTotal: { diagnostics.recordedTotal },
             record: { event, outcome, peer, attempts in
-                diagnostics.record(category: "shadow", event: event, outcome: outcome, peer: peer, attempts: attempts, kind: BridgeyDiagnosticEvent.kindPrediction)
+                diagnostics.record(category: "shadow", event: event, outcome: outcome, peer: peer, attempts: attempts, kind: TelunDiagnosticEvent.kindPrediction)
             },
             now: { 0 }, jitter: { 0 }, mono: { mono },
             onAttempt: { entry in
@@ -225,11 +225,11 @@ final class DiagnosticLogTests: XCTestCase {
 
     func testPredictionsAreMarkedAndNeverMixedWithObservations() {
         let log = DiagnosticLog(directory: directory)
-        let diagnostics = BridgeyDiagnostics(log: log)
+        let diagnostics = TelunDiagnostics(log: log)
         let shadow = RetryShadow(
             store: MemoryShadowStore(), writes: DiagnosticWriteCounter(), diagnosticsTotal: { diagnostics.recordedTotal },
             record: { event, outcome, peer, attempts in
-                diagnostics.record(category: "shadow", event: event, outcome: outcome, peer: peer, attempts: attempts, kind: BridgeyDiagnosticEvent.kindPrediction)
+                diagnostics.record(category: "shadow", event: event, outcome: outcome, peer: peer, attempts: attempts, kind: TelunDiagnosticEvent.kindPrediction)
             },
             now: { 0 }, jitter: { 0 }, mono: { 0 },
             onAttempt: { entry in
@@ -251,7 +251,7 @@ final class DiagnosticLogTests: XCTestCase {
 
     func testAddressesHostnamesAndObjectsNeverReachTheLog() throws {
         let log = DiagnosticLog(directory: directory)
-        let diagnostics = BridgeyDiagnostics(log: log)
+        let diagnostics = TelunDiagnostics(log: log)
         diagnostics.record(category: "connect", event: "tcp_failed", outcome: "failed to connect to /192.168.0.39 (port 42458)", data: [
             "host": "Android_AYYHWO9Q.local.",
             "v6": "fe80::e475:6dff:fe82:25c6",

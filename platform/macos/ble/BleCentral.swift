@@ -22,7 +22,7 @@ struct BleCentralContext {
 }
 
 /// BLE TRANSPORT (Phase B1, off by default): the Mac as BLE central. Finds trusted phones advertising
-/// the Bridgey BLE service, authenticates each link (BleTransport.swift) and keeps at most one link
+/// the Telun BLE service, authenticates each link (BleTransport.swift) and keeps at most one link
 /// per trusted deviceID, with reconnect (BleLinkAcquisition), Bluetooth and sleep/wake lifecycle.
 ///
 /// It never touches sessions, pairing, features or routing: TCP behaves exactly the same whether this
@@ -78,7 +78,7 @@ final class BleCentral: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate
     static let closedDuringAuthPause: TimeInterval = 60
 
     private let context: BleCentralContext
-    private let queue = DispatchQueue(label: "dev.bridgey.ble")
+    private let queue = DispatchQueue(label: "dev.telun.ble")
     private var central: CBCentralManager?
     private let book = BleLinkBook<CBPeripheral>()
     private var attempt: Link?
@@ -495,14 +495,14 @@ final class BleCentral: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate
         return links.values.first { $0.peripheral === peripheral }
     }
 
-    /// The phone's GATT database changed ("Service Changed"). If Bridgey's service is among the
+    /// The phone's GATT database changed ("Service Changed"). If Telun's service is among the
     /// invalidated ones, its characteristics are dead: end the link now instead of waiting for the
     /// silence limit (see `BleServiceChange`). Unrelated services changing leave the link alone.
     func peripheral(_ peripheral: CBPeripheral, didModifyServices invalidatedServices: [CBService]) {
         guard let link = link(for: peripheral) else { return }
         let decision = BleServiceChange.decide(invalidatedServiceUUIDs: invalidatedServices.map(\.uuid.uuidString),
                                                isAttempt: attempt === link)
-        record("services_changed", decision == .ignore ? "unrelated" : "bridgey_service", peer: link.deviceID,
+        record("services_changed", decision == .ignore ? "unrelated" : "telun_service", peer: link.deviceID,
                session: link.session, data: ["invalidated": invalidatedServices.count])
         switch decision {
         case .ignore: return

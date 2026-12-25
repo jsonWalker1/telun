@@ -137,4 +137,4 @@ return { notchShape, seam, virtualSeam, threshold, screen, menubar, mark, icon, 
 })();
 
 // Swap the brand icon used by the earlier components.
-if (typeof bridgeyFixIcons === 'function') { const _f = bridgeyFixIcons; bridgeyFixIcons = (root = document) => _f(root, S2.iconURL(128)); }
+if (typeof telunFixIcons === 'function') { const _f = telunFixIcons; telunFixIcons = (root = document) => _f(root, S2.iconURL(128)); }

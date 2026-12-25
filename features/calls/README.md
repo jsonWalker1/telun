@@ -18,7 +18,7 @@ moved yet). On macOS only calls → notifications (`remoteNotificationRequestIde
 |---|---|
 | `android/` | `CallsController` (state, controls, audio routes), `RemoteCallRequest` (executes a call the Mac asked for) |
 | `macos/` | `Calls` (remote call state), `CallRequest` (number validation), `PhoneURLHandler` (`tel:`), `CallOverlayWindow` |
-| still elsewhere | call handlers and `sendCall*` in the coordinators; detection hook in `BridgeyNotificationListenerService.kt` |
+| still elsewhere | call handlers and `sendCall*` in the coordinators; detection hook in `TelunNotificationListenerService.kt` |
 
 Policy: [docs/sms-call-policy.md](../../docs/sms-call-policy.md). Payloads: `calls.v1` / `calls.v2`
 in [docs/protocol.md](../../docs/protocol.md) (`calls.v2` is defined but not sent).

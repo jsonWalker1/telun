@@ -1,4 +1,4 @@
-package dev.bridgey.android
+package dev.telun.android
 
 import android.Manifest
 import android.content.Context
@@ -10,11 +10,11 @@ import android.view.inputmethod.InputMethodManager
 private const val TAG = "KvmKeyboardSwitcher"
 private const val PREFS_NAME = "kvm_keyboard_switcher"
 private const val KEY_PREVIOUS_IME = "previous_ime"
-private const val BRIDGEY_IME_ID = "dev.bridgey.android/.TelunInputMethodService"
+private const val TELUN_IME_ID = "dev.telun.android/.TelunInputMethodService"
 
 /**
- * BRIDGEY KVM KEYBOARD V1 (switch shortcut). Toggles the phone's active input method to/from
- * Bridgey's KVM Keyboard, triggered remotely by the Mac's Command+K shortcut (see
+ * TELUN KVM KEYBOARD V1 (switch shortcut). Toggles the phone's active input method to/from
+ * Telun's KVM Keyboard, triggered remotely by the Mac's Command+K shortcut (see
  * PairingCoordinator.registerMacCommandRoutes (kvm.switchKeyboard) / ScreenShareWindow.swift's Command+K handling) - avoids
  * the manual Settings > Manage keyboards trip every time Screen Share starts.
  *
@@ -22,7 +22,7 @@ private const val BRIDGEY_IME_ID = "dev.bridgey.android/.TelunInputMethodService
  * is the same mechanism `adb shell ime set` uses - InputMethodManagerService watches this key via a
  * ContentObserver and switches immediately, no reboot/relaunch needed. It requires
  * WRITE_SECURE_SETTINGS, a signature/system permission normal app installs never get automatically -
- * the user grants it once via `adb shell pm grant dev.bridgey.android
+ * the user grants it once via `adb shell pm grant dev.telun.android
  * android.permission.WRITE_SECURE_SETTINGS` (same one-time ADB step this project's KVM Accessibility
  * Service setup already asks for, just via Settings instead of ADB). Without it granted, this falls
  * back to [InputMethodManager.showInputMethodPicker] - the standard system picker dialog, one manual
@@ -39,18 +39,18 @@ internal object KvmKeyboardSwitcher {
         val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
         val current = Settings.Secure.getString(context.contentResolver, Settings.Secure.DEFAULT_INPUT_METHOD)
 
-        if (current == BRIDGEY_IME_ID) {
+        if (current == TELUN_IME_ID) {
             val previous = prefs.getString(KEY_PREVIOUS_IME, null)
             if (previous == null) {
-                Log.w(TAG, "already on Bridgey's keyboard but no previous keyboard was recorded - nothing to switch back to")
+                Log.w(TAG, "already on Telun's keyboard but no previous keyboard was recorded - nothing to switch back to")
                 return
             }
             Settings.Secure.putString(context.contentResolver, Settings.Secure.DEFAULT_INPUT_METHOD, previous)
             Log.i(TAG, "switched back to previous keyboard $previous")
         } else {
             prefs.edit().putString(KEY_PREVIOUS_IME, current).apply()
-            Settings.Secure.putString(context.contentResolver, Settings.Secure.DEFAULT_INPUT_METHOD, BRIDGEY_IME_ID)
-            Log.i(TAG, "switched to Bridgey's KVM Keyboard (was $current)")
+            Settings.Secure.putString(context.contentResolver, Settings.Secure.DEFAULT_INPUT_METHOD, TELUN_IME_ID)
+            Log.i(TAG, "switched to Telun's KVM Keyboard (was $current)")
         }
     }
 }

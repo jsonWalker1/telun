@@ -1,5 +1,5 @@
 import XCTest
-@testable import BridgeyMac
+@testable import TelunMac
 
 final class FileOfferPayloadTests: XCTestCase {
     private let digest = Data(repeating: 7, count: 32).base64EncodedString()

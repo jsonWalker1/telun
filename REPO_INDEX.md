@@ -5,145 +5,145 @@ Format: path (lines): top-level types / functions. Use grep on this file, do not
 ## Source code
 - .claude/hooks/readonly-bash.py (136): def deny, def check_git, def check, def main
 - android/app/build.gradle.kts (114): fun featureDirectories, fun domainDirectories
-- android/app/src/debug/java/dev/bridgey/android/BleTransportTestReceiver.kt (23): tests
-- android/app/src/debug/java/dev/bridgey/android/IdentityTestReceiver.kt (27): tests
-- android/app/src/debug/java/dev/bridgey/android/PostTimeProbeReceiver.kt (126): class PostTimeProbeReceiver, class Case, fun run, fun post, fun readBack
-- android/app/src/main/java/dev/bridgey/android/AppState.kt (423): enum class DeviceCommand, interface Metric, object Off, object Waiting, class Value, class DeviceState, interface PairingFlow, object Idle, class Connecting, class Failed, class StillPairedDevice, class PairedDevice, class ShareTarget, class Notices, class AppState, fun device, class CoreSnapshot, object AppStateProjector, fun project, fun withPhoneAlerts, fun sessionDeviceId, fun remoteOff, class AppStateStore, fun current, interface AppActions
-- android/app/src/main/java/dev/bridgey/android/AppStateSource.kt (55): fun PairingCoordinator.appStateSnapshot, class FeatureSurfaces
-- android/app/src/main/java/dev/bridgey/android/Attention.kt (148): class AttentionCandidate, fun attentionCandidate, class AttentionTracker, class Step, fun evaluate, fun claim, fun forget, fun best
-- android/app/src/main/java/dev/bridgey/android/BleControlPlane.kt (169): interface LinkCapabilityStorage, fun loadLinkCapabilities, fun saveLinkCapabilities, fun removeLinkCapabilities, class LinkCapabilities, fun record, fun recordIf, fun has, fun of, fun forget, fun encodeLinkCapabilities, fun decodeLinkCapabilities, fun linkOffered, fun bluetoothOnlyNote, fun parseLinkFeatureState, fun wifiRequiredNotice, fun bleClipboardPlaintext, fun parseBleClipboard, class RecentLinkMessageIds, fun accept
-- android/app/src/main/java/dev/bridgey/android/BleLinkLimits.kt (275): class BleAdmission, enum class State, class Admitted, class Entry, class BleLinkTable, class BleNotifyQueue, class BleRadio, enum class Action, fun blePermissionsMissing, class BlePermissionWatch, fun update, class BleNotifyStats, class BleIgnoredCentrals, fun add, fun remove, fun contains, fun clear
-- android/app/src/main/java/dev/bridgey/android/BlePeripheral.kt (631): enum class BleSendResult, class BlePeripheral, class Connection, fun post, fun later, fun record, fun start, fun permissionGranted, fun stop, fun closeDevice, fun linkedDeviceIds, fun status, fun send, fun sendMessage, fun queuedChunks, fun shutdown, fun missingPermission, fun startBle, fun teardownBle, fun onConnected, fun admit, fun onDisconnected, fun onAuthTimeout, fun onBytes, fun onFrame
-- android/app/src/main/java/dev/bridgey/android/BleTransport.kt (254): object BleWire, fun chunkSize, fun frame, fun handshake, fun appMessage, fun parseAppMessage, fun transcript, class BleFrameException, class BleFrameDecoder, fun push, class BleLinkCipher, fun longBytes, class BleHandshakeException, class BleIdentity, class BleResponderHandshake, fun onOffer, fun onConfirm, class BleInitiatorHandshake, fun offer, fun onAnswer, fun isUuid
-- android/app/src/main/java/dev/bridgey/android/BootCompletedReceiver.kt (22): class BootCompletedReceiver
-- android/app/src/main/java/dev/bridgey/android/BridgeyAccessibilityService.kt (495): class BridgeyAccessibilityService, fun handleGesture, fun handlePointer, fun handleLeftButton, fun accumulateLmbDelta, fun drainLmbTarget, fun flushLmbDrag, fun handleRightButtonAsLongPress, fun dispatch, fun handleScrollGesture, fun endScrollGesture, fun abandonStaleScrollStrokeIfNeeded, fun dispatchScrollStroke
-- android/app/src/main/java/dev/bridgey/android/BridgeyApplication.kt (165): class BridgeyApplication, fun enableBridgey, fun disableBridgey, fun updateDeviceName, fun publishBattery
-- android/app/src/main/java/dev/bridgey/android/BridgeyConnectionService.kt (623): class BridgeyConnectionService, fun buildWebcamRequestNotification, fun buildRemoteStartNotification, fun updateTransferNotifications, fun queueStillSending, fun transferIntent, fun activeTransferNotification, fun endedTransferNotification, fun updateQueuedNotifications, fun queuedNotificationId, fun openAppIntent, fun currentStatus, fun watchWifi, fun buildNotification, fun buildFindNotification, class TransferBatchKey, class TransferBatch, object TransferNotificationText, fun active, fun publicTitle, fun ended, fun ongoingNotificationText, fun bluetoothOnlyStatus, fun connectionStatusText, fun shouldStartConnectionService
-- android/app/src/main/java/dev/bridgey/android/BridgeyInputMethodService.kt (87): class BridgeyInputMethodService, fun injectText, fun injectKey
-- android/app/src/main/java/dev/bridgey/android/BridgeySettings.kt (465): enum class BridgeyFeature, fun featureEnabledByLegacyPeer, class BridgeySettingsState, fun effectiveFeatureEnabled, fun effectiveFeatureAvailable, class BridgeySettings constructor, fun setDeviceName, fun setGlobal, fun setForDevice, fun isEnabled, fun observeNotificationApplication, fun setNotificationApplicationEnabled, fun isNotificationApplicationEnabled, fun setDirectCallsEnabled, fun setSyncExistingLibraryEnabled, fun setPocketModeEnabled, fun setWebcamEnabled, fun setPhoneAppsEnabled, fun setPhoneAppsMac, fun setFolderLimitGb, fun setCameraRingEnabled, fun setFilesApp, fun setOpenDocumentsInGoogleApps, fun setRefuseSensitiveClipboard, fun setAutoPocketDetectionEnabled
-- android/app/src/main/java/dev/bridgey/android/CallRequestGate.kt (19): enum class CallGate, fun callRequestGate
-- android/app/src/main/java/dev/bridgey/android/CameraRing.kt (100): enum class RingSignal, class RingInputs, enum class PillKind, object RingPill, fun kind, fun moment, object RingEvents, fun diff, fun pending, class RingGeometry
-- android/app/src/main/java/dev/bridgey/android/CameraRingOverlay.kt (941): class CameraRingOverlay, fun onWindowChanged, fun start, fun stop, fun inputsChanged, fun showPill, fun shouldShow, fun refreshVisibility, fun add, fun remove, fun onDrag, fun drop, fun endDrop, fun expand, fun collapse, fun finishCollapse, fun params, class RingUi, fun animationsOff, fun RingContent, fun IslandReveal, fun PendingDot, fun DropPill, fun pillDescription, fun CameraPill
-- android/app/src/main/java/dev/bridgey/android/ChannelLifecycle.kt (62): enum class ChannelState, enum class ChannelEvent, object ChannelLifecycle, fun transition
-- android/app/src/main/java/dev/bridgey/android/ChannelSecurity.kt (139): Binary file android/app/src/main/java/dev/bridgey/android/ChannelSecurity.kt matches
-- android/app/src/main/java/dev/bridgey/android/ConnectionArbitration.kt (38): object ConnectionArbitration, class Side, fun candidateReplaces, fun compareUnsigned
-- android/app/src/main/java/dev/bridgey/android/DebugLogRecorder.kt (90): object DebugLogRecorder, fun isDebugBuild, fun start, fun record, fun rotateIfNeeded, fun header, fun exportFile
-- android/app/src/main/java/dev/bridgey/android/DeviceBand.kt (43): object DeviceBand, fun statusLine, fun accessibilityLabel, fun status, fun look
-- android/app/src/main/java/dev/bridgey/android/DeviceCore.kt (781): class LocalDevice, class PeerEndpoint, class PeerPresence, object DevicePresence, fun group, enum class TrustEvaluation, class TrustRecord, class AndroidTrustRegistry, fun isRevocationPending, fun trustGeneration, fun noteTrustChange, fun updateMetadata, fun remove, fun readTrustedIdsFromStore, fun removeAllStoredForRecovery, fun allStoredIdsForRecovery, fun hasStoredState, fun ownedBy, fun identityKey, fun storedIdMatchingUuid, fun replacePin, fun record, fun publish, fun loadIds, fun loadDevices
-- android/app/src/main/java/dev/bridgey/android/DeviceForget.kt (270): class DeviceForget, interface Result, fun forget, fun resumePending, fun finish, class ForgetFlow, class Effects, fun run, class RevocationRecoveryFlow, class Attempt, object IdentityResetPlan, interface Outcome, fun notConfirmed, fun snapshot, fun notCompletedMessage, class PairAgainList, fun names, fun record, fun pairedAgain, fun clear
-- android/app/src/main/java/dev/bridgey/android/DeviceList.kt (179): enum class PhoneAlerts, class DeviceListItem, class SelectedDeviceContext, interface DeviceTarget, class Device, class Choose, object None, object DeviceList, fun items, fun reconcile, fun target
-- android/app/src/main/java/dev/bridgey/android/FeatureApplicability.kt (125): class FeatureDirection, enum class FeatureApplicabilityResult, object FeatureApplicability, enum class Feature, enum class End, class Rule, fun rule, fun isApplicable, fun evaluate
-- android/app/src/main/java/dev/bridgey/android/FeatureRouter.kt (85): class FeatureRouter, enum class Invalid, interface SessionView, class Inbound, interface Outcome, class Route, fun register, fun dispatch, fun invalid
-- android/app/src/main/java/dev/bridgey/android/ForgottenThere.kt (46): class ForgottenThere, fun mayDial, fun dialRefused, fun notice, fun clear
-- android/app/src/main/java/dev/bridgey/android/IdentityKey.kt (205): enum class IdentitySecurityLevel, interface TelunIdentityKey, fun publicKey, fun sign, fun securityLevel, fun signNonInteractive, enum class IdentityTemporaryReason, enum class IdentityPermanentReason, interface IdentitySignOutcome, class Signed, object UserInteractionRequired, class TemporarilyUnavailable, class PermanentFailure, object IdentitySigning, fun classify, enum class IdentityStart, object IdentityLifecycle, fun start, class AndroidKeystoreIdentityKey constructor
-- android/app/src/main/java/dev/bridgey/android/InkTheme.kt (129): object ProductName, object Ink, fun contrast, fun luminance, fun InkTheme, enum class InkStatus, fun InkStatusDot
-- android/app/src/main/java/dev/bridgey/android/InputTransport.kt (159): enum class PointerAction, enum class KeyAction, object KeyModifier, enum class GestureAction, enum class PointerButton, class InputEvent, class Pointer, class Key, class Text, class Gesture, object InputEventCodec, fun encode, fun decode, interface InputTransport, fun send, fun close
-- android/app/src/main/java/dev/bridgey/android/KvmCoordinateMapper.kt (24): object KvmCoordinateMapper, fun toPixels
-- android/app/src/main/java/dev/bridgey/android/KvmCursorOverlay.kt (108): fun cursorPositionChanged, class KvmCursorOverlay, fun show, fun setPosition, fun hide, class CursorView
-- android/app/src/main/java/dev/bridgey/android/KvmInputInjector.kt (300): class KvmInputInjector, fun handle, fun handleKey, fun handleGesture, fun handleText, fun handlePointer, class SystemInset, fun systemInsetPx, fun handleScroll, fun flushScroll, fun liftScroll, fun scrollGestureStillInFlight
-- android/app/src/main/java/dev/bridgey/android/KvmKeyboardSwitcher.kt (56): object KvmKeyboardSwitcher, fun toggle
-- android/app/src/main/java/dev/bridgey/android/MainActivity.kt (2170): enum class PermissionPrompt, class SharedContent, class MainActivity, fun handleRemoteStartIfRequested, fun Intent.toSharedContent, fun Intent.streamUri, fun Intent.streamUris, fun refreshPermissionState, fun clearSharedContent, fun requestNearbyDevices, fun requestAppNotifications, fun requestPhoneApps, fun requestDirectCalls, fun requestScreenShare, fun stopScreenShare, fun enterPocketMode, fun requestRemoteScreenShare, fun requestPocketMode, fun requestKvmInput, fun openKvmAccessibilitySettings, fun requestPhotoSync, fun hasMediaIntegrationPermissions, fun hasCallIntegrationPermissions, fun openAppNotificationSettings, fun shareDebugLog
-- android/app/src/main/java/dev/bridgey/android/PairingCoordinator.kt (5117): interface PairingState, object Idle, class Connecting, class Connected, class Failed, enum class ClipboardSendResult, class FileTransferState, class TrustedDevice, class RemoteBatteryStatus, class RemoteStorageStatus, class RemoteMemoryStatus, class RemoteCpuStatus, class Available, object Unavailable, class RemoteTemperatureStatus, class Known, class PairingCoordinator, class WebcamRequest, fun routerView, fun registerFeatureRoutes, interface PhoneAppsOrigin, fun receivePhoneAppsMessage, fun phoneAppsServes, fun phoneAppsAllowed, fun receiveLinkPhoneApps
-- android/app/src/main/java/dev/bridgey/android/PairTls.kt (120): object PairTls, class Inputs, fun l, fun h, fun mac, fun hkdf, fun bindKey, fun doneKey, fun binder, fun transcript, enum class Role, fun context, fun code, fun offererMac, fun scannerMac, fun equal, fun verify, fun isValidPoint, interface Message, fun b64, fun encode, fun decode
-- android/app/src/main/java/dev/bridgey/android/PeerDelivery.kt (149): enum class DeliveryClass, enum class DeliveryRoute, class PeerTransportState, object PeerDelivery, fun route, fun acceptsOverLink, fun sessionUsable
-- android/app/src/main/java/dev/bridgey/android/PendingForgets.kt (60): class PendingForgets, fun start, fun finish
-- android/app/src/main/java/dev/bridgey/android/PickAndSendActivity.kt (25): class PickAndSendActivity
-- android/app/src/main/java/dev/bridgey/android/QrPairingInitiator.kt (216): interface QrScanMode, object New, class Repair, class QrPinned, class QrPhonePinWrite, class QrPairingInitiator, interface Precheck, enum class Failure, fun precheck, interface TlsStep, enum class TlsState, fun tlsInputs, fun tlsBind, fun receiveTls, fun tlsDone, fun tlsOfferer, fun tlsAccept, fun tlsNewKey, fun tlsFail, fun shortName, object QrPairingNames, fun display
-- android/app/src/main/java/dev/bridgey/android/QrPairingNotifications.kt (90): object QrPairingNotifications, fun text, fun update, object ForgottenThereNotification, fun show
-- android/app/src/main/java/dev/bridgey/android/QrPairingPhone.kt (124): interface QrPhoneState, object Idle, class Scanning, class Connecting, class CheckCode, class ConfirmReplace, class Finishing, class Paired, class Failed, enum class QrScanHint, enum class QrPhoneOutcome, class QrPhoneCopy, fun readQrLineBytes
-- android/app/src/main/java/dev/bridgey/android/QrPairingScreen.kt (206): fun QrPairingScreen, fun CameraGate, fun Notice, fun CameraPreview, class QrFrameDecoder, fun decode
-- android/app/src/main/java/dev/bridgey/android/QrPairingV1.kt (138): object QrPairingV1, class Payload, interface ScanResult, fun scan, fun validatedPoint, fun publicKey, fun verifySignature, fun isUuid, fun isLowercaseUuid, fun uuidBytes, fun hexBytes, fun base64Url, fun decodeBase64Url, fun decodeBase64
-- android/app/src/main/java/dev/bridgey/android/QuickActions.kt (225): class QuickRequestSequence, fun validatedWebLink, class MacMediaState, class QuickActions, fun linkStatus, fun linksKey, fun start, fun sendLink, fun sendBook, fun openLink, fun dismissLink
-- android/app/src/main/java/dev/bridgey/android/QuickActionsView.kt (132): fun QuickActionsCard, fun clock, fun InkMediaButton, fun ReceivedLinksCard
-- android/app/src/main/java/dev/bridgey/android/Reliability.kt (112): class ProtocolFrameTooLargeException, fun InputStream.readProtocolLine, fun ByteArrayOutputStream.toUtf8String, fun reconnectDelayMillis, fun connectWithTimeout, fun heartbeatExpired, fun shouldActOnNetworkLoss, fun recoverInterruptedTransfers
-- android/app/src/main/java/dev/bridgey/android/RevocationLedger.kt (148): class RevocationLedger, interface LedgerState, fun state, fun pending, fun isPending, fun begin, fun complete, fun recover, fun isSupportedDeviceId, fun sameDevice
-- android/app/src/main/java/dev/bridgey/android/ScrollGestureAccumulator.kt (65): class ScrollGestureAccumulator, fun accumulate, fun drain, class ScrollGestureRequest
-- android/app/src/main/java/dev/bridgey/android/SendToMacActivity.kt (93): class SendToMacActivity, object SendToMac, fun target, fun dropTarget
-- android/app/src/main/java/dev/bridgey/android/TcpInputTransport.kt (207): class TcpInputTransport, class QueuedFrame, fun connectAsInitiator, fun acceptViaServerSocket, fun completeHandshake, fun writeLoop, fun readLoop, fun readFully, fun fail, fun teardown
-- android/app/src/main/java/dev/bridgey/android/TcpVideoTransport.kt (213): class TcpVideoTransport, class QueuedFrame, fun connectAsInitiator, fun acceptViaServerSocket, fun completeHandshake, fun startThreads, fun writeLoop, fun readLoop, fun readFully, fun fail, fun teardown
-- android/app/src/main/java/dev/bridgey/android/TlsAdapters.kt (188): object TlsPublicKey, fun validatedX963, class TlsPinDirectory, class TlsRevocationView, class TlsIdentitySigner constructor, fun notAuthorized, fun verifies
-- android/app/src/main/java/dev/bridgey/android/TlsConnectionRegistry.kt (634): interface TlsAuthenticatedChannel, fun send, fun setReceiver, fun onClosed, fun close, object DeviceIds, fun canonical, fun same, class CoreChannel, interface TlsSessionTerminating, fun abort, fun abortAll, enum class TlsEnd, enum class TlsFailureClass, class TlsAttemptEnd, interface TlsAttemptState, object Connecting, object Authenticating, object Authenticated, class Closed, class Rejected, interface TlsSessionSink, fun sessionRegistered, fun sessionEnded, fun attemptEnded
-- android/app/src/main/java/dev/bridgey/android/TlsControlTransport.kt (280): class TlsControlTransport, class Adopted, fun start, fun stop, fun dial, fun run, class PairingConnection, fun dialPairing, fun SSLSocket.closeQuietly, class TlsLineInput, fun offer, fun finish
-- android/app/src/main/java/dev/bridgey/android/TlsIdentityLifecycle.kt (285): interface IdentityRead, class Present, object Absent, class Invalid, class Unavailable, object IdentityReads, fun of, fun isTransient, fun classify, enum class TlsIdentityState, class TlsIdentitySnapshot, interface TlsIdentityAuthorization, class Active, object Rotating, object Unavailable, object RecoveryRequired, interface TlsRotationStore, fun markerState, fun markRotating, fun clearMarker, interface MarkerState, class PreferencesRotationStore, object IdentityProof, enum class Outcome, fun check
-- android/app/src/main/java/dev/bridgey/android/TrustTransactions.kt (54): class TrustTransactions, fun commitQrPin, interface QrPinEffects, fun recorded, fun endSessionsOf, fun resetDeviceState
-- android/app/src/main/java/dev/bridgey/android/VideoChannelManager.kt (273): class VideoChannelManager, fun offerVideo, fun offerInput, fun stopVideo, fun stopInput, fun receive, fun handleOffer, fun acceptIncoming, fun handleAccept, fun connectOutgoing, fun wireVideoTransport, fun wireInputTransport, fun sendVideoFrame, fun sendInputEvent, fun teardownVideo, fun teardownInput, fun reset
-- android/app/src/main/java/dev/bridgey/android/VideoFrameFraming.kt (87): object VideoFrameType, object InputFrameType, class FrameHeader, class ParsedFrame, object VideoFrameFraming, fun encodeFrame, fun parseFrameBody
-- android/app/src/main/java/dev/bridgey/android/VideoTransport.kt (43): class TransportCapabilities, class TransportMetrics, interface SendOutcome, object Sent, object QueuedBounded, class Failed, class EncodedVideoFrame, interface VideoTransport, fun send, fun close
-- android/app/src/test/java/dev/bridgey/android/AppStateProjectorTest.kt (229): tests
-- android/app/src/test/java/dev/bridgey/android/AttentionRevocationTest.kt (81): tests
-- android/app/src/test/java/dev/bridgey/android/AttentionTest.kt (187): tests
-- android/app/src/test/java/dev/bridgey/android/BleControlPlaneTest.kt (166): tests
-- android/app/src/test/java/dev/bridgey/android/BleLinkLimitsTest.kt (297): tests
-- android/app/src/test/java/dev/bridgey/android/BleTransportTest.kt (215): tests
-- android/app/src/test/java/dev/bridgey/android/BridgeySettingsTest.kt (134): tests
-- android/app/src/test/java/dev/bridgey/android/CallRequestGateTest.kt (33): tests
-- android/app/src/test/java/dev/bridgey/android/CameraRingTest.kt (70): tests
-- android/app/src/test/java/dev/bridgey/android/ChannelLifecycleTest.kt (68): tests
-- android/app/src/test/java/dev/bridgey/android/ChannelSecurityTest.kt (82): tests
-- android/app/src/test/java/dev/bridgey/android/ConnectionLifecycleMatrixTest.kt (120): tests
-- android/app/src/test/java/dev/bridgey/android/ConnectionServiceStartTest.kt (19): tests
-- android/app/src/test/java/dev/bridgey/android/ConnectionStatusTextTest.kt (37): tests
-- android/app/src/test/java/dev/bridgey/android/DeviceApplicabilityTest.kt (228): tests
-- android/app/src/test/java/dev/bridgey/android/DeviceBandTest.kt (40): tests
-- android/app/src/test/java/dev/bridgey/android/DeviceListTest.kt (258): tests
-- android/app/src/test/java/dev/bridgey/android/DirectShareTargetsTest.kt (25): tests
-- android/app/src/test/java/dev/bridgey/android/DurableForgetTest.kt (384): tests
-- android/app/src/test/java/dev/bridgey/android/FeatureRouterTest.kt (102): tests
-- android/app/src/test/java/dev/bridgey/android/FileOutboxTest.kt (85): tests
-- android/app/src/test/java/dev/bridgey/android/FlakyPreferences.kt (34): tests
-- android/app/src/test/java/dev/bridgey/android/ForgetFlowTest.kt (259): tests
-- android/app/src/test/java/dev/bridgey/android/ForgetLedgerFailureTest.kt (54): tests
-- android/app/src/test/java/dev/bridgey/android/ForgetLockWiringTest.kt (37): tests
-- android/app/src/test/java/dev/bridgey/android/ForgetReliabilityTest.kt (52): tests
-- android/app/src/test/java/dev/bridgey/android/ForgottenThereTest.kt (49): tests
-- android/app/src/test/java/dev/bridgey/android/IdentityKeyTest.kt (58): tests
-- android/app/src/test/java/dev/bridgey/android/IdentityResetPlanTest.kt (197): tests
-- android/app/src/test/java/dev/bridgey/android/IdentitySigningTest.kt (90): tests
-- android/app/src/test/java/dev/bridgey/android/IdentityTrustTest.kt (27): tests
-- android/app/src/test/java/dev/bridgey/android/InkThemeTest.kt (28): tests
-- android/app/src/test/java/dev/bridgey/android/InputEventCodecGestureTest.kt (54): tests
-- android/app/src/test/java/dev/bridgey/android/InputEventCodecKeyModifierTest.kt (83): tests
-- android/app/src/test/java/dev/bridgey/android/InputEventCodecV2Test.kt (150): tests
-- android/app/src/test/java/dev/bridgey/android/KvmCoordinateMapperTest.kt (42): tests
-- android/app/src/test/java/dev/bridgey/android/KvmCursorOverlayTest.kt (50): tests
-- android/app/src/test/java/dev/bridgey/android/MainActivityManifestTest.kt (33): tests
-- android/app/src/test/java/dev/bridgey/android/ManifestPermissionsTest.kt (57): tests
-- android/app/src/test/java/dev/bridgey/android/MultiDeviceCoreTest.kt (552): tests
-- android/app/src/test/java/dev/bridgey/android/MultiDeviceRoutingTest.kt (329): tests
-- android/app/src/test/java/dev/bridgey/android/PairAgainListConcurrencyTest.kt (79): tests
-- android/app/src/test/java/dev/bridgey/android/PairTlsInitiatorTest.kt (167): tests
-- android/app/src/test/java/dev/bridgey/android/PairTlsTest.kt (91): tests
-- android/app/src/test/java/dev/bridgey/android/PeerDeliveryTest.kt (231): tests
-- android/app/src/test/java/dev/bridgey/android/PendingForgetsTest.kt (78): tests
-- android/app/src/test/java/dev/bridgey/android/ProtocolCryptoIntegrationTest.kt (88): tests
-- android/app/src/test/java/dev/bridgey/android/QrLogHygieneTest.kt (128): tests
-- android/app/src/test/java/dev/bridgey/android/QrPairingCorpusTest.kt (39): tests
-- android/app/src/test/java/dev/bridgey/android/QrPairingPhase2Test.kt (242): tests
-- android/app/src/test/java/dev/bridgey/android/QrPairingV1Test.kt (171): tests
-- android/app/src/test/java/dev/bridgey/android/QrPairingVectorReplayTest.kt (45): tests
-- android/app/src/test/java/dev/bridgey/android/QrPinTlsSessionTest.kt (101): tests
-- android/app/src/test/java/dev/bridgey/android/QuickActionsTest.kt (52): tests
-- android/app/src/test/java/dev/bridgey/android/RecentBatchesTest.kt (41): tests
-- android/app/src/test/java/dev/bridgey/android/ReliabilityTest.kt (114): tests
-- android/app/src/test/java/dev/bridgey/android/ReplacePinRollbackTest.kt (192): tests
-- android/app/src/test/java/dev/bridgey/android/ResumePendingForgetsRaceTest.kt (59): tests
-- android/app/src/test/java/dev/bridgey/android/ScrollGestureAccumulatorTest.kt (116): tests
-- android/app/src/test/java/dev/bridgey/android/SessionWriterIsolationTest.kt (119): tests
-- android/app/src/test/java/dev/bridgey/android/TcpInputTransportTest.kt (76): tests
-- android/app/src/test/java/dev/bridgey/android/TcpVideoTransportTest.kt (198): tests
-- android/app/src/test/java/dev/bridgey/android/TlsAdaptersTest.kt (232): tests
-- android/app/src/test/java/dev/bridgey/android/TlsAuthorizationBoundaryTest.kt (340): tests
-- android/app/src/test/java/dev/bridgey/android/TlsConnectionRegistryHardeningTest.kt (382): tests
-- android/app/src/test/java/dev/bridgey/android/TlsConnectionRegistryTest.kt (514): tests
-- android/app/src/test/java/dev/bridgey/android/TlsIdentityLifecycleTest.kt (309): tests
-- android/app/src/test/java/dev/bridgey/android/TlsLifecycleHardeningTest.kt (526): tests
-- android/app/src/test/java/dev/bridgey/android/TlsResidualHardeningTest.kt (723): tests
-- android/app/src/test/java/dev/bridgey/android/TlsTestSupport.kt (4): tests
-- android/app/src/test/java/dev/bridgey/android/TransferNotificationTextTest.kt (62): tests
-- android/app/src/test/java/dev/bridgey/android/TrustTestSupport.kt (15): tests
-- android/app/src/test/java/dev/bridgey/android/TrustTransactionsTest.kt (181): tests
-- android/app/src/test/java/dev/bridgey/android/VideoChannelManagerTest.kt (129): tests
-- android/app/src/test/java/dev/bridgey/android/VideoFrameFramingTest.kt (60): tests
+- android/app/src/debug/java/dev/telun/android/BleTransportTestReceiver.kt (23): tests
+- android/app/src/debug/java/dev/telun/android/IdentityTestReceiver.kt (27): tests
+- android/app/src/debug/java/dev/telun/android/PostTimeProbeReceiver.kt (126): class PostTimeProbeReceiver, class Case, fun run, fun post, fun readBack
+- android/app/src/main/java/dev/telun/android/AppState.kt (423): enum class DeviceCommand, interface Metric, object Off, object Waiting, class Value, class DeviceState, interface PairingFlow, object Idle, class Connecting, class Failed, class StillPairedDevice, class PairedDevice, class ShareTarget, class Notices, class AppState, fun device, class CoreSnapshot, object AppStateProjector, fun project, fun withPhoneAlerts, fun sessionDeviceId, fun remoteOff, class AppStateStore, fun current, interface AppActions
+- android/app/src/main/java/dev/telun/android/AppStateSource.kt (55): fun PairingCoordinator.appStateSnapshot, class FeatureSurfaces
+- android/app/src/main/java/dev/telun/android/Attention.kt (148): class AttentionCandidate, fun attentionCandidate, class AttentionTracker, class Step, fun evaluate, fun claim, fun forget, fun best
+- android/app/src/main/java/dev/telun/android/BleControlPlane.kt (169): interface LinkCapabilityStorage, fun loadLinkCapabilities, fun saveLinkCapabilities, fun removeLinkCapabilities, class LinkCapabilities, fun record, fun recordIf, fun has, fun of, fun forget, fun encodeLinkCapabilities, fun decodeLinkCapabilities, fun linkOffered, fun bluetoothOnlyNote, fun parseLinkFeatureState, fun wifiRequiredNotice, fun bleClipboardPlaintext, fun parseBleClipboard, class RecentLinkMessageIds, fun accept
+- android/app/src/main/java/dev/telun/android/BleLinkLimits.kt (275): class BleAdmission, enum class State, class Admitted, class Entry, class BleLinkTable, class BleNotifyQueue, class BleRadio, enum class Action, fun blePermissionsMissing, class BlePermissionWatch, fun update, class BleNotifyStats, class BleIgnoredCentrals, fun add, fun remove, fun contains, fun clear
+- android/app/src/main/java/dev/telun/android/BlePeripheral.kt (631): enum class BleSendResult, class BlePeripheral, class Connection, fun post, fun later, fun record, fun start, fun permissionGranted, fun stop, fun closeDevice, fun linkedDeviceIds, fun status, fun send, fun sendMessage, fun queuedChunks, fun shutdown, fun missingPermission, fun startBle, fun teardownBle, fun onConnected, fun admit, fun onDisconnected, fun onAuthTimeout, fun onBytes, fun onFrame
+- android/app/src/main/java/dev/telun/android/BleTransport.kt (254): object BleWire, fun chunkSize, fun frame, fun handshake, fun appMessage, fun parseAppMessage, fun transcript, class BleFrameException, class BleFrameDecoder, fun push, class BleLinkCipher, fun longBytes, class BleHandshakeException, class BleIdentity, class BleResponderHandshake, fun onOffer, fun onConfirm, class BleInitiatorHandshake, fun offer, fun onAnswer, fun isUuid
+- android/app/src/main/java/dev/telun/android/BootCompletedReceiver.kt (22): class BootCompletedReceiver
+- android/app/src/main/java/dev/telun/android/TelunAccessibilityService.kt (495): class TelunAccessibilityService, fun handleGesture, fun handlePointer, fun handleLeftButton, fun accumulateLmbDelta, fun drainLmbTarget, fun flushLmbDrag, fun handleRightButtonAsLongPress, fun dispatch, fun handleScrollGesture, fun endScrollGesture, fun abandonStaleScrollStrokeIfNeeded, fun dispatchScrollStroke
+- android/app/src/main/java/dev/telun/android/TelunApplication.kt (165): class TelunApplication, fun enableTelun, fun disableTelun, fun updateDeviceName, fun publishBattery
+- android/app/src/main/java/dev/telun/android/TelunConnectionService.kt (623): class TelunConnectionService, fun buildWebcamRequestNotification, fun buildRemoteStartNotification, fun updateTransferNotifications, fun queueStillSending, fun transferIntent, fun activeTransferNotification, fun endedTransferNotification, fun updateQueuedNotifications, fun queuedNotificationId, fun openAppIntent, fun currentStatus, fun watchWifi, fun buildNotification, fun buildFindNotification, class TransferBatchKey, class TransferBatch, object TransferNotificationText, fun active, fun publicTitle, fun ended, fun ongoingNotificationText, fun bluetoothOnlyStatus, fun connectionStatusText, fun shouldStartConnectionService
+- android/app/src/main/java/dev/telun/android/TelunInputMethodService.kt (87): class TelunInputMethodService, fun injectText, fun injectKey
+- android/app/src/main/java/dev/telun/android/TelunSettings.kt (465): enum class TelunFeature, fun featureEnabledByLegacyPeer, class TelunSettingsState, fun effectiveFeatureEnabled, fun effectiveFeatureAvailable, class TelunSettings constructor, fun setDeviceName, fun setGlobal, fun setForDevice, fun isEnabled, fun observeNotificationApplication, fun setNotificationApplicationEnabled, fun isNotificationApplicationEnabled, fun setDirectCallsEnabled, fun setSyncExistingLibraryEnabled, fun setPocketModeEnabled, fun setWebcamEnabled, fun setPhoneAppsEnabled, fun setPhoneAppsMac, fun setFolderLimitGb, fun setCameraRingEnabled, fun setFilesApp, fun setOpenDocumentsInGoogleApps, fun setRefuseSensitiveClipboard, fun setAutoPocketDetectionEnabled
+- android/app/src/main/java/dev/telun/android/CallRequestGate.kt (19): enum class CallGate, fun callRequestGate
+- android/app/src/main/java/dev/telun/android/CameraRing.kt (100): enum class RingSignal, class RingInputs, enum class PillKind, object RingPill, fun kind, fun moment, object RingEvents, fun diff, fun pending, class RingGeometry
+- android/app/src/main/java/dev/telun/android/CameraRingOverlay.kt (941): class CameraRingOverlay, fun onWindowChanged, fun start, fun stop, fun inputsChanged, fun showPill, fun shouldShow, fun refreshVisibility, fun add, fun remove, fun onDrag, fun drop, fun endDrop, fun expand, fun collapse, fun finishCollapse, fun params, class RingUi, fun animationsOff, fun RingContent, fun IslandReveal, fun PendingDot, fun DropPill, fun pillDescription, fun CameraPill
+- android/app/src/main/java/dev/telun/android/ChannelLifecycle.kt (62): enum class ChannelState, enum class ChannelEvent, object ChannelLifecycle, fun transition
+- android/app/src/main/java/dev/telun/android/ChannelSecurity.kt (139): Binary file android/app/src/main/java/dev/telun/android/ChannelSecurity.kt matches
+- android/app/src/main/java/dev/telun/android/ConnectionArbitration.kt (38): object ConnectionArbitration, class Side, fun candidateReplaces, fun compareUnsigned
+- android/app/src/main/java/dev/telun/android/DebugLogRecorder.kt (90): object DebugLogRecorder, fun isDebugBuild, fun start, fun record, fun rotateIfNeeded, fun header, fun exportFile
+- android/app/src/main/java/dev/telun/android/DeviceBand.kt (43): object DeviceBand, fun statusLine, fun accessibilityLabel, fun status, fun look
+- android/app/src/main/java/dev/telun/android/DeviceCore.kt (781): class LocalDevice, class PeerEndpoint, class PeerPresence, object DevicePresence, fun group, enum class TrustEvaluation, class TrustRecord, class AndroidTrustRegistry, fun isRevocationPending, fun trustGeneration, fun noteTrustChange, fun updateMetadata, fun remove, fun readTrustedIdsFromStore, fun removeAllStoredForRecovery, fun allStoredIdsForRecovery, fun hasStoredState, fun ownedBy, fun identityKey, fun storedIdMatchingUuid, fun replacePin, fun record, fun publish, fun loadIds, fun loadDevices
+- android/app/src/main/java/dev/telun/android/DeviceForget.kt (270): class DeviceForget, interface Result, fun forget, fun resumePending, fun finish, class ForgetFlow, class Effects, fun run, class RevocationRecoveryFlow, class Attempt, object IdentityResetPlan, interface Outcome, fun notConfirmed, fun snapshot, fun notCompletedMessage, class PairAgainList, fun names, fun record, fun pairedAgain, fun clear
+- android/app/src/main/java/dev/telun/android/DeviceList.kt (179): enum class PhoneAlerts, class DeviceListItem, class SelectedDeviceContext, interface DeviceTarget, class Device, class Choose, object None, object DeviceList, fun items, fun reconcile, fun target
+- android/app/src/main/java/dev/telun/android/FeatureApplicability.kt (125): class FeatureDirection, enum class FeatureApplicabilityResult, object FeatureApplicability, enum class Feature, enum class End, class Rule, fun rule, fun isApplicable, fun evaluate
+- android/app/src/main/java/dev/telun/android/FeatureRouter.kt (85): class FeatureRouter, enum class Invalid, interface SessionView, class Inbound, interface Outcome, class Route, fun register, fun dispatch, fun invalid
+- android/app/src/main/java/dev/telun/android/ForgottenThere.kt (46): class ForgottenThere, fun mayDial, fun dialRefused, fun notice, fun clear
+- android/app/src/main/java/dev/telun/android/IdentityKey.kt (205): enum class IdentitySecurityLevel, interface TelunIdentityKey, fun publicKey, fun sign, fun securityLevel, fun signNonInteractive, enum class IdentityTemporaryReason, enum class IdentityPermanentReason, interface IdentitySignOutcome, class Signed, object UserInteractionRequired, class TemporarilyUnavailable, class PermanentFailure, object IdentitySigning, fun classify, enum class IdentityStart, object IdentityLifecycle, fun start, class AndroidKeystoreIdentityKey constructor
+- android/app/src/main/java/dev/telun/android/InkTheme.kt (129): object ProductName, object Ink, fun contrast, fun luminance, fun InkTheme, enum class InkStatus, fun InkStatusDot
+- android/app/src/main/java/dev/telun/android/InputTransport.kt (159): enum class PointerAction, enum class KeyAction, object KeyModifier, enum class GestureAction, enum class PointerButton, class InputEvent, class Pointer, class Key, class Text, class Gesture, object InputEventCodec, fun encode, fun decode, interface InputTransport, fun send, fun close
+- android/app/src/main/java/dev/telun/android/KvmCoordinateMapper.kt (24): object KvmCoordinateMapper, fun toPixels
+- android/app/src/main/java/dev/telun/android/KvmCursorOverlay.kt (108): fun cursorPositionChanged, class KvmCursorOverlay, fun show, fun setPosition, fun hide, class CursorView
+- android/app/src/main/java/dev/telun/android/KvmInputInjector.kt (300): class KvmInputInjector, fun handle, fun handleKey, fun handleGesture, fun handleText, fun handlePointer, class SystemInset, fun systemInsetPx, fun handleScroll, fun flushScroll, fun liftScroll, fun scrollGestureStillInFlight
+- android/app/src/main/java/dev/telun/android/KvmKeyboardSwitcher.kt (56): object KvmKeyboardSwitcher, fun toggle
+- android/app/src/main/java/dev/telun/android/MainActivity.kt (2170): enum class PermissionPrompt, class SharedContent, class MainActivity, fun handleRemoteStartIfRequested, fun Intent.toSharedContent, fun Intent.streamUri, fun Intent.streamUris, fun refreshPermissionState, fun clearSharedContent, fun requestNearbyDevices, fun requestAppNotifications, fun requestPhoneApps, fun requestDirectCalls, fun requestScreenShare, fun stopScreenShare, fun enterPocketMode, fun requestRemoteScreenShare, fun requestPocketMode, fun requestKvmInput, fun openKvmAccessibilitySettings, fun requestPhotoSync, fun hasMediaIntegrationPermissions, fun hasCallIntegrationPermissions, fun openAppNotificationSettings, fun shareDebugLog
+- android/app/src/main/java/dev/telun/android/PairingCoordinator.kt (5117): interface PairingState, object Idle, class Connecting, class Connected, class Failed, enum class ClipboardSendResult, class FileTransferState, class TrustedDevice, class RemoteBatteryStatus, class RemoteStorageStatus, class RemoteMemoryStatus, class RemoteCpuStatus, class Available, object Unavailable, class RemoteTemperatureStatus, class Known, class PairingCoordinator, class WebcamRequest, fun routerView, fun registerFeatureRoutes, interface PhoneAppsOrigin, fun receivePhoneAppsMessage, fun phoneAppsServes, fun phoneAppsAllowed, fun receiveLinkPhoneApps
+- android/app/src/main/java/dev/telun/android/PairTls.kt (120): object PairTls, class Inputs, fun l, fun h, fun mac, fun hkdf, fun bindKey, fun doneKey, fun binder, fun transcript, enum class Role, fun context, fun code, fun offererMac, fun scannerMac, fun equal, fun verify, fun isValidPoint, interface Message, fun b64, fun encode, fun decode
+- android/app/src/main/java/dev/telun/android/PeerDelivery.kt (149): enum class DeliveryClass, enum class DeliveryRoute, class PeerTransportState, object PeerDelivery, fun route, fun acceptsOverLink, fun sessionUsable
+- android/app/src/main/java/dev/telun/android/PendingForgets.kt (60): class PendingForgets, fun start, fun finish
+- android/app/src/main/java/dev/telun/android/PickAndSendActivity.kt (25): class PickAndSendActivity
+- android/app/src/main/java/dev/telun/android/QrPairingInitiator.kt (216): interface QrScanMode, object New, class Repair, class QrPinned, class QrPhonePinWrite, class QrPairingInitiator, interface Precheck, enum class Failure, fun precheck, interface TlsStep, enum class TlsState, fun tlsInputs, fun tlsBind, fun receiveTls, fun tlsDone, fun tlsOfferer, fun tlsAccept, fun tlsNewKey, fun tlsFail, fun shortName, object QrPairingNames, fun display
+- android/app/src/main/java/dev/telun/android/QrPairingNotifications.kt (90): object QrPairingNotifications, fun text, fun update, object ForgottenThereNotification, fun show
+- android/app/src/main/java/dev/telun/android/QrPairingPhone.kt (124): interface QrPhoneState, object Idle, class Scanning, class Connecting, class CheckCode, class ConfirmReplace, class Finishing, class Paired, class Failed, enum class QrScanHint, enum class QrPhoneOutcome, class QrPhoneCopy, fun readQrLineBytes
+- android/app/src/main/java/dev/telun/android/QrPairingScreen.kt (206): fun QrPairingScreen, fun CameraGate, fun Notice, fun CameraPreview, class QrFrameDecoder, fun decode
+- android/app/src/main/java/dev/telun/android/QrPairingV1.kt (138): object QrPairingV1, class Payload, interface ScanResult, fun scan, fun validatedPoint, fun publicKey, fun verifySignature, fun isUuid, fun isLowercaseUuid, fun uuidBytes, fun hexBytes, fun base64Url, fun decodeBase64Url, fun decodeBase64
+- android/app/src/main/java/dev/telun/android/QuickActions.kt (225): class QuickRequestSequence, fun validatedWebLink, class MacMediaState, class QuickActions, fun linkStatus, fun linksKey, fun start, fun sendLink, fun sendBook, fun openLink, fun dismissLink
+- android/app/src/main/java/dev/telun/android/QuickActionsView.kt (132): fun QuickActionsCard, fun clock, fun InkMediaButton, fun ReceivedLinksCard
+- android/app/src/main/java/dev/telun/android/Reliability.kt (112): class ProtocolFrameTooLargeException, fun InputStream.readProtocolLine, fun ByteArrayOutputStream.toUtf8String, fun reconnectDelayMillis, fun connectWithTimeout, fun heartbeatExpired, fun shouldActOnNetworkLoss, fun recoverInterruptedTransfers
+- android/app/src/main/java/dev/telun/android/RevocationLedger.kt (148): class RevocationLedger, interface LedgerState, fun state, fun pending, fun isPending, fun begin, fun complete, fun recover, fun isSupportedDeviceId, fun sameDevice
+- android/app/src/main/java/dev/telun/android/ScrollGestureAccumulator.kt (65): class ScrollGestureAccumulator, fun accumulate, fun drain, class ScrollGestureRequest
+- android/app/src/main/java/dev/telun/android/SendToMacActivity.kt (93): class SendToMacActivity, object SendToMac, fun target, fun dropTarget
+- android/app/src/main/java/dev/telun/android/TcpInputTransport.kt (207): class TcpInputTransport, class QueuedFrame, fun connectAsInitiator, fun acceptViaServerSocket, fun completeHandshake, fun writeLoop, fun readLoop, fun readFully, fun fail, fun teardown
+- android/app/src/main/java/dev/telun/android/TcpVideoTransport.kt (213): class TcpVideoTransport, class QueuedFrame, fun connectAsInitiator, fun acceptViaServerSocket, fun completeHandshake, fun startThreads, fun writeLoop, fun readLoop, fun readFully, fun fail, fun teardown
+- android/app/src/main/java/dev/telun/android/TlsAdapters.kt (188): object TlsPublicKey, fun validatedX963, class TlsPinDirectory, class TlsRevocationView, class TlsIdentitySigner constructor, fun notAuthorized, fun verifies
+- android/app/src/main/java/dev/telun/android/TlsConnectionRegistry.kt (634): interface TlsAuthenticatedChannel, fun send, fun setReceiver, fun onClosed, fun close, object DeviceIds, fun canonical, fun same, class CoreChannel, interface TlsSessionTerminating, fun abort, fun abortAll, enum class TlsEnd, enum class TlsFailureClass, class TlsAttemptEnd, interface TlsAttemptState, object Connecting, object Authenticating, object Authenticated, class Closed, class Rejected, interface TlsSessionSink, fun sessionRegistered, fun sessionEnded, fun attemptEnded
+- android/app/src/main/java/dev/telun/android/TlsControlTransport.kt (280): class TlsControlTransport, class Adopted, fun start, fun stop, fun dial, fun run, class PairingConnection, fun dialPairing, fun SSLSocket.closeQuietly, class TlsLineInput, fun offer, fun finish
+- android/app/src/main/java/dev/telun/android/TlsIdentityLifecycle.kt (285): interface IdentityRead, class Present, object Absent, class Invalid, class Unavailable, object IdentityReads, fun of, fun isTransient, fun classify, enum class TlsIdentityState, class TlsIdentitySnapshot, interface TlsIdentityAuthorization, class Active, object Rotating, object Unavailable, object RecoveryRequired, interface TlsRotationStore, fun markerState, fun markRotating, fun clearMarker, interface MarkerState, class PreferencesRotationStore, object IdentityProof, enum class Outcome, fun check
+- android/app/src/main/java/dev/telun/android/TrustTransactions.kt (54): class TrustTransactions, fun commitQrPin, interface QrPinEffects, fun recorded, fun endSessionsOf, fun resetDeviceState
+- android/app/src/main/java/dev/telun/android/VideoChannelManager.kt (273): class VideoChannelManager, fun offerVideo, fun offerInput, fun stopVideo, fun stopInput, fun receive, fun handleOffer, fun acceptIncoming, fun handleAccept, fun connectOutgoing, fun wireVideoTransport, fun wireInputTransport, fun sendVideoFrame, fun sendInputEvent, fun teardownVideo, fun teardownInput, fun reset
+- android/app/src/main/java/dev/telun/android/VideoFrameFraming.kt (87): object VideoFrameType, object InputFrameType, class FrameHeader, class ParsedFrame, object VideoFrameFraming, fun encodeFrame, fun parseFrameBody
+- android/app/src/main/java/dev/telun/android/VideoTransport.kt (43): class TransportCapabilities, class TransportMetrics, interface SendOutcome, object Sent, object QueuedBounded, class Failed, class EncodedVideoFrame, interface VideoTransport, fun send, fun close
+- android/app/src/test/java/dev/telun/android/AppStateProjectorTest.kt (229): tests
+- android/app/src/test/java/dev/telun/android/AttentionRevocationTest.kt (81): tests
+- android/app/src/test/java/dev/telun/android/AttentionTest.kt (187): tests
+- android/app/src/test/java/dev/telun/android/BleControlPlaneTest.kt (166): tests
+- android/app/src/test/java/dev/telun/android/BleLinkLimitsTest.kt (297): tests
+- android/app/src/test/java/dev/telun/android/BleTransportTest.kt (215): tests
+- android/app/src/test/java/dev/telun/android/TelunSettingsTest.kt (134): tests
+- android/app/src/test/java/dev/telun/android/CallRequestGateTest.kt (33): tests
+- android/app/src/test/java/dev/telun/android/CameraRingTest.kt (70): tests
+- android/app/src/test/java/dev/telun/android/ChannelLifecycleTest.kt (68): tests
+- android/app/src/test/java/dev/telun/android/ChannelSecurityTest.kt (82): tests
+- android/app/src/test/java/dev/telun/android/ConnectionLifecycleMatrixTest.kt (120): tests
+- android/app/src/test/java/dev/telun/android/ConnectionServiceStartTest.kt (19): tests
+- android/app/src/test/java/dev/telun/android/ConnectionStatusTextTest.kt (37): tests
+- android/app/src/test/java/dev/telun/android/DeviceApplicabilityTest.kt (228): tests
+- android/app/src/test/java/dev/telun/android/DeviceBandTest.kt (40): tests
+- android/app/src/test/java/dev/telun/android/DeviceListTest.kt (258): tests
+- android/app/src/test/java/dev/telun/android/DirectShareTargetsTest.kt (25): tests
+- android/app/src/test/java/dev/telun/android/DurableForgetTest.kt (384): tests
+- android/app/src/test/java/dev/telun/android/FeatureRouterTest.kt (102): tests
+- android/app/src/test/java/dev/telun/android/FileOutboxTest.kt (85): tests
+- android/app/src/test/java/dev/telun/android/FlakyPreferences.kt (34): tests
+- android/app/src/test/java/dev/telun/android/ForgetFlowTest.kt (259): tests
+- android/app/src/test/java/dev/telun/android/ForgetLedgerFailureTest.kt (54): tests
+- android/app/src/test/java/dev/telun/android/ForgetLockWiringTest.kt (37): tests
+- android/app/src/test/java/dev/telun/android/ForgetReliabilityTest.kt (52): tests
+- android/app/src/test/java/dev/telun/android/ForgottenThereTest.kt (49): tests
+- android/app/src/test/java/dev/telun/android/IdentityKeyTest.kt (58): tests
+- android/app/src/test/java/dev/telun/android/IdentityResetPlanTest.kt (197): tests
+- android/app/src/test/java/dev/telun/android/IdentitySigningTest.kt (90): tests
+- android/app/src/test/java/dev/telun/android/IdentityTrustTest.kt (27): tests
+- android/app/src/test/java/dev/telun/android/InkThemeTest.kt (28): tests
+- android/app/src/test/java/dev/telun/android/InputEventCodecGestureTest.kt (54): tests
+- android/app/src/test/java/dev/telun/android/InputEventCodecKeyModifierTest.kt (83): tests
+- android/app/src/test/java/dev/telun/android/InputEventCodecV2Test.kt (150): tests
+- android/app/src/test/java/dev/telun/android/KvmCoordinateMapperTest.kt (42): tests
+- android/app/src/test/java/dev/telun/android/KvmCursorOverlayTest.kt (50): tests
+- android/app/src/test/java/dev/telun/android/MainActivityManifestTest.kt (33): tests
+- android/app/src/test/java/dev/telun/android/ManifestPermissionsTest.kt (57): tests
+- android/app/src/test/java/dev/telun/android/MultiDeviceCoreTest.kt (552): tests
+- android/app/src/test/java/dev/telun/android/MultiDeviceRoutingTest.kt (329): tests
+- android/app/src/test/java/dev/telun/android/PairAgainListConcurrencyTest.kt (79): tests
+- android/app/src/test/java/dev/telun/android/PairTlsInitiatorTest.kt (167): tests
+- android/app/src/test/java/dev/telun/android/PairTlsTest.kt (91): tests
+- android/app/src/test/java/dev/telun/android/PeerDeliveryTest.kt (231): tests
+- android/app/src/test/java/dev/telun/android/PendingForgetsTest.kt (78): tests
+- android/app/src/test/java/dev/telun/android/ProtocolCryptoIntegrationTest.kt (88): tests
+- android/app/src/test/java/dev/telun/android/QrLogHygieneTest.kt (128): tests
+- android/app/src/test/java/dev/telun/android/QrPairingCorpusTest.kt (39): tests
+- android/app/src/test/java/dev/telun/android/QrPairingPhase2Test.kt (242): tests
+- android/app/src/test/java/dev/telun/android/QrPairingV1Test.kt (171): tests
+- android/app/src/test/java/dev/telun/android/QrPairingVectorReplayTest.kt (45): tests
+- android/app/src/test/java/dev/telun/android/QrPinTlsSessionTest.kt (101): tests
+- android/app/src/test/java/dev/telun/android/QuickActionsTest.kt (52): tests
+- android/app/src/test/java/dev/telun/android/RecentBatchesTest.kt (41): tests
+- android/app/src/test/java/dev/telun/android/ReliabilityTest.kt (114): tests
+- android/app/src/test/java/dev/telun/android/ReplacePinRollbackTest.kt (192): tests
+- android/app/src/test/java/dev/telun/android/ResumePendingForgetsRaceTest.kt (59): tests
+- android/app/src/test/java/dev/telun/android/ScrollGestureAccumulatorTest.kt (116): tests
+- android/app/src/test/java/dev/telun/android/SessionWriterIsolationTest.kt (119): tests
+- android/app/src/test/java/dev/telun/android/TcpInputTransportTest.kt (76): tests
+- android/app/src/test/java/dev/telun/android/TcpVideoTransportTest.kt (198): tests
+- android/app/src/test/java/dev/telun/android/TlsAdaptersTest.kt (232): tests
+- android/app/src/test/java/dev/telun/android/TlsAuthorizationBoundaryTest.kt (340): tests
+- android/app/src/test/java/dev/telun/android/TlsConnectionRegistryHardeningTest.kt (382): tests
+- android/app/src/test/java/dev/telun/android/TlsConnectionRegistryTest.kt (514): tests
+- android/app/src/test/java/dev/telun/android/TlsIdentityLifecycleTest.kt (309): tests
+- android/app/src/test/java/dev/telun/android/TlsLifecycleHardeningTest.kt (526): tests
+- android/app/src/test/java/dev/telun/android/TlsResidualHardeningTest.kt (723): tests
+- android/app/src/test/java/dev/telun/android/TlsTestSupport.kt (4): tests
+- android/app/src/test/java/dev/telun/android/TransferNotificationTextTest.kt (62): tests
+- android/app/src/test/java/dev/telun/android/TrustTestSupport.kt (15): tests
+- android/app/src/test/java/dev/telun/android/TrustTransactionsTest.kt (181): tests
+- android/app/src/test/java/dev/telun/android/VideoChannelManagerTest.kt (129): tests
+- android/app/src/test/java/dev/telun/android/VideoFrameFramingTest.kt (60): tests
 - android/build.gradle.kts (5):
 - android/settings.gradle.kts (40):
 - build.sh (3):
@@ -151,24 +151,24 @@ Format: path (lines): top-level types / functions. Use grep on this file, do not
 - ci/test_check_sarif.py (46): def report, class SecurityGateTests, def test_clean_report_and_low_severity_pass, def test_high_critical_and_quality_errors_block, def test_rule_index_and_result_level, def test_incomplete_or_failed_analysis_does_not_pass, def test_codeql_query_pack_extension_severity_is_enforced
 - context/android/BackgroundRunning.kt (37): object BackgroundRunning, fun isUnrestricted, fun request, fun askOnce
 - core/connection/tls-auth/android/build.gradle.kts (26):
-- core/connection/tls-auth/android/src/main/kotlin/dev/bridgey/core/tlsauth/Authenticator.kt (269): interface AuthOutcome, class Authenticated, class Failed, class ClosedSilently, class HandshakeHandle constructor, fun revocationChanged, interface SecureChannel, fun claim, interface ClaimedChannel, fun setReceiver, fun onClosed, fun send, fun close, fun SecureChannel.setReceiver, fun SecureChannel.onClosed, fun SecureChannel.send, fun SecureChannel.close, class ClaimedImpl, class AuthenticatedChannel, fun enqueue, fun pump, fun failDelivery, fun setReceiverInternal, fun onClosedInternal, fun noteStreamClosed
-- core/connection/tls-auth/android/src/main/kotlin/dev/bridgey/core/tlsauth/Failures.kt (77): enum class TransientReason, enum class PermanentReason, interface TlsAuthFailure, class Transient, class EndpointRefused, object KeyNeedsUserInteraction, class KeyFailed, class Permanent, interface ReconnectDecision, class Retry, object Stop, object TryOtherEndpoint, object WaitForKeyStateChange, fun interface JitterSource, interface ReconnectPlanner, fun next, fun authenticated, fun keyStateChanged, class DefaultReconnectPlanner, enum class KeyBlock, fun transient
-- core/connection/tls-auth/android/src/main/kotlin/dev/bridgey/core/tlsauth/Limiter.kt (103): class KnownSources, class SigningPermit constructor, fun settle, class SigningBudget, class Charge, fun reserve, fun release, fun markKnown, enum class AdmissionRefusal, class AdmissionTicket constructor, interface AdmissionDecision, class Admit, class Refuse, class ListenerAdmission, fun admit
-- core/connection/tls-auth/android/src/main/kotlin/dev/bridgey/core/tlsauth/Machines.kt (275): class TlsFacts, class TlsAuthEnvironment, fun connectionIdOf, class AuthenticatedPeer, enum class TimerKind, enum class LocalReason, interface MachineEvent, class TlsReady, class Bytes, class Signature, class Timer, object PeerClosed, class RevocationChanged, interface MachineAction, class Send, class RequestSignature, class StartTimer, class CloseSilently, class Close, class Authenticated, interface TlsAuthMachine, class AcceptorMachine, enum class State, fun fail, fun context
-- core/connection/tls-auth/android/src/main/kotlin/dev/bridgey/core/tlsauth/Ports.kt (81): fun interface MonotonicClock, interface TimerHandle, fun interface TimerPort, interface ByteStream, fun write, fun close, class PinnedPeer, interface PinLookup, class Pinned, object Absent, object Unavailable, enum class RevocationStatus, fun interface PinDirectory, fun pinnedPeer, fun lookup, fun interface RevocationView, fun isRevocationPending, fun status, enum class SignInteraction, enum class TemporaryKeyReason, enum class PermanentKeyReason, interface SignOutcome, class Signed, object UserInteractionRequired, class TemporarilyUnavailable
-- core/connection/tls-auth/android/src/main/kotlin/dev/bridgey/core/tlsauth/RemoteAddress.kt (29): class RemoteAddress constructor, class Endpoint, class SourceKey
-- core/connection/tls-auth/android/src/main/kotlin/dev/bridgey/core/tlsauth/TlsAuthLimits.kt (33): class TlsAuthLimits
-- core/connection/tls-auth/android/src/main/kotlin/dev/bridgey/core/tlsauth/Wire.kt (105): enum class Role, interface TlsAuthFrame, class Hello, class AuthAcceptor, class AuthDialer, object Ok, enum class FrameDecodeError, class FrameDecodeException, class DecodeResult, object TlsAuthCodec, fun put16, fun identifierIsValid, fun encode, fun decode, fun decodeHello, object TlsAuthContext, fun l, fun h, fun bytes, object P256Verifier, fun verify
-- core/connection/tls-auth/android/src/test/kotlin/dev/bridgey/core/tlsauth/AcceptorMachineTest.kt (216): tests
-- core/connection/tls-auth/android/src/test/kotlin/dev/bridgey/core/tlsauth/AuthenticatorTest.kt (362): tests
-- core/connection/tls-auth/android/src/test/kotlin/dev/bridgey/core/tlsauth/BoundaryTest.kt (51): tests
-- core/connection/tls-auth/android/src/test/kotlin/dev/bridgey/core/tlsauth/CodecTest.kt (72): tests
-- core/connection/tls-auth/android/src/test/kotlin/dev/bridgey/core/tlsauth/ContextVectorTest.kt (56): tests
-- core/connection/tls-auth/android/src/test/kotlin/dev/bridgey/core/tlsauth/DialerMachineTest.kt (182): tests
-- core/connection/tls-auth/android/src/test/kotlin/dev/bridgey/core/tlsauth/LimiterAuditTest.kt (105): tests
-- core/connection/tls-auth/android/src/test/kotlin/dev/bridgey/core/tlsauth/LimiterTest.kt (147): tests
-- core/connection/tls-auth/android/src/test/kotlin/dev/bridgey/core/tlsauth/PlannerTest.kt (120): tests
-- core/connection/tls-auth/android/src/test/kotlin/dev/bridgey/core/tlsauth/TestSupport.kt (160): tests
+- core/connection/tls-auth/android/src/main/kotlin/dev/telun/core/tlsauth/Authenticator.kt (269): interface AuthOutcome, class Authenticated, class Failed, class ClosedSilently, class HandshakeHandle constructor, fun revocationChanged, interface SecureChannel, fun claim, interface ClaimedChannel, fun setReceiver, fun onClosed, fun send, fun close, fun SecureChannel.setReceiver, fun SecureChannel.onClosed, fun SecureChannel.send, fun SecureChannel.close, class ClaimedImpl, class AuthenticatedChannel, fun enqueue, fun pump, fun failDelivery, fun setReceiverInternal, fun onClosedInternal, fun noteStreamClosed
+- core/connection/tls-auth/android/src/main/kotlin/dev/telun/core/tlsauth/Failures.kt (77): enum class TransientReason, enum class PermanentReason, interface TlsAuthFailure, class Transient, class EndpointRefused, object KeyNeedsUserInteraction, class KeyFailed, class Permanent, interface ReconnectDecision, class Retry, object Stop, object TryOtherEndpoint, object WaitForKeyStateChange, fun interface JitterSource, interface ReconnectPlanner, fun next, fun authenticated, fun keyStateChanged, class DefaultReconnectPlanner, enum class KeyBlock, fun transient
+- core/connection/tls-auth/android/src/main/kotlin/dev/telun/core/tlsauth/Limiter.kt (103): class KnownSources, class SigningPermit constructor, fun settle, class SigningBudget, class Charge, fun reserve, fun release, fun markKnown, enum class AdmissionRefusal, class AdmissionTicket constructor, interface AdmissionDecision, class Admit, class Refuse, class ListenerAdmission, fun admit
+- core/connection/tls-auth/android/src/main/kotlin/dev/telun/core/tlsauth/Machines.kt (275): class TlsFacts, class TlsAuthEnvironment, fun connectionIdOf, class AuthenticatedPeer, enum class TimerKind, enum class LocalReason, interface MachineEvent, class TlsReady, class Bytes, class Signature, class Timer, object PeerClosed, class RevocationChanged, interface MachineAction, class Send, class RequestSignature, class StartTimer, class CloseSilently, class Close, class Authenticated, interface TlsAuthMachine, class AcceptorMachine, enum class State, fun fail, fun context
+- core/connection/tls-auth/android/src/main/kotlin/dev/telun/core/tlsauth/Ports.kt (81): fun interface MonotonicClock, interface TimerHandle, fun interface TimerPort, interface ByteStream, fun write, fun close, class PinnedPeer, interface PinLookup, class Pinned, object Absent, object Unavailable, enum class RevocationStatus, fun interface PinDirectory, fun pinnedPeer, fun lookup, fun interface RevocationView, fun isRevocationPending, fun status, enum class SignInteraction, enum class TemporaryKeyReason, enum class PermanentKeyReason, interface SignOutcome, class Signed, object UserInteractionRequired, class TemporarilyUnavailable
+- core/connection/tls-auth/android/src/main/kotlin/dev/telun/core/tlsauth/RemoteAddress.kt (29): class RemoteAddress constructor, class Endpoint, class SourceKey
+- core/connection/tls-auth/android/src/main/kotlin/dev/telun/core/tlsauth/TlsAuthLimits.kt (33): class TlsAuthLimits
+- core/connection/tls-auth/android/src/main/kotlin/dev/telun/core/tlsauth/Wire.kt (105): enum class Role, interface TlsAuthFrame, class Hello, class AuthAcceptor, class AuthDialer, object Ok, enum class FrameDecodeError, class FrameDecodeException, class DecodeResult, object TlsAuthCodec, fun put16, fun identifierIsValid, fun encode, fun decode, fun decodeHello, object TlsAuthContext, fun l, fun h, fun bytes, object P256Verifier, fun verify
+- core/connection/tls-auth/android/src/test/kotlin/dev/telun/core/tlsauth/AcceptorMachineTest.kt (216): tests
+- core/connection/tls-auth/android/src/test/kotlin/dev/telun/core/tlsauth/AuthenticatorTest.kt (362): tests
+- core/connection/tls-auth/android/src/test/kotlin/dev/telun/core/tlsauth/BoundaryTest.kt (51): tests
+- core/connection/tls-auth/android/src/test/kotlin/dev/telun/core/tlsauth/CodecTest.kt (72): tests
+- core/connection/tls-auth/android/src/test/kotlin/dev/telun/core/tlsauth/ContextVectorTest.kt (56): tests
+- core/connection/tls-auth/android/src/test/kotlin/dev/telun/core/tlsauth/DialerMachineTest.kt (182): tests
+- core/connection/tls-auth/android/src/test/kotlin/dev/telun/core/tlsauth/LimiterAuditTest.kt (105): tests
+- core/connection/tls-auth/android/src/test/kotlin/dev/telun/core/tlsauth/LimiterTest.kt (147): tests
+- core/connection/tls-auth/android/src/test/kotlin/dev/telun/core/tlsauth/PlannerTest.kt (120): tests
+- core/connection/tls-auth/android/src/test/kotlin/dev/telun/core/tlsauth/TestSupport.kt (160): tests
 - core/connection/tls-auth/macos/Sources/TelunTlsAuth/Authenticator.swift (272): enum AuthOutcome, class HandshakeHandle, func revocationChanged, class SecureChannel, func claim, func enqueue, func pump, func setReceiver, func onClosed, func noteStreamClosed, func deliverClose, func send, func close, class ClaimedChannel, class ApplicationRouter, func register, class HandshakeSession, func start, func feed, func forward, func apply, func finish, class TlsAuthenticator, func authenticateAsAcceptor, func authenticateAsDialer
 - core/connection/tls-auth/macos/Sources/TelunTlsAuth/Failures.swift (90): enum TransientReason, enum PermanentReason, enum TlsAuthFailure, enum ReconnectDecision, protocol JitterSource, protocol ReconnectPlanner, func next, func authenticated, func keyStateChanged, class DefaultReconnectPlanner, enum KeyBlock, func isBlocked
 - core/connection/tls-auth/macos/Sources/TelunTlsAuth/Limiter.swift (135): class KnownSources, func markAuthenticated, func isKnown, class SigningPermit, func settle, class SigningBudget, struct Charge, func reserve, func release, enum AdmissionRefusal, class AdmissionTicket, enum AdmissionDecision, class ListenerAdmission, func admit
@@ -188,13 +188,13 @@ Format: path (lines): top-level types / functions. Use grep on this file, do not
 - core/connection/tls-auth/macos/Tests/TelunTlsAuthTests/PlannerTests.swift (142): tests
 - core/connection/tls-auth/macos/Tests/TelunTlsAuthTests/TestSupport.swift (144): tests
 - diagnostics/android/AttemptNetworkProbe.kt (152): fun classifyEndpoint, fun ipv4ToInt, fun ipv4InSubnet, fun localAddressFromConnectError, class NetworkFacts, fun normalizeAddressLiteral, fun routeForLocalAddress, fun endpointOnSubnet, fun sessionPseudonym, class AttemptNetwork, class AttemptRoute, class AndroidNetworkProbe, fun networks, fun defaultNetwork, fun snapshot, fun route, fun typeOf
-- diagnostics/android/BridgeyDiagnostics.kt (294): class DiagnosticEvent, fun toJson, class PeerLinkReport, class BridgeyDiagnostics, fun recordSuppressed, fun record, fun recordStart, fun report, fun persistentLogJson, fun eventsJson, fun peersJson, fun featureObject, fun safeValue
+- diagnostics/android/TelunDiagnostics.kt (294): class DiagnosticEvent, fun toJson, class PeerLinkReport, class TelunDiagnostics, fun recordSuppressed, fun record, fun recordStart, fun report, fun persistentLogJson, fun eventsJson, fun peersJson, fun featureObject, fun safeValue
 - diagnostics/android/DiagnosticLog.kt (204): class DiagnosticLogConfig, class JsonlRing, fun file, fun existingFiles, fun write, fun close, fun open, fun rotate, class DiagnosticLogRead, class DiagnosticLog, fun append, fun flush, fun read, fun status, fun submit, fun lastValidLine
 - diagnostics/android/LinkDiagnostics.kt (245): enum class LinkReason, fun classifyConnectFailure, fun classifyReadLoopEnd, enum class OutageResolution, class OutageSummary, fun toJson, interface OutageStore, fun all, fun save, fun remove, interface LinkEvent, class OutageStarted, class ConnectFailed, class Recovered, class LinkOutageTracker, class PeerLink, fun openOutage, fun disconnected, fun connectFailed, fun connected, fun forget, fun persist, class SharedPreferencesOutageStore
 - diagnostics/android/PeerReachability.kt (188): class BleLinkStatus, class BleStatus, enum class LinkLiveness, enum class FeatureFreshness, enum class AuthenticatedPath, class TcpReachability, class BleReachability, object Disabled, object Unavailable, object NoLink, class Authenticated, class PresenceReachability, class Discovered, object NotDiscovered, class PeerReachability, fun toJson, object PeerReachabilityBuilder, class Inputs, fun build
 - diagnostics/android/ReconnectDiagnostics.kt (246): fun reconnectSkipReason, class ReconnectDecisionLog, class PresenceChange, class PresenceTracker, class PresenceRecord, class Change, class Flapping, class PresenceDebouncer, class Pending, fun flush, class AttemptNoiseFilter, class Summary, class Decision, class PeerState
 - diagnostics/android/RetryShadow.kt (759): enum class RetryFailureClass, fun retryFailureClass, enum class RetryTrigger, class RetryPolicyConfig, fun burstFor, enum class ShadowMode, class ShadowPeerState, fun toJson, interface RetryInput, object SessionLost, class AttemptStarted, class AttemptFailed, object Active, class Event, object Restarted, enum class ShadowVerdict, enum class ShadowTransition, class RetryStep, object ShadowRetryPolicy, fun step, fun attempt, fun failed, fun event, fun probeInterval, fun routeShouldReplace
-- diagnostics/macos/BridgeyDiagnostics.swift (311): enum DiagnosticValue, func encode, struct BridgeyDiagnosticEvent, func line, class BridgeyDiagnostics, func record, func recordStart, func recordSuppressed, func recordStop, func snapshot, func report, func reportPayload, func persistentLogReader, func persistentLogJSON, func safeValue, func token
+- diagnostics/macos/TelunDiagnostics.swift (311): enum DiagnosticValue, func encode, struct TelunDiagnosticEvent, func line, class TelunDiagnostics, func record, func recordStart, func recordSuppressed, func recordStop, func snapshot, func report, func reportPayload, func persistentLogReader, func persistentLogJSON, func safeValue, func token
 - diagnostics/macos/DiagnosticLog.swift (273): struct DiagnosticLogConfig, class JsonlRing, func file, func existingFiles, func write, func close, func open, func rotate, struct DiagnosticLogRead, class DiagnosticLog, func append, func flush, func read, func status
 - diagnostics/macos/LinkDiagnostics.swift (287): enum LinkReason, func classifyConnectFailure, func nwErrorToken, func classifyTransportEnd, enum OutageResolution, struct OutageSummary, func json, protocol OutageStore, func all, func save, func remove, class UserDefaultsOutageStore, enum LinkEvent, class LinkOutageTracker, struct PeerLink, func openOutage, func disconnected, func connectFailed, func connected, func forget, func persist, struct PeerLinkReport
 - diagnostics/macos/PeerReachability.swift (220): enum LinkLiveness, struct TcpReachability, enum BleReachability, enum PresenceReachability, enum FeatureFreshness, enum AuthenticatedPath, struct PeerReachability, func json, struct BleLinkStatus, enum PeerReachabilityBuilder, struct Inputs
@@ -202,7 +202,7 @@ Format: path (lines): top-level types / functions. Use grep on this file, do not
 - diagnostics/macos/RetryShadow.swift (888): enum RetryFailureClass, func retryFailureClass, enum RetryTrigger, struct RetryPolicyConfig, func burst, enum ShadowMode, struct ShadowPeerState, func json, enum RetryInput, enum ShadowVerdict, enum ShadowTransition, struct RetryStep, enum ShadowRetryPolicy, func classifyEndpoint, func sessionPseudonym, struct AttemptRoute, func routeType, func attemptRoute, func routeShouldReplace, protocol ShadowStore, func all, func save, func remove, class DiagnosticWriteCounter, func count
 - diagnostics/tests/android/AttemptJournalTest.kt (289): tests
 - diagnostics/tests/android/AttemptNoiseFilterTest.kt (74): tests
-- diagnostics/tests/android/BridgeyDiagnosticsTest.kt (21): tests
+- diagnostics/tests/android/TelunDiagnosticsTest.kt (21): tests
 - diagnostics/tests/android/DiagnosticLogTest.kt (258): tests
 - diagnostics/tests/android/LinkDiagnosticsTest.kt (208): tests
 - diagnostics/tests/android/PeerReachabilityTest.kt (118): tests
@@ -211,7 +211,7 @@ Format: path (lines): top-level types / functions. Use grep on this file, do not
 - diagnostics/tests/android/RetryShadowTest.kt (252): tests
 - diagnostics/tests/macos/AttemptJournalTests.swift (226): tests
 - diagnostics/tests/macos/AttemptNoiseFilterTests.swift (74): tests
-- diagnostics/tests/macos/BridgeyDiagnosticsTests.swift (35): tests
+- diagnostics/tests/macos/TelunDiagnosticsTests.swift (35): tests
 - diagnostics/tests/macos/DiagnosticLogTests.swift (276): tests
 - diagnostics/tests/macos/LinkDiagnosticsTests.swift (216): tests
 - diagnostics/tests/macos/PeerReachabilityTests.swift (132): tests
@@ -307,7 +307,7 @@ Format: path (lines): top-level types / functions. Use grep on this file, do not
 - features/media/tests/macos/MediaContinuityBleTests.swift (192): tests
 - features/media/tests/macos/MediaRemoteCardLayoutTests.swift (55): tests
 - features/media/tests/macos/MediaRemoteControllerTests.swift (520): tests
-- features/notifications/android/BridgeyNotificationListenerService.kt (921): class BridgeyNotificationListenerService, fun eligibilityInput, fun isTelephonyCall, fun eligibleNotificationId, fun forward, fun markForwarded, fun refreshSurvivingCall, fun forgetSystemKey, fun sendRemovedIfForwarded, fun reconcile, fun logNotificationDiagnostics, fun dismissFromMacClearAll, fun dismissForwardedNotification, fun applyApplicationFilter, fun storeActions, fun removeActions, fun applicationIcon, fun backgroundStartOptions, fun performAction, fun applyAudioRouteWithSettleRetry, fun activeTelephonyCalls, fun refreshActiveCallNotifications, fun removeActiveForwardedCalls, class ForwardedNotificationAction, class StoredNotificationAction
+- features/notifications/android/TelunNotificationListenerService.kt (921): class TelunNotificationListenerService, fun eligibilityInput, fun isTelephonyCall, fun eligibleNotificationId, fun forward, fun markForwarded, fun refreshSurvivingCall, fun forgetSystemKey, fun sendRemovedIfForwarded, fun reconcile, fun logNotificationDiagnostics, fun dismissFromMacClearAll, fun dismissForwardedNotification, fun applyApplicationFilter, fun storeActions, fun removeActions, fun applicationIcon, fun backgroundStartOptions, fun performAction, fun applyAudioRouteWithSettleRetry, fun activeTelephonyCalls, fun refreshActiveCallNotifications, fun removeActiveForwardedCalls, class ForwardedNotificationAction, class StoredNotificationAction
 - features/notifications/android/NotificationBle.kt (92): fun bleNotificationPlaintext, fun size, fun prefix, fun notificationLinkCandidate, class NotificationLinkTokens, fun token, fun forget
 - features/notifications/android/NotificationRouting.kt (70): fun acceptsNotificationCommand, class NotificationTargetTracker, class Step, fun update, class MissedNotifications, fun posted, fun removed, fun take
 - features/notifications/macos/DismissIntentStore.swift (80): struct DismissIntentStore, func load, func save, struct StoredDismissIntents, struct Item, func encodeDismissIntents, func decodeDismissIntents
@@ -391,165 +391,165 @@ Format: path (lines): top-level types / functions. Use grep on this file, do not
 - macos/make-telun-icon.swift (80): func threadPath, func render
 - macos/package-release.sh (32):
 - macos/ShareExtension/ShareViewController.swift (49): class ShareViewController, func handOff
-- macos/Sources/BridgeyMac/AppState.swift (577): enum DeviceCommand, enum Metric, struct DeviceState, struct AppSummary, enum PairingFlow, enum NotificationPrompt, struct CardNotices, struct FileSendFailure, struct PairedDevice, struct StillPairedDevice, struct FinishedSend, struct TransferSummary, struct NotificationArrival, struct ClipboardArrival, struct AppState, func device, struct CoreSnapshot, enum AppStateProjector, class AppStateStore, func scheduleRefresh, func refresh, func panelVisible, protocol AppActions, func perform, func sendFiles
-- macos/Sources/BridgeyMac/AppStateSource.swift (93): extension PairingCoordinator, func appStateSnapshot, struct FeatureSurfaces
-- macos/Sources/BridgeyMac/BleCentral.swift (727): struct BleCentralContext, class BleCentral, class Link, func statusSnapshot, func sendMessage, func publishStatus, func record, func start, func stop, func closeDevice, func peersChanged, func testLinks, func systemWillSleep, func systemDidWake, func dropEverything, func startHeartbeat, func checkLinks, func recordStats, func writeDiagnostics, func startAttempt, func cleanupThenScan, func scan, func abortAttempt, func failAttempt, func remember
-- macos/Sources/BridgeyMac/BleControlPlane.swift (148): struct LinkCapabilities, func has, func of, func encodeLinkCapabilities, func decodeLinkCapabilities, func bluetoothOnlyNote, func linkOffered, func linkFeatureCapabilities, func wifiRequiredNotice, func bleClipboardPlaintext, func parseBleClipboard, struct RecentLinkMessageIDs
-- macos/Sources/BridgeyMac/BleLinkLifecycle.swift (331): class BleLinkAcquisition, enum State, func start, func stop, func bluetoothAvailable, func systemWillSleep, func systemDidWake, func attemptSucceeded, func attemptFailed, func linkLost, func peersChanged, func resume, func attemptIfNeeded, func scheduleRetry, func arm, func cancelPending, class BleLinkBook, enum ConnectDecision, enum Role, func beginAttempt, func adopt, func connectDecision, func promote, func isEstablished, func takeStale
-- macos/Sources/BridgeyMac/BleTransport.swift (243): enum BleWire, enum BleFrameError, struct BleFrameDecoder, class BleLinkCipher, func seal, func open, struct BleHandshakeError, struct BleIdentity, class BleInitiatorHandshake, func offer, func onAnswer, func bleVerifySignature
-- macos/Sources/BridgeyMac/BleWriteDiagnostics.swift (117): struct BleWriteStats, func snapshot, enum BleWriteDiagnosis
-- macos/Sources/BridgeyMac/BridgeyApp.swift (1455): struct BridgeyApp, struct BridgeyPanel, func showSelectedTelemetry, func footerRow, func legacyRoutingRow, func statusLine, func connectedCard, func cardNotice, func commandLook, func actionButton, func deviceDetailsView, func formattedByteCount, func stillPairedCard, func pairAgainCard, func statusCard, func identityRecoveryCard, func failureCard, func batterySymbol, class SettingsWindowController, func show, enum SettingsTab, class SettingsTabsController, struct SettingsView, func saveName, func folderRow
-- macos/Sources/BridgeyMac/BridgeyServices.swift (31): class BridgeyServices
-- macos/Sources/BridgeyMac/BridgeySettings.swift (470): enum BridgeyFeature, func featureEnabledByLegacyPeer, enum PhotoSyncDestination, func effectiveFeatureEnabled, func effectiveFeatureAvailable, class ReceiveDirectoryAccess, class BridgeySettings, func setDeviceName, func completeOnboarding, func setGlobal, func setMacToMacFilesEnabled, func setNotchIslandEnabled, func setRefuseSensitiveClipboard, func setFileDropCorner, func setSuggestWorkingFile, func setPhoneAppsEnabled, func setWebcamEnabled, func setWebcamLens, func setWebcamQuality, func setGroupReceivedFiles, func setAddReceivedToPhotos, func setNotchShowsMusic, func setNotchIslandOnAllDisplays, func setNotificationHistoryEnabled, func setForDevice
-- macos/Sources/BridgeyMac/ChannelLifecycle.swift (63): enum ChannelState, enum ChannelEvent, enum ChannelLifecycle
-- macos/Sources/BridgeyMac/ChannelSecurity.swift (172): struct ChannelSecurityContext, enum ChannelSecurity, enum BlockingConnectionIO
-- macos/Sources/BridgeyMac/ConnectionArbitration.swift (35): enum ConnectionArbitration, struct Side
-- macos/Sources/BridgeyMac/DeviceBand.swift (70): enum DeviceBand, extension DeviceCommand, func look
-- macos/Sources/BridgeyMac/DeviceCore.swift (627): struct LocalDevice, struct PeerEndpoint, struct PeerPresence, enum DevicePresence, enum TrustEvaluation, class DeviceRegistry, func revocationState, func pendingRevocations, func isRevocationPending, func retryTrustLoad, func recoverLostRevocations, func device, func identityKey, func evaluate, func remember, func recordConnection, func forget, func replacePin, func commitQrPin, func isRepairablePhone, func updatePresence, func endpoints, enum PeerSessionPhase, enum PeerConnectionState, enum PeerIdentifyResult
-- macos/Sources/BridgeyMac/DeviceList.swift (258): struct DeviceListItem, func attentionDetail, enum DeviceTarget, enum DeviceList, struct SelectedDeviceContext, class DeviceSelection, func reconcile, struct DeviceConnectionStatus, enum Tone, struct Line
-- macos/Sources/BridgeyMac/DeviceListView.swift (42): struct DeviceListSection, func row
-- macos/Sources/BridgeyMac/Discovery.swift (217): enum LegacyPreferences, struct DiscoveredPeer, enum DiscoveryTXTRecord, class BonjourDiscovery, func updateDeviceName, func start, func stop, func publish, func refresh, func accept, extension BonjourDiscovery, enum BridgeyLog
-- macos/Sources/BridgeyMac/FeatureApplicability.swift (141): struct FeatureDirection, enum FeatureApplicabilityResult, enum FeatureApplicability, enum Feature, enum End, struct Rule
-- macos/Sources/BridgeyMac/FileDrop.swift (299): enum FileDropTargets, enum DropCorner, func frame, class FileDragWatcher, func stopWatching, func mouseDown, func check, class CornerDropController, func update, class CornerDropPanel, class CornerDropView, func redraw, struct FileDragSource, func makeNSView, func updateNSView, class SourceView
-- macos/Sources/BridgeyMac/ForgottenThere.swift (59): struct ForgottenThere, func mayDial, struct PendingForgets, enum Finish
-- macos/Sources/BridgeyMac/GlobalHotKey.swift (45): class GlobalHotKey
-- macos/Sources/BridgeyMac/IdentityKey.swift (180): enum IdentityProtection, protocol TelunIdentityKey, func signature, func signatureNonInteractive, extension TelunIdentityKey, enum IdentityTemporaryReason, enum IdentityPermanentReason, enum IdentitySignOutcome, enum IdentitySigningError, enum IdentitySigning, enum IdentityKeyError, struct SoftwareIdentityKey, struct SecureEnclaveIdentityKey
-- macos/Sources/BridgeyMac/InkTheme.swift (188): enum Ink, struct Tone, enum Token, enum Radius, enum Spacing, enum InkStatus, struct InkStatusDot, struct InkPrimaryButtonStyle, func makeBody, struct InkChipButtonStyle, struct InkCard, func body, extension View, func inkCard, struct InkHairline
-- macos/Sources/BridgeyMac/InputTransport.swift (154): enum PointerAction, enum KeyAction, enum KeyModifier, enum GestureAction, enum PointerButton, enum InputEvent, enum InputEventCodec, protocol InputTransport, func send, func close
-- macos/Sources/BridgeyMac/KeychainRevocation.swift (172): enum KeychainReadResult, protocol KeychainItemAccess, func read, func write, struct SystemKeychainItem, enum RevocationState, protocol RevocationStoring, func begin, func complete, class KeychainRevocationStore, enum Evidence, func evidence, func recoverAfterLoss, func writeMarker, func store
-- macos/Sources/BridgeyMac/KvmGestureRecognizer.swift (209): enum KvmGestureThresholds, enum KvmGestureState, struct KvmTouchPoint, class KvmGestureRecognizer, func touchesChanged, func touchesEnded, func touchesCancelled, func resolveGesture
-- macos/Sources/BridgeyMac/KvmKeyMapping.swift (105): enum MacKeyCode, enum AndroidKeyCode, enum KvmKeyMapping
-- macos/Sources/BridgeyMac/KvmPointerCalibration.swift (63): enum KvmPointerCalibration, struct Offset
-- macos/Sources/BridgeyMac/Localization.swift (7): enum L10n
-- macos/Sources/BridgeyMac/MacTrustRegistry.swift (468): struct MacTrustedDevice, enum PinExpectation, enum PinWriteResult, enum ForgetOutcome, func message, enum TrustLock, class MacTrustRegistry, func trustGeneration, func noteTrustChange, enum Recovery, func recoverLostRevocations, func storedIDsForRecovery, func removeAllLegacyCopies, func retryLoad, func load, func identityKey, func device, func replacePin, func remember, func updateMetadata, func pendingRevocations, func revocationState, func isRevocationPending, func remove, func forget
-- macos/Sources/BridgeyMac/MainRunLoop.swift (21): enum MainRunLoop
-- macos/Sources/BridgeyMac/MenuBarPanelSurface.swift (46): struct MenuBarPanelSurface, struct FileTransfersSummaryButton
-- macos/Sources/BridgeyMac/NotchCall.swift (359): enum NotchCall, struct Caller, struct NotchCallTiming, class NotchCallModel, struct NotchCallView, func wing, func callButton, struct NotchCallButtonStyle, enum Role, func makeBody
-- macos/Sources/BridgeyMac/NotchCompact.swift (351): enum NotchEvent, enum NotchEvents, enum NotchCompactContent, class NotchCompactModel, struct NotchCompactView, func dropBody, func runLatch, class NotchPassthroughHostingView, struct NotchEqualiser
-- macos/Sources/BridgeyMac/NotchIsland.swift (1076): enum NotchLevels, class NotchQuickLook, func show, func attach, func closed, enum NotchModal, class NotchIslandController, func modalChanged, func rebuild, func mediaChanged, func fileDrag, func dropFiles, struct Built, func makePanel, func refreshAttention, func refreshUnread, func markStackSeen, func refreshCallCalendar, func stateChanged, func runCallDemo, func toggleShowcase, func runShowcaseRound, class NotchPanel, func setUnread, func setAttention
-- macos/Sources/BridgeyMac/NotchIslandModel.swift (233): struct NotchGeometry, func rest, enum NotchState, enum NotchTransient, struct NotchInputs, enum Call, enum Drag, struct NotchSpring, func isSettled, enum NotchOutline
-- macos/Sources/BridgeyMac/NotchOverview.swift (1292): class NotchOverviewModel, func quickLook, struct BatchScope, func dragURLs, func openBatch, func closeBatch, func toggle, func selectAll, func remove, func reconcile, func handleKey, func handleBatchKey, enum ReceivedFileActions, struct NotchOverviewView, func glyph, func tiles, func suggestionChips, func batchHeader, func callSection, func iconsVisible, func sectionAction, func clearHistory, func undoClear, func commitClear, struct NotchOverviewHeightKey
-- macos/Sources/BridgeyMac/NotchStack.swift (252): struct NotchStackSection, func visible, func shown, func row, func toggle, func detail, func send, func dismiss, func dismissAll, func announceQueued, func rowLabel, func header
-- macos/Sources/BridgeyMac/Pairing.swift (6338): enum PairingState, struct RemoteBatteryStatus, struct RemoteStorageStatus, struct RemoteMemoryStatus, enum RemoteCpuStatus, enum RemoteTemperatureStatus, struct FileTransferRow, struct TrustedDeviceInfo, struct BatteryPayload, struct TelemetryPayload, struct RemoteNotificationPayload, struct RemoteNotificationActionPayload, struct NotificationReferencePayload, struct NotificationActionCommandPayload, struct FileOfferPayload, struct FileCompletePayload, struct FindDevicePayload, struct PingPayload, struct RemoteScreenSharePayload, struct SwitchKeyboardPayload, struct FeatureStatePayload, func defaultRemoteFeatureState, class NotificationPresenter, func userNotificationCenter, class PairingCoordinator
-- macos/Sources/BridgeyMac/PairTls.swift (188): enum PairTls, struct Inputs, enum Role, struct SourceLimit, struct IdleChannels, enum Message
-- macos/Sources/BridgeyMac/PanelStyles.swift (151): enum PanelMetrics, struct PanelRowButtonStyle, func makeBody, struct PanelRowBody, struct PanelRoundAction, struct PanelSectionHeader, struct PanelSeparator, extension View, func panelInset, struct PanelMenuMaterial, func makeNSView, func updateNSView, struct PanelClearWindow, class ClearingView
-- macos/Sources/BridgeyMac/PeerDelivery.swift (157): enum DeliveryClass, enum DeliveryRoute, struct PeerTransportState, enum PeerDelivery
-- macos/Sources/BridgeyMac/ProtocolCrypto.swift (49): enum ProtocolCryptoError, func pairingMaterial, func confirmationProof, func verifyConfirmationProof
-- macos/Sources/BridgeyMac/QrPairingResponder.swift (464): enum QrPairingMode, struct QrPinnedDevice, struct QrPinWrite, enum QrPairingNames, class QrPairingResponder, enum Phase, struct Prompt, enum Outcome, enum Invalidation, struct Offer, func start, struct TlsEnded, func invalidate, func deviceForgotten, func reset, func trustDecision, func tick, struct TlsHandshake, enum TlsReply, func receiveTlsBind, func receiveTlsScanner, func acceptTls, func declineTls, func tlsPinWritten, func receiveTlsDone
-- macos/Sources/BridgeyMac/QrPairingV1.swift (76): enum QrPairingV1, struct Payload, enum ScanResult
-- macos/Sources/BridgeyMac/QrPairingWindow.swift (248): class QrPairingWindowController, func show, func windowWillClose, struct QrPairingCopy, struct QrPairingView, func primaryAction, func secondaryAction, func announce, struct QrCodeImage
-- macos/Sources/BridgeyMac/QuickActions.swift (254): struct QuickRequestSequence, func validatedWebLink, struct BookHandoff, func validatedBookHandoff, func text, class QuickActions, func sendClipboardLink, func receive, func book, func openLink, func dismiss, func continueInBooks, func findInBooks, func finishFind, func openInGooglePlayBooks, func report, func deviceEnded, func policyChanged
-- macos/Sources/BridgeyMac/QuickActionsView.swift (84): struct QuickActionsPanel, struct MediaSettingsView
-- macos/Sources/BridgeyMac/Reliability.swift (118): func reconnectDelay, func heartbeatExpired, class PeerDialsFallback, func arm, func isPending, func shouldRefreshEndpoint, func transportStateToken, func localNetworkPermissionDenied, func decodeProtocolMessage, func recoverInterruptedTransfers
-- macos/Sources/BridgeyMac/ScreenShareWindow.swift (746): class CaptureViewBox, class ScreenShareWindowController, func show, enum ArrowKeyCode, func installFullScreenKeyMonitorIfNeeded, func handleCommandArrowShortcut, func forwardKeyboardEvent, func handleStandaloneModifierChange, func windowWillClose, struct ScreenShareView, struct DisplayLayerView, func makeNSView, func updateNSView, class KvmMouseCaptureView, func setUpGestureRecognition, func synthesizeArrowKeyScroll, func report, func forwardTouches
-- macos/Sources/BridgeyMac/ShortcutSettings.swift (73): enum ShortcutAction, class ShortcutSettings, func setKey, func setShift, func register, struct ShortcutSettingsView
-- macos/Sources/BridgeyMac/TCPInputTransport.swift (216): class TCPInputTransport, struct QueuedFrame, func connectAsInitiator, func acceptViaListener, func waitUntilReady, func completeHandshake, func send, func writeLoop, func readLoop, func fail, func close, func teardown
-- macos/Sources/BridgeyMac/TCPVideoTransport.swift (223): class TCPVideoTransport, struct QueuedFrame, func connectAsInitiator, func acceptViaListener, func waitUntilReady, func completeHandshake, func startThreads, func send, func writeLoop, func readLoop, func fail, func close, func teardown, enum TransportError
-- macos/Sources/BridgeyMac/TelunMark.swift (52): enum TelunMark, enum Mode
-- macos/Sources/BridgeyMac/TlsAdapters.swift (148): enum TlsPublicKey, struct TlsPinDirectory, func lookup, func pinnedPeer, struct TlsRevocationView, func status, func isRevocationPending, struct TlsIdentitySigner, func sign, func notAuthorized
-- macos/Sources/BridgeyMac/TlsConnectionRegistry.swift (571): protocol TlsAuthenticatedChannel, func send, func setReceiver, func onClosed, func close, extension ClaimedChannel, protocol TlsSessionTerminating, func abort, func abortAll, enum DeviceIds, struct TlsAttemptID, enum TlsEnd, enum TlsFailureClass, struct TlsAttemptEnd, enum TlsAttemptState, protocol TlsSessionSink, func sessionRegistered, func sessionEnded, func attemptEnded, extension TlsSessionSink, class TlsOperation, func runGuarded, class TlsSession, func closeChannel, class TlsConnectionRegistry
-- macos/Sources/BridgeyMac/TlsControlTransport.swift (328): class TlsControlTransport, struct Adopted, func start, func stop, func dial, func accept, func run, func handOverPairing, func authEnvironment, func currentLeaf, func registered, func ended, func attemptEnded, class SinkAdapter, class PairTlsChannel, func send, func close, func read, func finish
-- macos/Sources/BridgeyMac/TlsIdentityLifecycle.swift (281): enum MainThreadConfinement, class Call, enum IdentityRead, extension MacIdentity, func tlsIdentityRead, enum TlsIdentityState, struct TlsIdentitySnapshot, enum TlsIdentityAuthorization, enum TlsRotationMarkerState, protocol TlsRotationStore, func markerState, func markRotating, func clearMarker, class KeychainRotationStore, struct Stored, func write, enum IdentityProof, enum Outcome, class TlsIdentityLifecycle, enum Result, struct Cell, func resolve, func snapshot, func authorization, func liveKeyIfActive
-- macos/Sources/BridgeyMac/TrustLifecycle.swift (395): struct TrustWarning, enum Kind, extension TrustWarning, struct TrustWarnings, func contains, class TrustLifecycle, struct Effects, enum ResetResult, func forget, func recoverLostRevocations, func resetIdentity, enum Verification, func verifyAllRemoved, func recordPairAgain, func pairedAgain, func clearPairAgain, func recoverTrustIfLocked, func deriveWarningsFromLedger, func dismissWarning, func reconcileWarnings
-- macos/Sources/BridgeyMac/TrustRecovery.swift (41): enum ResetIdentityGate, enum TrustRetry, extension DeviceRegistry, func recoverTrustIfLocked
-- macos/Sources/BridgeyMac/TrustWarningViews.swift (64): struct TrustWarningCard, struct TrustWarningList, struct NotchTrustWarnings
-- macos/Sources/BridgeyMac/VideoChannelController.swift (282): class VideoChannelController, func offerVideo, func offerInput, func stopVideo, func stopInput, func receive, func handleOffer, func acceptIncoming, func handleAccept, func connectOutgoing, func wireVideoTransport, func wireInputTransport, func sendVideoFrame, func sendInputEvent, func teardownVideo, func teardownInput, func reset
-- macos/Sources/BridgeyMac/VideoFrameFraming.swift (115): enum VideoFrameType, enum InputFrameType, struct FrameHeader, struct ParsedFrame, enum VideoFrameFraming, extension Data, func readBigEndianUInt32, func readBigEndianInt64
-- macos/Sources/BridgeyMac/VideoTransport.swift (44): struct TransportCapabilities, struct TransportMetrics, enum SendOutcome, struct EncodedVideoFrame, protocol VideoTransport, func send, func close
-- macos/Tests/BridgeyMacTests/AppStateProjectorTests.swift (258): tests
-- macos/Tests/BridgeyMacTests/BleControlPlaneTests.swift (163): tests
-- macos/Tests/BridgeyMacTests/BleLinkLifecycleTests.swift (260): tests
-- macos/Tests/BridgeyMacTests/BleServiceChangeTests.swift (37): tests
-- macos/Tests/BridgeyMacTests/BleTransportTests.swift (205): tests
-- macos/Tests/BridgeyMacTests/BleWriteDiagnosticsTests.swift (75): tests
-- macos/Tests/BridgeyMacTests/BridgeySettingsTests.swift (80): tests
-- macos/Tests/BridgeyMacTests/ChannelLifecycleTests.swift (59): tests
-- macos/Tests/BridgeyMacTests/ChannelSecurityTests.swift (78): tests
-- macos/Tests/BridgeyMacTests/DeviceApplicabilityTests.swift (196): tests
-- macos/Tests/BridgeyMacTests/DeviceBandTests.swift (56): tests
-- macos/Tests/BridgeyMacTests/DeviceListTests.swift (319): tests
-- macos/Tests/BridgeyMacTests/DiscoveryTXTRecordTests.swift (29): tests
-- macos/Tests/BridgeyMacTests/DurableForgetTests.swift (309): tests
-- macos/Tests/BridgeyMacTests/FileDropTests.swift (36): tests
-- macos/Tests/BridgeyMacTests/FolderSendTests.swift (40): tests
-- macos/Tests/BridgeyMacTests/ForgottenThereTests.swift (61): tests
-- macos/Tests/BridgeyMacTests/IdentityTrustTests.swift (53): tests
-- macos/Tests/BridgeyMacTests/InkThemeTests.swift (33): tests
-- macos/Tests/BridgeyMacTests/InputEventCodecKeyModifierTests.swift (81): tests
-- macos/Tests/BridgeyMacTests/InputEventCodecV2Tests.swift (156): tests
-- macos/Tests/BridgeyMacTests/KeychainRevocationTests.swift (160): tests
-- macos/Tests/BridgeyMacTests/KvmGestureRecognizerTests.swift (189): tests
-- macos/Tests/BridgeyMacTests/KvmKeyMappingTests.swift (102): tests
-- macos/Tests/BridgeyMacTests/KvmPointerCalibrationTests.swift (79): tests
-- macos/Tests/BridgeyMacTests/MacIdentityNonInteractiveTests.swift (164): tests
-- macos/Tests/BridgeyMacTests/MacIdentityTests.swift (360): tests
-- macos/Tests/BridgeyMacTests/MacTrustRegistryTests.swift (122): tests
-- macos/Tests/BridgeyMacTests/MainThreadConfinementTests.swift (130): tests
-- macos/Tests/BridgeyMacTests/MenuBarPanelLayoutTests.swift (50): tests
-- macos/Tests/BridgeyMacTests/MultiDeviceCoreTests.swift (550): tests
-- macos/Tests/BridgeyMacTests/MultiDeviceRoutingTests.swift (267): tests
-- macos/Tests/BridgeyMacTests/NotchCallTests.swift (112): tests
-- macos/Tests/BridgeyMacTests/NotchEventsTests.swift (143): tests
-- macos/Tests/BridgeyMacTests/NotchIslandModelTests.swift (126): tests
-- macos/Tests/BridgeyMacTests/NotchPreviewTests.swift (61): tests
-- macos/Tests/BridgeyMacTests/OpenedFileTests.swift (32): tests
-- macos/Tests/BridgeyMacTests/PairTlsResponderTests.swift (240): tests
-- macos/Tests/BridgeyMacTests/PairTlsTests.swift (124): tests
-- macos/Tests/BridgeyMacTests/PeerDeliveryTests.swift (205): tests
-- macos/Tests/BridgeyMacTests/PeerDialsFallbackTests.swift (115): tests
-- macos/Tests/BridgeyMacTests/PhotosImportTests.swift (18): tests
-- macos/Tests/BridgeyMacTests/ProtocolCryptoIntegrationTests.swift (80): tests
-- macos/Tests/BridgeyMacTests/QrLogHygieneTests.swift (126): tests
-- macos/Tests/BridgeyMacTests/QrPairingCopyTests.swift (78): tests
-- macos/Tests/BridgeyMacTests/QrPairingCorpusTests.swift (39): tests
-- macos/Tests/BridgeyMacTests/QrPairingResponderTests.swift (261): tests
-- macos/Tests/BridgeyMacTests/QrPairingV1Tests.swift (139): tests
-- macos/Tests/BridgeyMacTests/QrPairingVectorReplayTests.swift (52): tests
-- macos/Tests/BridgeyMacTests/QrPinTlsSessionTests.swift (89): tests
-- macos/Tests/BridgeyMacTests/QuickActionsTests.swift (235): tests
-- macos/Tests/BridgeyMacTests/ReliabilityTests.swift (48): tests
-- macos/Tests/BridgeyMacTests/SuggestedFileTests.swift (97): tests
-- macos/Tests/BridgeyMacTests/TCPInputTransportTests.swift (68): tests
-- macos/Tests/BridgeyMacTests/TCPVideoTransportTests.swift (190): tests
-- macos/Tests/BridgeyMacTests/TlsAdaptersTests.swift (263): tests
-- macos/Tests/BridgeyMacTests/TlsAuthorizationBoundaryTests.swift (247): tests
-- macos/Tests/BridgeyMacTests/TlsConnectionRegistryHardeningTests.swift (260): tests
-- macos/Tests/BridgeyMacTests/TlsConnectionRegistryTests.swift (458): tests
-- macos/Tests/BridgeyMacTests/TlsIdentityLifecycleTests.swift (276): tests
-- macos/Tests/BridgeyMacTests/TlsLifecycleHardeningTests.swift (419): tests
-- macos/Tests/BridgeyMacTests/TlsResidualHardeningTests.swift (578): tests
-- macos/Tests/BridgeyMacTests/TlsTestSupport.swift (12): tests
-- macos/Tests/BridgeyMacTests/TrustLifecycleTests.swift (705): tests
-- macos/Tests/BridgeyMacTests/TrustReadFailureTests.swift (160): tests
-- macos/Tests/BridgeyMacTests/TrustRecoveryPurgeTests.swift (81): tests
-- macos/Tests/BridgeyMacTests/TrustRecoveryTests.swift (105): tests
-- macos/Tests/BridgeyMacTests/UnreadableTrustConsumersTests.swift (225): tests
-- macos/Tests/BridgeyMacTests/VideoChannelControllerTests.swift (128): tests
-- macos/Tests/BridgeyMacTests/VideoFrameFramingTests.swift (53): tests
+- macos/Sources/TelunMac/AppState.swift (577): enum DeviceCommand, enum Metric, struct DeviceState, struct AppSummary, enum PairingFlow, enum NotificationPrompt, struct CardNotices, struct FileSendFailure, struct PairedDevice, struct StillPairedDevice, struct FinishedSend, struct TransferSummary, struct NotificationArrival, struct ClipboardArrival, struct AppState, func device, struct CoreSnapshot, enum AppStateProjector, class AppStateStore, func scheduleRefresh, func refresh, func panelVisible, protocol AppActions, func perform, func sendFiles
+- macos/Sources/TelunMac/AppStateSource.swift (93): extension PairingCoordinator, func appStateSnapshot, struct FeatureSurfaces
+- macos/Sources/TelunMac/BleCentral.swift (727): struct BleCentralContext, class BleCentral, class Link, func statusSnapshot, func sendMessage, func publishStatus, func record, func start, func stop, func closeDevice, func peersChanged, func testLinks, func systemWillSleep, func systemDidWake, func dropEverything, func startHeartbeat, func checkLinks, func recordStats, func writeDiagnostics, func startAttempt, func cleanupThenScan, func scan, func abortAttempt, func failAttempt, func remember
+- macos/Sources/TelunMac/BleControlPlane.swift (148): struct LinkCapabilities, func has, func of, func encodeLinkCapabilities, func decodeLinkCapabilities, func bluetoothOnlyNote, func linkOffered, func linkFeatureCapabilities, func wifiRequiredNotice, func bleClipboardPlaintext, func parseBleClipboard, struct RecentLinkMessageIDs
+- macos/Sources/TelunMac/BleLinkLifecycle.swift (331): class BleLinkAcquisition, enum State, func start, func stop, func bluetoothAvailable, func systemWillSleep, func systemDidWake, func attemptSucceeded, func attemptFailed, func linkLost, func peersChanged, func resume, func attemptIfNeeded, func scheduleRetry, func arm, func cancelPending, class BleLinkBook, enum ConnectDecision, enum Role, func beginAttempt, func adopt, func connectDecision, func promote, func isEstablished, func takeStale
+- macos/Sources/TelunMac/BleTransport.swift (243): enum BleWire, enum BleFrameError, struct BleFrameDecoder, class BleLinkCipher, func seal, func open, struct BleHandshakeError, struct BleIdentity, class BleInitiatorHandshake, func offer, func onAnswer, func bleVerifySignature
+- macos/Sources/TelunMac/BleWriteDiagnostics.swift (117): struct BleWriteStats, func snapshot, enum BleWriteDiagnosis
+- macos/Sources/TelunMac/TelunApp.swift (1455): struct TelunApp, struct TelunPanel, func showSelectedTelemetry, func footerRow, func legacyRoutingRow, func statusLine, func connectedCard, func cardNotice, func commandLook, func actionButton, func deviceDetailsView, func formattedByteCount, func stillPairedCard, func pairAgainCard, func statusCard, func identityRecoveryCard, func failureCard, func batterySymbol, class SettingsWindowController, func show, enum SettingsTab, class SettingsTabsController, struct SettingsView, func saveName, func folderRow
+- macos/Sources/TelunMac/TelunServices.swift (31): class TelunServices
+- macos/Sources/TelunMac/TelunSettings.swift (470): enum TelunFeature, func featureEnabledByLegacyPeer, enum PhotoSyncDestination, func effectiveFeatureEnabled, func effectiveFeatureAvailable, class ReceiveDirectoryAccess, class TelunSettings, func setDeviceName, func completeOnboarding, func setGlobal, func setMacToMacFilesEnabled, func setNotchIslandEnabled, func setRefuseSensitiveClipboard, func setFileDropCorner, func setSuggestWorkingFile, func setPhoneAppsEnabled, func setWebcamEnabled, func setWebcamLens, func setWebcamQuality, func setGroupReceivedFiles, func setAddReceivedToPhotos, func setNotchShowsMusic, func setNotchIslandOnAllDisplays, func setNotificationHistoryEnabled, func setForDevice
+- macos/Sources/TelunMac/ChannelLifecycle.swift (63): enum ChannelState, enum ChannelEvent, enum ChannelLifecycle
+- macos/Sources/TelunMac/ChannelSecurity.swift (172): struct ChannelSecurityContext, enum ChannelSecurity, enum BlockingConnectionIO
+- macos/Sources/TelunMac/ConnectionArbitration.swift (35): enum ConnectionArbitration, struct Side
+- macos/Sources/TelunMac/DeviceBand.swift (70): enum DeviceBand, extension DeviceCommand, func look
+- macos/Sources/TelunMac/DeviceCore.swift (627): struct LocalDevice, struct PeerEndpoint, struct PeerPresence, enum DevicePresence, enum TrustEvaluation, class DeviceRegistry, func revocationState, func pendingRevocations, func isRevocationPending, func retryTrustLoad, func recoverLostRevocations, func device, func identityKey, func evaluate, func remember, func recordConnection, func forget, func replacePin, func commitQrPin, func isRepairablePhone, func updatePresence, func endpoints, enum PeerSessionPhase, enum PeerConnectionState, enum PeerIdentifyResult
+- macos/Sources/TelunMac/DeviceList.swift (258): struct DeviceListItem, func attentionDetail, enum DeviceTarget, enum DeviceList, struct SelectedDeviceContext, class DeviceSelection, func reconcile, struct DeviceConnectionStatus, enum Tone, struct Line
+- macos/Sources/TelunMac/DeviceListView.swift (42): struct DeviceListSection, func row
+- macos/Sources/TelunMac/Discovery.swift (217): enum LegacyPreferences, struct DiscoveredPeer, enum DiscoveryTXTRecord, class BonjourDiscovery, func updateDeviceName, func start, func stop, func publish, func refresh, func accept, extension BonjourDiscovery, enum TelunLog
+- macos/Sources/TelunMac/FeatureApplicability.swift (141): struct FeatureDirection, enum FeatureApplicabilityResult, enum FeatureApplicability, enum Feature, enum End, struct Rule
+- macos/Sources/TelunMac/FileDrop.swift (299): enum FileDropTargets, enum DropCorner, func frame, class FileDragWatcher, func stopWatching, func mouseDown, func check, class CornerDropController, func update, class CornerDropPanel, class CornerDropView, func redraw, struct FileDragSource, func makeNSView, func updateNSView, class SourceView
+- macos/Sources/TelunMac/ForgottenThere.swift (59): struct ForgottenThere, func mayDial, struct PendingForgets, enum Finish
+- macos/Sources/TelunMac/GlobalHotKey.swift (45): class GlobalHotKey
+- macos/Sources/TelunMac/IdentityKey.swift (180): enum IdentityProtection, protocol TelunIdentityKey, func signature, func signatureNonInteractive, extension TelunIdentityKey, enum IdentityTemporaryReason, enum IdentityPermanentReason, enum IdentitySignOutcome, enum IdentitySigningError, enum IdentitySigning, enum IdentityKeyError, struct SoftwareIdentityKey, struct SecureEnclaveIdentityKey
+- macos/Sources/TelunMac/InkTheme.swift (188): enum Ink, struct Tone, enum Token, enum Radius, enum Spacing, enum InkStatus, struct InkStatusDot, struct InkPrimaryButtonStyle, func makeBody, struct InkChipButtonStyle, struct InkCard, func body, extension View, func inkCard, struct InkHairline
+- macos/Sources/TelunMac/InputTransport.swift (154): enum PointerAction, enum KeyAction, enum KeyModifier, enum GestureAction, enum PointerButton, enum InputEvent, enum InputEventCodec, protocol InputTransport, func send, func close
+- macos/Sources/TelunMac/KeychainRevocation.swift (172): enum KeychainReadResult, protocol KeychainItemAccess, func read, func write, struct SystemKeychainItem, enum RevocationState, protocol RevocationStoring, func begin, func complete, class KeychainRevocationStore, enum Evidence, func evidence, func recoverAfterLoss, func writeMarker, func store
+- macos/Sources/TelunMac/KvmGestureRecognizer.swift (209): enum KvmGestureThresholds, enum KvmGestureState, struct KvmTouchPoint, class KvmGestureRecognizer, func touchesChanged, func touchesEnded, func touchesCancelled, func resolveGesture
+- macos/Sources/TelunMac/KvmKeyMapping.swift (105): enum MacKeyCode, enum AndroidKeyCode, enum KvmKeyMapping
+- macos/Sources/TelunMac/KvmPointerCalibration.swift (63): enum KvmPointerCalibration, struct Offset
+- macos/Sources/TelunMac/Localization.swift (7): enum L10n
+- macos/Sources/TelunMac/MacTrustRegistry.swift (468): struct MacTrustedDevice, enum PinExpectation, enum PinWriteResult, enum ForgetOutcome, func message, enum TrustLock, class MacTrustRegistry, func trustGeneration, func noteTrustChange, enum Recovery, func recoverLostRevocations, func storedIDsForRecovery, func removeAllLegacyCopies, func retryLoad, func load, func identityKey, func device, func replacePin, func remember, func updateMetadata, func pendingRevocations, func revocationState, func isRevocationPending, func remove, func forget
+- macos/Sources/TelunMac/MainRunLoop.swift (21): enum MainRunLoop
+- macos/Sources/TelunMac/MenuBarPanelSurface.swift (46): struct MenuBarPanelSurface, struct FileTransfersSummaryButton
+- macos/Sources/TelunMac/NotchCall.swift (359): enum NotchCall, struct Caller, struct NotchCallTiming, class NotchCallModel, struct NotchCallView, func wing, func callButton, struct NotchCallButtonStyle, enum Role, func makeBody
+- macos/Sources/TelunMac/NotchCompact.swift (351): enum NotchEvent, enum NotchEvents, enum NotchCompactContent, class NotchCompactModel, struct NotchCompactView, func dropBody, func runLatch, class NotchPassthroughHostingView, struct NotchEqualiser
+- macos/Sources/TelunMac/NotchIsland.swift (1076): enum NotchLevels, class NotchQuickLook, func show, func attach, func closed, enum NotchModal, class NotchIslandController, func modalChanged, func rebuild, func mediaChanged, func fileDrag, func dropFiles, struct Built, func makePanel, func refreshAttention, func refreshUnread, func markStackSeen, func refreshCallCalendar, func stateChanged, func runCallDemo, func toggleShowcase, func runShowcaseRound, class NotchPanel, func setUnread, func setAttention
+- macos/Sources/TelunMac/NotchIslandModel.swift (233): struct NotchGeometry, func rest, enum NotchState, enum NotchTransient, struct NotchInputs, enum Call, enum Drag, struct NotchSpring, func isSettled, enum NotchOutline
+- macos/Sources/TelunMac/NotchOverview.swift (1292): class NotchOverviewModel, func quickLook, struct BatchScope, func dragURLs, func openBatch, func closeBatch, func toggle, func selectAll, func remove, func reconcile, func handleKey, func handleBatchKey, enum ReceivedFileActions, struct NotchOverviewView, func glyph, func tiles, func suggestionChips, func batchHeader, func callSection, func iconsVisible, func sectionAction, func clearHistory, func undoClear, func commitClear, struct NotchOverviewHeightKey
+- macos/Sources/TelunMac/NotchStack.swift (252): struct NotchStackSection, func visible, func shown, func row, func toggle, func detail, func send, func dismiss, func dismissAll, func announceQueued, func rowLabel, func header
+- macos/Sources/TelunMac/Pairing.swift (6338): enum PairingState, struct RemoteBatteryStatus, struct RemoteStorageStatus, struct RemoteMemoryStatus, enum RemoteCpuStatus, enum RemoteTemperatureStatus, struct FileTransferRow, struct TrustedDeviceInfo, struct BatteryPayload, struct TelemetryPayload, struct RemoteNotificationPayload, struct RemoteNotificationActionPayload, struct NotificationReferencePayload, struct NotificationActionCommandPayload, struct FileOfferPayload, struct FileCompletePayload, struct FindDevicePayload, struct PingPayload, struct RemoteScreenSharePayload, struct SwitchKeyboardPayload, struct FeatureStatePayload, func defaultRemoteFeatureState, class NotificationPresenter, func userNotificationCenter, class PairingCoordinator
+- macos/Sources/TelunMac/PairTls.swift (188): enum PairTls, struct Inputs, enum Role, struct SourceLimit, struct IdleChannels, enum Message
+- macos/Sources/TelunMac/PanelStyles.swift (151): enum PanelMetrics, struct PanelRowButtonStyle, func makeBody, struct PanelRowBody, struct PanelRoundAction, struct PanelSectionHeader, struct PanelSeparator, extension View, func panelInset, struct PanelMenuMaterial, func makeNSView, func updateNSView, struct PanelClearWindow, class ClearingView
+- macos/Sources/TelunMac/PeerDelivery.swift (157): enum DeliveryClass, enum DeliveryRoute, struct PeerTransportState, enum PeerDelivery
+- macos/Sources/TelunMac/ProtocolCrypto.swift (49): enum ProtocolCryptoError, func pairingMaterial, func confirmationProof, func verifyConfirmationProof
+- macos/Sources/TelunMac/QrPairingResponder.swift (464): enum QrPairingMode, struct QrPinnedDevice, struct QrPinWrite, enum QrPairingNames, class QrPairingResponder, enum Phase, struct Prompt, enum Outcome, enum Invalidation, struct Offer, func start, struct TlsEnded, func invalidate, func deviceForgotten, func reset, func trustDecision, func tick, struct TlsHandshake, enum TlsReply, func receiveTlsBind, func receiveTlsScanner, func acceptTls, func declineTls, func tlsPinWritten, func receiveTlsDone
+- macos/Sources/TelunMac/QrPairingV1.swift (76): enum QrPairingV1, struct Payload, enum ScanResult
+- macos/Sources/TelunMac/QrPairingWindow.swift (248): class QrPairingWindowController, func show, func windowWillClose, struct QrPairingCopy, struct QrPairingView, func primaryAction, func secondaryAction, func announce, struct QrCodeImage
+- macos/Sources/TelunMac/QuickActions.swift (254): struct QuickRequestSequence, func validatedWebLink, struct BookHandoff, func validatedBookHandoff, func text, class QuickActions, func sendClipboardLink, func receive, func book, func openLink, func dismiss, func continueInBooks, func findInBooks, func finishFind, func openInGooglePlayBooks, func report, func deviceEnded, func policyChanged
+- macos/Sources/TelunMac/QuickActionsView.swift (84): struct QuickActionsPanel, struct MediaSettingsView
+- macos/Sources/TelunMac/Reliability.swift (118): func reconnectDelay, func heartbeatExpired, class PeerDialsFallback, func arm, func isPending, func shouldRefreshEndpoint, func transportStateToken, func localNetworkPermissionDenied, func decodeProtocolMessage, func recoverInterruptedTransfers
+- macos/Sources/TelunMac/ScreenShareWindow.swift (746): class CaptureViewBox, class ScreenShareWindowController, func show, enum ArrowKeyCode, func installFullScreenKeyMonitorIfNeeded, func handleCommandArrowShortcut, func forwardKeyboardEvent, func handleStandaloneModifierChange, func windowWillClose, struct ScreenShareView, struct DisplayLayerView, func makeNSView, func updateNSView, class KvmMouseCaptureView, func setUpGestureRecognition, func synthesizeArrowKeyScroll, func report, func forwardTouches
+- macos/Sources/TelunMac/ShortcutSettings.swift (73): enum ShortcutAction, class ShortcutSettings, func setKey, func setShift, func register, struct ShortcutSettingsView
+- macos/Sources/TelunMac/TCPInputTransport.swift (216): class TCPInputTransport, struct QueuedFrame, func connectAsInitiator, func acceptViaListener, func waitUntilReady, func completeHandshake, func send, func writeLoop, func readLoop, func fail, func close, func teardown
+- macos/Sources/TelunMac/TCPVideoTransport.swift (223): class TCPVideoTransport, struct QueuedFrame, func connectAsInitiator, func acceptViaListener, func waitUntilReady, func completeHandshake, func startThreads, func send, func writeLoop, func readLoop, func fail, func close, func teardown, enum TransportError
+- macos/Sources/TelunMac/TelunMark.swift (52): enum TelunMark, enum Mode
+- macos/Sources/TelunMac/TlsAdapters.swift (148): enum TlsPublicKey, struct TlsPinDirectory, func lookup, func pinnedPeer, struct TlsRevocationView, func status, func isRevocationPending, struct TlsIdentitySigner, func sign, func notAuthorized
+- macos/Sources/TelunMac/TlsConnectionRegistry.swift (571): protocol TlsAuthenticatedChannel, func send, func setReceiver, func onClosed, func close, extension ClaimedChannel, protocol TlsSessionTerminating, func abort, func abortAll, enum DeviceIds, struct TlsAttemptID, enum TlsEnd, enum TlsFailureClass, struct TlsAttemptEnd, enum TlsAttemptState, protocol TlsSessionSink, func sessionRegistered, func sessionEnded, func attemptEnded, extension TlsSessionSink, class TlsOperation, func runGuarded, class TlsSession, func closeChannel, class TlsConnectionRegistry
+- macos/Sources/TelunMac/TlsControlTransport.swift (328): class TlsControlTransport, struct Adopted, func start, func stop, func dial, func accept, func run, func handOverPairing, func authEnvironment, func currentLeaf, func registered, func ended, func attemptEnded, class SinkAdapter, class PairTlsChannel, func send, func close, func read, func finish
+- macos/Sources/TelunMac/TlsIdentityLifecycle.swift (281): enum MainThreadConfinement, class Call, enum IdentityRead, extension MacIdentity, func tlsIdentityRead, enum TlsIdentityState, struct TlsIdentitySnapshot, enum TlsIdentityAuthorization, enum TlsRotationMarkerState, protocol TlsRotationStore, func markerState, func markRotating, func clearMarker, class KeychainRotationStore, struct Stored, func write, enum IdentityProof, enum Outcome, class TlsIdentityLifecycle, enum Result, struct Cell, func resolve, func snapshot, func authorization, func liveKeyIfActive
+- macos/Sources/TelunMac/TrustLifecycle.swift (395): struct TrustWarning, enum Kind, extension TrustWarning, struct TrustWarnings, func contains, class TrustLifecycle, struct Effects, enum ResetResult, func forget, func recoverLostRevocations, func resetIdentity, enum Verification, func verifyAllRemoved, func recordPairAgain, func pairedAgain, func clearPairAgain, func recoverTrustIfLocked, func deriveWarningsFromLedger, func dismissWarning, func reconcileWarnings
+- macos/Sources/TelunMac/TrustRecovery.swift (41): enum ResetIdentityGate, enum TrustRetry, extension DeviceRegistry, func recoverTrustIfLocked
+- macos/Sources/TelunMac/TrustWarningViews.swift (64): struct TrustWarningCard, struct TrustWarningList, struct NotchTrustWarnings
+- macos/Sources/TelunMac/VideoChannelController.swift (282): class VideoChannelController, func offerVideo, func offerInput, func stopVideo, func stopInput, func receive, func handleOffer, func acceptIncoming, func handleAccept, func connectOutgoing, func wireVideoTransport, func wireInputTransport, func sendVideoFrame, func sendInputEvent, func teardownVideo, func teardownInput, func reset
+- macos/Sources/TelunMac/VideoFrameFraming.swift (115): enum VideoFrameType, enum InputFrameType, struct FrameHeader, struct ParsedFrame, enum VideoFrameFraming, extension Data, func readBigEndianUInt32, func readBigEndianInt64
+- macos/Sources/TelunMac/VideoTransport.swift (44): struct TransportCapabilities, struct TransportMetrics, enum SendOutcome, struct EncodedVideoFrame, protocol VideoTransport, func send, func close
+- macos/Tests/TelunMacTests/AppStateProjectorTests.swift (258): tests
+- macos/Tests/TelunMacTests/BleControlPlaneTests.swift (163): tests
+- macos/Tests/TelunMacTests/BleLinkLifecycleTests.swift (260): tests
+- macos/Tests/TelunMacTests/BleServiceChangeTests.swift (37): tests
+- macos/Tests/TelunMacTests/BleTransportTests.swift (205): tests
+- macos/Tests/TelunMacTests/BleWriteDiagnosticsTests.swift (75): tests
+- macos/Tests/TelunMacTests/TelunSettingsTests.swift (80): tests
+- macos/Tests/TelunMacTests/ChannelLifecycleTests.swift (59): tests
+- macos/Tests/TelunMacTests/ChannelSecurityTests.swift (78): tests
+- macos/Tests/TelunMacTests/DeviceApplicabilityTests.swift (196): tests
+- macos/Tests/TelunMacTests/DeviceBandTests.swift (56): tests
+- macos/Tests/TelunMacTests/DeviceListTests.swift (319): tests
+- macos/Tests/TelunMacTests/DiscoveryTXTRecordTests.swift (29): tests
+- macos/Tests/TelunMacTests/DurableForgetTests.swift (309): tests
+- macos/Tests/TelunMacTests/FileDropTests.swift (36): tests
+- macos/Tests/TelunMacTests/FolderSendTests.swift (40): tests
+- macos/Tests/TelunMacTests/ForgottenThereTests.swift (61): tests
+- macos/Tests/TelunMacTests/IdentityTrustTests.swift (53): tests
+- macos/Tests/TelunMacTests/InkThemeTests.swift (33): tests
+- macos/Tests/TelunMacTests/InputEventCodecKeyModifierTests.swift (81): tests
+- macos/Tests/TelunMacTests/InputEventCodecV2Tests.swift (156): tests
+- macos/Tests/TelunMacTests/KeychainRevocationTests.swift (160): tests
+- macos/Tests/TelunMacTests/KvmGestureRecognizerTests.swift (189): tests
+- macos/Tests/TelunMacTests/KvmKeyMappingTests.swift (102): tests
+- macos/Tests/TelunMacTests/KvmPointerCalibrationTests.swift (79): tests
+- macos/Tests/TelunMacTests/MacIdentityNonInteractiveTests.swift (164): tests
+- macos/Tests/TelunMacTests/MacIdentityTests.swift (360): tests
+- macos/Tests/TelunMacTests/MacTrustRegistryTests.swift (122): tests
+- macos/Tests/TelunMacTests/MainThreadConfinementTests.swift (130): tests
+- macos/Tests/TelunMacTests/MenuBarPanelLayoutTests.swift (50): tests
+- macos/Tests/TelunMacTests/MultiDeviceCoreTests.swift (550): tests
+- macos/Tests/TelunMacTests/MultiDeviceRoutingTests.swift (267): tests
+- macos/Tests/TelunMacTests/NotchCallTests.swift (112): tests
+- macos/Tests/TelunMacTests/NotchEventsTests.swift (143): tests
+- macos/Tests/TelunMacTests/NotchIslandModelTests.swift (126): tests
+- macos/Tests/TelunMacTests/NotchPreviewTests.swift (61): tests
+- macos/Tests/TelunMacTests/OpenedFileTests.swift (32): tests
+- macos/Tests/TelunMacTests/PairTlsResponderTests.swift (240): tests
+- macos/Tests/TelunMacTests/PairTlsTests.swift (124): tests
+- macos/Tests/TelunMacTests/PeerDeliveryTests.swift (205): tests
+- macos/Tests/TelunMacTests/PeerDialsFallbackTests.swift (115): tests
+- macos/Tests/TelunMacTests/PhotosImportTests.swift (18): tests
+- macos/Tests/TelunMacTests/ProtocolCryptoIntegrationTests.swift (80): tests
+- macos/Tests/TelunMacTests/QrLogHygieneTests.swift (126): tests
+- macos/Tests/TelunMacTests/QrPairingCopyTests.swift (78): tests
+- macos/Tests/TelunMacTests/QrPairingCorpusTests.swift (39): tests
+- macos/Tests/TelunMacTests/QrPairingResponderTests.swift (261): tests
+- macos/Tests/TelunMacTests/QrPairingV1Tests.swift (139): tests
+- macos/Tests/TelunMacTests/QrPairingVectorReplayTests.swift (52): tests
+- macos/Tests/TelunMacTests/QrPinTlsSessionTests.swift (89): tests
+- macos/Tests/TelunMacTests/QuickActionsTests.swift (235): tests
+- macos/Tests/TelunMacTests/ReliabilityTests.swift (48): tests
+- macos/Tests/TelunMacTests/SuggestedFileTests.swift (97): tests
+- macos/Tests/TelunMacTests/TCPInputTransportTests.swift (68): tests
+- macos/Tests/TelunMacTests/TCPVideoTransportTests.swift (190): tests
+- macos/Tests/TelunMacTests/TlsAdaptersTests.swift (263): tests
+- macos/Tests/TelunMacTests/TlsAuthorizationBoundaryTests.swift (247): tests
+- macos/Tests/TelunMacTests/TlsConnectionRegistryHardeningTests.swift (260): tests
+- macos/Tests/TelunMacTests/TlsConnectionRegistryTests.swift (458): tests
+- macos/Tests/TelunMacTests/TlsIdentityLifecycleTests.swift (276): tests
+- macos/Tests/TelunMacTests/TlsLifecycleHardeningTests.swift (419): tests
+- macos/Tests/TelunMacTests/TlsResidualHardeningTests.swift (578): tests
+- macos/Tests/TelunMacTests/TlsTestSupport.swift (12): tests
+- macos/Tests/TelunMacTests/TrustLifecycleTests.swift (705): tests
+- macos/Tests/TelunMacTests/TrustReadFailureTests.swift (160): tests
+- macos/Tests/TelunMacTests/TrustRecoveryPurgeTests.swift (81): tests
+- macos/Tests/TelunMacTests/TrustRecoveryTests.swift (105): tests
+- macos/Tests/TelunMacTests/UnreadableTrustConsumersTests.swift (225): tests
+- macos/Tests/TelunMacTests/VideoChannelControllerTests.swift (128): tests
+- macos/Tests/TelunMacTests/VideoFrameFramingTests.swift (53): tests
 - Package.swift (99): func children, func isDirectory, func featureDirectories, func everythingExcept
 - platform/android/discovery/build.gradle.kts (26):
-- platform/android/discovery/src/main/java/dev/bridgey/core/discovery/DiscoveredPeer.kt (56): class DiscoveredPeer, object DiscoveryTxtRecord, fun parse, fun decode, fun isUuid, interface DiscoveryService, fun start, fun stop, fun refresh
-- platform/android/discovery/src/main/java/dev/bridgey/core/discovery/NsdDiscoveryService.kt (412): class NsdDiscoveryService, fun newRegistrationListener, fun newDiscoveryListener, fun restartNsd, fun tearDownCurrentCycle, fun beginNsd, fun onCycleHealthy, fun onCycleFailed, fun updateDeviceName, fun resolve, fun pumpResolve, fun resolveTimedOut, fun resolveDone, fun resolveNow, fun accept, fun resolvedHost, fun emitPeers, class LocalDiscoveryIdentity, fun discoveryRetryDelayMillis
-- platform/android/discovery/src/main/java/dev/bridgey/core/discovery/ResolveQueue.kt (78): class ResolveQueue, interface End, fun offer, fun next, fun timedOut, fun finished, fun clear, fun attemptsFor
-- platform/android/discovery/src/test/java/dev/bridgey/core/discovery/DiscoveryRetryTest.kt (15): tests
-- platform/android/discovery/src/test/java/dev/bridgey/core/discovery/DiscoveryTxtRecordTest.kt (55): tests
-- platform/android/discovery/src/test/java/dev/bridgey/core/discovery/PreferredHostTest.kt (22): tests
-- platform/android/discovery/src/test/java/dev/bridgey/core/discovery/ResolveQueueTest.kt (92): tests
+- platform/android/discovery/src/main/java/dev/telun/core/discovery/DiscoveredPeer.kt (56): class DiscoveredPeer, object DiscoveryTxtRecord, fun parse, fun decode, fun isUuid, interface DiscoveryService, fun start, fun stop, fun refresh
+- platform/android/discovery/src/main/java/dev/telun/core/discovery/NsdDiscoveryService.kt (412): class NsdDiscoveryService, fun newRegistrationListener, fun newDiscoveryListener, fun restartNsd, fun tearDownCurrentCycle, fun beginNsd, fun onCycleHealthy, fun onCycleFailed, fun updateDeviceName, fun resolve, fun pumpResolve, fun resolveTimedOut, fun resolveDone, fun resolveNow, fun accept, fun resolvedHost, fun emitPeers, class LocalDiscoveryIdentity, fun discoveryRetryDelayMillis
+- platform/android/discovery/src/main/java/dev/telun/core/discovery/ResolveQueue.kt (78): class ResolveQueue, interface End, fun offer, fun next, fun timedOut, fun finished, fun clear, fun attemptsFor
+- platform/android/discovery/src/test/java/dev/telun/core/discovery/DiscoveryRetryTest.kt (15): tests
+- platform/android/discovery/src/test/java/dev/telun/core/discovery/DiscoveryTxtRecordTest.kt (55): tests
+- platform/android/discovery/src/test/java/dev/telun/core/discovery/PreferredHostTest.kt (22): tests
+- platform/android/discovery/src/test/java/dev/telun/core/discovery/ResolveQueueTest.kt (92): tests
 - platform/android/tls-transport/build.gradle.kts (46):
-- platform/android/tls-transport/src/androidTest/kotlin/dev/bridgey/core/tlstransport/DeviceIdentityTest.kt (85): tests
-- platform/android/tls-transport/src/androidTest/kotlin/dev/bridgey/core/tlstransport/DeviceTlsTest.kt (129): tests
-- platform/android/tls-transport/src/main/kotlin/dev/bridgey/core/tlstransport/Der.kt (33): object Der, fun tlv, fun sequence, fun set, fun integer, fun oid, fun utf8String, fun bitString, fun contextExplicit, fun time
-- platform/android/tls-transport/src/main/kotlin/dev/bridgey/core/tlstransport/Platform.kt (18): class SystemMonotonicClock, class ExecutorTimerPort
-- platform/android/tls-transport/src/main/kotlin/dev/bridgey/core/tlstransport/PlatformTls.kt (25): interface PlatformTls, fun disableSessionTickets, fun exportKeyingMaterial, object AndroidPlatformTls
-- platform/android/tls-transport/src/main/kotlin/dev/bridgey/core/tlstransport/SslFacts.kt (46): interface SslFactsError, object NoSession, object NotTls13, object ExporterUnavailable, class PeerCertificateCount, object PeerKeyNotP256, object NoRemoteAddress, interface FactsResult, class Ok, class Failed, object SslFacts, fun extract
-- platform/android/tls-transport/src/main/kotlin/dev/bridgey/core/tlstransport/SslSocketByteStream.kt (53): class SslSocketByteStream, fun closeQuietly, fun readLoop, fun reportClosed
-- platform/android/tls-transport/src/main/kotlin/dev/bridgey/core/tlstransport/TlsContextFactory.kt (40): object AcceptAnyCertificate, object TlsContextFactory, fun create, fun configure
-- platform/android/tls-transport/src/main/kotlin/dev/bridgey/core/tlstransport/TlsLeafIdentity.kt (84): class TlsLeafIdentityError, object KeyGenerationFailed, object CertificateSigningFailed, object CertificateRejected, object KeyStoreFailed, class TlsLeafIdentity constructor, object TlsLeafIdentityFactory, class Dependencies, fun create, fun buildCertificate, fun pad32, fun x963
-- platform/android/tls-transport/src/test/kotlin/dev/bridgey/core/tlstransport/PlatformFloorTest.kt (32): tests
-- platform/android/tls-transport/src/test/kotlin/dev/bridgey/core/tlstransport/SslSocketByteStreamTest.kt (48): tests
-- platform/android/tls-transport/src/test/kotlin/dev/bridgey/core/tlstransport/TestSupport.kt (48): tests
-- platform/android/tls-transport/src/test/kotlin/dev/bridgey/core/tlstransport/TlsContextTest.kt (74): tests
-- platform/android/tls-transport/src/test/kotlin/dev/bridgey/core/tlstransport/TlsLeafIdentityTest.kt (115): tests
+- platform/android/tls-transport/src/androidTest/kotlin/dev/telun/core/tlstransport/DeviceIdentityTest.kt (85): tests
+- platform/android/tls-transport/src/androidTest/kotlin/dev/telun/core/tlstransport/DeviceTlsTest.kt (129): tests
+- platform/android/tls-transport/src/main/kotlin/dev/telun/core/tlstransport/Der.kt (33): object Der, fun tlv, fun sequence, fun set, fun integer, fun oid, fun utf8String, fun bitString, fun contextExplicit, fun time
+- platform/android/tls-transport/src/main/kotlin/dev/telun/core/tlstransport/Platform.kt (18): class SystemMonotonicClock, class ExecutorTimerPort
+- platform/android/tls-transport/src/main/kotlin/dev/telun/core/tlstransport/PlatformTls.kt (25): interface PlatformTls, fun disableSessionTickets, fun exportKeyingMaterial, object AndroidPlatformTls
+- platform/android/tls-transport/src/main/kotlin/dev/telun/core/tlstransport/SslFacts.kt (46): interface SslFactsError, object NoSession, object NotTls13, object ExporterUnavailable, class PeerCertificateCount, object PeerKeyNotP256, object NoRemoteAddress, interface FactsResult, class Ok, class Failed, object SslFacts, fun extract
+- platform/android/tls-transport/src/main/kotlin/dev/telun/core/tlstransport/SslSocketByteStream.kt (53): class SslSocketByteStream, fun closeQuietly, fun readLoop, fun reportClosed
+- platform/android/tls-transport/src/main/kotlin/dev/telun/core/tlstransport/TlsContextFactory.kt (40): object AcceptAnyCertificate, object TlsContextFactory, fun create, fun configure
+- platform/android/tls-transport/src/main/kotlin/dev/telun/core/tlstransport/TlsLeafIdentity.kt (84): class TlsLeafIdentityError, object KeyGenerationFailed, object CertificateSigningFailed, object CertificateRejected, object KeyStoreFailed, class TlsLeafIdentity constructor, object TlsLeafIdentityFactory, class Dependencies, fun create, fun buildCertificate, fun pad32, fun x963
+- platform/android/tls-transport/src/test/kotlin/dev/telun/core/tlstransport/PlatformFloorTest.kt (32): tests
+- platform/android/tls-transport/src/test/kotlin/dev/telun/core/tlstransport/SslSocketByteStreamTest.kt (48): tests
+- platform/android/tls-transport/src/test/kotlin/dev/telun/core/tlstransport/TestSupport.kt (48): tests
+- platform/android/tls-transport/src/test/kotlin/dev/telun/core/tlstransport/TlsContextTest.kt (74): tests
+- platform/android/tls-transport/src/test/kotlin/dev/telun/core/tlstransport/TlsLeafIdentityTest.kt (115): tests
 - platform/macos/tls-transport/Sources/TelunTlsTransport/DER.swift (34): enum DER
 - platform/macos/tls-transport/Sources/TelunTlsTransport/NetworkTlsFacts.swift (68): enum NetworkTlsFactsError, enum NetworkTlsFacts
 - platform/macos/tls-transport/Sources/TelunTlsTransport/NWByteStream.swift (52): class NWByteStream, func write, func close, func receiveLoop, func reportClosed
@@ -596,18 +596,18 @@ Format: path (lines): top-level types / functions. Use grep on this file, do not
 - .claude/agents/tech-writer.md (32): Manifest
 - .claude/agents/ux-designer.md (73): Required inputs (state which you received)
 - agent-knowledge/code-reviewer/ARCHITECTURE_CONFORMANCE.md (18): Architecture conformance rules
-- agent-knowledge/code-reviewer/BRIDGEY_DEFECT_CHECKLIST.md (22): Bridgey recurring defect checklist
+- agent-knowledge/code-reviewer/TELUN_DEFECT_CHECKLIST.md (22): Telun recurring defect checklist
 - agent-knowledge/code-reviewer/INDEX.md (36): code-reviewer — index
-- agent-knowledge/code-reviewer/KOTLIN_ANDROID.md (31): Kotlin / Android review notes (applied to Bridgey)
+- agent-knowledge/code-reviewer/KOTLIN_ANDROID.md (31): Kotlin / Android review notes (applied to Telun)
 - agent-knowledge/code-reviewer/README.md (26): code-reviewer knowledge base
 - agent-knowledge/code-reviewer/REVIEW_WORKFLOW.md (45): Review workflow
 - agent-knowledge/code-reviewer/SOURCE_REGISTER.md (16): code-reviewer source register
-- agent-knowledge/code-reviewer/SWIFT_MACOS.md (26): Swift / macOS review notes (applied to Bridgey)
+- agent-knowledge/code-reviewer/SWIFT_MACOS.md (26): Swift / macOS review notes (applied to Telun)
 - agent-knowledge/code-reviewer/TEST_GAPS.md (31): Test gaps: how to review test coverage
 - agent-knowledge/marketing-specialist/CASE_STUDIES.md (221): Case studies: launches relevant to Telun
 - agent-knowledge/marketing-specialist/PLAYBOOK.md (101): Telun launch playbook
 - agent-knowledge/product-manager/ACCEPTANCE_CRITERIA.md (29): Acceptance criteria
-- agent-knowledge/product-manager/DISCOVERY_AND_PRIORITIZATION.md (39): Discovery and prioritisation (adapted to Bridgey)
+- agent-knowledge/product-manager/DISCOVERY_AND_PRIORITIZATION.md (39): Discovery and prioritisation (adapted to Telun)
 - agent-knowledge/product-manager/INDEX.md (14): product-manager — index
 - agent-knowledge/product-manager/PRODUCT_STRATEGY.md (38): Product strategy
 - agent-knowledge/product-manager/README.md (22): product-manager knowledge base
@@ -624,48 +624,48 @@ Format: path (lines): top-level types / functions. Use grep on this file, do not
 - agent-knowledge/qa-engineer/SOURCE_REGISTER.md (12): qa-engineer source register
 - agent-knowledge/qa-engineer/TELUN_AREAS.md (23): Areas added since 2026-11-01 (Telun) and their rules
 - agent-knowledge/qa-engineer/TEST_ESTATE.md (36): Test estate (2026-11-01, counts updated 2026-11-23)
-- agent-knowledge/README.md (51): Bridgey agent knowledge
+- agent-knowledge/README.md (51): Telun agent knowledge
 - agent-knowledge/security-reviewer/INDEX.md (35): security-reviewer — index
 - agent-knowledge/security-reviewer/P1_LESSONS.md (26): Lessons from experiments (historical evidence)
 - agent-knowledge/security-reviewer/README.md (26): security-reviewer knowledge base
 - agent-knowledge/security-reviewer/REVIEW_METHOD.md (62): Security review method
 - agent-knowledge/security-reviewer/SEVERITY_AND_VERDICTS.md (30): Security severity anchors and verdicts
 - agent-knowledge/security-reviewer/SOURCE_REGISTER.md (13): security-reviewer source register (additions)
-- agent-knowledge/security-reviewer/THREAT_MODEL.md (47): Bridgey threat model
+- agent-knowledge/security-reviewer/THREAT_MODEL.md (47): Telun threat model
 - agent-knowledge/shared/AGENT_NETWORK.md (100): Agent network — shared rules
 - agent-knowledge/shared/ARCHITECTURE_FACTS.md (78): Architecture facts
 - agent-knowledge/shared/GLOSSARY.md (28): Glossary
 - agent-knowledge/shared/INDEX.md (23): Shared knowledge — index
 - agent-knowledge/shared/PLATFORM_CONSTRAINTS.md (52): Platform constraints
-- agent-knowledge/shared/PRODUCT.md (91): Bridgey — product facts
+- agent-knowledge/shared/PRODUCT.md (91): Telun — product facts
 - agent-knowledge/shared/QUALITY_STANDARD.md (100): Common quality standard (all agents)
-- agent-knowledge/shared/README.md (25): Shared Bridgey knowledge
+- agent-knowledge/shared/README.md (25): Shared Telun knowledge
 - agent-knowledge/shared/SOURCE_REGISTER.md (30): Shared source register
 - agent-knowledge/shared/TRUST_AND_SECURITY_MODEL.md (55): Trust and security model (summary)
-- agent-knowledge/ux-designer/bridgey-design-system/ACCESSIBILITY.md (37): Accessibility
-- agent-knowledge/ux-designer/bridgey-design-system/ANDROID_DESIGN_GUIDELINES.md (61): Android design guidelines
-- agent-knowledge/ux-designer/bridgey-design-system/BRIDGEY_DESIGN_TOKENS.md (103): Bridgey design tokens
-- agent-knowledge/ux-designer/bridgey-design-system/CROSS_PLATFORM_UX.md (52): Cross-platform UX
-- agent-knowledge/ux-designer/bridgey-design-system/DESIGN_PRINCIPLES.md (47): Design principles
-- agent-knowledge/ux-designer/bridgey-design-system/MACOS_DESIGN_GUIDELINES.md (90): macOS design guidelines
-- agent-knowledge/ux-designer/bridgey-design-system/README.md (24): Bridgey design system
+- agent-knowledge/ux-designer/telun-design-system/ACCESSIBILITY.md (37): Accessibility
+- agent-knowledge/ux-designer/telun-design-system/ANDROID_DESIGN_GUIDELINES.md (61): Android design guidelines
+- agent-knowledge/ux-designer/telun-design-system/TELUN_DESIGN_TOKENS.md (103): Telun design tokens
+- agent-knowledge/ux-designer/telun-design-system/CROSS_PLATFORM_UX.md (52): Cross-platform UX
+- agent-knowledge/ux-designer/telun-design-system/DESIGN_PRINCIPLES.md (47): Design principles
+- agent-knowledge/ux-designer/telun-design-system/MACOS_DESIGN_GUIDELINES.md (90): macOS design guidelines
+- agent-knowledge/ux-designer/telun-design-system/README.md (24): Telun design system
 - agent-knowledge/ux-designer/CURRENT_UI_INVENTORY.md (47): Current UI inventory (measured 2026-11-01)
 - agent-knowledge/ux-designer/INDEX.md (32): ux-designer — index
 - agent-knowledge/ux-designer/README.md (28): ux-designer knowledge base
 - agent-knowledge/ux-designer/SOURCE_REGISTER.md (44): ux-designer source register
 - agent-knowledge/ux-designer/UX_REVIEW_METHOD.md (35): UX review method
-- AGENTS.md (174): AGENTS.md — Telun (Bridgey): rules for every AI agent
-- android/app/src/main/java/dev/bridgey/android/BridgeyConnectionService.md (37): BridgeyConnectionService
-- android/app/src/main/java/dev/bridgey/android/KvmCoordinateMapper.md (23): KvmCoordinateMapper
-- android/app/src/main/java/dev/bridgey/android/KvmInputInjector.md (39): KvmInputInjector
-- android/app/src/main/java/dev/bridgey/android/VideoChannelManager.md (41): VideoChannelManager
+- AGENTS.md (174): AGENTS.md — Telun (Telun): rules for every AI agent
+- android/app/src/main/java/dev/telun/android/TelunConnectionService.md (37): TelunConnectionService
+- android/app/src/main/java/dev/telun/android/KvmCoordinateMapper.md (23): KvmCoordinateMapper
+- android/app/src/main/java/dev/telun/android/KvmInputInjector.md (39): KvmInputInjector
+- android/app/src/main/java/dev/telun/android/VideoChannelManager.md (41): VideoChannelManager
 - app/README.md (27): App (composition and OS lifecycle)
-- ARCHITECTURE.md (226): Bridgey architecture
-- BRIDGEY_KVM_STATE.md (589): BRIDGEY — KVM / MOUSE INPUT STATE
-- BRIDGEY_NOTIFICATIONS_STATE.md (192): BRIDGEY — NOTIFICATION++ STATE
-- BRIDGEY_TELEMETRY_STATE.md (301): BRIDGEY — DEVICE TELEMETRY STATE
-- BRIDGEY_WEB_HANDOFF_STATE.md (387): BRIDGEY — WEB HANDOFF STATE
-- CLAUDE.md (259): Bridgey — Claude Code project instructions
+- ARCHITECTURE.md (226): Telun architecture
+- TELUN_KVM_STATE.md (589): TELUN — KVM / MOUSE INPUT STATE
+- TELUN_NOTIFICATIONS_STATE.md (192): TELUN — NOTIFICATION++ STATE
+- TELUN_TELEMETRY_STATE.md (301): TELUN — DEVICE TELEMETRY STATE
+- TELUN_WEB_HANDOFF_STATE.md (387): TELUN — WEB HANDOFF STATE
+- CLAUDE.md (259): Telun — Claude Code project instructions
 - context/android/BackgroundRunning.md (22): BackgroundRunning
 - context/README.md (24): Context (application input)
 - core/authorization/README.md (28): Authorization
@@ -699,7 +699,7 @@ Format: path (lines): top-level types / functions. Use grep on this file, do not
 - docs/ble-p3-admission-ticket.md (61): BLE P3 proposal: admission ticket (SV2-F8 residual, helps SV2-F7)
 - docs/hfp-handsfree-spike.md (132): HFP hands-free spike (Mac call audio), 2026-11-17
 - docs/project-handbook.md (248): Telun — příručka projektu
-- docs/protocol.md (1098): Bridgey Protocol v1
+- docs/protocol.md (1098): Telun Protocol v1
 - docs/QR_PAIRING_V1.md (1201): QR Pairing v1 — protocol specification (draft, revision 6)
 - docs/qr-pairing-v2/ARCHITECTURE.md (310): QR Pairing v2: architecture
 - docs/qr-pairing-v2/CURRENT_STATE_V1.md (168): QR Pairing v1: the state of the code
@@ -735,12 +735,12 @@ Format: path (lines): top-level types / functions. Use grep on this file, do not
 - docs/record-layer-v2-analysis.md (471): Record Layer v2 — analysis of the current record layer and preliminary design
 - docs/releasing.md (172): Releasing Telun
 - docs/reskin.md (452): Reskin (roadmap phase 3): the plan
-- docs/SECURITY_STATUS.md (419): Bridgey security status
+- docs/SECURITY_STATUS.md (419): Telun security status
 - docs/security-testing.md (55): Security testing
 - docs/sms-call-policy.md (49): SMS and call integration policy
 - docs/status/hw-ble-control-plane-2026-11-17.md (161): HW — BLE control plane on real hardware (2026-11-17)
 - docs/status/hw1-multi-device-2026-10-04.md (62): HW1 — Multi-device Core on real hardware (2026-10-04)
-- docs/testing-0.6.md (80): Bridgey 0.6 complete acceptance test
+- docs/testing-0.6.md (80): Telun 0.6 complete acceptance test
 - docs/ui-state-model.md (162): UI state model (roadmap phase 2)
 - features/calls/android/CallsController.md (45): CallsController
 - features/calls/README.md (59): Calls
@@ -766,20 +766,20 @@ Format: path (lines): top-level types / functions. Use grep on this file, do not
 - features/screen-share/README.md (26): Screen Share
 - features/telemetry/README.md (50): Telemetry
 - KVM_CALIBRATION_MODEL_ANALYSIS.md (122): KVM CALIBRATION MODEL ANALYSIS
-- KVM_CALIBRATION_PRECISION_REPORT.md (137): Bridgey KVM Calibration Precision Report
-- KVM_CALIBRATION_REPORT.md (161): Bridgey KVM Calibration Report
-- KVM_MOUSE_V1_STATUS.md (57): Bridgey KVM Mouse v1 — Final Status
-- KVM_TOUCHPAD_GESTURES_STATUS.md (243): Bridgey KVM Touchpad Gestures — Status (2026-09-23)
-- macos/Sources/BridgeyMac/ChannelSecurity.md (30): ChannelSecurity
-- macos/Sources/BridgeyMac/KvmGestureRecognizer.md (30): KvmGestureRecognizer
-- macos/Sources/BridgeyMac/KvmPointerCalibration.md (24): KvmPointerCalibration
+- KVM_CALIBRATION_PRECISION_REPORT.md (137): Telun KVM Calibration Precision Report
+- KVM_CALIBRATION_REPORT.md (161): Telun KVM Calibration Report
+- KVM_MOUSE_V1_STATUS.md (57): Telun KVM Mouse v1 — Final Status
+- KVM_TOUCHPAD_GESTURES_STATUS.md (243): Telun KVM Touchpad Gestures — Status (2026-09-23)
+- macos/Sources/TelunMac/ChannelSecurity.md (30): ChannelSecurity
+- macos/Sources/TelunMac/KvmGestureRecognizer.md (30): KvmGestureRecognizer
+- macos/Sources/TelunMac/KvmPointerCalibration.md (24): KvmPointerCalibration
 - modes/README.md (22): Modes (application input)
 - OPENCODE.md (35): OPENCODE.md — local model team (OpenCode only)
 - platform/README.md (19): Platform adapters
 - protocol/README.md (17): Protocol
 - protocol/record-layer-v2.md (108): Record Layer v2 — profile specification (draft, not on the wire)
-- README.md (145): Bridgey
-- RELEASE_NOTES.md (75): Bridgey v0.6.0-rc.2 — macOS panel sizing
+- README.md (145): Telun
+- RELEASE_NOTES.md (75): Telun v0.6.0-rc.2 — macOS panel sizing
 - security-knowledge/attacks/downgrade.md (41): Downgrade (version / mode rollback)
 - security-knowledge/attacks/key-compromise-impersonation.md (36): Key-compromise impersonation (KCI)
 - security-knowledge/attacks/nonce-reuse.md (41): Nonce and per-message-secret reuse
@@ -793,7 +793,7 @@ Format: path (lines): top-level types / functions. Use grep on this file, do not
 - security-knowledge/cryptography/ecdh-p256-validation.md (50): ECDH on P-256 and public-key validation
 - security-knowledge/cryptography/ecdsa.md (49): ECDSA (P-256) signatures and signature domain separation
 - security-knowledge/cryptography/hkdf-key-schedule.md (58): HKDF and the TLS 1.3-style key schedule
-- security-knowledge/index.md (104): Bridgey security knowledge base (v1, P0)
+- security-knowledge/index.md (104): Telun security knowledge base (v1, P0)
 - security-knowledge/mobile-security/owasp-masvs-v2.1.0-crypto.md (40): MASVS-CRYPTO: Cryptography
 - security-knowledge/mobile-security/README.md (19): Mobile security sources
 - security-knowledge/protocols/noise.md (2584): 1. Introduction

@@ -1,4 +1,4 @@
-package dev.bridgey.android
+package dev.telun.android
 
 /** How long to wait before dial number [attempt] (0-based): 1, 2, 4, 8, 16 s, then 30 s at most. */
 internal fun reconnectDelayMillis(attempt: Int): Long =

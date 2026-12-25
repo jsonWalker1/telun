@@ -5,7 +5,7 @@ CONFIGURATION=release ./build-app.sh
 
 OUTPUT_DIR="${OUTPUT_DIR:-dist}"
 APP_PATH=".build/release/Telun.app"
-DMG_ROOT="${TMPDIR:-/private/tmp}/bridgey-dmg"
+DMG_ROOT="${TMPDIR:-/private/tmp}/telun-dmg"
 
 mkdir -p "$OUTPUT_DIR"
 rm -rf "$DMG_ROOT"

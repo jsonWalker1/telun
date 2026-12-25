@@ -1,4 +1,4 @@
-package dev.bridgey.android
+package dev.telun.android
 
 import android.content.Context
 import android.content.Intent
@@ -18,7 +18,7 @@ import org.json.JSONObject
  * Context, best first: book title, page / progress, chapter, quote. Whatever is missing is simply
  * left out; with neither a title nor a quote there is nothing to continue and nothing is sent.
  * Sent as the "book" action of the existing Web links quick action; the Mac shows it as a card in
- * the Bridgey panel (no automation of Apple Books).
+ * the Telun panel (no automation of Apple Books).
  */
 internal data class BookSource(
     val title: String? = null,
@@ -94,7 +94,7 @@ internal object BooksHandoff {
         val app = context.applicationContext
         val plan = source?.let(::planBooksHandoff)
         if (plan == null) return toast(app, "Nothing to continue — open a book in your reader first")
-        val eligible = (app as BridgeyApplication).pairing.targets(FeatureApplicability.Feature.BOOKS_HANDOFF).map { it.deviceId }
+        val eligible = (app as TelunApplication).pairing.targets(FeatureApplicability.Feature.BOOKS_HANDOFF).map { it.deviceId }
         when (val target = HandoffTarget.resolve(eligible)) {
             HandoffTarget.None -> toast(app, "No Mac available — nothing sent")
             is HandoffTarget.Send -> send(app, target.deviceId, plan, origin)
@@ -105,13 +105,13 @@ internal object BooksHandoff {
     /** Sends [plan] to exactly [deviceId]; never another Mac. */
     fun send(context: Context, deviceId: String, plan: BookPlan, origin: String) {
         val app = context.applicationContext
-        val pairing = (app as BridgeyApplication).pairing
+        val pairing = (app as TelunApplication).pairing
         val name = pairing.device(deviceId)?.name ?: "Mac"
         if (pairing.targets(FeatureApplicability.Feature.BOOKS_HANDOFF).none { it.deviceId == deviceId }) {
             return toast(app, "$name is not available — nothing sent")
         }
         val quick = pairing.quickActions
-        android.util.Log.i("BridgeyBooksHandoff", "HANDOFF origin=$origin position=${plan.hasPosition} quote=${plan.hasQuote} bytes=${plan.payload.length} to=${deviceId.take(8)}")
+        android.util.Log.i("TelunBooksHandoff", "HANDOFF origin=$origin position=${plan.hasPosition} quote=${plan.hasQuote} bytes=${plan.payload.length} to=${deviceId.take(8)}")
         val sent = quick.sendBook(deviceId, plan.payload)
         // A busy feature (an earlier handoff not yet confirmed) leaves the old status in place;
         // it must never be reported as this handoff's outcome.
@@ -125,7 +125,7 @@ internal object BooksHandoff {
     }
 
     fun toast(context: Context, message: String) {
-        android.util.Log.i("BridgeyBooksHandoff", "FEEDBACK $message")
+        android.util.Log.i("TelunBooksHandoff", "FEEDBACK $message")
         android.os.Handler(context.mainLooper).post { Toast.makeText(context, message, Toast.LENGTH_SHORT).show() }
     }
 }

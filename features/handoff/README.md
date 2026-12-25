@@ -10,7 +10,7 @@ Share → "Continue on Mac", the Play Books tile and book payload (`BooksHandoff
 "Find in Books" ([BooksAutomation](macos/BooksAutomation.md)).
 **Does not own:** the quick-action transport and the Mac link/book cards (`QuickActions.*`, still in
 the platform folders — ownership undecided), the connection.
-**Dependencies:** handoff → app on Android: `WebHandoffPocService` starts `BridgeyConnectionService`
+**Dependencies:** handoff → app on Android: `WebHandoffPocService` starts `TelunConnectionService`
 (guarded by `shouldStartConnectionService`) as an Android lifecycle / foreground-service
 workaround — after an update or reboot the accessibility service is the only part Android rebinds,
 and without the connection's foreground service the app is frozen in the background. Quick actions
@@ -46,7 +46,7 @@ authenticated session).
 ## Rules
 Only the continuation URL or the book reference leaves the phone — never passwords, tokens, cookies
 or session data. The Mac never opens a link or drives Books on its own: the user clicks
-"Open in browser" / "Find in Books". History: [BRIDGEY_WEB_HANDOFF_STATE.md](../../BRIDGEY_WEB_HANDOFF_STATE.md).
+"Open in browser" / "Find in Books". History: [TELUN_WEB_HANDOFF_STATE.md](../../TELUN_WEB_HANDOFF_STATE.md).
 
 ## Tests
 `tests/android/WebHandoffAlphaTest.kt`, `WebHandoffPocTest.kt`, `BooksHandoffAlphaTest.kt`.

@@ -1,4 +1,4 @@
-package dev.bridgey.android
+package dev.telun.android
 
 import android.content.ClipboardManager
 import android.content.Context
@@ -63,17 +63,17 @@ internal fun QuickActionsCard(actions: QuickActions, linkTarget: DeviceListItem?
                 }
                 val ready = media.player in setOf("Music", "Spotify") && media.detail.isEmpty()
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    InkMediaButton("Previous", ready, Modifier.weight(1f)) { actions.request(BridgeyFeature.MEDIA, "previous") }
+                    InkMediaButton("Previous", ready, Modifier.weight(1f)) { actions.request(TelunFeature.MEDIA, "previous") }
                     InkMediaButton(if (media.playing) "Pause" else "Play", ready, Modifier.weight(1f), primary = true) {
-                        actions.request(BridgeyFeature.MEDIA, "toggle")
+                        actions.request(TelunFeature.MEDIA, "toggle")
                     }
-                    InkMediaButton("Next", ready, Modifier.weight(1f)) { actions.request(BridgeyFeature.MEDIA, "next") }
+                    InkMediaButton("Next", ready, Modifier.weight(1f)) { actions.request(TelunFeature.MEDIA, "next") }
                 }
                 if (media.duration > 0) {
                     var position by remember(media.position, media.duration) { mutableFloatStateOf(media.position.coerceAtMost(media.duration).toFloat()) }
                     Slider(value = position, enabled = ready, onValueChange = { position = it },
                         valueRange = 0f..media.duration.toFloat(),
-                        onValueChangeFinished = { actions.request(BridgeyFeature.MEDIA, "seek", position.toInt().toString()) })
+                        onValueChangeFinished = { actions.request(TelunFeature.MEDIA, "seek", position.toInt().toString()) })
                     Row(Modifier.fillMaxWidth()) {
                         Text(clock(position.toLong()), style = MaterialTheme.typography.labelSmall, color = Ink.muted)
                         Spacer(Modifier.weight(1f))
@@ -84,7 +84,7 @@ internal fun QuickActionsCard(actions: QuickActions, linkTarget: DeviceListItem?
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text("Volume", style = MaterialTheme.typography.labelMedium, color = Ink.muted)
                     Slider(value = volume, enabled = ready, onValueChange = { volume = it }, valueRange = 0f..100f, modifier = Modifier.weight(1f),
-                        onValueChangeFinished = { actions.request(BridgeyFeature.MEDIA, "volume", volume.toInt().toString()) })
+                        onValueChangeFinished = { actions.request(TelunFeature.MEDIA, "volume", volume.toInt().toString()) })
                 }
             }
             status?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = Ink.muted) }

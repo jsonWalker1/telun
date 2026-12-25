@@ -1,4 +1,4 @@
-package dev.bridgey.android
+package dev.telun.android
 
 import java.net.ConnectException
 import java.net.NoRouteToHostException
@@ -225,7 +225,7 @@ internal class LinkOutageTracker(private val store: OutageStore, private val now
 
 /** The app's OutageStore: one small JSON summary per peer, no addresses or content. */
 internal class SharedPreferencesOutageStore(context: android.content.Context) : OutageStore {
-    private val preferences = context.getSharedPreferences("bridgey.diagnostics", android.content.Context.MODE_PRIVATE)
+    private val preferences = context.getSharedPreferences("telun.diagnostics", android.content.Context.MODE_PRIVATE)
 
     override fun all(): Map<String, String> = preferences.all.mapNotNull { (key, value) ->
         if (key.startsWith(KEY_PREFIX) && value is String) key.removePrefix(KEY_PREFIX) to value else null

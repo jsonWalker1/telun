@@ -1,5 +1,5 @@
 import XCTest
-@testable import BridgeyMac
+@testable import TelunMac
 
 final class AttemptJournalTests: XCTestCase {
     private let phone = "25b15cab-416b-4bb5-add9-c1be5c7e085f"

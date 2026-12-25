@@ -122,7 +122,7 @@ private struct CallOverlayView: View {
                         HStack(spacing: 10) {
                             ForEach(orderedCallActions(call.actions).prefix(2)) { action in
                                 // CALL-1: locked after one action until the phone's next call state.
-                                // BRIDGEY CALL CONTINUITY: only the Answer action ever gets a route
+                                // TELUN CALL CONTINUITY: only the Answer action ever gets a route
                                 // picker, and only when Android actually reported routes for this
                                 // call (never shown for Decline/Hang Up, never invented when empty).
                                 if action.title.localizedCaseInsensitiveContains("answer"), !call.availableAudioRoutes.isEmpty {
@@ -238,7 +238,7 @@ private struct CallOverlayView: View {
     }
 }
 
-// BRIDGEY CALL CONTINUITY: presentation only - never invents a device name Android didn't report.
+// TELUN CALL CONTINUITY: presentation only - never invents a device name Android didn't report.
 func audioRouteLabel(_ route: String, bluetoothName: String?) -> String {
     switch route {
     case "EARPIECE": return "Phone"

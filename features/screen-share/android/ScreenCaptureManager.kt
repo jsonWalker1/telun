@@ -1,4 +1,4 @@
-package dev.bridgey.android
+package dev.telun.android
 
 import android.content.Context
 import android.content.Intent
@@ -56,7 +56,7 @@ internal class ScreenCaptureManager(
     @Volatile private var reconfigureCompletedAtMs = 0L
     private var pipelineThread: Thread? = null
 
-    // BRIDGEY VIDEO REGRESSION WAKELOCK EXPERIMENT (2026-09-24): hypothesis, not yet confirmed - the
+    // TELUN VIDEO REGRESSION WAKELOCK EXPERIMENT (2026-09-24): hypothesis, not yet confirmed - the
     // phone's screen timing out/locking during an otherwise-idle Screen Share session destabilizes
     // the pairing TCP connection (Wi-Fi power-save/Doze transitions tied to screen state, already
     // observed independently this session with other triggers). SCREEN_DIM_WAKE_LOCK, not
@@ -74,7 +74,7 @@ internal class ScreenCaptureManager(
     private fun acquireWakeLockIfNeeded() {
         if (wakeLock?.isHeld == true) return
         val powerManager = context.getSystemService(PowerManager::class.java) ?: return
-        val lock = powerManager.newWakeLock(PowerManager.SCREEN_DIM_WAKE_LOCK, "Bridgey:ScreenShare")
+        val lock = powerManager.newWakeLock(PowerManager.SCREEN_DIM_WAKE_LOCK, "Telun:ScreenShare")
         lock.setReferenceCounted(false)
         runCatching { lock.acquire() }
             .onSuccess {
@@ -151,7 +151,7 @@ internal class ScreenCaptureManager(
         running = true
         mutableActive.value = true
         displayManager.registerDisplayListener(displayListener, Handler(Looper.getMainLooper()))
-        pipelineThread = Thread({ runPipeline(proj, width, height, densityDpi) }, "bridgey-screen-encode").apply {
+        pipelineThread = Thread({ runPipeline(proj, width, height, densityDpi) }, "telun-screen-encode").apply {
             isDaemon = true
             start()
         }
@@ -192,7 +192,7 @@ internal class ScreenCaptureManager(
             setInteger(MediaFormat.KEY_BIT_RATE, 6_000_000)
             setInteger(MediaFormat.KEY_FRAME_RATE, 30)
             setInteger(MediaFormat.KEY_I_FRAME_INTERVAL, 2)
-            // BRIDGEY VIDEO STUTTER FIX (2026-09-24): KEY_FRAME_RATE above is only a bitrate-control
+            // TELUN VIDEO STUTTER FIX (2026-09-24): KEY_FRAME_RATE above is only a bitrate-control
             // hint - it does NOT throttle how often SurfaceFlinger actually feeds this Surface-input
             // encoder. Real-hardware logs showed bursts up to 121 fps during fast scrolling/animation
             // (vs. the 30 fps target), instantly overflowing TcpVideoTransport's 8-frame send queue and
@@ -222,7 +222,7 @@ internal class ScreenCaptureManager(
     private fun configureEncoderAndDisplay(proj: MediaProjection, width: Int, height: Int, dpi: Int): MediaCodec {
         val (codec, inputSurface) = configureEncoder(width, height)
         virtualDisplay = proj.createVirtualDisplay(
-            "BridgeyScreen", width, height, dpi,
+            "TelunScreen", width, height, dpi,
             DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR,
             inputSurface, null, null,
         )

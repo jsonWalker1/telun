@@ -1,5 +1,5 @@
 import XCTest
-@testable import BridgeyMac
+@testable import TelunMac
 
 /// MD-5 clipboard: explicit sends to one peer, tracked per (deviceId, messageId).
 final class ClipboardSendsTests: XCTestCase {

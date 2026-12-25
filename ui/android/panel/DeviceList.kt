@@ -1,4 +1,4 @@
-package dev.bridgey.android
+package dev.telun.android
 
 // DEVICE LIST (MD-4, UI layer)
 //

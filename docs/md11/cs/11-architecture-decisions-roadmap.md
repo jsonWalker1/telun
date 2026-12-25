@@ -7,8 +7,8 @@ Vstupy: dokumenty 01–10, `FINAL_REPORT.md`, `POC_LOG.md` a kód s testy, dnes 
 - macOS: `swift test` **482 / 482** prošlo (spuštěno dnes, v kopii bez `my-doc/`).
 - Android: `testDebugUnitTest` **515 / 515** prošlo dnes, po opravě routingu níže.
 - Android `lintDebug` lokálně hlásí 18 chyb, všechny v souborech, kterých se MD-11 netýká
-  (`BridgeyNotificationListenerService.kt` NewApi, `strings.xml` MissingTranslation,
-  `BridgeyInputMethodService.kt`, `WebHandoffPocService.kt`). **[N]** Proč se to liší od CI na
+  (`TelunNotificationListenerService.kt` NewApi, `strings.xml` MissingTranslation,
+  `TelunInputMethodService.kt`, `WebHandoffPocService.kt`). **[N]** Proč se to liší od CI na
   `a568282`, zatím nezjištěno.
 
 Produktové principy jako omezení:
@@ -65,7 +65,7 @@ Produktové principy jako omezení:
 | E2 | Nejdřív diagnostika, automatická obnova jen podle naměřených zjištění | zadání uživatele; 08 (výsledky rozhodnutí dnes nejdou změřit) |
 | E3 | Health Engine je lokální a deterministický; učení smí jen **řadit** povolené bezpečné akce; AI není v rozhodovací smyčce | 07 §3; návrh POC-1 / POC-2 |
 | E4 | Žádné adaptivní chování v produkci, dokud neexistují skutečné připsané zkušenosti | limity POC-2 (C) |
-| E5 | Rozšířit `BridgeyDiagnostics` / `LinkOutageTracker`; žádný paralelní logovací framework | 10 §3 |
+| E5 | Rozšířit `TelunDiagnostics` / `LinkOutageTracker`; žádný paralelní logovací framework | 10 §3 |
 | E6 | Jakýkoli cloud je volitelný a potřebuje vlastní relay (FCM na macOS není) a nový klíč pro každý pár → změna protokolu | 06 §1 |
 | E7 | Při SUSPECT nikdy nepřecházet na cloud; vracet se až po RECOVERED_VERIFIED | 06 §4, stavy POC-1 |
 | E8 | Google identita nikdy nenahradí ani neobejde připnutý klíč | 04 §C–E |

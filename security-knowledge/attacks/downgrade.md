@@ -28,7 +28,7 @@ Peers run the weakest mode both accept (e.g. a legacy pairing with offline-grind
 ## 5. Sources
 RFC 9846 App. F.1, §4.2.3, §4.3.1, App. E.5 · Noise §14 · RFC 9852.
 
-## 6. Where to check in Bridgey
+## 6. Where to check in Telun
 - Which message decides the session mode (legacy vs QR) and is that decision authenticated or
   bound into the transcript? Can an attacker strip or rewrite it?
 - Is the protocol version bound in the transcript/context?

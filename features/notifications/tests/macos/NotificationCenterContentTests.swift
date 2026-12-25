@@ -1,6 +1,6 @@
 import UserNotifications
 import XCTest
-@testable import BridgeyMac
+@testable import TelunMac
 
 final class NotificationCenterContentTests: XCTestCase {
     private let token = String(repeating: "a", count: 64)

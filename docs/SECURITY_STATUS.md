@@ -1,4 +1,4 @@
-# Bridgey security status
+# Telun security status
 
 Consolidated 2026-11-01 against `feature/multi-device` at `189462f` plus the uncommitted working tree
 (`docs/QR_PAIRING_V1.md`, `security-knowledge/`, `.claude/agents/security-reviewer.md`). This is a
@@ -34,7 +34,7 @@ Tests were **not re-run** for this document; test results below are as recorded 
 
 ## A. Executive summary
 
-- **Bridgey is not secure against an active attacker on the LAN.** `SECURITY.md:31–36` says so, and the
+- **Telun is not secure against an active attacker on the LAN.** `SECURITY.md:31–36` says so, and the
   code agrees. There is no TLS. The current TCP record layer uses one AES-GCM key in both directions, and
   `messageId` sits outside the authenticated ciphertext. Some control messages are plaintext. These are
   findings F3–F5, and all are OPEN.
@@ -64,7 +64,7 @@ Tests were **not re-run** for this document; test results below are as recorded 
 
 | Area | State | Status | Evidence |
 |---|---|---|---|
-| Device identity (Mac) | P-256 signing key. A **new** first identity on a Mac with a Secure Enclave is generated in the Secure Enclave (non-exportable; the Keychain holds only a reference this Mac can unwrap). Every existing identity, and every Mac without a Secure Enclave, keeps a software key stored in Keychain (`kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly`); no automatic migration, because that would change the pinned public key. Reported as `MacIdentity.protection`. Same wire format for both. A Mac whose deviceId exists but whose key is gone (`.lost`), unreadable or conflicting is in a **recovery state**: no key is created silently; only the user's local Reset Identity creates a new one and removes every pairing (§C.3) | IMPLEMENTED (Secure Enclave HW-tested on M4 only; recovery state uncommitted) | `macos/Sources/BridgeyMac/IdentityKey.swift`; `Pairing.swift` `MacIdentity`; MD-11 `docs/md11/09-identity-trust-policy.md` F7 |
+| Device identity (Mac) | P-256 signing key. A **new** first identity on a Mac with a Secure Enclave is generated in the Secure Enclave (non-exportable; the Keychain holds only a reference this Mac can unwrap). Every existing identity, and every Mac without a Secure Enclave, keeps a software key stored in Keychain (`kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly`); no automatic migration, because that would change the pinned public key. Reported as `MacIdentity.protection`. Same wire format for both. A Mac whose deviceId exists but whose key is gone (`.lost`), unreadable or conflicting is in a **recovery state**: no key is created silently; only the user's local Reset Identity creates a new one and removes every pairing (§C.3) | IMPLEMENTED (Secure Enclave HW-tested on M4 only; recovery state uncommitted) | `macos/Sources/TelunMac/IdentityKey.swift`; `Pairing.swift` `MacIdentity`; MD-11 `docs/md11/09-identity-trust-policy.md` F7 |
 | Device identity (Android) | P-256 key in AndroidKeyStore (`PURPOSE_SIGN/VERIFY`), no StrongBox; `allowBackup="false"`; security level reported. A missing alias on an installation that had an identity is a **recovery state** (`IdentityLifecycle`), not a new key; only the user's Reset identity creates one and removes every pairing | IMPLEMENTED (recovery state uncommitted) | `android/.../PairingCoordinator.kt:3880–3888`; `AndroidManifest.xml:73`; MD-11/09 F7 |
 | deviceId | Random UUID string. Pins are keyed by the exact string; the Mac validates UUID syntax | IMPLEMENTED | `MacTrustRegistry.swift:43–46`; `DeviceCore.kt:172–201` |
 | Trust registry (Mac) | Keychain-backed map deviceId → identity key; write result checked and rolled back on failure | IMPLEMENTED | `MacTrustRegistry.swift:16–60`; 1 unit test (`MacTrustRegistryTests.swift`) |
@@ -79,7 +79,7 @@ Tests were **not re-run** for this document; test results below are as recorded 
 | Handshake state machine | `HandshakeGate`: offer only on a fresh incoming session, answer only on our own dial, confirm only while verifying; anything else closes or is ignored | IMPLEMENTED, TESTED | `HandshakeGate.swift:20–41`, `HandshakeGate.kt`; `Pairing.swift:3490–3499`; `PairingCoordinator.kt:3096` |
 | Handshake timeouts | Verification 120 s on both platforms; Android has a separate deadline watchdog | IMPLEMENTED, TESTED (HW 2026-10-29) | `Pairing.swift:2596`; `PairingCoordinator.kt:2162–2174, 3543` |
 | Video/input channels | Channel key = HKDF(pairingKey, salt = SHA-256(sessionId, purpose, direction)); HMAC open/ack handshake; AES-GCM per frame; plaintext sequence header (F6); one key per channel for both senders (F17) | IMPLEMENTED, unit TESTED; no UI or injection consumer | `docs/protocol.md:643–757`; `TCPInputTransport.swift:100–102, 168–175` |
-| BLE link | Authenticated link to an already trusted device; ephemeral ECDH + `bridgey-ble-auth-v1` signature; per-direction keys and sequence numbers; flag **on** by default since the BLE control plane release (2026-11-17) | IMPLEMENTED (on by default) | `docs/protocol.md:824–870`; `BridgeySettings.swift:114–116`; `BridgeySettings.kt:221` |
+| BLE link | Authenticated link to an already trusted device; ephemeral ECDH + `bridgey-ble-auth-v1` signature; per-direction keys and sequence numbers; flag **on** by default since the BLE control plane release (2026-11-17) | IMPLEMENTED (on by default) | `docs/protocol.md:824–870`; `TelunSettings.swift:114–116`; `TelunSettings.kt:221` |
 | BLE message allowlist | Media (`media.remote.*`) and the BLE control plane: notification post/remove (incl. call posts), call-only `notifications.action`, `notifications.dismiss`/`.dismissMany` from the target Mac (D3), clipboard, battery, find; never sync, replies, files, video, input or session control. Enforced by sender and receiver; link-only use needs the peer's last declared capability (its last session, or `features.link` over the current link, PROD-36) + local grant; notifications/calls only to the preferred target Mac | IMPLEMENTED, HW PASS 2026-11-17 (`docs/status/hw-ble-control-plane-2026-11-17.md`); security-reviewer on D1+D3 2026-11-17: PASS, no blockers (L1 fixed); on `features.link` + link media candidate 2026-11-29: APPROVE WITH CONDITIONS, F1–F3 fixed (writes bound to the current link, media opt-out honoured); deviation, owner to confirm: a link alone now writes LinkCapabilities (peer-declared booleans, every use still gated by the local grant) | `docs/protocol.md` "Delivery classes", "Notifications over BLE", "BLE control plane" |
 | Key lifecycle | No rotation and no revocation protocol. Forget is local only. Ephemeral private keys are cleared on connect (F12 fix; `Pairing.swift:3310`, `PairingCoordinator.kt:3184`) | OPEN (F11, MD-11 F2) | Security v2 F11; MD-11/09 F2; `SECURITY.md:68–78` describes rotation as target |
 | Feature authorization | Per-device switches exist, but a newly trusted device gets every globally enabled feature | IMPLEMENTED; policy OPEN | MD-11/09 F8 |
@@ -182,7 +182,7 @@ network changes it: not a different key, not an unauthenticated status or flag, 
 
 ## D. Security findings
 
-ID prefixes: **SV2-** Security v2 doc (private Claude Docs document "Bridgey Security v2", tables F1–F11
+ID prefixes: **SV2-** Security v2 doc (private Claude Docs document "Telun Security v2", tables F1–F11
 and F12–F17); **MD11-** `docs/md11/09-identity-trust-policy.md` (its own F1–F9 numbering); **QR-**
 `docs/QR_PAIRING_V1.md`; **KB-P1-** P1 pilot. Severity is as given by the source. "Confirmed" means
 confirmed by the source, re-checked here only where an evidence column cites code.
@@ -214,7 +214,7 @@ confirmed by the source, re-checked here only where an evidence column cites cod
 | MD11-F3 | Pinned-key mismatch loops with no guidance | (not rated) | **UNKNOWN**: not re-checked since 2026-10-13 | MD-11/09 §3 F3 | Re-check against current code |
 | SV2-F16 | NUL-joined transcripts without lengths; ids not validated; arbitrary replay eviction | Info | **OPEN** | `Pairing.swift:3518–3523, 4379` | Length-prefixed encoding in v2 |
 | SV2-F17 | One key per input/video channel for both senders; Security v2 table was wrong | Low (fact correction) | **OPEN** (documentation) | Security v2 F17 | Covered by record layer v2 |
-| CALL-1 | Call commands are not bound to one call: notification action tokens are deterministic (`H(notificationId, index)`) and every call of an app (and Samsung's in-call notification key) reuses one id, so a replayed or late `notifications.action` Answer of an earlier call could answer a later one; reachable today only via SV2-F3 (replay inside a TCP session) | Medium (Answer opens the microphone) | **OPEN** (found 2026-11-15 in the Calls discovery) | `BridgeyNotificationListenerService.kt` `notificationActionToken`, `callIdentitySeed`; features/calls/README.md | `callInstance` + `requestId` (at most once) + `generation` for call commands on TCP and BLE alike; prerequisite for BLE Call Signalling v1 |
+| CALL-1 | Call commands are not bound to one call: notification action tokens are deterministic (`H(notificationId, index)`) and every call of an app (and Samsung's in-call notification key) reuses one id, so a replayed or late `notifications.action` Answer of an earlier call could answer a later one; reachable today only via SV2-F3 (replay inside a TCP session) | Medium (Answer opens the microphone) | **OPEN** (found 2026-11-15 in the Calls discovery) | `TelunNotificationListenerService.kt` `notificationActionToken`, `callIdentitySeed`; features/calls/README.md | `callInstance` + `requestId` (at most once) + `generation` for call commands on TCP and BLE alike; prerequisite for BLE Call Signalling v1 |
 | PA-P1 | Phone & Messages served any routed paired Mac (read SMS/contacts, send SMS) | Medium | **FIXED** 2026-11-24 (84b4a40 + review S1/S2/S4): per-Mac grant `labs.phoneApps.macs`, checked per request and per queued answer; Forget removes it; one-time migration grants only the preferred/only Mac | security review 2026-11-24 (PROD-16); `PairingCoordinator.kt` `handlePhoneApps`, `sendPhoneApps` | HW test |
 | PA-P2/S3 | Replayed `sms.send` / `mms.*` envelope (messageId outside the AEAD) sends the text again | Medium | **MITIGATED**: `clientId` (inside the AEAD) sent once per session for its whole life, and per Mac for 10 min on the monotonic clock over BLE; residual: a replayed MMS header mid-transfer drops that MMS (DoS) | SV2-F3; `PhoneAppsSentIds` | Record layer v2 |
 | PA-S5 | `kind` not authenticated: a phone ciphertext can be relabelled as another phone kind | Low | **OPEN** (no harmful case found; only `sms.send` sends) | SV2-F5; `FeatureRouter.kt` | `"kind"` inside each phone payload, or record layer v2 |
@@ -240,7 +240,7 @@ confirmed by the source, re-checked here only where an evidence column cites cod
 | HW BLE B1, 2026-10-16/17 | Interop handshake, stability, range behaviour | Resistance to an untrusted third device (listed as not done) | PARTIALLY TESTED |
 | HW multi-device, 2026-10-04 | Independent peer relationships on real devices | Security properties | `docs/status/hw1-multi-device-2026-10-04.md` |
 | QR spec security reviews 1 and 2 (AI) | Design-level issues; APPROVE WITH CONDITIONS both times | Implementation (none exists); human cryptographic review | Review 1 in spec §15; review 2 not in repo |
-| P1 crypto-KB pilot, 2026-10-31 | The reviewer detects 7/8 seeded defects with and without the KB; KB citations are real | Production security of Bridgey; that the KB improves verdicts | See section F |
+| P1 crypto-KB pilot, 2026-10-31 | The reviewer detects 7/8 seeded defects with and without the KB; KB citations are real | Production security of Telun; that the KB improves verdicts | See section F |
 | Lab measurement of F1 grinding cost | — | Not done (Security v2 lists it as planned) | OPEN |
 | QR negative tests, fuzzing, shared vectors | — | Specified in QR §11 only | SPECIFIED |
 
@@ -374,13 +374,13 @@ confirmed by the source, re-checked here only where an evidence column cites cod
 ### I.1 Sources used
 
 - **Code at `189462f`:**
-  - Mac: `macos/Sources/BridgeyMac/ProtocolCrypto.swift`, `HandshakeGate.swift`, `Pairing.swift`,
-    `MacTrustRegistry.swift`, `DeviceCore.swift`, `TCPInputTransport.swift`, `BridgeySettings.swift`.
-  - Android: `android/app/src/main/java/dev/bridgey/android/PairingCoordinator.kt`, `DeviceCore.kt`,
-    `HandshakeGate.kt`, `BridgeySettings.kt`, `AndroidManifest.xml`.
+  - Mac: `macos/Sources/TelunMac/ProtocolCrypto.swift`, `HandshakeGate.swift`, `Pairing.swift`,
+    `MacTrustRegistry.swift`, `DeviceCore.swift`, `TCPInputTransport.swift`, `TelunSettings.swift`.
+  - Android: `android/app/src/main/java/dev/telun/android/PairingCoordinator.kt`, `DeviceCore.kt`,
+    `HandshakeGate.kt`, `TelunSettings.kt`, `AndroidManifest.xml`.
 - **Tests and vectors:**
-  - Mac: `macos/Tests/BridgeyMacTests/{HandshakeGate,ProtocolCryptoIntegration,ChannelSecurity,Reliability,MacTrustRegistry}Tests.swift`.
-  - Android: `android/app/src/test/java/dev/bridgey/android/{HandshakeGate,ProtocolCryptoIntegration,ChannelSecurity,Reliability}Test.kt`.
+  - Mac: `macos/Tests/TelunMacTests/{HandshakeGate,ProtocolCryptoIntegration,ChannelSecurity,Reliability,MacTrustRegistry}Tests.swift`.
+  - Android: `android/app/src/test/java/dev/telun/android/{HandshakeGate,ProtocolCryptoIntegration,ChannelSecurity,Reliability}Test.kt`.
   - Vectors: `protocol/test-vectors/crypto-v1.properties`.
 - **Repository documents:** `SECURITY.md`, `docs/protocol.md`, `docs/security-testing.md`,
   `docs/QR_PAIRING_V1.md`, `docs/md11/09-identity-trust-policy.md`,

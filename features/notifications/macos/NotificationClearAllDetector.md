@@ -1,17 +1,17 @@
 # NotificationClearAllDetector
 
 **Feature:** notifications (macOS) · **Status:** production, hardware-validated (see
-`BRIDGEY_NOTIFICATIONS_STATE.md`).
+`TELUN_NOTIFICATIONS_STATE.md`).
 
 ## Purpose
-Turns "the user cleared the whole Bridgey stack in macOS Notification Center" into
+Turns "the user cleared the whole Telun stack in macOS Notification Center" into
 `notifications.dismissMany`, so the same notifications disappear on the phone.
 
 ## Why it exists
 macOS gives **no event** for a stack clear (measured 2026-09-30: a single dismiss reports
 `UNNotificationDismissActionIdentifier`, a stack clear reports nothing). The only way to notice it
 is to infer it from the list of delivered notifications. That inference is subtle enough — lagging
-system APIs, silent eviction, Bridgey's own removals — that it lives in one pure, tested state
+system APIs, silent eviction, Telun's own removals — that it lives in one pure, tested state
 machine instead of inside the coordinator.
 
 ## Ownership / non-responsibilities
@@ -21,13 +21,13 @@ exist (Android's `notifications.sync` stays the source of truth).
 
 ## How it works
 `observe(current:active:settling:now:)` is called on the existing 10 s heartbeat (no new timer)
-with the delivered Bridgey notifications keyed by request identifier.
+with the delivered Telun notifications keyed by request identifier.
 - **inactive** — not connected, forwarding off or notifications not authorized: all state reset.
 - **settling** — within 60 s of a new session, a post or a permission change: the snapshot only
   grows. `getDeliveredNotifications` was measured to lag up to ~25 s behind `add()`, and replaced
   notifications briefly vanish from it.
 - **N > 0 → 0** must be seen on **two consecutive** checks (`zeroPending` first).
-- Vanished ids that Bridgey removed itself, or that the user dismissed one by one (already sent as
+- Vanished ids that Telun removed itself, or that the user dismissed one by one (already sent as
   `notifications.dismiss`), are *explained* for 120 s and never counted.
 - Result `dismissMany(entries)` → split into messages of ≤ 256 ids (`notificationDismissManyParts`).
 

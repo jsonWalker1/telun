@@ -1,5 +1,5 @@
 import XCTest
-@testable import BridgeyMac
+@testable import TelunMac
 
 /// Per-attempt events of an unreachable peer are summarised before they reach the log (diagnostics only).
 final class AttemptNoiseFilterTests: XCTestCase {
@@ -65,7 +65,7 @@ final class AttemptNoiseFilterTests: XCTestCase {
     }
 
     func testTheDiagnosticsRecorderAppliesTheFilter() {
-        let diagnostics = BridgeyDiagnostics(limit: 500, mono: { 0 })
+        let diagnostics = TelunDiagnostics(limit: 500, mono: { 0 })
         for _ in 0..<10 { for (category, event) in cycle { diagnostics.record(category: category, event: event, peer: mac) } }
         XCTAssertEqual(diagnostics.snapshot().count, 3 * cycle.count)
         diagnostics.record(category: "session", event: "authenticated", peer: mac)

@@ -5,8 +5,8 @@ A person who uses an **Android phone with a Mac** and wants them to work togethe
 works with a Mac, without accounts, cloud services or giving data to a vendor. Technically comfortable
 enough to install from source today; later, anyone who can install a Mac app and an APK.
 
-## Jobs to be done (JTBD: what the user "hires" Bridgey for)
-| Job | Today's Bridgey answer |
+## Jobs to be done (JTBD: what the user "hires" Telun for)
+| Job | Today's Telun answer |
 |---|---|
 | "When something happens on my phone while I work on the Mac, let me notice and handle it without picking up the phone." | Notifications, calls, media |
 | "When I have something on one device, get it to the other one now." | Clipboard, files, photos, handoff links |
@@ -19,10 +19,10 @@ A proposal that does not serve one of these jobs needs a stated new job and evid
 ## Competitive frame (for context, not to copy)
 Apple Continuity (the experience bar), KDE Connect (open-source, cross-platform; similar pairing
 weaknesses: CVE-2025-32898 per maintainer research), Microsoft Phone Link / Intel Unison (account- or
-vendor-bound), LocalSend (file sharing only). Bridgey's distinct promise: **native on both sides, local,
+vendor-bound), LocalSend (file sharing only). Telun's distinct promise: **native on both sides, local,
 private, multi-device peers**.
 
-## What Bridgey will not be (unless the user decides otherwise)
+## What Telun will not be (unless the user decides otherwise)
 - A cloud service, account system or relay operator.
 - A telemetry- or analytics-driven product.
 - A remote-desktop or device-management suite.

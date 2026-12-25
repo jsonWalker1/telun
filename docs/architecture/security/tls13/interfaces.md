@@ -25,8 +25,8 @@ core/connection/tls-auth/
   macos/Sources/TelunTlsAuth/*.swift         SwiftPM library target  "TelunTlsAuth"       (pure core + leaf-identity contracts)
   macos/Tests/TelunTlsAuthTests/*.swift      SwiftPM test target     "TelunTlsAuthTests"
   android/build.gradle.kts                   Gradle module           ":core:tls-auth"      (projectDir mapped like ":core:discovery")
-  android/src/main/kotlin/dev/bridgey/core/tlsauth/*.kt
-  android/src/test/kotlin/dev/bridgey/core/tlsauth/*.kt
+  android/src/main/kotlin/dev/telun/core/tlsauth/*.kt
+  android/src/test/kotlin/dev/telun/core/tlsauth/*.kt
 platform/macos/transport/      macOS adapters   (Network.framework, leaf PKCS#12)   - later phases
 platform/android/transport/    Android adapters (SSLSocket, in-memory KeyStore)     - later phases
 ```
@@ -354,7 +354,7 @@ extraction of `TlsFacts` (exporter, both leaf public keys, remote endpoint) and 
 
 | Decision | Choice made (a proposal; alternatives) |
 |---|---|
-| Location | new directories `platform/macos/tls-transport` (SwiftPM target `TelunTlsTransport`, tests `TelunTlsTransportTests`) and `platform/android/tls-transport` (Gradle module `:core:tls-transport`, package `dev.bridgey.core.tlstransport`). Alternatives: put the code in the existing `platform/macos/transport` (rejected: changes the app binary), or inside the `TelunTlsAuth` target (rejected: it must stay free of Network and Security, enforced by a test) |
+| Location | new directories `platform/macos/tls-transport` (SwiftPM target `TelunTlsTransport`, tests `TelunTlsTransportTests`) and `platform/android/tls-transport` (Gradle module `:core:tls-transport`, package `dev.telun.core.tlstransport`). Alternatives: put the code in the existing `platform/macos/transport` (rejected: changes the app binary), or inside the `TelunTlsAuth` target (rejected: it must stay free of Network and Security, enforced by a test) |
 | Android `minSdk` | the new module has `minSdk` 31 (the owner confirmed 31; the exporter API is 31). The app has 26 today and does **not** depend on it; raising the app's `minSdk` is a Phase C decision |
 | Leaf certificate | self-signed, ECDSA P-256 / SHA-256, random 8-byte positive serial, random subject `CN=telun-tls-` plus 8 random hex characters, `notBefore` = now − 1 day, `notAfter` = now + 30 days, no extensions, one certificate, **no authority**. Validity and subject are proposals; the verify policy ignores them, so they carry no security meaning |
 | macOS container | PKCS#12 built in memory (MAC HMAC-SHA256, key in a PBES2 shrouded bag: PBKDF2-HMAC-SHA256 + AES-256-CBC), imported with `SecPKCS12Import` and `kSecImportToMemoryOnly`; the password is random per leaf and never logged; no `SecIdentityCreate` or other private SPI |
@@ -400,9 +400,9 @@ What remains for Phase C: the listener and dialer lifecycle (accept loop with `L
 3. Android is the same rule with `minSdk` 31 for the TLS path: the app (`minSdk` 26) must check `Build.VERSION.SDK_INT >= 31` at run time before touching the module.
 Tested today: the refusal on macOS < 15 is covered by an injected availability flag only; **no macOS 13/14 machine was available**, so the real behaviour there is unobserved.
 
-**Structure confirmed:** `platform/macos/tls-transport` and `platform/android/tls-transport`. Neither is referenced by an app target (`rg` over the repository: only `Package.swift` and `android/settings.gradle.kts` name them; `BridgeyMac` and `:app` have no dependency). `git diff` over `macos/`, `android/app/`, `platform/macos/transport`, `core/connection` is empty.
+**Structure confirmed:** `platform/macos/tls-transport` and `platform/android/tls-transport`. Neither is referenced by an app target (`rg` over the repository: only `Package.swift` and `android/settings.gradle.kts` name them; `TelunMac` and `:app` have no dependency). `git diff` over `macos/`, `android/app/`, `platform/macos/transport`, `core/connection` is empty.
 
-**Android hardware validation: PASSED, 8/8, 0 skipped (2026-12-10, Samsung SM-S918B, Android 17 (API 37), security patch 2026-11-05, Wi-Fi ADB).** The earlier "no device" in this session was the sandbox blocking LAN/mDNS discovery, not an absent phone. Observed on the real Conscrypt and AndroidKeyStore: TLS 1.3 mutual handshake with certificates nobody trusts; equal exporter on both ends and a different one per connection; a TLS 1.2-only client refused; the leaf key is not an AndroidKeyStore key and creating leaves adds no alias; the Phase A core authenticates over the adapter and an impostor is refused; the production identity class signs non-interactively on the real Keystore without a new alias, an authentication-bound key is classified as user-interaction-required, a missing alias as permanent failure. The test APK was removed afterwards (no `tlstransport` package on the phone); Telun (`dev.bridgey.android`) was not touched. Still unobserved: tickets, resumption, early data; other phones and OS versions.
+**Android hardware validation: PASSED, 8/8, 0 skipped (2026-12-10, Samsung SM-S918B, Android 17 (API 37), security patch 2026-11-05, Wi-Fi ADB).** The earlier "no device" in this session was the sandbox blocking LAN/mDNS discovery, not an absent phone. Observed on the real Conscrypt and AndroidKeyStore: TLS 1.3 mutual handshake with certificates nobody trusts; equal exporter on both ends and a different one per connection; a TLS 1.2-only client refused; the leaf key is not an AndroidKeyStore key and creating leaves adds no alias; the Phase A core authenticates over the adapter and an impostor is refused; the production identity class signs non-interactively on the real Keystore without a new alias, an authentication-bound key is classified as user-interaction-required, a missing alias as permanent failure. The test APK was removed afterwards (no `tlstransport` package on the phone); Telun (`dev.telun.android`) was not touched. Still unobserved: tickets, resumption, early data; other phones and OS versions.
 
 ### 15.3 Phase B audit (static unless stated)
 

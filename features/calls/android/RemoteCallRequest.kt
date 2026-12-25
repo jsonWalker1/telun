@@ -1,4 +1,4 @@
-package dev.bridgey.android
+package dev.telun.android
 
 import android.Manifest
 import android.app.Notification
@@ -67,7 +67,7 @@ internal class RemoteCallRequest(private val context: Context) {
         notifications.notify(
             NOTIFICATION_ID,
             Notification.Builder(context, CHANNEL_ID)
-                .setSmallIcon(R.drawable.ic_bridgey_notification)
+                .setSmallIcon(R.drawable.ic_telun_notification)
                 .setContentTitle("Call requested from Mac")
                 .setContentText(number)
                 .setContentIntent(tap)
@@ -83,7 +83,7 @@ internal class RemoteCallRequest(private val context: Context) {
         runCatching { context.getSystemService(TelephonyManager::class.java).isEmergencyNumber(number) }.getOrDefault(true)
 
     private companion object {
-        const val CHANNEL_ID = "bridgey_call_requests"
+        const val CHANNEL_ID = "telun_call_requests"
         const val NOTIFICATION_ID = 41_770
     }
 }

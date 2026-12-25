@@ -26,7 +26,7 @@ A party "authenticates" itself or the wrong peer; peer authentication fails with
 ## 5. Sources
 RFC 9257 §4, §4.1 · RFC 9846 App. F.8 · RFC 9258 §5. Not local: Selfie paper (`drucker-gueron-selfie-2019`, not read).
 
-## 6. Where to check in Bridgey
+## 6. Where to check in Telun
 - Who knows the QR secret? (Mac, the scanning phone, and anyone who saw the screen.) RFC 9257 §4
   assumes exactly one client and one server: which mechanism authenticates each side when that
   assumption fails?

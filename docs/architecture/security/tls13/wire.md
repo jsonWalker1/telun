@@ -19,7 +19,7 @@ either (the spike verified both directions [OBS]).
 - Each side presents a **throw-away** self-signed leaf generated at process start and held in memory (Mac: PKCS#12
   recipe of RESULTS.md S4d; Android: in-memory `KeyStore`) [OBS]. The leaf carries no authority.
 - The platform verify step accepts any certificate; **authentication happens only in §4**.
-- `exp` = TLS exporter, label `EXPORTER-telun-auth-v1`, 32 bytes, **no context** (macOS returns nil for an empty
+- `exp` = TLS exporter, label `EXPORTER-bridgey-auth-v1`, 32 bytes, **no context** (macOS returns nil for an empty
   context) [OBS].
 
 ## 3. Messages

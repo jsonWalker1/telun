@@ -1,4 +1,4 @@
-# Bridgey — Design Study 2026 („Quiet Bridge“)
+# Telun — Design Study 2026 („Quiet Bridge“)
 
 Samostatná UX/UI studie pro macOS a Android. **Nic z toho není implementace** —
 produkční kód, protokol ani bezpečnostní logika nebyly změněny.
@@ -10,7 +10,7 @@ produkční kód, protokol ani bezpečnostní logika nebyly změněny.
 | Boardy jako JPG (11 ks, 2880 px šířka) | `renders/00-cover.jpg` … `renders/10-constraints-roadmap.jpg` |
 | Interaktivní prototyp (Mac + Android vedle sebe) | `prototype/index.html` — otevřít v prohlížeči |
 | Zdroj boardů (HTML) | `boards/*.html` |
-| Sdílené komponenty a tokeny | `assets/components.js`, `assets/bridgey.css` |
+| Sdílené komponenty a tokeny | `assets/components.js`, `assets/telun.css` |
 | Znovu vyrenderovat JPG | `./render.sh` (nebo `./render.sh 04-mac-panel`) |
 
 Render používá headless Chrome for Testing z cache Playwrightu

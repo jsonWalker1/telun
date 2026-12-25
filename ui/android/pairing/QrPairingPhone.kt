@@ -1,4 +1,4 @@
-package dev.bridgey.android
+package dev.telun.android
 
 import java.io.ByteArrayOutputStream
 import java.io.InputStream
@@ -25,7 +25,7 @@ internal sealed interface QrPhoneState {
     data class Failed(val outcome: QrPhoneOutcome, val macName: String? = null) : QrPhoneState
 }
 
-internal enum class QrScanHint { NOT_BRIDGEY, NEWER_VERSION, OTHER_MAC }
+internal enum class QrScanHint { NOT_TELUN, NEWER_VERSION, OTHER_MAC }
 
 internal enum class QrPhoneOutcome {
     ALREADY_PAIRED, CANT_FIND, NO_REPLY, WRONG_MAC, DECLINED, EXPIRED, BUSY, STOPPED, SAVE_FAILED, DIDNT_FINISH,
@@ -42,7 +42,7 @@ internal data class QrPhoneCopy(val title: String, val detail: String? = null, v
         }
 
         fun hint(hint: QrScanHint, repairName: String?): String = when (hint) {
-            QrScanHint.NOT_BRIDGEY -> "This isn't a ${ProductName.DISPLAY} pairing code."
+            QrScanHint.NOT_TELUN -> "This isn't a ${ProductName.DISPLAY} pairing code."
             QrScanHint.NEWER_VERSION -> "Update ${ProductName.DISPLAY} on this phone to use this code."
             QrScanHint.OTHER_MAC -> "This code is from another Mac. Scan the code on ${repairName ?: "your Mac"}."
         }

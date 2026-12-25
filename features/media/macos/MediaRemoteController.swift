@@ -156,7 +156,7 @@ func extrapolatedPosition(_ state: MediaRemoteState, nowMs: Int64) -> Int64 {
 /// MD-10: a peer's `features.update` clears the shown Android player only when that peer is the
 /// player's phone and turned media off - never for unrelated feature changes.
 func mediaRemoteClearedByFeatureUpdate(capabilities: [String: Bool], peer: String, shownFrom: String?) -> Bool {
-    peer == shownFrom && capabilities[BridgeyFeature.media.rawValue] == false
+    peer == shownFrom && capabilities[TelunFeature.media.rawValue] == false
 }
 
 private func sha256Hex(_ data: Data) -> String {

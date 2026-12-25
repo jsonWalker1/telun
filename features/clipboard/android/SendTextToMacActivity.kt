@@ -1,4 +1,4 @@
-package dev.bridgey.android
+package dev.telun.android
 
 import android.app.Activity
 import android.content.Intent
@@ -15,7 +15,7 @@ class SendTextToMacActivity : Activity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         val text = intent.getCharSequenceExtra(Intent.EXTRA_PROCESS_TEXT)?.toString()?.trim()
-        val app = application as BridgeyApplication
+        val app = application as TelunApplication
         if (text.isNullOrEmpty() || !app.isPrimaryUser) {
             finish()
             return

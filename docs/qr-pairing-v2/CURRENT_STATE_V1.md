@@ -17,7 +17,7 @@ pairing removed, review 7 fixes). The QR files had no uncommitted changes at the
 | Is there TLS? | No. Plain TCP, newline-delimited JSON, port 42458 | VERIFIED (`Pairing.swift`, `PairingCoordinator.kt`) |
 | What is `mfp`? | SHA-256 of the Mac identity key as a 65-byte X9.63 point, not of a DER SPKI | VERIFIED (`QrPairingResponder.swift:209`) |
 | Is the QR single-use and time-limited? | Single use from the first valid M1; 120 s; invalid on sleep and lock; offer in memory only | VERIFIED for lifetime, lock and in-memory; DOCUMENTED for sleep/lock delivery |
-| Where do pins live? | Mac: Keychain (`dev.bridgey.mac.trust`, `trusted-devices-v1`). Android: app-private SharedPreferences `bridgey.trust` | VERIFIED |
+| Where do pins live? | Mac: Keychain (`dev.telun.mac.trust`, `trusted-devices-v1`). Android: app-private SharedPreferences `telun.trust` | VERIFIED |
 
 ## 2. QR payload
 
@@ -28,14 +28,14 @@ pairing removed, review 7 fixes). The QR files had no uncommitted changes at the
   (`secureRandom`, line 183; an error returns nil, so no fallback), takes `mid` from the Mac deviceId
   UUID, and computes `mfp = SHA256(key)` where `key` is the identity key closure value (line 209).
   VERIFIED.
-- The string: `bridgey://pair?v=1&p=<pid>&s=<ps>&m=<mid>&f=<mfp>`, base64url without padding
+- The string: `telun://pair?v=1&p=<pid>&s=<ps>&m=<mid>&f=<mfp>`, base64url without padding
   (`QrPairingV1.swift:29`). VERIFIED.
 - The QR image is generated with `CIQRCodeGenerator` and shown in `QrPairingWindow.swift`. DOCUMENTED
   (spec section 3.2); not read in detail.
 
 ### 2.2 Parsing
 
-- `QrPairingV1.scan` (`QrPairingV1.swift:44`): fixed prefix `bridgey://pair?v=`, fixed key order
+- `QrPairingV1.scan` (`QrPairingV1.swift:44`): fixed prefix `telun://pair?v=`, fixed key order
   `p`, `s`, `m`, `f`, exact decoded sizes 16/32/16/32, canonical re-encoding check (`decodeBase64URL`,
   line 352), no URI library, no percent-decoding. A different version digit gives `newerVersion`.
   VERIFIED. The Android mirror is `QrPairingV1.kt`; assumed the same (INFERRED from the shared
@@ -115,7 +115,7 @@ Strict decoding: printable ASCII only, exact keys, canonical base64, size ranges
 ### 6.1 Mac
 
 - `MacTrustRegistry` (`MacTrustRegistry.swift`). Records are JSON under Keychain service
-  `dev.bridgey.mac.trust`, account `trusted-devices-v1`. VERIFIED (lines 44 and 45).
+  `dev.telun.mac.trust`, account `trusted-devices-v1`. VERIFIED (lines 44 and 45).
 - Accessibility is `kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly` (line 200). VERIFIED.
 - `replacePin(deviceID:expected:identityKey:name:verifiedPlatform:at:)` (line 75) is a compare-and-set
   keyed by UUID value; it rolls the in-memory state back when the Keychain write fails; results are
@@ -126,7 +126,7 @@ Strict decoding: printable ASCII only, exact keys, canonical base64, size ranges
 
 ### 6.2 Android
 
-- `AndroidTrustRegistry` over SharedPreferences `bridgey.trust`, mode private
+- `AndroidTrustRegistry` over SharedPreferences `telun.trust`, mode private
   (`PairingCoordinator.kt:586`, `DeviceCore.kt:100`). VERIFIED. The values are not encrypted and not
   hardware-protected; the manifest has `allowBackup="false"` (`AndroidManifest.xml:93`), so a cloud
   backup does not copy them. VERIFIED.
@@ -152,7 +152,7 @@ Strict decoding: printable ASCII only, exact keys, canonical base64, size ranges
 | F-2 | The documentation describes Mac to Mac as "no new pairing" and says QR builds remove legacy new pairing. Not re-verified here | DOCUMENTED |
 | F-3 | `docs/protocol.md` still speaks of "TLS WebSocket" and a six-digit code in places. The code uses plain TCP and QR for new pairing. The spec itself lists this (section 14, item 2). Do not use `protocol.md` as a source for pairing | DOCUMENTED (spec) and VERIFIED (code) |
 | F-4 | The Mac identity key is a CryptoKit Secure Enclave blob with a magic header `TSE1`, a SHA-256 checksum, the public key and the opaque data representation (`IdentityKey.swift:60` to `105`). Access control: `kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly` with `.privateKeyUsage`. It is not a Keychain `SecKey` | VERIFIED |
-| F-5 | The Android identity key is in AndroidKeyStore under alias `bridgey.identity.p256.v1`, purposes SIGN and VERIFY, digest SHA-256, curve secp256r1, no StrongBox flag set in the generator (`IdentityKey.kt:139` to `148`). `securityLevel()` reports what the device gives | VERIFIED |
+| F-5 | The Android identity key is in AndroidKeyStore under alias `telun.identity.p256.v1`, purposes SIGN and VERIFY, digest SHA-256, curve secp256r1, no StrongBox flag set in the generator (`IdentityKey.kt:139` to `148`). `securityLevel()` reports what the device gives | VERIFIED |
 | F-6 | `Phase.showing(uri:)` keeps `ps` in the view model for the whole offer. Any logging of that value would leak the secret; spec rule N10 forbids it | VERIFIED (existence), DOCUMENTED (rule) |
 | F-7 | The check code and the "click Accept on the phone" variant B weaken the A3 race defence to a human glance (spec 9.5, 13). This is an owner decision, kept | DOCUMENTED |
 | F-8 | The responder's step timeouts (15 s, 120 s, 130 s) are VERIFIED (`QrPairingResponder.swift:145` to `147`). The connection-admission caps and the wiring of timers and sleep/lock notifications live in `PairingCoordinator` and were not reviewed here (sleep and lock observers exist at `Pairing.swift:3064` to `3071`) | VERIFIED (timers), UNKNOWN (wiring) |

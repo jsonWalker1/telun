@@ -18,7 +18,7 @@ committed.*
 
 ## The study in 15 points
 
-1. **Understanding.** The engine is finished, the experience isn't. Bridgey has the features. It lacks one idea of *where* they appear. (board 01, `research/PRODUCT.md`)
+1. **Understanding.** The engine is finished, the experience isn't. Telun has the features. It lacks one idea of *where* they appear. (board 01, `research/PRODUCT.md`)
 2. **Research.** Telun is clean in every check made: .app/.dev/.ai/.io/.cz are free and no product uses the name. The one risk is Telus (Canadian telecom) in a trademark search. On the platforms:
    - Liquid Glass rewards standard controls.
    - macOS has no public API for UI in the notch.

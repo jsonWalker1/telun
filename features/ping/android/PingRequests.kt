@@ -1,4 +1,4 @@
-package dev.bridgey.android
+package dev.telun.android
 
 /**
  * Ping requests in flight, each bound to the device it targets (MD-3). A request is identified by

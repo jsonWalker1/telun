@@ -1,9 +1,9 @@
-package dev.bridgey.android
+package dev.telun.android
 
 import org.junit.Assert.assertEquals
 import org.junit.Test
 
-/** BRIDGEY WEB HANDOFF POC: continuation URL construction (HTML id + W3C Text Fragment). */
+/** TELUN WEB HANDOFF POC: continuation URL construction (HTML id + W3C Text Fragment). */
 class WebHandoffPocTest {
     @Test fun urlOnlyWhenNothingElseIsKnown() {
         assertEquals("https://example.com/a", continuationUrl("https://example.com/a#old", null, null))

@@ -26,7 +26,7 @@
     "mac:build": {"cwd": ".", "cmd": ["swift", "build"], "parser": "swiftbuild", "timeout": 1200},
     "android": {"cwd": "android", "cmd": ["./gradlew", "-q", ":app:testDebugUnitTest"], "parser": "junit",
                 "results": "android/app/build/test-results/testDebugUnitTest", "java": "21", "timeout": 1800},
-    "android:*": {"cwd": "android", "cmd": ["./gradlew", "-q", ":app:testDebugUnitTest", "--tests", "dev.bridgey.android.{arg}"],
+    "android:*": {"cwd": "android", "cmd": ["./gradlew", "-q", ":app:testDebugUnitTest", "--tests", "dev.telun.android.{arg}"],
                   "parser": "junit", "results": "android/app/build/test-results/testDebugUnitTest", "java": "21", "timeout": 1800},
     "android:build": {"cwd": "android", "cmd": ["./gradlew", "-q", ":app:compileDebugKotlin"], "parser": "kotlinbuild", "java": "21", "timeout": 1200}
   }

@@ -1,6 +1,6 @@
 # Releasing Telun
 
-The official Telun release policy. The code, package and repository are still called Bridgey; the
+The official Telun release policy. The code, package and repository are still called Telun; the
 product and its version history are Telun's. Every release is cut with `./release.sh`
 (`tools/release.py`); the Release workflow builds a signed Android APK and a macOS DMG from the tag.
 
@@ -126,7 +126,7 @@ build (`versionName` incl. `+g<sha>` for debug builds) with each result.
 
 ## Pre-Telun history
 
-Upstream Bridgey versions (`0.1.0` … `0.6.0-rc.2`, versionCode 1–25) and this fork's `0.6.0-rc.3` /
+Upstream Telun versions (`0.1.0` … `0.6.0-rc.2`, versionCode 1–25) and this fork's `0.6.0-rc.3` /
 versionCode 26 stay in the Git history untouched and are not Telun releases. Telun's own chain starts
 with the first Telun tag: **0.7.0** (as `v0.7.0-rc.1`, versionCode 100). 0.7.0 is above every pre-Telun
 version, so installed builds update cleanly, and 100 is above every pre-Telun code, which Android requires

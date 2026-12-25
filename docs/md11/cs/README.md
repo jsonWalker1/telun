@@ -25,13 +25,13 @@ Začni souborem **`FINAL_REPORT.md`**, potom **`11-architecture-decisions-roadma
 ## Kód (zůstává ve zdrojovém stromu, necommitnutý)
 - **Diagnostics V1** (zapojená do aplikace, jen diagnostika):
   - nové soubory `diagnostics/android/LinkDiagnostics.kt` a `diagnostics/macos/LinkDiagnostics.swift`;
-  - změny v `BridgeyDiagnostics.{kt,swift}`, `PairingCoordinator.kt`, `Pairing.swift` a
+  - změny v `TelunDiagnostics.{kt,swift}`, `PairingCoordinator.kt`, `Pairing.swift` a
     `diagnostics/README.md`;
   - testy `diagnostics/tests/android/LinkDiagnosticsTest.kt` a
     `diagnostics/tests/macos/LinkDiagnosticsTests.swift`.
-- **POC-1** (izolovaný): `android/app/src/main/java/dev/bridgey/android/LinkRecoveryPoc.kt`; testy
+- **POC-1** (izolovaný): `android/app/src/main/java/dev/telun/android/LinkRecoveryPoc.kt`; testy
   `LinkRecoveryPocTest.kt` a `LinkRecoveryTransportPocTest.kt`.
-- **POC-2** (izolovaný): `android/app/src/main/java/dev/bridgey/android/LinkRecoveryLearningPoc.kt`;
+- **POC-2** (izolovaný): `android/app/src/main/java/dev/telun/android/LinkRecoveryLearningPoc.kt`;
   test `LinkRecoveryLearningPocTest.kt` (obsahuje i simulaci).
 
 Větev `feature/multi-device`, základ `a568282`.

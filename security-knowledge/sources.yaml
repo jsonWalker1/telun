@@ -1,4 +1,4 @@
-# Bridgey security-knowledge — source registry
+# Telun security-knowledge — source registry
 # Generated 2026-10-31. Every local file is pinned by SHA-256; tools/verify.py checks them.
 # status: current | draft | obsoleted | superseded | errata_available | unverified
 #   errata_available = current, but verified or held-for-update errata exist
@@ -41,7 +41,7 @@ sources:
   - App. F.4 Side Channel Attacks
   - App. F.8 External PSKs and Rerouting
   - App. F.9 Misbinding with raw public keys
-  bridgey_topics:
+  telun_topics:
   - qr-pairing binder
   - key schedule
   - transcript
@@ -79,10 +79,10 @@ sources:
   - §7.3 Traffic Key Calculation
   - §7.4.2 ECDH
   - App. E.1 Handshake
-  bridgey_topics:
+  telun_topics:
   - historical reference
   - qr-pairing citations
-  notes: Obsoleted by RFC 9846 (July 2026). Kept because existing Bridgey documents cite its section numbers;
+  notes: Obsoleted by RFC 9846 (July 2026). Kept because existing Telun documents cite its section numbers;
     for new claims cite RFC 9846 and give the 8446 equivalent only when mapping an old citation.
   superseded_by: rfc9846
 - id: rfc5869
@@ -106,7 +106,7 @@ sources:
   - §3.1 To Salt or not to Salt
   - §3.2 The info input
   - §3.3 To Skip or not to Skip
-  bridgey_topics:
+  telun_topics:
   - key schedule
   - key separation
   notes: HKDF definition used by the QR key schedule.
@@ -130,7 +130,7 @@ sources:
   - §2 Definition of HMAC
   - §5 Truncated output
   - §6 Security
-  bridgey_topics:
+  telun_topics:
   - binder
   - Finished
   - MAC
@@ -155,7 +155,7 @@ sources:
   - §3.2 Recommended Nonce Formation
   - §5.1.1 Nonce Reuse (AES-GCM)
   - §8 Security Considerations
-  bridgey_topics:
+  telun_topics:
   - AEAD
   - nonce
   - AES-GCM
@@ -182,7 +182,7 @@ sources:
   - §5.3 Keying Material
   - §7 Security Considerations
   - App. A Changes Since RFC 8773
-  bridgey_topics:
+  telun_topics:
   - PSK + signature composition
   - OQ-1
   notes: 'Obsoletes RFC 8773 ("8773bis"). Motivation (§3) is confidentiality against a future CRQC and
@@ -209,7 +209,7 @@ sources:
   relevant_sections:
   - §5
   - §7 Security Considerations
-  bridgey_topics:
+  telun_topics:
   - historical reference
   notes: Obsoleted by RFC 9973 (July 2026). QR_PAIRING_V1.md rev 2 cites "RFC 8773 / 8773bis (from memory)".
   superseded_by: rfc9973
@@ -235,7 +235,7 @@ sources:
   - §6 Recommendations
   - §6.1.1 PSK Identity Encoding and Comparison
   - §8 Security Considerations
-  bridgey_topics:
+  telun_topics:
   - reflection
   - Selfie
   - PSK identity
@@ -259,7 +259,7 @@ sources:
   relevant_sections:
   - §5.1 External PSK Diversification
   - §5.2 Binder Key Derivation
-  bridgey_topics:
+  telun_topics:
   - PSK diversification
   - role binding
   notes: Importer binds PSK to target protocol/KDF; reference for context binding of ps.
@@ -283,7 +283,7 @@ sources:
   - §3 General Recommendations
   - '§4 Recommendations: Cipher Suites'
   - §7 Security Considerations
-  bridgey_topics:
+  telun_topics:
   - general TLS hygiene
   notes: Updated by RFC 9852 and RFC 10015 (both July 2026, stored).
 - id: rfc9852
@@ -303,7 +303,7 @@ sources:
   section_map: standards/rfc9852.sections.md
   relevant_sections:
   - all (short)
-  bridgey_topics:
+  telun_topics:
   - new transports
   notes: Updates RFC 9325.
 - id: rfc10015
@@ -323,7 +323,7 @@ sources:
   section_map: standards/rfc10015.sections.md
   relevant_sections:
   - all
-  bridgey_topics:
+  telun_topics:
   - downgrade
   - legacy
   notes: Updates RFC 9325 and others. Low relevance (TLS 1.2).
@@ -346,9 +346,9 @@ sources:
   - §5 X25519/X448 functions
   - §6 Diffie-Hellman (all-zero check)
   - §7 Test vectors
-  bridgey_topics:
+  telun_topics:
   - reference only
-  notes: 'Reference only: Bridgey uses P-256, not X25519. Relevant if a future record layer or Noise pattern
+  notes: 'Reference only: Telun uses P-256, not X25519. Relevant if a future record layer or Noise pattern
     is considered.'
 - id: rfc8844
   title: Unknown Key-Share Attacks on Uses of TLS with the Session Description Protocol (SDP)
@@ -369,11 +369,11 @@ sources:
   - §2 Unknown Key-Share Attack
   - §3 UKS with Identity Bindings
   - §4 UKS with Fingerprints
-  bridgey_topics:
+  telun_topics:
   - unknown key-share
   - identity binding
   - pinned keys
-  notes: Concise IETF definition of UKS; fingerprint scenario is analogous to Bridgey pinning raw identity
+  notes: Concise IETF definition of UKS; fingerprint scenario is analogous to Telun pinning raw identity
     keys.
 - id: nist-sp800-38d
   title: 'Recommendation for Block Cipher Modes of Operation: Galois/Counter Mode (GCM) and GMAC'
@@ -400,7 +400,7 @@ sources:
   - App. A Importance of the uniqueness requirement
   - App. C Short tags
   - App. D Protection against replay
-  bridgey_topics:
+  telun_topics:
   - AES-GCM
   - nonce
   - v1 record layer
@@ -427,7 +427,7 @@ sources:
   - §5.6.2.3.3 ECC Full Public-Key Validation Routine
   - §5.6.2.3.4 ECC Partial Public-Key Validation Routine (ephemeral keys only)
   - §5.7.1.2 ECC CDH Primitive
-  bridgey_topics:
+  telun_topics:
   - point validation
   - ECDH
   notes: 'Supersedes Rev. 2. CSRC planning note 2026-01-06: "NIST has decided to update this publication."'
@@ -453,7 +453,7 @@ sources:
   - §5 Two-step (extraction-then-expansion) KDF
   - §8.2 The Choice of a Salt Value
   - §8.3 MAC Algorithms used for Extraction and Expansion
-  bridgey_topics:
+  telun_topics:
   - key derivation
   - HKDF
   notes: 'Supersedes Rev. 1. CSRC planning note 2026-01-06: "NIST has decided to revise this publication."'
@@ -477,7 +477,7 @@ sources:
   relevant_sections:
   - §5.2 Key Usage ("a single key shall be used for only one purpose")
   - §5.3 Cryptoperiods
-  bridgey_topics:
+  telun_topics:
   - key separation
   - identity-key reuse across protocols
   notes: Supersedes Rev. 4. No planning note on 2026-10-31.
@@ -501,7 +501,7 @@ sources:
   relevant_sections:
   - §6.4.1 ECDSA Signature Generation
   - §6.4.2 ECDSA Signature Verification (r, s in [1, n-1])
-  bridgey_topics:
+  telun_topics:
   - ECDSA
   - identity signatures
   notes: 'Supersedes FIPS 186-4. Planning note 2025-05-12: issues to be corrected in a future update;
@@ -526,7 +526,7 @@ sources:
   relevant_sections:
   - §8 DRBG Mechanism Concepts
   - §9 DRBG Functions
-  bridgey_topics:
+  telun_topics:
   - RNG
   - QR secret generation
   notes: Supersedes SP 800-90A. CSRC lists a draft "SP 800-90A Rev. 2" in the document history (not reviewed).
@@ -549,7 +549,7 @@ sources:
   - §7.7 Payload security properties
   - §9 Pre-shared symmetric keys (psk modifiers)
   - §14 Security considerations
-  bridgey_topics:
+  telun_topics:
   - alternative design
   - PSK patterns
   - identity hiding
@@ -576,7 +576,7 @@ sources:
   - §4.3 Replay and key reuse
   - §4.6 Key compromise
   - §4.8 Identity binding
-  bridgey_topics:
+  telun_topics:
   - identity binding
   - replay
   - key compromise
@@ -598,7 +598,7 @@ sources:
   relevant_sections:
   - §2 Overview (KDF chains)
   - §8 Security considerations
-  bridgey_topics:
+  telun_topics:
   - identity binding
   - replay
   - key compromise
@@ -619,7 +619,7 @@ sources:
   sha256: 1aac97adeefa4af275e27fe38a12025c75b33b8dab9021004176bf1b82390b29
   relevant_sections:
   - §4 Security considerations
-  bridgey_topics:
+  telun_topics:
   - identity binding
   - replay
   - key compromise
@@ -644,7 +644,7 @@ sources:
   - SecureEnclave.P256
   - AES.GCM
   - HKDF
-  bridgey_topics:
+  telun_topics:
   - macOS keys
   - CryptoKit
   notes: URL reachable (HTTP 200) on 2026-10-31. Content NOT reviewed for this registry; no local copy.
@@ -663,7 +663,7 @@ sources:
   sha256: null
   relevant_sections:
   - 'validation behaviour of the initializer (QR spec OQ: not verified from the repository)'
-  bridgey_topics:
+  telun_topics:
   - macOS keys
   - CryptoKit
   notes: URL reachable (HTTP 200) on 2026-10-31. Content NOT reviewed for this registry; no local copy.
@@ -683,7 +683,7 @@ sources:
   relevant_sections:
   - access control
   - accessibility classes
-  bridgey_topics:
+  telun_topics:
   - macOS keys
   - CryptoKit
   notes: URL reachable (HTTP 200) on 2026-10-31. Content NOT reviewed for this registry; no local copy.
@@ -703,7 +703,7 @@ sources:
   relevant_sections:
   - SE key generation
   - P-256 only
-  bridgey_topics:
+  telun_topics:
   - macOS keys
   - CryptoKit
   notes: URL reachable (HTTP 200) on 2026-10-31. Content NOT reviewed for this registry; no local copy.
@@ -723,7 +723,7 @@ sources:
   relevant_sections:
   - Secure Enclave
   - Keychain data protection
-  bridgey_topics:
+  telun_topics:
   - macOS keys
   - CryptoKit
   notes: URL reachable (HTTP 200) on 2026-10-31. Content NOT reviewed for this registry; no local copy.
@@ -745,7 +745,7 @@ sources:
   - key attestation
   - StrongBox
   - key use authorizations
-  bridgey_topics:
+  telun_topics:
   - Android keys
   - JCA
   notes: 'URL reachable on 2026-10-31. Content NOT reviewed; no local copy (P1: decide whether to store
@@ -765,7 +765,7 @@ sources:
   sha256: null
   relevant_sections:
   - ECDH
-  bridgey_topics:
+  telun_topics:
   - Android keys
   - JCA
   notes: 'URL reachable on 2026-10-31. Content NOT reviewed; no local copy (P1: decide whether to store
@@ -786,7 +786,7 @@ sources:
   relevant_sections:
   - recommended algorithms
   - deprecated APIs
-  bridgey_topics:
+  telun_topics:
   - Android keys
   - JCA
   notes: 'URL reachable on 2026-10-31. Content NOT reviewed; no local copy (P1: decide whether to store
@@ -806,7 +806,7 @@ sources:
   relevant_sections:
   - MASVS-CRYPTO-1
   - MASVS-CRYPTO-2
-  bridgey_topics:
+  telun_topics:
   - mobile crypto baseline
   notes: Latest MASVS release on GitHub is v2.1.0 (checked 2026-10-31). Controls are high level; useful
     as a checklist frame, not for protocol analysis.
@@ -824,7 +824,7 @@ sources:
   sha256: null
   relevant_sections:
   - knowledge/android and knowledge/ios crypto chapters
-  bridgey_topics:
+  telun_topics:
   - mobile crypto testing
   notes: Release v2.0.0 (GitHub, 2026-06-30). Not stored; crypto chapters not reviewed (P1).
 - id: krawczyk-sigma-2003
@@ -841,7 +841,7 @@ sources:
   sha256: null
   relevant_sections:
   - SIGMA-I
-  bridgey_topics:
+  telun_topics:
   - attacks
   notes: Not read for this registry; no local copy. RFC 9846 App. F.1 cites [SIGMA] for the signature-based
     modes.
@@ -859,7 +859,7 @@ sources:
   sha256: null
   relevant_sections:
   - whole paper
-  bridgey_topics:
+  telun_topics:
   - attacks
   notes: Title verified on ePrint 2026-10-31; paper not read. Summarised by RFC 9257 §4.1 and RFC 9846
     App. F.8 (stored).
@@ -877,7 +877,7 @@ sources:
   sha256: null
   relevant_sections:
   - forbidden attack
-  bridgey_topics:
+  telun_topics:
   - attacks
   notes: Not read. SP 800-38D §8 and App. A summarise the consequence of IV reuse (stored).
 - id: boeck-nonce-disrespecting-2016
@@ -894,7 +894,7 @@ sources:
   sha256: null
   relevant_sections:
   - whole paper
-  bridgey_topics:
+  telun_topics:
   - attacks
   notes: Title verified on ePrint; paper not read.
 - id: dfgs-tls13-2020
@@ -911,7 +911,7 @@ sources:
   sha256: null
   relevant_sections:
   - modes covered by the proof
-  bridgey_topics:
+  telun_topics:
   - attacks
   notes: Title verified on ePrint; paper not read. Do not claim what it covers without reading it.
 - id: hlauschek-kci-2015
@@ -928,6 +928,6 @@ sources:
   sha256: null
   relevant_sections:
   - whole paper
-  bridgey_topics:
+  telun_topics:
   - attacks
   notes: Not read. Cited as [HGFS15] in RFC 9846 App. F.1 KCI definition (stored).

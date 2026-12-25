@@ -6,8 +6,8 @@ Jen ke čtení, 2026-10-12, základ `a568282`. Podklad pro Diagnostics V1 (viz `
 1. **Systémový log** (logcat / `NSLog`):
    - podrobný, ale volný text (třídy výjimek jako `SocketTimeoutException`, `EHOSTUNREACH`);
    - `NSLog` je na pracovním Macu v unified logu `<private>`.
-2. **`BridgeyDiagnostics`** (`diagnostics/android/BridgeyDiagnostics.kt`,
-   `diagnostics/macos/BridgeyDiagnostics.swift`):
+2. **`TelunDiagnostics`** (`diagnostics/android/TelunDiagnostics.kt`,
+   `diagnostics/macos/TelunDiagnostics.swift`):
    - kruhový buffer 200 událostí v paměti (category / event / outcome);
    - ruční export (nastavení Androidu, na macOS „Export Diagnostics…“);
    - bez ID peeru, důvodu i délky;

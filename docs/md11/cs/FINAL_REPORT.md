@@ -113,4 +113,4 @@ Teď nedoporučeno: zapojit POC-2 do produkce, jakákoli práce na cloudu, přih
 - Žádná změna drátového protokolu.
 - Žádný nový event bus ani framework.
 - `my-doc/` nedotčeno.
-- `/Applications/Bridgey.app` nedotčeno.
+- `/Applications/Telun.app` nedotčeno.

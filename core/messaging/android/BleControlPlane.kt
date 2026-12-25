@@ -1,4 +1,4 @@
-package dev.bridgey.android
+package dev.telun.android
 
 import org.json.JSONObject
 
@@ -87,8 +87,8 @@ internal fun linkOffered(sessionUp: Boolean, linkReady: Boolean, peerTookFeature
 
 /** The target-picker features that also work over a device's BLE link alone (UI and targets). */
 internal val LINK_FEATURES = mapOf(
-    FeatureApplicability.Feature.CLIPBOARD to BridgeyFeature.CLIPBOARD,
-    FeatureApplicability.Feature.FIND_DEVICE to BridgeyFeature.FIND_DEVICE,
+    FeatureApplicability.Feature.CLIPBOARD to TelunFeature.CLIPBOARD,
+    FeatureApplicability.Feature.FIND_DEVICE to TelunFeature.FIND_DEVICE,
 )
 
 /**
@@ -106,11 +106,11 @@ internal fun bluetoothOnlyNote(peerName: String, capabilitiesKnown: Boolean): St
  * PROD-36: a `features.link` payload (as features.update: version 1, every feature a boolean; a feature
  * a legacy peer may omit counts as off). Null = invalid, nothing recorded.
  */
-internal fun parseLinkFeatureState(plaintext: ByteArray, enabledByLegacyPeer: (BridgeyFeature) -> Boolean): Map<String, Boolean>? {
+internal fun parseLinkFeatureState(plaintext: ByteArray, enabledByLegacyPeer: (TelunFeature) -> Boolean): Map<String, Boolean>? {
     val payload = runCatching { JSONObject(plaintext.toString(Charsets.UTF_8)) }.getOrNull() ?: return null
     if (payload.optInt("version") != 1) return null
     val values = payload.optJSONObject("features") ?: return null
-    return BridgeyFeature.entries.associate { feature ->
+    return TelunFeature.entries.associate { feature ->
         val value = values.opt(feature.key)
         feature.key to when {
             value is Boolean -> value

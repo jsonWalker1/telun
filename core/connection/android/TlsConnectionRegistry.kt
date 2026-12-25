@@ -1,19 +1,19 @@
-package dev.bridgey.android
+package dev.telun.android
 
-import dev.bridgey.core.tlsauth.AuthOutcome
-import dev.bridgey.core.tlsauth.ClaimedChannel
-import dev.bridgey.core.tlsauth.TlsAuthEnvironment
-import dev.bridgey.core.tlsauth.LocalReason
-import dev.bridgey.core.tlsauth.PermanentKeyReason
-import dev.bridgey.core.tlsauth.PermanentReason
-import dev.bridgey.core.tlsauth.TlsAuthFailure
-import dev.bridgey.core.tlsauth.TransientReason
-import dev.bridgey.core.tlsauth.PinDirectory
-import dev.bridgey.core.tlsauth.PinLookup
-import dev.bridgey.core.tlsauth.PinnedPeer
-import dev.bridgey.core.tlsauth.RevocationStatus
-import dev.bridgey.core.tlsauth.RevocationView
-import dev.bridgey.core.tlsauth.SecureChannel
+import dev.telun.core.tlsauth.AuthOutcome
+import dev.telun.core.tlsauth.ClaimedChannel
+import dev.telun.core.tlsauth.TlsAuthEnvironment
+import dev.telun.core.tlsauth.LocalReason
+import dev.telun.core.tlsauth.PermanentKeyReason
+import dev.telun.core.tlsauth.PermanentReason
+import dev.telun.core.tlsauth.TlsAuthFailure
+import dev.telun.core.tlsauth.TransientReason
+import dev.telun.core.tlsauth.PinDirectory
+import dev.telun.core.tlsauth.PinLookup
+import dev.telun.core.tlsauth.PinnedPeer
+import dev.telun.core.tlsauth.RevocationStatus
+import dev.telun.core.tlsauth.RevocationView
+import dev.telun.core.tlsauth.SecureChannel
 
 // THE LIFECYCLE OWNER of TLS connections (twin of TlsConnectionRegistry.swift). It owns attempts (a handshake and the session it may become), their tokens and their
 // states. It does not decide who wins between two connections (ConnectionArbitration does, the same rule PeerSessionManager uses), it does not own the app's sessions
@@ -21,7 +21,7 @@ import dev.bridgey.core.tlsauth.SecureChannel
 //
 // SERIALIZATION AND LOCK ORDER (Android). State lives under ONE monitor, `lock`. Side effects (closing a channel, cancelling a handshake, calling the sink) run after the
 // monitor is released, so no callback can re-enter while it is held. Order of acquisition, outermost first:
-//     TrustTransactions.lock  ->  TlsConnectionRegistry.lock  ->  RevocationLedger monitor  ->  AndroidTrustRegistry monitor  ->  BridgeySettings monitor  ->  SharedPreferences
+//     TrustTransactions.lock  ->  TlsConnectionRegistry.lock  ->  RevocationLedger monitor  ->  AndroidTrustRegistry monitor  ->  TelunSettings monitor  ->  SharedPreferences
 // (the ledger, trust registry and settings monitors are leaves: none of them calls out while holding its monitor; RevocationLedger.recover runs its removal callback BEFORE
 // taking its monitor, and the recovery effects run after the trust transaction returned)
 // `register` runs its validate-and-commit inside `transaction`, which production wires to `trust.underLock { }`, so a Forget (which holds the trust lock for all its steps)

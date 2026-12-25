@@ -11,7 +11,7 @@ final class LauncherDelegate: NSObject, NSApplicationDelegate {
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         DistributedNotificationCenter.default().addObserver(
-            forName: Notification.Name("dev.bridgey.mac.phoneApps.windowClosed"), object: nil, queue: .main
+            forName: Notification.Name("dev.telun.mac.phoneApps.windowClosed"), object: nil, queue: .main
         ) { [weak self] note in
             if note.object as? String == self?.window { NSApp.terminate(nil) }
         }
@@ -19,7 +19,7 @@ final class LauncherDelegate: NSObject, NSApplicationDelegate {
             forName: NSWorkspace.didTerminateApplicationNotification, object: nil, queue: .main
         ) { note in
             let app = note.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication
-            if app?.bundleIdentifier == "dev.bridgey.mac" { NSApp.terminate(nil) }
+            if app?.bundleIdentifier == "dev.telun.mac" { NSApp.terminate(nil) }
         }
         openWindow()
     }

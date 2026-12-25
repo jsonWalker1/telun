@@ -1,4 +1,4 @@
-package dev.bridgey.android
+package dev.telun.android
 
 import android.telephony.TelephonyManager
 import org.junit.Assert.assertEquals

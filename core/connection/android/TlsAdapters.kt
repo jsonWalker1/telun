@@ -1,15 +1,15 @@
-package dev.bridgey.android
+package dev.telun.android
 
-import dev.bridgey.core.tlsauth.IdentitySigner
-import dev.bridgey.core.tlsauth.PermanentKeyReason
-import dev.bridgey.core.tlsauth.PinDirectory
-import dev.bridgey.core.tlsauth.PinLookup
-import dev.bridgey.core.tlsauth.PinnedPeer
-import dev.bridgey.core.tlsauth.RevocationStatus
-import dev.bridgey.core.tlsauth.RevocationView
-import dev.bridgey.core.tlsauth.SignInteraction
-import dev.bridgey.core.tlsauth.SignOutcome
-import dev.bridgey.core.tlsauth.TemporaryKeyReason
+import dev.telun.core.tlsauth.IdentitySigner
+import dev.telun.core.tlsauth.PermanentKeyReason
+import dev.telun.core.tlsauth.PinDirectory
+import dev.telun.core.tlsauth.PinLookup
+import dev.telun.core.tlsauth.PinnedPeer
+import dev.telun.core.tlsauth.RevocationStatus
+import dev.telun.core.tlsauth.RevocationView
+import dev.telun.core.tlsauth.SignInteraction
+import dev.telun.core.tlsauth.SignOutcome
+import dev.telun.core.tlsauth.TemporaryKeyReason
 import java.math.BigInteger
 import java.security.AlgorithmParameters
 import java.security.KeyFactory

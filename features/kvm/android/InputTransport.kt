@@ -1,4 +1,4 @@
-package dev.bridgey.android
+package dev.telun.android
 
 // First-class abstraction, independent of VideoTransport (frozen spec, section 7-8) and not tied to
 // any UI or to AccessibilityService - InputSessionManager (M4/M5, not part of M1) is what will bind
@@ -7,7 +7,7 @@ package dev.bridgey.android
 internal enum class PointerAction { DOWN, UP, MOVE, SCROLL }
 internal enum class KeyAction { DOWN, UP }
 
-/** BRIDGEY KVM KEYBOARD V1 (protocol extension - see InputEventCodec's doc comment for the wire byte
+/** TELUN KVM KEYBOARD V1 (protocol extension - see InputEventCodec's doc comment for the wire byte
  * this occupies). Bitmask, not an enum: a real key event can carry any combination simultaneously
  * (e.g. Ctrl+Shift+Z). Declaration must match Swift's KeyModifier enum exactly (same bit positions are
  * the wire value), mirroring how GestureAction's ordinals are a frozen cross-platform contract
@@ -19,10 +19,10 @@ internal object KeyModifier {
     const val META: Int = 1 shl 3
 }
 
-/** BRIDGEY KVM TOUCHPAD GESTURES V1: a fully resolved semantic action - never coordinates, velocity,
+/** TELUN KVM TOUCHPAD GESTURES V1: a fully resolved semantic action - never coordinates, velocity,
  * duration, or raw touch points. [FORWARD] deliberately has no Android-side action (there is no
  * system-wide "forward" concept in AccessibilityService's GLOBAL_ACTION_* API, confirmed against the
- * actual android.jar - not guessed) - [BridgeyAccessibilityService.handleGesture] logs/reports it as
+ * actual android.jar - not guessed) - [TelunAccessibilityService.handleGesture] logs/reports it as
  * unsupported rather than silently ignoring it. Declaration order must match Swift's GestureAction
  * rawValue order exactly (BACK=0, FORWARD=1, HOME=2, NOTIFICATIONS=3, RECENTS=4) - ordinal is the wire
  * value, mirroring how PointerAction/PointerButton/KeyAction already do it above. */
@@ -46,11 +46,11 @@ internal sealed class InputEvent {
         val scrollDx: Float = 0f,
         val scrollDy: Float = 0f
     ) : InputEvent()
-    /** BRIDGEY KVM KEYBOARD V1: [modifiers] is a [KeyModifier] bitmask, defaulted so every pre-existing
+    /** TELUN KVM KEYBOARD V1: [modifiers] is a [KeyModifier] bitmask, defaulted so every pre-existing
      * call site (and test) that only ever passed [keyCode]/[action] keeps compiling unchanged. */
     data class Key(val keyCode: Int, val action: KeyAction, val modifiers: Int = 0) : InputEvent()
     data class Text(val text: String) : InputEvent()
-    /** BRIDGEY KVM TOUCHPAD GESTURES V1: a fully resolved semantic action only - see [GestureAction]'s
+    /** TELUN KVM TOUCHPAD GESTURES V1: a fully resolved semantic action only - see [GestureAction]'s
      * own doc comment for why no coordinates/velocity/duration/raw touch data are carried. */
     data class Gesture(val action: GestureAction) : InputEvent()
     // Controller (gaming, section 12) intentionally not modeled yet - not part of M1.
@@ -74,7 +74,7 @@ internal sealed class InputEvent {
  * forward-compatible by construction, and reading them optionally, gated on payload length, is
  * backward-compatible with any peer still sending the plain 9-byte v1 shape.
  *
- * BRIDGEY KVM KEYBOARD V1 backward compatibility: the original KEY payload was exactly 5 bytes (no
+ * TELUN KVM KEYBOARD V1 backward compatibility: the original KEY payload was exactly 5 bytes (no
  * modifiers byte at all). [decode] still accepts that legacy 5-byte shape, defaulting modifiers to 0
  * (no modifiers held) - exactly the same `>=` floor + optional-trailing-byte pattern as POINTER's
  * button/scroll extension above. */

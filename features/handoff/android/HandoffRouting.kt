@@ -1,4 +1,4 @@
-package dev.bridgey.android
+package dev.telun.android
 
 // HANDOFF PER PEER (MD-7)
 //

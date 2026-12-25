@@ -1,7 +1,7 @@
 import AppKit
 import SwiftUI
 import XCTest
-@testable import BridgeyMac
+@testable import TelunMac
 
 /// Renders the actual MediaRemoteCard view (same technique as MenuBarPanelLayoutTests) to verify
 /// the hasSession visibility rule for real, not just at the state-model level: no placeholder view

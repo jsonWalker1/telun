@@ -129,7 +129,7 @@ final class KeychainRotationStore: TlsRotationStore {
     private let account = "identity-rotation-v1"
     private struct Stored: Codable { let v: Int; let state: String; let old: String? }
 
-    init(service: String = "dev.bridgey.mac.identity.rotation", keychain: KeychainItemAccess = SystemKeychainItem()) { self.service = service; self.keychain = keychain }
+    init(service: String = "dev.telun.mac.identity.rotation", keychain: KeychainItemAccess = SystemKeychainItem()) { self.service = service; self.keychain = keychain }
 
     func markerState() -> TlsRotationMarkerState {
         switch keychain.read(service: service, account: account) {

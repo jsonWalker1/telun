@@ -14,7 +14,7 @@ Research only, sources checked 2026-10-13. **[F]** fact, **[D]** recommendation,
   Background pushes: "two or three per hour", delivery not guaranteed (documented for iOS/watchOS,
   [background](https://developer.apple.com/documentation/usernotifications/pushing-background-updates-to-your-app)); **[H]** macOS behaviour.
 - **[F]** Both need server credentials → devices cannot push to each other directly.
-- **[F code]** Bridgey identity keys are signing-only (AndroidKeyStore `PURPOSE_SIGN`, Mac P-256
+- **[F code]** Telun identity keys are signing-only (AndroidKeyStore `PURPOSE_SIGN`, Mac P-256
   Signing) → an E2E cloud channel needs a separate per-pair key exchanged over a trusted local
   session (**new protocol message**).
 
@@ -27,7 +27,7 @@ pairing/settings changes.
 
 ## 3. Backend
 A minimal relay is unavoidable (FCM + APNs credentials; Mac has no FCM). Device registration bound
-to a Bridgey identity-key signature + pairing token, not only a Google account. Queue/dedupe only
+to a Telun identity-key signature + pairing token, not only a Google account. Queue/dedupe only
 if going beyond push. **[H]** APNs for our non-App-Store build (provisioning with push capability).
 
 ## 4. Architecture & boundaries [D]
@@ -38,7 +38,7 @@ Health Engine (local, always running)
   DEAD (verified) + grace → CLOUD_FALLBACK: allow-listed functions, E2E; local recovery continues
   RECOVERED_VERIFIED → back to local + reconcile
 ```
-- Trust only from Bridgey: every cloud message signed by the sender's identity key, encrypted with
+- Trust only from Telun: every cloud message signed by the sender's identity key, encrypted with
   the pair key; relay / Google account grant nothing.
 - No silent escalation: per-function, per-device cloud permission granted locally, default off.
 - Dedupe & order: `messageId`, sender sequence, `expiresAt`; receiver seen-set across both paths.
@@ -56,7 +56,7 @@ protocol change for key exchange.
 | # | Goal | Backend |
 |---|---|---|
 | C1 | S23 receives high-priority FCM in Doze / Samsung restrictions, measure latency | minimal relay |
-| C2 | Bridgey build on M4 receives APNs alert + background push | relay + `.p8` |
+| C2 | Telun build on M4 receives APNs alert + background push | relay + `.p8` |
 | C3 | E2E signed envelope + dedupe across two paths (pure unit tests) | none |
 | C4 | Health Engine failover decision (simulation, builds on POC-1) | none |
 Order: C3 + C4 first, then C1 + C2.

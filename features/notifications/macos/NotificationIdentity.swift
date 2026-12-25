@@ -9,12 +9,12 @@ private func hexDigest(of parts: [String]) -> String {
 
 /// The notification request (and thread) identifier for one notification of one phone.
 func remoteNotificationRequestIdentifier(deviceID: String, notificationID: String) -> String {
-    "bridgey.android.\(hexDigest(of: [deviceID, notificationID]))"
+    "telun.android.\(hexDigest(of: [deviceID, notificationID]))"
 }
 
 /// The category identifier for one notification with these buttons; another set of buttons is another category.
 func remoteNotificationCategoryIdentifier(deviceID: String, notificationID: String, actionTokens: [String]) -> String {
-    "bridgey.android.actions.\(hexDigest(of: [deviceID, notificationID] + actionTokens))"
+    "telun.android.actions.\(hexDigest(of: [deviceID, notificationID] + actionTokens))"
 }
 
 let maximumRemoteNotificationIconBytes = 20 * 1024

@@ -103,14 +103,14 @@ final class FileDragWatcher: ObservableObject {
 /// The corner circles: one per eligible device, shown only during a file drag.
 @MainActor
 final class CornerDropController {
-    private let settings: BridgeySettings
+    private let settings: TelunSettings
     private let appState: AppStateStore
     private let actions: AppActions
     private let watcher: FileDragWatcher
     private var panels: [CornerDropPanel] = []
     private var cancellables: Set<AnyCancellable> = []
 
-    init(settings: BridgeySettings, appState: AppStateStore, actions: AppActions, watcher: FileDragWatcher) {
+    init(settings: TelunSettings, appState: AppStateStore, actions: AppActions, watcher: FileDragWatcher) {
         self.settings = settings
         self.appState = appState
         self.actions = actions

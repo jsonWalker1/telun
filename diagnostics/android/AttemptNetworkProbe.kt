@@ -1,4 +1,4 @@
-package dev.bridgey.android
+package dev.telun.android
 
 import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
