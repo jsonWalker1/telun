@@ -566,6 +566,7 @@ final class PairingCoordinator: ObservableObject {
     /// What the user copies goes to the phone by itself (ClipboardAutoSend.swift).
     var clipboardAutoSendGate = ClipboardAutoSendGate(changeCount: NSPasteboard.general.changeCount, now: ProcessInfo.processInfo.systemUptime)
     private var clipboardWatchTimer: Timer?
+    private var clipboardAutoSendQueue = ClipboardAutoSendQueue()
     /// Phase 2: what this Mac reports about itself and its claims (AttentionReporter.swift). Memory only.
     private lazy var attentionReporter: AttentionReporter = makeAttentionReporter()
     private let presenceTracker = PresenceTracker()
@@ -1060,6 +1061,7 @@ final class PairingCoordinator: ObservableObject {
         phoneApps.forgetDrafts(of: deviceID) // S6: also a phone that was not the one shown
         bleLinkedDeviceIDs.remove(deviceID)
         attentionReporter.forget(deviceID)
+        clipboardAutoSendQueue.forget(deviceID)
         bleCentral?.closeDevice(deviceID)
         linkCapabilities.forget(deviceID)
         linkClipboardIDs.forget(deviceID)
@@ -2841,7 +2843,27 @@ final class PairingCoordinator: ObservableObject {
         ) else { return }
         let phones = Set(peers.connectedInOrder.map(\.deviceID)).union(bleLinkedDeviceIDs).sorted()
         for deviceID in phones where applicability(of: .clipboard, with: deviceID, localIsSource: true) == .offered || offeredOverLink(.clipboard, deviceID) {
-            sendClipboard(to: deviceID)
+            autoSendClipboard(to: deviceID, changeCount: pasteboard.changeCount)
+        }
+    }
+
+    /// One automatic send per phone at a time; a newer copy waits and replaces an older waiting one (ClipboardAutoSendQueue).
+    private func autoSendClipboard(to deviceID: String, changeCount: Int) {
+        guard clipboardAutoSendQueue.offer(deviceID, changeCount: changeCount) else { return }
+        sendClipboard(to: deviceID) { [weak self] _ in
+            MainActor.assumeIsolated { self?.clipboardAutoSendFinished(deviceID) }
+        }
+    }
+
+    private func clipboardAutoSendFinished(_ deviceID: String) {
+        guard let waiting = clipboardAutoSendQueue.finished(deviceID) else { return }
+        // The waiting copy goes out only if it is still what the pasteboard holds (a later change is judged by the watcher itself).
+        guard NSPasteboard.general.changeCount == waiting else {
+            _ = clipboardAutoSendQueue.finished(deviceID)
+            return
+        }
+        sendClipboard(to: deviceID) { [weak self] _ in
+            MainActor.assumeIsolated { self?.clipboardAutoSendFinished(deviceID) }
         }
     }
 

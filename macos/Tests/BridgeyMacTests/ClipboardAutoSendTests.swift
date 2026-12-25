@@ -98,6 +98,26 @@ final class ClipboardAutoSendTests: XCTestCase {
         XCTAssertLessThanOrEqual(inAnyMinute, ClipboardAutoSendGate.budget)
     }
 
+    func testOneSendPerPhoneAtATimeAndANewerCopyReplacesTheWaitingOne() {
+        var queue = ClipboardAutoSendQueue()
+        XCTAssertTrue(queue.offer("phone", changeCount: 1), "the first goes out at once")
+        XCTAssertFalse(queue.offer("phone", changeCount: 2), "the second waits")
+        XCTAssertFalse(queue.offer("phone", changeCount: 3), "the third replaces the second")
+        XCTAssertEqual(queue.finished("phone"), 3, "after the answer only the newest goes")
+        XCTAssertNil(queue.finished("phone"), "and then the queue is empty")
+        XCTAssertTrue(queue.offer("phone", changeCount: 4), "free again")
+    }
+
+    func testPhonesDoNotWaitForEachOtherAndForgetEmptiesTheQueue() {
+        var queue = ClipboardAutoSendQueue()
+        XCTAssertTrue(queue.offer("a", changeCount: 1))
+        XCTAssertTrue(queue.offer("b", changeCount: 1), "another phone is not blocked")
+        XCTAssertFalse(queue.offer("a", changeCount: 2))
+        queue.forget("a")
+        XCTAssertTrue(queue.offer("a", changeCount: 3), "a forgotten phone starts clean")
+        XCTAssertNil(queue.finished("a"))
+    }
+
     func testThePasteboardIsNotReadWhileNothingChangedOrWhileItIsStillChanging() {
         var gate = ClipboardAutoSendGate(changeCount: 5, now: now)
         var reads = 0
