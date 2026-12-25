@@ -1,13 +1,16 @@
 # TLS 1.3 over TCP and Noise over BLE — target architecture proposal
 
-**Status: PROPOSAL, revision 2 (after the independent security review). Nothing in this directory is implemented. Revision 2 has not been re-reviewed.** Since 2026-12-10 the central mechanism (I-B, `tls.auth`) has been exercised by spikes on real hardware keys, see [HISTORY.md](HISTORY.md), and has a normative draft in [wire.md](wire.md); the spikes are evidence, not a review. Written 2026-12-03 on
-`feature/multi-mac-attention`; the implementation branch is `feature/tls13-transport` (created from
-`develop`, empty). This is a reviewable specification, not an implementation plan. It does not change
-what `SECURITY.md`, `docs/SECURITY_STATUS.md` or `docs/protocol.md` say about the shipped code.
+**Status (2026-12-25): the control connection and QR pairing run over TLS 1.3 only. The V1 transport is removed, there is no migration and no fallback.**
+The normative documents are [wire.md](wire.md) (`tls.auth`), [pairing-tls.md](pairing-tls.md) (QR pairing over TLS, ALPN `telun-pair/1`),
+[identity-model.md](identity-model.md), [decisions.md](decisions.md) and [HISTORY.md](HISTORY.md). The rest of this directory is the
+design that led there and is marked where it no longer applies. The TLS transport was cut over cleanly on `feature/tls-clean`
+(2026-12-13, "clean cut"): the application-layer AES-GCM record layer, the V1 handshake, the per-device ratchet
+(`V1_ONLY → TLS_ANNOUNCED → TLS_REQUIRED`) and port 42459 do not exist in the code; TLS listens on 42458 and the macOS floor is 15.
+BLE keeps its own link encryption and is outside this cut (see [architecture.md](architecture.md) §7). The control channel was never
+independently reviewed as a whole and the new pairing composition still needs the human cryptographic review (decisions.md, M12);
+this is noted, not a blocker for implementation work.
 
-The shipped transport today is TCP with newline-delimited JSON and application-layer AES-GCM
-(`docs/record-layer-v2-analysis.md` §2–§3), not TLS. `RecordLayerV2` exists on both platforms but is not
-wired to any transport (`protocol/record-layer-v2.md`).
+`docs/record-layer-v2-analysis.md` describes the removed application-layer record layer and is kept only as history.
 
 ## Documents
 
@@ -16,12 +19,12 @@ wired to any transport (`protocol/record-layer-v2.md`).
 | [architecture.md](architecture.md) | Layers, transport adapters, TLS configuration, secondary connections, heartbeat/reconnect/roaming, BLE adapter, performance validation plan |
 | [identity-model.md](identity-model.md) | How the existing P-256 identity authenticates TLS and Noise; authentication strength; I-A/I-B/I-C; lifecycle and revocation (revision 2) |
 | [pairing.md](pairing.md) | Existing pairs, the unauthenticated bootstrap state and QR flow, Mac-to-Mac (TLN-0015) (revision 2) |
-| [migration.md](migration.md) | State model and transition table, failure scenarios, forget/recovery state, milestones, spikes, tests (revision 2) |
+| [migration.md](migration.md) | **Superseded by the clean cut** (no migration happened). Kept as design history: forget and recovery semantics, BLE state |
 | [threat-model.md](threat-model.md) | Assets, attackers, mitigations, residual risks, transport security versus application authorization |
 | [decisions.md](decisions.md) | Every decision with its status and the evidence it rests on (revision 2) |
 | [remediation.md](remediation.md) | Answer to the independent security review R1–R6: matrix, what changed, what still blocks |
 | [wire.md](wire.md) | **Normative draft 1** of `tls.auth`: handshake order, signed context, acceptor protection, signing budget, key lifecycle, failure classes (2026-12-10) |
-| [phase-c-plan.md](phase-c-plan.md) | Phase C plan, revision 2 (control connection over TLS): decisions with status labels, port, discovery, state machine (R1-R4) and open questions, announcement field, rotation, scheduler map, verification strategy, milestones C1-C11 (2026-12-11, plan only) |
+| [phase-c-plan.md](phase-c-plan.md) | **Superseded by the clean cut.** Phase C plan for a migrating control connection; kept as history. Sections 15 to 17 record the C1 and C2 hardening evidence |
 | [AUDIT_2026-12-10.md](AUDIT_2026-12-10.md) | Internal audit of the whole design with the spike evidence: 14 findings, none blocking (not an independent audit) |
 | [vectors/](vectors/README.md) | Shared `tls.auth` test vectors (JSON), generator and independent checkers |
 | [interfaces.md](interfaces.md) | Design of the production types and contracts for `tls.auth`: sans-I/O core, ports, state machines, budget and admission, `SecureChannel`, adapters, test plan, phasing (draft 2) |

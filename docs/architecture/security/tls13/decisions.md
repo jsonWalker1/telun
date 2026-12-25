@@ -122,3 +122,14 @@ Labels as in [phase-c-plan.md](phase-c-plan.md) section 0 (PROVISIONAL = an appr
 | D-P1 | **APPROVED** | the official release supports Android 12+ (API 31+) only; Android 8-11 are not supported; no fallback, compatibility mode or alternative transport. Concerns the official release, not historical experimental builds. Unchanged: macOS app target 13, macOS TLS transport 15+ (D-B1) |
 | D-C1 | **superseded by D-P1** | variant A (app `minSdk` 26 with a runtime gate and a manifest override) is replaced by a common `minSdk` 31; the original row stays as history |
 | OQ-C2 | **partly MOOT** | Android API 26-30 verification is no longer needed; macOS 13/14 verification remains UNVERIFIED |
+
+### Update 2026-12-25 (documentation after the clean cut)
+
+| ID | Status | Change |
+|---|---|---|
+| Clean cut | **DECIDED** (2026-12-13), **implemented** (TLS step 5, `feature/tls-clean`) | V1 is removed without migration: no application-layer record layer, no V1 handshake, no V1 listener or dial, no TLS switch |
+| D21, D-C5, D-C6, D-C7 (announcement part), D23, D35, R1 to R4, OQ-R1 to OQ-R7 | **MOOT** | they concern the migration ratchet, the announcement in `features.update` and the end of V1; none of it exists |
+| D22 | **DECIDED** | TLS on 42458, pairing on the same port by ALPN `telun-pair/1`; 42459 is not used |
+| D20 | **OPEN, off for the first release** | video, KVM and screen streaming do not open a channel: their sockets were keyed by the V1 session key, which is gone. A key from the TLS exporter is a later step |
+| V1 documentation | **done** (2026-12-25) | README, pairing.md §3.3, migration.md and phase-c-plan.md (banners), protocol.md (dedicated channels), QR_PAIRING_V1.md, SECURITY_STATUS.md |
+

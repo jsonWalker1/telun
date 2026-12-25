@@ -1,5 +1,11 @@
 # QR Pairing v1 — protocol specification (draft, revision 6)
 
+> **Update 2026-12-25.** The handshake, key schedule and `session_key` hand-over of this specification ran on the V1 transport, which is
+> removed (TLS clean cut, 2026-12-13). Pairing now runs over TLS 1.3 as `pair-v1`
+> ([architecture/security/tls13/pairing-tls.md](architecture/security/tls13/pairing-tls.md), normative). What still applies from this document:
+> the QR payload (§3), the identity-recovery rule and when a pin may be replaced (§6.4, §8), the single active offer and Accept step, and the
+> threat discussion and residual risks (§9, §13). Sections describing the SIGMA-I messages and the V1 key schedule are history.
+
 Status: **implemented, not approved by a human cryptographer.** Revision 6, 2026-11-09: phase 1 crypto core
 (`4616e77`), phase 2 integration (`dcd4907`), legacy new pairing removed (§8.2), HW-tested S23 ↔ M4
 (new pairing, refresh, replacement). AI security reviews 1–7 (all APPROVE WITH CONDITIONS, conditions

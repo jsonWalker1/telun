@@ -1,6 +1,6 @@
 # Pairing and trust on TLS (revision 2)
 
-Status: PROPOSAL, revised for review finding R3 (see [remediation.md](remediation.md)). Decision IDs refer to
+Status: the QR flow below is implemented as `pair-v1` ([pairing-tls.md](pairing-tls.md), which is normative where it differs); written as a proposal for review finding R3 (see [remediation.md](remediation.md)). Decision IDs refer to
 [decisions.md](decisions.md). Tags: **[V]** verified · **[P]** proposed · **[U]** unknown · **[S#]** needs spike
 ([migration.md](migration.md) §7). Pairing and trust changes require the security-reviewer agent and human
 cryptographic review before wider use.
@@ -31,7 +31,7 @@ narrow state instead of a flag that widens the normal listener.
 | Property | Rule |
 |---|---|
 | Existence | a **pairing listener** exists only while the Mac has an active QR offer (one active offer per Mac, local expiry, in memory; QR §6.1 [V]). No offer → no listener. |
-| Where | a separate port or ALPN (`telun-pair/1`), never the normal listener (D22 OPEN). The normal listener **never** admits an unpinned peer, whatever the user is doing. |
+| Where | the same port as the normal listener, told apart by the mandatory ALPN `telun-pair/1`; a connection offering the normal ALPN never reaches pairing. The normal listener **never** admits an unpinned peer, whatever the user is doing. |
 | What it accepts | only the pairing messages below. Anything else closes the connection. |
 | Channel type | a distinct `PairingChannel` with **no** `peerIdentity`. The `SecureChannel` of [architecture.md](architecture.md) §3 is created only from the normal listener, only after authentication, and always has a pinned peer. A pairing channel cannot be passed to the router. |
 | Limits | one locked attempt per offer; connection cap and timers of QR §7.3 (`QR_STEP_MILLIS` 15 s, `QR_AWAIT_DONE_MILLIS` 130 s on Android [V]); pre-authentication message size caps; failed attempts are not retried silently (QR §6.3). |
@@ -71,13 +71,11 @@ offerer is then authenticated by the identity certificate chain against `mfp` ([
 and the phone side is still authenticated by `ps` and `SIG_S` (relay is excluded because the scanner already
 authenticated the offerer). [P, to review]
 
-### 3.3 Capability and "born TLS"
+### 3.3 TLS only
 
-`transports` in both auth messages is signed. When both sides list `tls13-v1`, the new pair is created in state
-`TLS_REQUIRED` ([migration.md](migration.md) §4), so a freshly paired device is never in `V1_ONLY`, and the pairing
-protocol needs no v1 session. When one side does not list it, QR v1 on the v1 port is the only path (coexistence).
-Which QR version the Mac shows during coexistence (`v=1` or `v=2`) is OPEN (D24a): a single code is displayed; an
-older phone scanning `v=2` gets the existing "Update Telun" message (QR §3.2 [V]).
+There is no capability negotiation and no coexistence: a pair exists only over TLS (macOS 15+, Android 12+). A device that cannot
+speak TLS cannot pair and cannot connect. The old QR on the V1 transport is gone; the QR shown is the one of
+[pairing-tls.md](pairing-tls.md). A phone with an older build scanning it gets the existing "Update Telun" message.
 
 ## 4. Mac-to-Mac (TLN-0015) [P direction, OPEN decision]
 
@@ -98,10 +96,10 @@ dial path returns in any option: the offerer waits, the scanner dials only the p
 
 ## 5. Per-device state
 
-Transport state (ratchet, BLE admission key, BLE state) is kept **outside the pin record**, keyed by deviceId (UUID
-value) and `SHA-256(identity public key)`; rules in [migration.md](migration.md) §5. Under I-B there is no
-`leafGeneration`. The earlier fields `minTransport`, `leafGeneration`, `bleMinVersion` in the pin record are replaced
-by that design.
+Transport state (BLE admission key, BLE state) is kept **outside the pin record**, keyed by deviceId (UUID
+value) and `SHA-256(identity public key)`; rules in [migration.md](migration.md) §5 (the ratchet part of it does not exist).
+Under I-B there is no `leafGeneration`. The earlier fields `minTransport`, `leafGeneration`, `bleMinVersion` in the pin record
+are replaced by that design.
 
 ## 6. Authorization stays separate
 
@@ -111,4 +109,3 @@ application policy that this migration does not change: per-feature opt-ins (`fe
 (`receive`, `deviceAddressedMessageKinds`), BLE allow-lists (`PeerDelivery`), per-device consent for files and
 notifications ([threat-model.md](threat-model.md) §5).
 
-> **Note 2026-12-11 (Phase C).** Where this document says a freshly paired device is never in `V1_ONLY` (born TLS), that needs the QR decisions D24 and D24a, which are not opened. In Phase C new pairs start in `V1_ONLY` and reach `TLS_REQUIRED` only after a successful `tls.auth` ([migration.md](migration.md) §9).

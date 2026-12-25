@@ -1,5 +1,10 @@
 # Migration, negotiation, downgrade protection, forget and recovery (revision 2)
 
+> **SUPERSEDED (2026-12-13, clean cut; recorded 2026-12-25).** This document designed the coexistence and migration from V1 to TLS. The V1 transport was removed without a migration, so there is no
+> `V1_ONLY → TLS_ANNOUNCED → TLS_REQUIRED` ratchet, no capability announcement, no override and no port 42459 in the code. Read this file
+> as design history; where it differs from [decisions.md](decisions.md), [wire.md](wire.md) or [pairing-tls.md](pairing-tls.md), those apply.
+
+
 Status: PROPOSAL, revised for review findings R4 and R6 (see [remediation.md](remediation.md)). Decision IDs refer
 to [decisions.md](decisions.md). Tags: **[V]** verified · **[P]** proposed · **[U]** unknown · **[S#]** spike (§7).
 The properties below are claims for review; none is established until the security-reviewer and the human

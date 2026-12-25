@@ -821,14 +821,19 @@ is already talking to. `*.stop` (either direction, `{version, channelId}`)
 requests a clean shutdown; a stop initiated by the peer is treated as a normal
 close (not a failure) on the receiving side.
 
-**Security.** The dedicated channel's `channelKey` is derived from the
-already-established pairing key, binding in the session, the channel's
-purpose, and its direction, so a video channel, an input channel, and the two
-directions of either can never collide even if several are active at once:
+**Security.** The dedicated channel's `channelKey` is derived from a
+channel secret that the paired session supplies, binding in the session, the
+channel's purpose, and its direction, so a video channel, an input channel, and
+the two directions of either can never collide even if several are active at once.
+**Today no session supplies a secret**: the V1 pairing key it used to come from was
+removed with the V1 transport (TLS clean cut, 2026-12-13), and the key from the TLS
+exporter is a later step, so these channels do not open (video, KVM and screen
+streaming are off for the first release, owner decision 2026-12-13). The derivation
+and framing below are what the code implements once a secret exists:
 
 ```
 channelKey = HKDF-SHA-256(
-  IKM = pairingKey,
+  IKM = channel secret,
   salt = SHA-256(sessionId + " " + purpose + " " + direction),
   info = "bridgey-channel-v1", 32 bytes
 )
@@ -890,6 +895,65 @@ only pointer `MOVE` is coalescible/droppable; pointer down/up, key down/up,
 and text are never dropped — the policies differ because a lost video delta
 just costs a frame until the next keyframe, while a lost key or click is a
 correctness bug from the user's perspective.
+
+### Multi-Mac attention (`attention.report`, `attention.state`, `attention.setting`)
+
+The phone is the only place that decides which Mac its alerts (notifications, calls, Now Playing) go to, the **attention
+Mac**. A Mac is a sensor: it reports its own state and, when its user acts on it, a claim; the phone answers with where
+the alerts are. A Mac that never reports (an older build) is ranked as before (reachability and the user's actions on it).
+Presence of Phase 2 is learned from the first `attention.report`; there is no separate capability key. Authenticity of the
+sender comes from the channel (TLS session, or the authenticated BLE link); `e` and `n` below are not authentication.
+
+| Kind | Direction | Over TCP | Over BLE |
+|---|---|---|---|
+| `attention.report` | Mac → phone | session | `smallControl` |
+| `attention.setting` | Mac → phone | session | `smallControl` |
+| `attention.state` | phone → Mac | session | `smallControl` |
+
+Each kind goes in one direction only (`BLE_KINDS_MAC_TO_PHONE` / `bleKindsPhoneToMac`); a kind in the wrong direction is
+dropped. On TCP the `kind` is outside the encrypted payload, so the receiver requires `payload.k` to equal the envelope kind.
+No kind has an ACK; all are state, idempotent. The sender's `deviceId` is always the authenticated channel's, never a field.
+
+`attention.report` (Mac → phone), exact fields, any other field rejects the message:
+
+```json
+{ "v": 1, "k": "attention.report", "e": "<16 hex>", "n": 7, "st": "unlocked", "c": "strong", "ch": "<16 hex>" }
+```
+
+- `e` is the epoch (random per app run), `n` a sequence number growing within it, **shared with `attention.setting`**. A report
+  with a repeated or lower `n`, a retired epoch or an epoch adopted too often (4 per 10 minutes per Mac) is dropped.
+- `st` is `unlocked`, `locked` or `away` (asleep, every display asleep, another user's session). A lock alone is `locked`.
+- `c` (`strong` or `input`) makes the report a claim and is valid only with `st = unlocked`. A claim is fresh only through a
+  challenge: the first report with `c` and no `ch` is the intent; the phone answers with a one-time `ch` in `attention.state`
+  (good for 5 s on the phone's clock, at most one per second per Mac), and the Mac repeats the claim with that `ch`. A claim
+  from an epoch the phone has not seen is dropped.
+- A snapshot (no `c`) is sent when a session or link comes up and on every change of `st`. It never moves the attention Mac.
+
+`attention.state` (phone → Mac): `{ "v": 1, "k": "attention.state", "here": true, "r": "using", "auto": true, "ch": "<16 hex>" }`.
+`here` is whether the alerts are on this Mac; `r` (`using`, `fallback`, `call`) only while `here`; `auto` is the phone's setting
+(automatic switching); `ch` only as the answer to a claim's intent. It carries no name of another Mac and no time.
+
+`attention.setting` (Mac → phone) is a **request**, never a command: `{ "v": 1, "k": "attention.setting", "e": "…", "n": 8,
+"auto": false }` or `…"use": true }`, exactly one of the two (`use` is only ever `true`).
+
+- `auto: true` (turn automatic switching on) applies at once. `use: true` ("send alerts here") is honoured only while
+  automatic switching is on, from an unlocked eligible Mac that does not already hold attention, outside a call and outside the
+  protection of a choice the user made on the phone; it is never shown as "chosen by the user". Both are limited to 3 per 10
+  minutes per Mac; a request that is not honoured is dropped without a reason to the Mac.
+- `auto: false` waits for the user on the phone (60 s on the phone's clock, one waiting request per Mac, at most 3 per 10
+  minutes per Mac, never offered during a call). The Mac learns the outcome only from an `attention.state` sent when the
+  request's time is up (or at once when the user allowed it); a declined and an expired request look the same, also in timing.
+- A request uses the epoch the Mac's reports already established; one from an unseen epoch is dropped without adopting it.
+- Forget, a lost session or link, or a grant turned off cancels the waiting request.
+
+Rules the phone applies (Android `Attention.kt`): a strong claim moves the attention Mac at once; an input claim (10 s of quiet,
+then input in 4 of 6 consecutive seconds) only 60 s after the last change of the attention Mac; the holder's own claims renew its
+quiet window at most once per 30 s; at most 3 strong and 6 input switches per Mac per 10 minutes and 6 in all; a call
+(`incoming`, `screening`: ringing, may move if the holder is lost; `ongoing`: never) freezes the attention Mac, and claims are dropped
+meanwhile; automatic switching off leaves only the fallback and the manual choice. Nothing here grants access: trust, per-feature grants,
+direct calls and the single-peer features do not depend on it. Diagnostics hold counts only, never `st`, `e`, `n` or names.
+Specification and decisions: the owner's planning notes (multi-Mac attention, Phase 2); tests `AttentionReportsTest`,
+`AttentionSettingTest`, `AttentionPhase2Test`, `AttentionReporterTests`.
 
 ### Delivery classes (P4) — routing enabled for Media Continuity only (P5)
 

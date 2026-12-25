@@ -1,5 +1,10 @@
 # Phase C plan: TLS 1.3 for the control connection (revision 3, 2026-12-11, PLAN ONLY, nothing implemented)
 
+> **SUPERSEDED (2026-12-13, clean cut; recorded 2026-12-25).** This plan covered the control connection while V1 was still running. The V1 transport was removed without a migration, so there is no
+> `V1_ONLY → TLS_ANNOUNCED → TLS_REQUIRED` ratchet, no capability announcement, no override and no port 42459 in the code. Read this file
+> as design history; where it differs from [decisions.md](decisions.md), [wire.md](wire.md) or [pairing-tls.md](pairing-tls.md), those apply.
+
+
 Baseline: Phase A `d606333` / `a72b027` / `e8e0ea7`, Phase B `e1cf4fc` (committed separately). Phase C changes the **control connection only**. Video, KVM input, their TCP transports and `channelToken` are out of scope and untouched, and they are **not a release blocker of Phase C**. The wire format of `tls.auth` is `wire.md` plus `vectors/`; **no field is added (no "purpose")**. QR pairing, identity key formats, the Trust Registry and cryptographic primitives are not changed. Removing v1 is **not part of Phase C**.
 
 Revision 1 (2026-12-11) was a first draft, revision 2 folded in the owner's first answers, revision 3 folds in rules R1-R4 and replaces the state machine of section 4 (the conflicts OQ-R1 and OQ-R2 of revision 2 are resolved). `decisions.md` keeps the earlier statements. History of decisions stays in `decisions.md`.

@@ -31,7 +31,7 @@ UI → App → Features → Core → Platform adapters.
 - Devices find each other via Bonjour/NSD and talk over TCP (Mac listens on
   42458), plus an optional authenticated BLE link (phone = peripheral,
   Mac = central). Sessions are encrypted (AES-GCM).
-- Trust: a new pairing is only possible via QR Pairing v1 (docs/QR_PAIRING_V1.md).
+- Trust: a new pairing is only possible via QR pairing over TLS (pair-v1, docs/architecture/security/tls13/pairing-tls.md; QR payload and trust rules in docs/QR_PAIRING_V1.md).
   Pinned identity keys never change over the network; identity is
   hardware-backed (Secure Enclave / Android Keystore).
 - Discovery or BLE data is never trusted before authentication.

@@ -1,8 +1,8 @@
 # QR pairing over TLS 1.3 (`pair-v1`, draft 1, 2026-12-13)
 
-Status: **PROPOSAL, implemented behind the TLS developer switch**, owner decisions of 2026-12-13 (QR over TLS, exporter plus
-application authentication, shared port with ALPN, pin lifecycle without a tentative pin). It replaces the QR v1 SIGMA-I
-handshake on the V1 transport ([../../../QR_PAIRING_V1.md](../../../QR_PAIRING_V1.md)) and refines [pairing.md](pairing.md) §3.2.
+Status: **implemented** (TLS-only since the clean cut; the developer switch is gone), owner decisions of 2026-12-13 (QR over TLS, exporter plus
+application authentication, shared port with ALPN, pin lifecycle without a tentative pin). It replaced the QR v1 SIGMA-I
+handshake of the removed V1 transport ([../../../QR_PAIRING_V1.md](../../../QR_PAIRING_V1.md), whose QR payload and trust rules still apply) and refines [pairing.md](pairing.md) §3.2.
 **A new cryptographic composition: it needs the human cryptographic review before wider use** (decisions.md, M12).
 
 ## 1. What stays from QR v1

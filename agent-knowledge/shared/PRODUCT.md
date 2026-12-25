@@ -44,7 +44,7 @@ work together on your own network, privately.
 | Handoff (web links, Apple Books passages) | EXPERIMENTAL (alpha) | |
 | Bluetooth fallback (authenticated BLE link; media only) | EXPERIMENTAL (debug builds, off by default) | P3 handshake needed before wider use |
 | Remote input / screen share (KVM touchpad, view-only screen) | EXPERIMENTAL | |
-| QR pairing | SPECIFIED (draft rev 2, `docs/QR_PAIRING_V1.md`), not implemented | fixes first-pairing MITM SV2-F1 |
+| QR pairing | IMPLEMENTED over TLS 1.3 (`pair-v1`, `docs/architecture/security/tls13/pairing-tls.md`; payload and trust rules in `docs/QR_PAIRING_V1.md`); human crypto review pending | fixes first-pairing MITM SV2-F1 |
 | Record layer v2 (per-direction keys, authenticated metadata) | SPECIFIED as direction only | fixes SV2-F3–F5 |
 | Ephemeral sharing with unknown devices (AirDrop-like) | SPECIFIED in `ARCHITECTURE.md` (not implemented) | |
 | Visibility modes (Hidden … Everyone nearby) | SPECIFIED | stable TXT `id` enables tracking today |

@@ -5,6 +5,11 @@ Consolidated 2026-11-01 against `feature/multi-device` at `189462f` plus the unc
 consolidation of existing evidence, **not a new audit**. No code, test or existing document was changed to
 produce it.
 
+**Update 2026-12-25** (documentation only; nothing was re-audited): since the TLS clean cut (2026-12-13) the control connection and QR
+pairing run over TLS 1.3 (`docs/architecture/security/tls13/`), and the V1 transport, its application-layer AES-GCM record layer, its
+pairing key, the SIGMA-I QR handshake and port 42459 are gone. Findings and statuses below that name those parts describe the code as of
+their own date; they are not current. A new status consolidation for the TLS transport has not been written.
+
 **Update 2026-11-09** (QR Pairing v1, `feature/multi-device` at `dcd4907` plus the uncommitted legacy
 removal): sections A, C and D below are updated for QR Pairing v1 spec revision 6, its phase 1 crypto core
 (`4616e77`), phase 2 integration (`dcd4907`) and the removal of the legacy new pairing (QR §8.2). Every other

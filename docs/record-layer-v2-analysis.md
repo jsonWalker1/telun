@@ -1,5 +1,7 @@
 # Record Layer v2 — analysis of the current record layer and preliminary design
 
+> **History (2026-12-25).** The record layer analysed here (application-layer AES-GCM over the V1 transport) was removed in the TLS clean cut (2026-12-13); `RecordLayerV2` does not exist in the code. The findings describe the code of 2026-11-01.
+
 Analysis 2026-11-01 against `feature/multi-device` at `189462f` (plus uncommitted working tree). Read-only:
 no code, test, specification, knowledge-base or agent file was changed. This is **not** an approved design
 and not an audit; it prepares a specification that still needs a security review and a human

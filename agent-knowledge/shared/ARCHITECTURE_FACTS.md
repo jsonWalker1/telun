@@ -66,10 +66,11 @@ Rules (`ui/README.md`):
   acknowledgement requirements. The Health Engine observes and proposes; it cannot change routes.
 
 ## 6. Wire and transports
-- Newline-delimited JSON over TCP, 65,536-byte frame limit; Bonjour/mDNS (macOS) and NSD (Android)
-  discovery. No TLS, no WebSocket (the WebSocket/TLS design is HISTORICAL).
+- Newline-delimited JSON over TLS 1.3 on TCP 42458 (ALPN `telun/1`; V1 and its application-layer AES-GCM are removed),
+  65,536-byte frame limit; Bonjour/mDNS (macOS) and NSD (Android) discovery. No WebSocket (that design is HISTORICAL).
+  Details: `TRUST_AND_SECURITY_MODEL.md` §2 and `docs/architecture/security/tls13/wire.md`.
 - Capabilities and grants travel in `features.update` (key present = capability; value = grant).
-- Auxiliary channels (video/input) derive keys via `ChannelSecurity`. UDP/QUIC is a future KVM/gaming
+- Auxiliary channels (video/input) derive keys via `ChannelSecurity` from a secret the session supplies; none is supplied today, so they do not open (first release). UDP/QUIC is a future KVM/gaming
   channel, not a general transport.
 
 ## 7. Features
