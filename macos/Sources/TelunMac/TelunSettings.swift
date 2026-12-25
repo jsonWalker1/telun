@@ -128,7 +128,7 @@ final class TelunSettings: ObservableObject {
     @Published private(set) var preferredDeviceID: String?
     /// MD-6: file transfers with other Macs. Off by default; Android <-> Mac is unaffected.
     @Published private(set) var macToMacFilesEnabled: Bool
-    /// Reskin N0: the notch island on a screen with a notch. Opt-in, off by default.
+    /// Reskin N0: the notch island on a screen with a notch. On by default (an explicit "off" is kept).
     @Published private(set) var notchIslandEnabled: Bool
     /// The island also on displays without a notch, as a small drop at the top centre. On by default
     /// (only matters while the island is on).
@@ -166,6 +166,11 @@ final class TelunSettings: ObservableObject {
         defaults.object(forKey: bleTransportKey) as? Bool ?? true
     }
 
+    /// On unless the user turned it off: a missing key (a fresh install) means on.
+    nonisolated static func notchIslandEnabled(in defaults: UserDefaults) -> Bool {
+        defaults.object(forKey: "settings.notch.enabled") as? Bool ?? true
+    }
+
     private let defaults = UserDefaults.standard
 
     init() {
@@ -178,7 +183,7 @@ final class TelunSettings: ObservableObject {
             .flatMap(DeviceRoutingMode.init(rawValue:)) ?? .singleActive
         preferredDeviceID = storedDefaults.string(forKey: "settings.routing.preferredDeviceID")
         macToMacFilesEnabled = storedDefaults.bool(forKey: "settings.files.macToMac.enabled")
-        notchIslandEnabled = storedDefaults.bool(forKey: "settings.notch.enabled")
+        notchIslandEnabled = Self.notchIslandEnabled(in: storedDefaults)
         notchIslandOnAllDisplays = storedDefaults.object(forKey: "settings.notch.allDisplays") as? Bool ?? true
         notchShowsMusic = storedDefaults.object(forKey: "settings.notch.music") as? Bool ?? true
         groupReceivedFiles = storedDefaults.object(forKey: "settings.files.groupReceived") as? Bool ?? true

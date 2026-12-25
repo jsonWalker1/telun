@@ -102,7 +102,7 @@ planned (prototype claude.ai/artifact/D3dodTPdnnN4CfwUoD328M).
 
 ### 4.1 Notch island (M6) — first
 
-Opt-in: General › "Notch island (beta)", default off; off = exactly today's behaviour. Active only on
+General › "Notch island (beta)", on by default since 2026-12-25; off = exactly today's behaviour. Active only on
 a display with a notch (`safeAreaInsets.top > 0`); elsewhere the menu bar panel (4.2) is the UI.
 
 **Shape and motion** (v3):

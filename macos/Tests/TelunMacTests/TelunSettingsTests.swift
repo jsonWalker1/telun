@@ -2,6 +2,17 @@ import XCTest
 @testable import TelunMac
 
 final class TelunSettingsTests: XCTestCase {
+    func testNotchIslandIsOnByDefaultAndKeepsAnExplicitOff() {
+        let suite = "telun.tests.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+        XCTAssertTrue(TelunSettings.notchIslandEnabled(in: defaults))
+        defaults.set(false, forKey: "settings.notch.enabled")
+        XCTAssertFalse(TelunSettings.notchIslandEnabled(in: defaults))
+        defaults.set(true, forKey: "settings.notch.enabled")
+        XCTAssertTrue(TelunSettings.notchIslandEnabled(in: defaults))
+    }
+
     func testGlobalSwitchOverridesDeviceSetting() {
         XCTAssertFalse(effectiveFeatureEnabled(globalEnabled: false, deviceEnabled: true))
         XCTAssertFalse(effectiveFeatureEnabled(globalEnabled: false, deviceEnabled: nil))
