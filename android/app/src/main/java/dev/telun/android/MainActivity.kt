@@ -153,12 +153,17 @@ class MainActivity : ComponentActivity() {
         if (mediaPermissionGranted) {
             telunSettings.setGlobal(TelunFeature.PHOTO_SYNC, true)
             (application as TelunApplication).photoSync.requestScan()
+        } else {
+            explainMediaPermissionDenied()
         }
     }
     /** The setup guide only asks for the access; it does not switch Photo sync on (that stays the user's choice). */
     private val setupPhotosLauncher = registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { refreshPermissionState() }
     /** The camera ring takes files dropped from the Gallery; those are MediaStore items Telun may read only with the photo and video permission. */
-    private val ringMediaPermissionLauncher = registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { refreshPermissionState() }
+    private val ringMediaPermissionLauncher = registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
+        refreshPermissionState()
+        if (!mediaPermissionGranted) explainMediaPermissionDenied()
+    }
     private val screenCaptureLauncher = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
         val data = result.data
         if (result.resultCode == RESULT_OK && data != null) {
@@ -487,6 +492,19 @@ class MainActivity : ComponentActivity() {
             (application as TelunApplication).photoSync.requestScan()
         } else {
             mediaPermissionLauncher.launch(MEDIA_SYNC_PERMISSIONS)
+        }
+    }
+
+    /** Photo sync and the camera ring need all photos and videos ("Select photos" is not enough). When the system will not ask again (denied twice, or only
+     *  some photos chosen), say what is missing and open the app's own permission page; a silent switch that does not turn on looks broken. */
+    private fun explainMediaPermissionDenied() {
+        android.widget.Toast.makeText(
+            this, "${ProductName.DISPLAY} needs access to all photos and videos. Allow it under Permissions ▸ Photos and videos.",
+            android.widget.Toast.LENGTH_LONG,
+        ).show()
+        val canAskAgain = MEDIA_SYNC_PERMISSIONS.any { shouldShowRequestPermissionRationale(it) }
+        if (!canAskAgain) {
+            startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:$packageName")))
         }
     }
 
