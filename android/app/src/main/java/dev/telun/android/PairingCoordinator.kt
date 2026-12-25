@@ -473,6 +473,7 @@ class PairingCoordinator(
     /** Allow on this phone (the permissions are granted by now): this Mac may use Phone & Messages. */
     internal fun allowPhoneApps(deviceId: String) {
         phoneAppsRequests.clear(deviceId)
+        if (registry.device(deviceId) == null) return // forgotten meanwhile: nothing is granted to an unknown id
         PhoneAppsRequestNotification.cancel(appContext)
         settings.setPhoneAppsMac(deviceId, true)
         answerPhoneEnable(deviceId, "granted")
@@ -480,7 +481,7 @@ class PairingCoordinator(
 
     /** "Not now", or the system permission was refused: nothing is enabled and the Mac is told. */
     internal fun declinePhoneApps(deviceId: String, permissionRefused: Boolean) {
-        phoneAppsRequests.clear(deviceId)
+        phoneAppsRequests.decline(deviceId)
         PhoneAppsRequestNotification.cancel(appContext)
         answerPhoneEnable(deviceId, if (permissionRefused) "permission" else "declined")
     }
@@ -1750,6 +1751,8 @@ class PairingCoordinator(
      * replacement right after the new pin (§6.4, D6).
      */
     private fun resetDeviceState(deviceId: String) {
+        phoneAppsRequests.clear(deviceId)
+        PhoneAppsRequestNotification.cancel(appContext)
         mutableBlockedDeviceIds.update { it - deviceId }
         updateForgottenThere { clear(deviceId) }
         mutablePeerIdentityLost.update { it - deviceId }

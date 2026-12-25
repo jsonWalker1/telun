@@ -20,6 +20,7 @@ internal class PhoneAppsRequests(
     private val now: () -> Long = System::currentTimeMillis,
 ) {
     private val mutable = MutableStateFlow(load())
+    private val declinedAt = HashMap<String, Long>() // a Mac that was told no stays quiet for a while
 
     /** Mac device id to the time of its request, live entries only. */
     val pending: StateFlow<Map<String, Long>> get() = mutable
@@ -31,12 +32,22 @@ internal class PhoneAppsRequests(
         val live = mutable.value.filterValues { t - it < TTL_MS }
         val isNew = deviceId !in live
         if (!isNew) return false
+        if (declinedAt[deviceId]?.let { t - it < COOLDOWN_MS } == true) return false
         publish((live + (deviceId to t)).entries.sortedByDescending { it.value }.take(MAX_ENTRIES).associate { it.key to it.value })
         return true
     }
 
+    /** Ends the request (allowed, or the Mac was forgotten); a Mac that comes back starts fresh. */
     @Synchronized
     fun clear(deviceId: String) {
+        declinedAt.remove(deviceId)
+        if (deviceId in mutable.value) publish(mutable.value - deviceId)
+    }
+
+    /** "Not now" or a refused permission: the request ends and the same Mac cannot ring again for [COOLDOWN_MS]. */
+    @Synchronized
+    fun decline(deviceId: String) {
+        declinedAt[deviceId] = now()
         if (deviceId in mutable.value) publish(mutable.value - deviceId)
     }
 
@@ -58,6 +69,7 @@ internal class PhoneAppsRequests(
 
     companion object {
         const val TTL_MS = 15 * 60 * 1000L
+        const val COOLDOWN_MS = 60 * 60 * 1000L
         const val MAX_ENTRIES = 16
         private const val KEY = "requests"
         const val PREFS = "telun_phone_apps_requests"
@@ -71,7 +83,8 @@ internal object PhoneAppsRequestNotification {
     private const val NOTIFICATION_ID = 4_220
 
     /** Pure copy, shared with the in-app dialog (tested). */
-    fun title(macName: String) = "$macName wants to use Phone & Messages"
+    /** The id prefix tells two Macs with the same name apart. */
+    fun title(macName: String, deviceId: String) = "$macName (${deviceId.take(4)}) wants to use Phone & Messages"
     fun body() = "It would see this phone's contacts, calls and texts, and send texts through it. Tap to decide."
 
     fun show(context: Context, macName: String, deviceId: String) {
@@ -90,7 +103,7 @@ internal object PhoneAppsRequestNotification {
         )
         val notification = Notification.Builder(context, CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_telun_notification)
-            .setContentTitle(title(macName))
+            .setContentTitle(title(macName, deviceId))
             .setContentText(body())
             .setStyle(Notification.BigTextStyle().bigText(body()))
             .setCategory(Notification.CATEGORY_STATUS)

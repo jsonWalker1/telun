@@ -40,8 +40,23 @@ class PhoneAppsRequestsTest {
 
     @Test
     fun theNotificationNamesTheMacAndTheScope() {
-        assertTrue(PhoneAppsRequestNotification.title("Tomas's MacBook").contains("Tomas's MacBook"))
+        val title = PhoneAppsRequestNotification.title("Tomas's MacBook", "ab12cdef")
+        assertTrue(title.contains("Tomas's MacBook") && title.contains("ab12"))
         val body = PhoneAppsRequestNotification.body()
         assertTrue(body.contains("contacts") && body.contains("calls") && body.contains("texts"))
+    }
+
+    @Test
+    fun aDeclinedMacStaysQuietForAWhileAndAForgottenOneStartsFresh() {
+        val book = book()
+        assertTrue(book.offer("mac-a"))
+        book.decline("mac-a")
+        assertFalse(book.isPending("mac-a"))
+        assertFalse("no heads-up again right after Not now", book.offer("mac-a"))
+        clock += PhoneAppsRequests.COOLDOWN_MS + 1
+        assertTrue(book.offer("mac-a"))
+        book.decline("mac-a")
+        book.clear("mac-a") // forgotten
+        assertTrue(book.offer("mac-a"))
     }
 }
