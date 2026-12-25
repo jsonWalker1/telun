@@ -21,6 +21,17 @@ func shouldRetryEndedSession(end: TlsAttemptEnd, closeReason: LinkReason?) -> Bo
 /// handshake or tls.auth that never ends would hold the per-device dial for good: seen on hardware, 9 minutes and 2 minutes).
 let dialDeadline: TimeInterval = 15
 
+/// HOTSPOT (hardware 2026-12-25): a phone that shares its connection is this Mac's gateway, and Android does not advertise the
+/// service into its own hotspot, so discovery never sees it there. With no discovered endpoint, retries also try the network's
+/// gateways on the Telun port; TLS and tls.auth admit only the paired phone, so any other gateway just refuses one connection.
+func reconnectCandidates(discovered: [(host: String, port: Int)], last: (host: String, port: Int)?, gateways: [String],
+                         port: Int) -> [(host: String, port: Int)] {
+    if !discovered.isEmpty { return discovered }
+    var candidates: [(host: String, port: Int)] = last.map { [$0] } ?? []
+    for gateway in gateways where !candidates.contains(where: { $0.host == gateway }) { candidates.append((gateway, port)) }
+    return candidates
+}
+
 /// ENDPOINT REFRESH: a dial of ours that ended before TCP connected, and will be retried, asks discovery to resolve the
 /// peer's service again (its advertised host may have changed).
 func shouldRefreshEndpoint(scheduleReconnect: Bool, initiatedLocally: Bool, transportReady: Bool) -> Bool {

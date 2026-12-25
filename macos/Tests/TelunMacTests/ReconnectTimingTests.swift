@@ -17,6 +17,15 @@ final class ReconnectTimingTests: XCTestCase {
         XCTAssertGreaterThan(dialDeadline, 5) // longer than the TCP connect timeout
     }
 
+    func testAGatewayIsACandidateOnlyWhenDiscoveryHasNothing() {
+        let found = reconnectCandidates(discovered: [("phone.local", 42458)], last: ("192.168.0.72", 42458), gateways: ["10.211.63.10"], port: 42458)
+        XCTAssertEqual(found.map(\.host), ["phone.local"])
+        let hotspot = reconnectCandidates(discovered: [], last: ("192.168.0.72", 42458), gateways: ["10.211.63.10", "192.168.0.72"], port: 42458)
+        XCTAssertEqual(hotspot.map(\.host), ["192.168.0.72", "10.211.63.10"])
+        XCTAssertEqual(hotspot.map(\.port), [42458, 42458])
+        XCTAssertTrue(reconnectCandidates(discovered: [], last: nil, gateways: [], port: 42458).isEmpty)
+    }
+
     func testHeartbeatsAreOnlyDueFromPeersThatAgreedToThem() {
         let now = Date(timeIntervalSince1970: 100)
         XCTAssertFalse(heartbeatExpired(supported: false, lastReceivedAt: .distantPast, now: now))

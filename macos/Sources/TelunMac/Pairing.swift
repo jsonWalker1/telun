@@ -560,6 +560,8 @@ final class PairingCoordinator: ObservableObject {
     /// Observation only (never drives connections): network path and sleep/wake for diagnostics.
     private var pathMonitor: NWPathMonitor?
     private var lastPathSignature: String?
+    /// The current network's gateways, a reconnect candidate when discovery has nothing (HOTSPOT, `reconnectCandidates`).
+    private var pathGateways: [String] = []
     private var lifecycleObservers: [NSObjectProtocol] = []
     private var attentionObservers: [NSObjectProtocol] = []
     private var attentionTimer: Timer?
@@ -3491,8 +3493,8 @@ final class PairingCoordinator: ObservableObject {
                            session: sessionPseudonym(current.id))
     }
 
-    /// Network path, sleep/wake and termination, for the persistent log. Nothing here drives
-    /// connections or reconnects.
+    /// Network path, sleep/wake and termination, for the persistent log. The one thing here that drives connections: a new
+    /// gateway (HOTSPOT) starts a retry of each paired device that is not connected.
     private func startDiagnosticObservers() {
         let monitor = NWPathMonitor()
         monitor.pathUpdateHandler = { [weak self] path in
@@ -3501,8 +3503,21 @@ final class PairingCoordinator: ObservableObject {
             let status = String(describing: path.status)
             let signature = "\(status)|\(types)|v4=\(path.supportsIPv4)|v6=\(path.supportsIPv6)"
             let ipv4 = path.supportsIPv4, ipv6 = path.supportsIPv6, expensive = path.isExpensive
+            let gateways = path.status == .satisfied ? path.gateways.compactMap { gateway -> String? in
+                if case let .hostPort(host, _) = gateway { return "\(host)" } else { return nil }
+            } : []
             DispatchQueue.main.async {
-                guard let self, signature != self.lastPathSignature else { return }
+                guard let self else { return }
+                if gateways != self.pathGateways {
+                    self.pathGateways = gateways
+                    if !gateways.isEmpty {
+                        for id in self.registry.trustedDeviceIDs
+                        where self.peers.connectedSession(for: id) == nil && self.reconnectWork[id] == nil && !self.peers.isBusy(id) {
+                            self.scheduleReconnect(id)
+                        }
+                    }
+                }
+                guard signature != self.lastPathSignature else { return }
                 self.lastPathSignature = signature
                 self.diagnostics.record(category: "net", event: "path_changed", outcome: status, data: [
                     "interfaces": types.isEmpty ? "none" : types, "ipv4": ipv4, "ipv6": ipv6, "expensive": expensive,
@@ -4625,15 +4640,19 @@ final class PairingCoordinator: ObservableObject {
     private func scheduleReconnect(_ deviceID: String) {
         let attempt = reconnectAttempts[deviceID, default: 0]
         let known = registry.endpoints(for: deviceID)
-        // Retries rotate through a device's endpoints, so a stale advert cannot pin every attempt.
-        guard let endpoint = (known.isEmpty ? nil : known[attempt % known.count]).map({ (host: $0.host, port: $0.port) })
-                ?? lastEndpoints[deviceID].map({ (host: $0.host, port: $0.port) }) else {
+        // Retries rotate through a device's endpoints, so a stale advert cannot pin every attempt; with none, the last one and the gateways.
+        let candidates = reconnectCandidates(discovered: known.map { (host: $0.host, port: $0.port) },
+                                             last: lastEndpoints[deviceID].map { (host: $0.host, port: $0.port) },
+                                             gateways: pathGateways, port: Int(TlsControlTransport.port))
+        guard !candidates.isEmpty else {
             NSLog("RECONNECT skipped: no known endpoint for peer=%@", String(deviceID.prefix(8)))
             // Nothing else retries this peer until discovery sees it again.
             diagnostics.record(category: "reconnect", event: "stopped", outcome: "no_known_endpoint", peer: deviceID,
                                data: ["reconnectAttempts": attempt])
             return
         }
+        let endpoint = candidates[attempt % candidates.count]
+        let viaGateway = known.isEmpty && pathGateways.contains(endpoint.host)
         reconnectWork[deviceID]?.cancel()
         // Jitter is added here (not inside reconnectDelay, which stays a pure, tested function)
         // so two devices racing to reconnect at the same moment don't stay in lockstep and keep
@@ -4643,7 +4662,7 @@ final class PairingCoordinator: ObservableObject {
         let name = registry.device(deviceID)?.name ?? lastEndpoints[deviceID]?.name ?? "\(ProductName.display) device"
         NSLog("RECONNECT scheduling attempt to peer=%@ %@:%d in %.1fs", String(deviceID.prefix(8)), endpoint.host, endpoint.port, delay)
         diagnostics.record(category: "reconnect", event: "scheduled", peer: deviceID, attempts: attempt,
-                           data: ["delayMs": Int64(delay * 1000), "endpointKind": classifyEndpoint(endpoint.host)])
+                           data: ["delayMs": Int64(delay * 1000), "endpointKind": classifyEndpoint(endpoint.host), "gateway": viaGateway])
         let work = DispatchWorkItem { [weak self] in
             guard let self else { return }
             self.reconnectWork[deviceID] = nil
