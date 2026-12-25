@@ -2,7 +2,7 @@ import AppKit
 import Foundation
 import SwiftUI
 
-@main
+/// The entry point is main.swift: it takes the single-instance lock before anything else (spec 6.2, R-SI2).
 struct BridgeyApp: App {
     @NSApplicationDelegateAdaptor(PhoneURLHandler.self) private var phoneURLHandler
     @StateObject private var discovery: BonjourDiscovery

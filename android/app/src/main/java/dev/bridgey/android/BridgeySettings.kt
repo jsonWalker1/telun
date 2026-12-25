@@ -165,6 +165,17 @@ class BridgeySettings internal constructor(private val preferences: SharedPrefer
         mutableState.value = mutableState.value.copy(directCallsEnabled = enabled)
     }
 
+    /**
+     * Multi-Mac attention, Phase 2 (spec R-T1): whether claims from a Mac may move phone alerts to it.
+     * On by default; off leaves only the fallback and the manual choice. Not part of the state flow: the
+     * attention tracker reads it at start and the coordinator writes it.
+     */
+    var attentionAutoSwitching: Boolean
+        get() = preferences.getBoolean(KEY_ATTENTION_AUTO_SWITCHING, true)
+        set(value) {
+            preferences.edit().putBoolean(KEY_ATTENTION_AUTO_SWITCHING, value).apply()
+        }
+
     fun setSyncExistingLibraryEnabled(enabled: Boolean) {
         preferences.edit().putBoolean(KEY_SYNC_EXISTING_LIBRARY, enabled).apply()
         mutableState.value = mutableState.value.copy(syncExistingLibraryEnabled = enabled)
@@ -433,6 +444,7 @@ class BridgeySettings internal constructor(private val preferences: SharedPrefer
         private const val KEY_DIRECT_CALLS_ENABLED = "calls.direct_enabled"
         private const val KEY_SYNC_EXISTING_LIBRARY = "photo_sync.include_existing_library"
         private const val KEY_POCKET_MODE_ENABLED = "pocket_mode.enabled"
+        private const val KEY_ATTENTION_AUTO_SWITCHING = "attention.auto_switching"
         private const val KEY_REFUSE_SENSITIVE_CLIPBOARD = "clipboard.refuse_sensitive"
         private const val KEY_GOOGLE_DOCUMENT_APPS = "files.google_document_apps"
         private const val KEY_FILES_APP = "files.files_app"

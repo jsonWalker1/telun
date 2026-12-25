@@ -146,7 +146,7 @@ class PairingCoordinator(
     private val notificationLinkTokens = NotificationLinkTokens()
     // MULTI-MAC ATTENTION (Attention.kt): the one Mac notifications, calls and Now Playing go to.
     // Notification and media targets are derived from it in refreshAttention().
-    private val attention = AttentionTracker()
+    private val attention = AttentionTracker().also { it.setAutoSwitching(settings.attentionAutoSwitching, 0) }
     @Volatile private var attentionGraceRefresh: Job? = null
     // MD-10: the same one-target bookkeeping for Media Continuity (reconcile = fresh state to the
     // new target, clear = "no session" to every other eligible Mac). See refreshMediaTarget().
@@ -2337,6 +2337,32 @@ class PairingCoordinator(
         diagnostics.record("attention", "changed", outcome = reason, peer = target)
         mutableDeviceDirectoryRevision.update { it + 1 }
     }
+
+    /** UI: automatic switching of the attention Mac by claims (Phase 2, R-T1); on by default. */
+    internal fun attentionAutoSwitching(): Boolean = attention.autoSwitching
+
+    /** UI: turns automatic switching on or off. Off leaves only the fallback and the manual choice. */
+    internal fun setAttentionAutoSwitching(enabled: Boolean) {
+        if (attention.autoSwitching == enabled) return
+        settings.attentionAutoSwitching = enabled
+        attention.setAutoSwitching(enabled, SystemClock.elapsedRealtime())
+        diagnostics.record("attention", "auto_switching", outcome = if (enabled) "on" else "off")
+        mutableDeviceDirectoryRevision.update { it + 1 }
+    }
+
+    /**
+     * UI (R-M1): the user chose [deviceId] as the Mac phone alerts go to. Past the claim limits, never past
+     * eligibility or a call. False when it was refused (the Mac is asleep, gone, or a call is under way).
+     */
+    internal fun chooseAttentionMac(deviceId: String): Boolean {
+        if (!attention.chooseManually(deviceId, attentionCandidates(), SystemClock.elapsedRealtime())) return false
+        attentionChanged("chosen")
+        refreshAttention()
+        return true
+    }
+
+    /** UI: whether the attention Mac was chosen by the user (R-M2), for the "Chosen by you" label. */
+    internal fun attentionChosenManually(): Boolean = attention.manual
 
     /** UI: the Mac phone alerts go to now, or null. */
     internal fun attentionDeviceId(): String? = attention.target
