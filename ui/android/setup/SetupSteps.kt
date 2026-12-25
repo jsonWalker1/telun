@@ -1,0 +1,109 @@
+package dev.telun.android
+
+// FIRST-RUN SETUP (UX 2026-12-25): one screen per permission, each explained before the system dialog.
+// Pure logic and copy here (tested); the screen is SetupWizard.kt. Every step except pairing can be skipped
+// ("Not now"), a skipped step is never asked again by itself, and the wizard can be reopened from Settings.
+
+internal enum class SetupStep { WELCOME, NOTIFICATIONS, BLUETOOTH, PAIR, BACKGROUND, NOTIFICATION_FORWARDING, DONE }
+
+/** What is true now, read live (never cached): a permission can be revoked at any time. */
+internal data class SetupStatus(
+    val notifications: Boolean,
+    val bluetooth: Boolean,
+    val paired: Boolean,
+    val background: Boolean,
+    val forwarding: Boolean,
+)
+
+internal data class SetupCopy(val title: String, val body: String, val primary: String, val secondary: String?)
+
+internal object SetupSteps {
+    private val order = SetupStep.entries
+
+    fun isSatisfied(step: SetupStep, status: SetupStatus): Boolean = when (step) {
+        SetupStep.WELCOME, SetupStep.DONE -> false
+        SetupStep.NOTIFICATIONS -> status.notifications
+        SetupStep.BLUETOOTH -> status.bluetooth
+        SetupStep.PAIR -> status.paired
+        SetupStep.BACKGROUND -> status.background
+        SetupStep.NOTIFICATION_FORWARDING -> status.forwarding
+    }
+
+    /** The step after [from]; a step whose permission is already in place is not shown again. */
+    fun next(from: SetupStep, status: SetupStatus): SetupStep {
+        var i = order.indexOf(from) + 1
+        while (i < order.lastIndex && isSatisfied(order[i], status)) i++
+        return order[i.coerceAtMost(order.lastIndex)]
+    }
+
+    /** "Step 2 of 5" for the steps between Welcome and Done; null on those two. */
+    fun position(step: SetupStep): Pair<Int, Int>? {
+        val middle = order.filter { it != SetupStep.WELCOME && it != SetupStep.DONE }
+        val i = middle.indexOf(step)
+        return if (i < 0) null else (i + 1) to middle.size
+    }
+
+    /** Steps the user skipped or that are still open, for the Done screen. */
+    fun open(status: SetupStatus): List<SetupStep> =
+        order.filter { it != SetupStep.WELCOME && it != SetupStep.DONE && !isSatisfied(it, status) }
+
+    fun copy(step: SetupStep, status: SetupStatus): SetupCopy = when (step) {
+        SetupStep.WELCOME -> SetupCopy(
+            "Welcome to ${ProductName.DISPLAY}",
+            "${ProductName.DISPLAY} connects this phone to your Mac over your own network: notifications, clipboard, files, calls. " +
+                "Nothing goes through a server. The next steps explain each permission before Android asks for it. " +
+                "You can skip any of them except pairing, and change your mind later in Settings.",
+            "Start", null,
+        )
+        SetupStep.NOTIFICATIONS -> SetupCopy(
+            "Let ${ProductName.DISPLAY} alert you",
+            "Without this, ${ProductName.DISPLAY} cannot show you anything: not a pairing request, not an incoming call, " +
+                "not a message from your Mac. Requests simply pass by silently. It only shows alerts about your own devices.",
+            "Allow notifications", "Not now",
+        )
+        SetupStep.BLUETOOTH -> SetupCopy(
+            "Keep ${ProductName.DISPLAY} working without Wi-Fi",
+            "Bluetooth lets your phone and Mac stay connected when there is no shared Wi-Fi, so notifications and controls keep working. " +
+                "The link is authenticated with the same pairing as Wi-Fi. It is still one more way for a device within a few metres to try to reach ${ProductName.DISPLAY}. " +
+                "If you only use ${ProductName.DISPLAY} at home on Wi-Fi, you may not need it. It is your choice, and you can change it any time in Settings.",
+            "Turn on Bluetooth", "Not now",
+        )
+        SetupStep.PAIR -> SetupCopy(
+            "Pair with your Mac",
+            "On the Mac, open ${ProductName.DISPLAY} and choose Pair New Phone to show a QR code, then scan it here. " +
+                "Android will ask to use the camera, only for this scan. Pairing is what makes the two devices trust each other.",
+            "Scan QR code", "Pair later",
+        )
+        SetupStep.BACKGROUND -> SetupCopy(
+            "Stay connected with the screen off",
+            "Android stops apps it thinks are idle. If it stops ${ProductName.DISPLAY}, your Mac loses the connection until you open the app. " +
+                "Allowing ${ProductName.DISPLAY} to run in the background prevents that. It may use some extra battery. You can undo it in Android settings.",
+            "Allow", "Not now",
+        )
+        SetupStep.NOTIFICATION_FORWARDING -> SetupCopy(
+            "Show your phone's notifications on the Mac",
+            "This sends the notifications of your other apps to your Mac so you can read and dismiss them there. " +
+                "Android shows a settings page where you switch ${ProductName.DISPLAY} on yourself; it sees notification text only to forward it to your paired Mac.",
+            "Open settings", "Not now",
+        )
+        SetupStep.DONE -> {
+            val open = open(status)
+            SetupCopy(
+                "You're set",
+                if (open.isEmpty()) "Everything is on. You can reopen this guide any time in Settings."
+                else "Still off: " + open.joinToString(", ") { label(it) } + ". Nothing will ask you again; turn them on in Settings whenever you like. " +
+                    "Features such as Phone & Messages are switched on from the Mac, and this phone asks you to allow them.",
+                "Done", null,
+            )
+        }
+    }
+
+    fun label(step: SetupStep): String = when (step) {
+        SetupStep.NOTIFICATIONS -> "notifications"
+        SetupStep.BLUETOOTH -> "Bluetooth"
+        SetupStep.PAIR -> "pairing"
+        SetupStep.BACKGROUND -> "background running"
+        SetupStep.NOTIFICATION_FORWARDING -> "notification forwarding"
+        else -> ""
+    }
+}

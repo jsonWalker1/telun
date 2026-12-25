@@ -128,6 +128,7 @@ class MainActivity : ComponentActivity() {
     private var sharedContent by mutableStateOf<SharedContent?>(null)
     private var showOnboarding by mutableStateOf(false)
     private var showBackgroundExplainer by mutableStateOf(false)
+    private var setupStep by mutableStateOf(SetupStep.WELCOME)
     private val notificationPermissionLauncher = registerForActivityResult(ActivityResultContracts.RequestPermission()) {
         refreshPermissionState()
     }
@@ -245,6 +246,10 @@ class MainActivity : ComponentActivity() {
                     onShareDebugLog = if (DebugLogRecorder.isDebugBuild(this)) ::shareDebugLog else null,
                     sharedContent = sharedContent,
                     onSharedContentHandled = ::clearSharedContent,
+                    setupStep = setupStep,
+                    onSetupStep = { setupStep = it },
+                    onSetupPrimary = ::setupPrimary,
+                    onOpenSetup = { setupStep = SetupStep.WELCOME; showOnboarding = true },
                     showOnboarding = showOnboarding,
                     onOnboardingComplete = {
                         getSharedPreferences("telun_onboarding", MODE_PRIVATE)
@@ -321,16 +326,16 @@ class MainActivity : ComponentActivity() {
         phoneAppsAsking = pairing.phoneAppsRequests.pending.value.keys.firstOrNull { it in trusted && pairing.phoneAppsRequests.isPending(it) }
     }
 
-    /**
-     * Without notifications Android drops every alert (a Mac's request, a transfer, a call). Ask once, after the
-     * first Mac is paired; afterwards only the "Telun notifications" card offers it again.
-     */
-    private fun askForNotificationsOnce() {
-        if (!::pairing.isInitialized || pairing.trustedDevices.value.isEmpty() || appNotificationsEnabled) return
-        val prefs = getSharedPreferences("telun_onboarding", MODE_PRIVATE)
-        if (prefs.getBoolean("asked_notifications", false)) return
-        prefs.edit().putBoolean("asked_notifications", true).apply()
-        requestAppNotifications()
+    /** The wizard's primary button on a permission step: ask the system; the wizard follows the live status. */
+    private fun setupPrimary(step: SetupStep) {
+        when (step) {
+            SetupStep.NOTIFICATIONS -> requestAppNotifications()
+            SetupStep.BLUETOOTH -> { telunSettings.setBleTransportEnabled(true); requestNearbyDevices() }
+            SetupStep.PAIR -> pairing.startQrScan()
+            SetupStep.BACKGROUND -> BackgroundRunning.request(this)
+            SetupStep.NOTIFICATION_FORWARDING -> startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS))
+            SetupStep.WELCOME, SetupStep.DONE -> Unit
+        }
     }
 
     private fun refreshPermissionState() {
@@ -340,16 +345,13 @@ class MainActivity : ComponentActivity() {
         kvmAccessibilityEnabled = TelunAccessibilityService.isEnabled(this)
         backgroundUnrestricted = BackgroundRunning.isUnrestricted(this)
         showPendingPhoneAppsRequest()
-        askForNotificationsOnce()
         if (::pairing.isInitialized) {
             pairing.blePermissionsChanged()
             nearbyDevicesMissing = pairing.bleNeedsNearbyDevices()
         }
         // Ask once, after the first Mac is paired: without the exemption Samsung's Freecess may
         // freeze Telun in the background whenever its foreground service is not running.
-        if (::pairing.isInitialized && pairing.trustedDevices.value.isNotEmpty() && BackgroundRunning.shouldAskOnce(this)) {
-            showBackgroundExplainer = true
-        }
+        // Background running is asked in the setup wizard (and by its Settings card); no surprise dialog here.
         if (
             ::telunSettings.isInitialized && telunSettings.state.value.directCallsEnabled &&
             !hasCallIntegrationPermissions()
@@ -604,6 +606,10 @@ private fun TelunApp(
     onShareDebugLog: (() -> Unit)? = null,
     sharedContent: SharedContent?,
     onSharedContentHandled: () -> Unit,
+    setupStep: SetupStep,
+    onSetupStep: (SetupStep) -> Unit,
+    onSetupPrimary: (SetupStep) -> Unit,
+    onOpenSetup: () -> Unit,
     showOnboarding: Boolean,
     onOnboardingComplete: () -> Unit,
 ) {
@@ -761,6 +767,7 @@ private fun TelunApp(
                     if (appNotificationsEnabled) onOpenAppNotificationSettings()
                     else permissionPrompt = PermissionPrompt.TelunNotifications
                 },
+                onOpenSetup = onOpenSetup,
                 onNotificationForwarding = {
                     if (notificationAccessEnabled) onOpenNotificationAccessSettings()
                     else permissionPrompt = PermissionPrompt.NotificationForwarding
@@ -839,16 +846,22 @@ private fun TelunApp(
         )
     }
 
-    if (showOnboarding) {
-        AlertDialog(
-            onDismissRequest = {},
-            title = { Text(stringResource(R.string.welcome_title)) },
-            text = { Text(stringResource(R.string.welcome_body)) },
-            confirmButton = {
-                Button(onClick = onOnboardingComplete) {
-                    Text(stringResource(R.string.welcome_continue))
-                }
-            },
+    // First-run setup (and "Setup guide" in Settings): one screen per permission. It steps aside while the QR scanner is open.
+    val setupQr by pairing.qrState.collectAsStateWithLifecycle()
+    val setupPaired by pairing.trustedDevices.collectAsStateWithLifecycle()
+    if (showOnboarding && setupQr is QrPhoneState.Idle) {
+        SetupWizard(
+            step = setupStep,
+            status = SetupStatus(
+                notifications = appNotificationsEnabled,
+                bluetooth = settingsState.bleTransportEnabled && !nearbyDevicesMissing,
+                paired = setupPaired.isNotEmpty(),
+                background = backgroundUnrestricted,
+                forwarding = notificationAccessEnabled,
+            ),
+            onPrimary = onSetupPrimary,
+            onStep = onSetupStep,
+            onFinish = onOnboardingComplete,
         )
     }
 
@@ -1111,6 +1124,7 @@ private fun SettingsScreen(
     notificationsFeatureOn: Boolean,
     onAppNotifications: () -> Unit,
     onNotificationForwarding: () -> Unit,
+    onOpenSetup: () -> Unit,
     onTurnOff: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -1195,6 +1209,10 @@ private fun SettingsScreen(
                         if (appNotificationsEnabled) "Manage" else "Enable",
                         onAppNotifications,
                     )
+                }
+                item {
+                    SettingsAction("Setup guide", "Walk through notifications, Bluetooth, pairing and background running again, with an explanation for each.",
+                                   "Open", onClick = onOpenSetup)
                 }
                 item {
                     SettingsNote(

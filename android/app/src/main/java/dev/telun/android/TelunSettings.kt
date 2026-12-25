@@ -84,7 +84,7 @@ data class TelunSettingsState(
      */
     val directCallDeviceId: String? = null,
     /** BLE transport: the authenticated BLE link behind the BLE control plane. On by default. */
-    val bleTransportEnabled: Boolean = true,
+    val bleTransportEnabled: Boolean = false,
 ) {
     /** Phone & Messages is on exactly while a Mac is allowed (one switch per Mac, no global one). */
     val phoneAppsEnabled: Boolean get() = phoneAppsMacs.isNotEmpty()
@@ -242,7 +242,7 @@ class TelunSettings internal constructor(private val preferences: SharedPreferen
         mutableState.value = mutableState.value.copy(deviceRoutingMode = mode)
     }
 
-    /** No UI: on by default; the debug test receiver can turn it off (and on again). */
+    /** Off until the user turns it on (setup wizard, Settings); the debug test receiver can turn it off (and on again). */
     fun setBleTransportEnabled(enabled: Boolean) {
         preferences.edit().putBoolean(KEY_BLE_TRANSPORT_ENABLED, enabled).apply()
         mutableState.value = mutableState.value.copy(bleTransportEnabled = enabled)
@@ -431,7 +431,7 @@ class TelunSettings internal constructor(private val preferences: SharedPreferen
             deviceRoutingMode = DeviceRoutingMode.fromKey(preferences.getString(KEY_ROUTING_MODE, null)),
             legacyFeaturesDeviceId = preferences.getString(KEY_LEGACY_FEATURES_DEVICE_ID, null),
             directCallDeviceId = preferences.getString(KEY_DIRECT_CALL_DEVICE_ID, null),
-            bleTransportEnabled = preferences.getBoolean(KEY_BLE_TRANSPORT_ENABLED, true),
+            bleTransportEnabled = preferences.getBoolean(KEY_BLE_TRANSPORT_ENABLED, false),
         )
     }
 

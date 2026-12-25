@@ -241,15 +241,15 @@ class BleLinkLimitsTest {
         }
     }
 
-    @Test fun theTransportIsOnByDefaultAndTheFlagPersists() {
+    @Test fun theTransportIsOffByDefaultUntilTheUserTurnsItOnAndTheFlagPersists() {
         val preferences = InMemoryPreferences()
         val settings = TelunSettings(preferences, "Phone")
-        assertTrue("BLE control plane release: on by default", settings.state.value.bleTransportEnabled)
-        settings.setBleTransportEnabled(false)
-        assertFalse(settings.state.value.bleTransportEnabled)
-        assertFalse(TelunSettings(preferences, "Phone").state.value.bleTransportEnabled)
+        assertFalse("setup wizard 2026-12-25: the user turns Bluetooth on", settings.state.value.bleTransportEnabled)
         settings.setBleTransportEnabled(true)
+        assertTrue(settings.state.value.bleTransportEnabled)
         assertTrue(TelunSettings(preferences, "Phone").state.value.bleTransportEnabled)
+        settings.setBleTransportEnabled(false)
+        assertFalse(TelunSettings(preferences, "Phone").state.value.bleTransportEnabled)
     }
 
     // HW 2026-11-15 (Samsung): no connection-state callback after cancelConnection - the entry must expire.
