@@ -238,5 +238,15 @@ class QrPairingPhase2Test {
         assertEquals("Paired with Studio Mac", QrPhoneCopy.make(QrPhoneState.Paired("Studio Mac")).title)
     }
 
+    @Test
+    fun aMacThatWasFoundButNotReachedIsNotReportedAsMissing() {
+        val missing = QrPhoneCopy.make(QrPhoneState.Failed(QrPhoneOutcome.CANT_FIND, "Studio Mac"))
+        val unreachable = QrPhoneCopy.make(QrPhoneState.Failed(QrPhoneOutcome.CANT_CONNECT, "Studio Mac"))
+        assertEquals("Can't find your Mac", missing.title)
+        assertEquals("Found your Mac, but couldn't connect", unreachable.title)
+        assertTrue(unreachable.detail.orEmpty().contains("Studio Mac") && unreachable.detail.orEmpty().contains("weak Wi\u2011Fi"))
+        assertEquals("Scan again", unreachable.primary)
+    }
+
     // endregion
 }

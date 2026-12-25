@@ -28,7 +28,7 @@ internal sealed interface QrPhoneState {
 internal enum class QrScanHint { NOT_TELUN, NEWER_VERSION, OTHER_MAC }
 
 internal enum class QrPhoneOutcome {
-    ALREADY_PAIRED, CANT_FIND, NO_REPLY, WRONG_MAC, DECLINED, EXPIRED, BUSY, STOPPED, SAVE_FAILED, DIDNT_FINISH,
+    ALREADY_PAIRED, CANT_FIND, CANT_CONNECT, NO_REPLY, WRONG_MAC, DECLINED, EXPIRED, BUSY, STOPPED, SAVE_FAILED, DIDNT_FINISH,
     CANCELLED, IDENTITY_UNAVAILABLE,
 }
 
@@ -82,6 +82,9 @@ internal data class QrPhoneCopy(val title: String, val detail: String? = null, v
                 "Nothing was changed. If you started over on $mac, go back and tap Re-pair $mac.", secondary = "Close")
             QrPhoneOutcome.CANT_FIND -> QrPhoneCopy("Can't find your Mac",
                 "Make sure your phone and Mac are on the same Wi‑Fi network, then scan again.", "Scan again", "Close")
+            QrPhoneOutcome.CANT_CONNECT -> QrPhoneCopy("Found your Mac, but couldn't connect",
+                "Your phone saw $mac on the network, but the connection did not go through. That is usually a weak Wi\u2011Fi signal, or the phone switching between Wi\u2011Fi bands. " +
+                    "Move closer to the router, make sure both are on the same Wi\u2011Fi, then scan again.", "Scan again", "Close")
             QrPhoneOutcome.NO_REPLY -> QrPhoneCopy("Your Mac didn't respond",
                 "Make sure ${ProductName.DISPLAY} is open and up to date on your Mac, then scan again.", "Scan again", "Close")
             QrPhoneOutcome.WRONG_MAC -> QrPhoneCopy("Couldn't confirm it's the Mac you scanned",

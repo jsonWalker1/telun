@@ -4463,7 +4463,9 @@ class PairingCoordinator(
     private suspend fun runTlsQrHandshake(initiator: QrPairingInitiator, repairName: String?, generation: Int) {
         val control = tlsControl ?: return qrFail(QrPhoneOutcome.STOPPED, repairName, generation)
         val endpoint = resolveQrEndpoint(initiator.macDeviceId) ?: return qrFail(QrPhoneOutcome.CANT_FIND, repairName, generation)
-        val pairing = kotlinx.coroutines.withContext(Dispatchers.IO) { control.dialPairing(endpoint.host) } ?: return qrFail(QrPhoneOutcome.CANT_FIND, repairName, generation)
+        // The Mac was found: a failed connect is a network hiccup (weak signal, a Wi-Fi band switch), not a missing Mac.
+        // Nothing has been sent yet, so trying again opens a fresh connection and changes nothing else.
+        val pairing = dialQrWithRetry(control, endpoint.host, generation) ?: return qrFail(QrPhoneOutcome.CANT_CONNECT, repairName, generation)
         val socket = pairing.socket
         if (qrGeneration.get() != generation) return run { runCatching { socket.close() }; Unit }
         qrSocket = socket
@@ -4539,6 +4541,19 @@ class PairingCoordinator(
     }
 
     /** The Mac's endpoint from discovery, by the UUID value of `mid` (RESOLVING, 15 s). */
+    private suspend fun dialQrWithRetry(control: TlsControlTransport, host: String, generation: Int): TlsControlTransport.PairingConnection? {
+        val started = SystemClock.elapsedRealtime()
+        repeat(QR_DIAL_ATTEMPTS) { attempt ->
+            if (qrGeneration.get() != generation) return null
+            val connection = kotlinx.coroutines.withContext(Dispatchers.IO) { control.dialPairing(host) }
+            if (connection != null) return connection
+            diagnostics.record("qr", "dial_retry", "attempt_${attempt + 1}")
+            if (SystemClock.elapsedRealtime() - started > QR_DIAL_BUDGET_MILLIS) return null
+            delay(QR_DIAL_PAUSE_MILLIS)
+        }
+        return null
+    }
+
     private suspend fun resolveQrEndpoint(macId: String): PeerEndpoint? = withTimeoutOrNull(QR_STEP_MILLIS.toLong()) {
         var found: PeerEndpoint? = null
         while (found == null) {
@@ -4970,6 +4985,10 @@ class PairingCoordinator(
         const val QR_CONFIRM_MILLIS = 120_000L
         const val QR_RESCAN_DELAY_MILLIS = 1_500L
         const val QR_RESOLVE_POLL_MILLIS = 250L
+        /** The connect to a Mac that was found is tried up to this many times, within this budget, with a short pause. */
+        const val QR_DIAL_ATTEMPTS = 3
+        const val QR_DIAL_BUDGET_MILLIS = 20_000L
+        const val QR_DIAL_PAUSE_MILLIS = 700L
         private const val WEBCAM_REQUEST_TTL_MS = 120_000L
         private const val WEBCAM_DECLINE_COOLDOWN_MS = 30_000L
         private const val KEY_IDENTITY_CREATED = "identity.keyCreated"
