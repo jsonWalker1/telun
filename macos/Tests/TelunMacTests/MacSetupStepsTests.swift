@@ -12,12 +12,12 @@ final class MacSetupStepsTests: XCTestCase {
     }
 
     func testWithoutAPairedPhoneTheWalkSkipsPhoneAndMessages() {
-        XCTAssertEqual(walk(none), [.welcome, .notifications, .bluetooth, .pair, .accessibility, .notch, .done])
+        XCTAssertEqual(walk(none), [.welcome, .notifications, .bluetooth, .pair, .notch, .accessibility, .done])
     }
 
-    func testWithAPairedPhoneAskedPhoneAndMessagesFollowsTheNotch() {
+    func testWithAPairedPhoneAskedPhoneAndMessagesFollowsPairing() {
         var s = none; s.paired = true; s.pairedPhoneCount = 1
-        XCTAssertEqual(walk(s), [.welcome, .notifications, .bluetooth, .accessibility, .notch, .phoneApps, .done])
+        XCTAssertEqual(walk(s), [.welcome, .notifications, .bluetooth, .phoneApps, .notch, .accessibility, .done])
     }
 
     func testTheNotchIsAlwaysAChoiceNeverSkipped() {
@@ -29,7 +29,7 @@ final class MacSetupStepsTests: XCTestCase {
         XCTAssertNil(MacSetupSteps.position(.welcome))
         XCTAssertNil(MacSetupSteps.position(.done))
         XCTAssertEqual(MacSetupSteps.position(.notifications)?.0, 1)
-        XCTAssertEqual(MacSetupSteps.position(.phoneApps)?.0, MacSetupSteps.position(.phoneApps)?.1)
+        XCTAssertEqual(MacSetupSteps.position(.accessibility)?.0, MacSetupSteps.position(.accessibility)?.1, "the highest-privilege step comes last")
     }
 
     func testEveryStepExplainsItselfAndAllButWelcomeAndDoneCanBeSkipped() {
@@ -45,6 +45,7 @@ final class MacSetupStepsTests: XCTestCase {
         let body = MacSetupSteps.copy(.bluetooth, none).body
         XCTAssertTrue(body.contains("one more way"))
         XCTAssertTrue(body.contains("your choice"))
+        XCTAssertLessThan(body.split(separator: " ").count, 55, "short enough for the narrow panel")
     }
 
     func testPhoneAndMessagesNamesThePhoneAndSaysThePhoneDecides() {
@@ -61,6 +62,12 @@ final class MacSetupStepsTests: XCTestCase {
         let body = MacSetupSteps.copy(.done, s).body
         XCTAssertTrue(body.contains("Bluetooth") && body.contains("pairing") && body.contains("remote control"))
         XCTAssertFalse(body.contains("notifications"))
+    }
+
+    func testAccessibilityStepSaysHowToComeBackAndDoesNotOverclaim() {
+        let body = MacSetupSteps.copy(.accessibility, none).body
+        XCTAssertTrue(body.contains("menu bar"))
+        XCTAssertFalse(body.contains("only for the features"))
     }
 
     func testBluetoothIsOffByDefaultOnAFreshInstall() {

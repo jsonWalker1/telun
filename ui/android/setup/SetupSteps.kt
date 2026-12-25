@@ -61,13 +61,13 @@ internal object SetupSteps {
             "Welcome to ${ProductName.DISPLAY}",
             "${ProductName.DISPLAY} connects this phone to your Mac over your own network: notifications, clipboard, files, calls. " +
                 "Nothing goes through a server. The next steps explain each permission before Android asks for it. " +
-                "You can skip any of them except pairing, and change your mind later in Settings.",
+                "You can skip any step and change your mind later in Settings. Pairing is needed before anything works.",
             "Start", null,
         )
         SetupStep.NOTIFICATIONS -> SetupCopy(
             "Let ${ProductName.DISPLAY} alert you",
             "Without this, ${ProductName.DISPLAY} cannot show you anything: not a pairing request, not an incoming call, " +
-                "not a message from your Mac. Requests simply pass by silently. It only shows alerts about your own devices.",
+                "not a message from your Mac. Requests simply pass by silently.",
             "Allow notifications", "Not now",
         )
         SetupStep.BLUETOOTH -> SetupCopy(
@@ -104,7 +104,7 @@ internal object SetupSteps {
         SetupStep.NOTIFICATION_FORWARDING -> SetupCopy(
             "Show your phone's notifications on the Mac",
             "This sends the notifications of your other apps to your Mac so you can read and dismiss them there. " +
-                "Android shows a settings page where you switch ${ProductName.DISPLAY} on yourself; it sees notification text only to forward it to your paired Mac.",
+                "Android shows a settings page where you switch ${ProductName.DISPLAY} on yourself. It reads notifications to forward them to your paired Mac.",
             "Open settings", "Not now",
         )
         SetupStep.DONE -> {

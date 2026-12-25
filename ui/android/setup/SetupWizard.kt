@@ -31,7 +31,7 @@ import androidx.compose.ui.unit.dp
 internal fun SetupWizard(
     step: SetupStep,
     status: SetupStatus,
-    onPrimary: (SetupStep) -> Unit,
+    onPrimary: (SetupStep, Boolean) -> Unit,
     onStep: (SetupStep) -> Unit,
     onFinish: () -> Unit,
 ) {
@@ -57,12 +57,16 @@ internal fun SetupWizard(
                 onClick = {
                     when (step) {
                         SetupStep.WELCOME -> onStep(SetupSteps.next(step, status))
-                        SetupStep.PHONE_APPS -> if (status.pairedCount == 1) { acted = true; onPrimary(step) } else onStep(SetupSteps.next(step, status))
+                        SetupStep.PHONE_APPS -> if (status.pairedCount == 1) { onPrimary(step, acted); acted = true } else onStep(SetupSteps.next(step, status))
                         SetupStep.DONE -> onFinish()
-                        else -> { acted = true; onPrimary(step) }
+                        else -> { onPrimary(step, acted); acted = true }
                     }
                 },
-            ) { Text(copy.primary) }
+            ) {
+                // After a refused system dialog the button would repeat a dialog Android no longer shows.
+                val again = acted && !satisfied && (step == SetupStep.NOTIFICATIONS || step == SetupStep.BLUETOOTH)
+                Text(if (again) "Open Android settings" else copy.primary)
+            }
             copy.secondary?.let { label ->
                 TextButton(modifier = Modifier.fillMaxWidth(), onClick = { onStep(SetupSteps.next(step, status)) }) { Text(label) }
             }

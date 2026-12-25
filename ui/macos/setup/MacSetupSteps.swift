@@ -5,7 +5,7 @@ import Foundation
 // again by itself; Settings > Setup guide reopens it.
 
 enum MacSetupStep: String, CaseIterable {
-    case welcome, notifications, bluetooth, pair, accessibility, notch, phoneApps, done
+    case welcome, notifications, bluetooth, pair, phoneApps, notch, accessibility, done
 }
 
 /// What is true now, read live: a permission can be revoked at any time.
@@ -80,30 +80,29 @@ enum MacSetupSteps {
             return MacSetupCopy(
                 title: "Welcome to \(app)",
                 body: "\(app) connects this Mac to your phone over your own network: notifications, clipboard, files, calls. Nothing goes through a server. "
-                    + "The next steps explain each permission before macOS asks for it. You can skip any of them except pairing, and change your mind later in Settings.",
+                    + "The next steps explain each permission before macOS asks for it. You can skip any step and change your mind later in Settings. Pairing is needed before anything works.",
                 primary: "Start", secondary: nil)
         case .notifications:
             return MacSetupCopy(
                 title: "Let \(app) alert you",
-                body: "Without this, \(app) cannot show you anything: not a call, not a pairing request, not a message from your phone. Requests simply pass by silently. It only shows alerts about your own devices.",
+                body: "Without this, \(app) cannot show you anything: not a call, not a pairing request, not a message from your phone. Requests simply pass by silently.",
                 primary: "Allow notifications", secondary: "Not now")
         case .bluetooth:
             return MacSetupCopy(
                 title: "Keep \(app) working without Wi-Fi",
-                body: "Bluetooth lets your phone and Mac stay connected when there is no shared Wi-Fi, so notifications and controls keep working. "
-                    + "The link is authenticated with the same pairing as Wi-Fi. It is still one more way for a device within a few metres to try to reach \(app). "
-                    + "If you only use \(app) at home on Wi-Fi, you may not need it. It is your choice, and you can change it any time in Settings.",
+                body: "Bluetooth keeps your phone and Mac connected without shared Wi-Fi. It uses the same pairing as Wi-Fi, "
+                    + "but it is one more way for a nearby device to try to reach \(app). If you only use \(app) at home on Wi-Fi, you may not need it. It is your choice.",
                 primary: "Turn on Bluetooth", secondary: "Not now")
         case .pair:
             return MacSetupCopy(
                 title: "Pair with your phone",
-                body: "This shows a QR code. Open \(app) on your phone and scan it. Pairing is what makes the two devices trust each other; nothing works before it.",
+                body: "This shows a QR code. Open \(app) on your phone and scan it, and this step finishes by itself. Pairing makes the two devices trust each other.",
                 primary: "Show QR code", secondary: "Pair later")
         case .accessibility:
             return MacSetupCopy(
                 title: "Control this Mac from your phone",
-                body: "Lets your phone move the pointer and type on this Mac, and lets \(app) read the media keys. macOS sends you to Privacy & Security \u{2192} Accessibility, where you switch \(app) on yourself. "
-                    + "\(app) uses it only for the features you turn on.",
+                body: "Lets your phone move the pointer and type on this Mac, and lets \(app) read the media keys. macOS opens Privacy & Security \u{2192} Accessibility. Switch \(app) on there, then click the \(app) icon in the menu bar to come back here. "
+                    + "\(app) uses it for remote input and to read your Mac's media keys.",
                 primary: "Open Accessibility settings", secondary: "Not now")
         case .notch:
             return MacSetupCopy(

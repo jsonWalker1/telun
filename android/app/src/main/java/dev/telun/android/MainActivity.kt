@@ -327,9 +327,9 @@ class MainActivity : ComponentActivity() {
     }
 
     /** The wizard's primary button on a permission step: ask the system; the wizard follows the live status. */
-    private fun setupPrimary(step: SetupStep) {
+    private fun setupPrimary(step: SetupStep, again: Boolean) {
         when (step) {
-            SetupStep.NOTIFICATIONS -> requestAppNotifications()
+            SetupStep.NOTIFICATIONS -> if (again) openAppNotificationSettings() else requestAppNotifications()
             SetupStep.BLUETOOTH -> { telunSettings.setBleTransportEnabled(true); requestNearbyDevices() }
             SetupStep.PAIR -> pairing.startQrScan()
             SetupStep.PHONE_APPS -> pairing.trustedDevices.value.singleOrNull()?.let { requestPhoneApps(it.id) }
@@ -609,7 +609,7 @@ private fun TelunApp(
     onSharedContentHandled: () -> Unit,
     setupStep: SetupStep,
     onSetupStep: (SetupStep) -> Unit,
-    onSetupPrimary: (SetupStep) -> Unit,
+    onSetupPrimary: (SetupStep, Boolean) -> Unit,
     onOpenSetup: () -> Unit,
     showOnboarding: Boolean,
     onOnboardingComplete: () -> Unit,
