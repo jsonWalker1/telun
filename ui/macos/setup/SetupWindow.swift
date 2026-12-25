@@ -150,6 +150,18 @@ struct SetupWizardView: View {
                 .buttonStyle(.link)
                 .padding(.top, 10)
             }
+            if step == .welcome {
+                VStack(spacing: 4) {
+                    Text(SecurityInfoCopy.welcomeLine).font(.body).foregroundStyle(.secondary)
+                    Button(SecurityInfoCopy.link) { NotificationCenter.default.post(name: .telunShowSecurityInfo, object: nil) }
+                        .buttonStyle(.link)
+                }
+                .padding(.top, 14)
+            }
+            if step == .bluetooth {
+                Text(SecurityInfoCopy.bluetoothLine).font(.callout).foregroundStyle(.secondary)
+                    .frame(maxWidth: 480, alignment: .leading).padding(.top, 10)
+            }
             if let line = copy.status {
                 Label(line, systemImage: "circle.dotted")
                     .font(.headline)

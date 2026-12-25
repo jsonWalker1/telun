@@ -2299,6 +2299,9 @@ final class PairingCoordinator: ObservableObject {
 
     var phoneAppsLabsEnabled: Bool { settings.phoneAppsEnabled }
 
+    /// Where this Mac's identity key lives, as reported by the key itself; nil while there is no key.
+    var identityProtection: IdentityProtection? { identity.protection }
+
     /// Features ▸ Screen sharing on this Mac: the Screen button and its window.
     var screenShareEnabled: Bool { settings.screenShareEnabled }
 

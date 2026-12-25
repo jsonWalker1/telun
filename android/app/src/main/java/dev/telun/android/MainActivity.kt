@@ -129,6 +129,7 @@ class MainActivity : ComponentActivity() {
     private var showOnboarding by mutableStateOf(false)
     private var showBackgroundExplainer by mutableStateOf(false)
     private var setupStep by mutableStateOf(SetupStep.WELCOME)
+    private var showSecurityInfo by mutableStateOf(false)
     private val notificationPermissionLauncher = registerForActivityResult(ActivityResultContracts.RequestPermission()) {
         refreshPermissionState()
     }
@@ -250,6 +251,9 @@ class MainActivity : ComponentActivity() {
                     onSetupStep = { setupStep = it },
                     onSetupPrimary = ::setupPrimary,
                     onOpenSetup = { setupStep = SetupStep.WELCOME; showOnboarding = true },
+                    showSecurityInfo = showSecurityInfo,
+                    onSecurityInfo = { showSecurityInfo = it },
+                    securityLevel = pairing.identitySecurityLevel(),
                     showOnboarding = showOnboarding,
                     onOnboardingComplete = {
                         getSharedPreferences("telun_onboarding", MODE_PRIVATE)
@@ -611,6 +615,9 @@ private fun TelunApp(
     onSetupStep: (SetupStep) -> Unit,
     onSetupPrimary: (SetupStep, Boolean) -> Unit,
     onOpenSetup: () -> Unit,
+    showSecurityInfo: Boolean,
+    onSecurityInfo: (Boolean) -> Unit,
+    securityLevel: IdentitySecurityLevel?,
     showOnboarding: Boolean,
     onOnboardingComplete: () -> Unit,
 ) {
@@ -769,6 +776,7 @@ private fun TelunApp(
                     else permissionPrompt = PermissionPrompt.TelunNotifications
                 },
                 onOpenSetup = onOpenSetup,
+                onOpenSecurityInfo = { onSecurityInfo(true) },
                 onNotificationForwarding = {
                     if (notificationAccessEnabled) onOpenNotificationAccessSettings()
                     else permissionPrompt = PermissionPrompt.NotificationForwarding
@@ -866,8 +874,10 @@ private fun TelunApp(
             onPrimary = onSetupPrimary,
             onStep = onSetupStep,
             onFinish = onOnboardingComplete,
+            onSecurityInfo = { onSecurityInfo(true) },
         )
     }
+    if (showSecurityInfo) SecurityInfoScreen(securityLevel) { onSecurityInfo(false) }
 
     // BLE CONTROL PLANE: a feature that needs the network was used while only Bluetooth is up.
     appState.notices.wifiRequired?.let { notice ->
@@ -1129,6 +1139,7 @@ private fun SettingsScreen(
     onAppNotifications: () -> Unit,
     onNotificationForwarding: () -> Unit,
     onOpenSetup: () -> Unit,
+    onOpenSecurityInfo: () -> Unit,
     onTurnOff: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -1217,6 +1228,10 @@ private fun SettingsScreen(
                 item {
                     SettingsAction("Setup guide", "Walk through notifications, Bluetooth, pairing and background running again, with an explanation for each.",
                                    "Open", onClick = onOpenSetup)
+                }
+                item {
+                    SettingsAction(SecurityInfoCopy.link, "What the key, pairing, the network and Bluetooth do, in plain words, and what ${ProductName.DISPLAY} does not cover.",
+                                   "Read", onClick = onOpenSecurityInfo)
                 }
                 item {
                     SettingsNote(

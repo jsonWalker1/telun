@@ -15,6 +15,8 @@ struct TelunApp: App {
     private let settingsWindow: SettingsWindowController
     /// First-run setup guide in its own window; it opens by itself until it is finished.
     private let setupWindow: SetupWindowController
+    /// "How Telun keeps you safe": from the setup guide and from Settings.
+    private let securityInfoWindow: SecurityInfoWindowController
     /// NSServices: "Call with Telun" and Finder's "Send to Telun…".
     private let services: TelunServices
     private let globalMediaCommandCenter: GlobalMediaCommandCenter
@@ -42,6 +44,11 @@ struct TelunApp: App {
         self.settingsWindow = settingsWindow
         let setupWindow = SetupWindowController(appState: appState, settings: settings, actions: PairingActions(pairing: pairing))
         self.setupWindow = setupWindow
+        let securityInfoWindow = SecurityInfoWindowController(pairing: pairing)
+        self.securityInfoWindow = securityInfoWindow
+        NotificationCenter.default.addObserver(forName: .telunShowSecurityInfo, object: nil, queue: .main) { _ in
+            Task { @MainActor in securityInfoWindow.show() }
+        }
         NotificationCenter.default.addObserver(forName: .telunShowSetup, object: nil, queue: .main) { _ in
             Task { @MainActor in setupWindow.show() }
         }
@@ -1001,6 +1008,15 @@ private struct SettingsView: View {
                 VStack(alignment: .leading, spacing: 1) {
                     Text("Bluetooth link")
                     Text("Keeps your phone connected without shared Wi-Fi. It is one more way for a device within a few metres to try to reach \(ProductName.display); it uses the same pairing as Wi-Fi. Off until you turn it on.")
+                        .font(.caption).foregroundStyle(.secondary)
+                }
+            }
+            LabeledContent {
+                Button("Read") { NotificationCenter.default.post(name: .telunShowSecurityInfo, object: nil) }
+            } label: {
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(SecurityInfoCopy.link)
+                    Text("What the key, pairing, the network and Bluetooth do, in plain words, and what \(ProductName.display) does not cover.")
                         .font(.caption).foregroundStyle(.secondary)
                 }
             }

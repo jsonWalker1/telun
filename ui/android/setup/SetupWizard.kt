@@ -34,6 +34,7 @@ internal fun SetupWizard(
     onPrimary: (SetupStep, Boolean) -> Unit,
     onStep: (SetupStep) -> Unit,
     onFinish: () -> Unit,
+    onSecurityInfo: () -> Unit = {},
 ) {
     val copy = SetupSteps.copy(step, status)
     var acted by remember(step) { mutableStateOf(false) }
@@ -51,6 +52,11 @@ internal fun SetupWizard(
             }
             Text(copy.title, style = MaterialTheme.typography.headlineMedium)
             Text(copy.body, style = MaterialTheme.typography.bodyLarge)
+            if (step == SetupStep.WELCOME) {
+                Text(SecurityInfoCopy.welcomeLine, style = MaterialTheme.typography.bodyLarge)
+                TextButton(onClick = onSecurityInfo) { Text(SecurityInfoCopy.link) }
+            }
+            if (step == SetupStep.BLUETOOTH) Text(SecurityInfoCopy.bluetoothLine, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
             Spacer(Modifier.height(8.dp))
             Button(
                 modifier = Modifier.fillMaxWidth(),

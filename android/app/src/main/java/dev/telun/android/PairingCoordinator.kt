@@ -804,6 +804,9 @@ class PairingCoordinator(
     private val resetting = java.util.concurrent.atomic.AtomicBoolean(false)
     /** Set when this phone's own key is lost: only then is Reset identity offered. Never set by a peer. */
     val identityLost: StateFlow<Boolean> = mutableIdentityLost.asStateFlow()
+
+    /** Where this phone's identity key lives, as Android reports it; null while there is no key. */
+    internal fun identitySecurityLevel(): IdentitySecurityLevel? = identity?.securityLevel()
     private val mutableBlockedDeviceIds = MutableStateFlow<Set<String>>(emptySet())
     /**
      * Paired devices whose last authenticated confirm proved a key other than their pin. Shown in the
