@@ -1,0 +1,30 @@
+import Foundation
+
+/// What the Mac does when the user copies (like Apple's Universal Clipboard: the last copy wins, nothing to press).
+/// A change of the pasteboard is sent to the phone unless it came from Telun itself (a clipboard that just arrived
+/// from the phone must not bounce back), the setting is off, it is a password (concealed), or there is no text that
+/// fits. Pure: the coordinator reads the pasteboard and sends. The count the app started with is not "a copy".
+struct ClipboardAutoSendGate {
+    private var seen: Int
+    private var ownWrite: Int?
+
+    init(changeCount: Int) {
+        seen = changeCount
+    }
+
+    /// Telun wrote the pasteboard itself (a clipboard from the phone): that change is not the user copying.
+    mutating func noteOwnWrite(changeCount: Int) {
+        ownWrite = changeCount
+    }
+
+    /// True when the pasteboard changed to something that goes to the phone. The closures are read only when the count moved.
+    mutating func shouldSend(changeCount: Int, enabled: Bool, refuseConcealed: Bool,
+                             concealed: () -> Bool, text: () -> String?) -> Bool {
+        guard changeCount != seen else { return false }
+        seen = changeCount
+        guard ownWrite != changeCount, enabled else { return false }
+        if refuseConcealed, concealed() { return false }
+        guard let text = text(), !text.isEmpty, clipboardTextFits(text) else { return false }
+        return true
+    }
+}

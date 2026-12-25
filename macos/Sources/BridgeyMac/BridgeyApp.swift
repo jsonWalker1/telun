@@ -1283,6 +1283,16 @@ private struct SettingsView: View {
         .sheet(isPresented: $showingHistory) { historySheet }
         Section("Clipboard") {
             Toggle(isOn: Binding(
+                get: { settings.autoSendClipboard },
+                set: { settings.setAutoSendClipboard($0) }
+            )) {
+                VStack(alignment: .leading, spacing: 1) {
+                    Text("Send what I copy to my phone")
+                    Text("Copy on this Mac and paste on the phone, like Universal Clipboard. The last copy wins.")
+                        .font(.caption).foregroundStyle(.secondary)
+                }
+            }
+            Toggle(isOn: Binding(
                 get: { settings.refuseSensitiveClipboard },
                 set: { settings.setRefuseSensitiveClipboard($0) }
             )) {

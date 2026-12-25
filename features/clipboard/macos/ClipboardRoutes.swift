@@ -33,6 +33,7 @@ extension PairingCoordinator {
         pasteboard.clearContents()
         pasteboard.setString(incoming.text, forType: .string)
         if let html = incoming.html { pasteboard.setData(Data(html.utf8), forType: .html) }
+        clipboardAutoSendGate.noteOwnWrite(changeCount: pasteboard.changeCount) // not the user copying: it must not bounce back
         diagnostics.record(category: "clipboard", event: incoming.html == nil ? "text_received" : "rich_received")
         NSLog("PLUGIN clipboard received")
         noteClipboardArrival(from: inbound.sender)

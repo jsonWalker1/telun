@@ -154,6 +154,8 @@ final class BridgeySettings: ObservableObject {
     @Published private(set) var fileDropCorner: String
     /// Passwords (concealed clipboard items) are never sent; on by default, can be turned off.
     @Published private(set) var refuseSensitiveClipboard: Bool
+    /// What the user copies on this Mac goes to the connected phone by itself (like Universal Clipboard); on by default.
+    @Published private(set) var autoSendClipboard: Bool
     /// BLE transport: the authenticated BLE link behind the BLE control plane. On by default; read
     /// once at launch, no UI. Off for testing: `defaults write dev.bridgey.mac settings.transport.ble.enabled -bool false`.
     let bleTransportEnabled: Bool
@@ -189,6 +191,7 @@ final class BridgeySettings: ObservableObject {
         addReceivedToPhotos = storedDefaults.bool(forKey: "settings.files.addToPhotos")
         fileDropCorner = storedDefaults.string(forKey: "settings.drop.corner") ?? "bottomRight"
         refuseSensitiveClipboard = storedDefaults.object(forKey: "settings.clipboard.refuseSensitive") as? Bool ?? true
+        autoSendClipboard = storedDefaults.object(forKey: "settings.clipboard.autoSend") as? Bool ?? true
         bleTransportEnabled = Self.bleTransportEnabled(in: storedDefaults)
         globalFeatures = Dictionary(uniqueKeysWithValues: BridgeyFeature.allCases.map {
             ($0, storedDefaults.object(forKey: "settings.global.\($0.rawValue)") as? Bool ?? !(([.media, .photoSync] as Set<BridgeyFeature>).union(BridgeyFeature.optIn).contains($0)))
@@ -240,6 +243,11 @@ final class BridgeySettings: ObservableObject {
     func setNotchIslandEnabled(_ enabled: Bool) {
         defaults.set(enabled, forKey: "settings.notch.enabled")
         notchIslandEnabled = enabled
+    }
+
+    func setAutoSendClipboard(_ enabled: Bool) {
+        defaults.set(enabled, forKey: "settings.clipboard.autoSend")
+        autoSendClipboard = enabled
     }
 
     func setRefuseSensitiveClipboard(_ refuse: Bool) {

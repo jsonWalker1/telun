@@ -563,6 +563,9 @@ final class PairingCoordinator: ObservableObject {
     private var lifecycleObservers: [NSObjectProtocol] = []
     private var attentionObservers: [NSObjectProtocol] = []
     private var attentionTimer: Timer?
+    /// What the user copies goes to the phone by itself (ClipboardAutoSend.swift).
+    var clipboardAutoSendGate = ClipboardAutoSendGate(changeCount: NSPasteboard.general.changeCount)
+    private var clipboardWatchTimer: Timer?
     /// Phase 2: what this Mac reports about itself and its claims (AttentionReporter.swift). Memory only.
     private lazy var attentionReporter: AttentionReporter = makeAttentionReporter()
     private let presenceTracker = PresenceTracker()
@@ -665,6 +668,7 @@ final class PairingCoordinator: ObservableObject {
         rollbackPinUnconfirmedBeforeRestart()
         startQrObservers()
         startAttentionReporting()
+        startClipboardAutoSend()
         startBleTransportIfEnabled()
         startTlsControl()
         // F-B4: a Forget that a restart could not finish is shown again, derived from the revocation ledger.
@@ -2811,6 +2815,31 @@ final class PairingCoordinator: ObservableObject {
     }
 
     /// Sleep, screen sleep and screen lock invalidate a shown offer and fail a locked one (§6.1, N9).
+    // MARK: Clipboard that follows the user (like Universal Clipboard)
+
+    /// Looks at the pasteboard twice a second; a copy on this Mac goes to every phone that takes it. Sending is
+    /// also the user acting on this Mac, so this Mac takes attention (OD-28) - the one you copy on is the one you use.
+    private func startClipboardAutoSend() {
+        clipboardWatchTimer = Timer.scheduledTimer(withTimeInterval: 0.5, repeats: true) { [weak self] _ in
+            MainActor.assumeIsolated { self?.clipboardAutoSendTick() }
+        }
+    }
+
+    private func clipboardAutoSendTick() {
+        let pasteboard = NSPasteboard.general
+        guard clipboardAutoSendGate.shouldSend(
+            changeCount: pasteboard.changeCount,
+            enabled: settings.autoSendClipboard,
+            refuseConcealed: settings.refuseSensitiveClipboard,
+            concealed: { ClipboardSensitivity.isConcealed(pasteboard.types ?? []) },
+            text: { pasteboard.string(forType: .string) }
+        ) else { return }
+        let phones = Set(peers.connectedInOrder.map(\.deviceID)).union(bleLinkedDeviceIDs).sorted()
+        for deviceID in phones where applicability(of: .clipboard, with: deviceID, localIsSource: true) == .offered || offeredOverLink(.clipboard, deviceID) {
+            sendClipboard(to: deviceID)
+        }
+    }
+
     // MARK: Phase 2 attention: this Mac as a sensor (AttentionReporter.swift)
 
     /// Messages that are the user acting on this Mac and already reach the phone (OD-28).
@@ -3232,6 +3261,7 @@ final class PairingCoordinator: ObservableObject {
             NSPasteboard.general.clearContents()
             NSPasteboard.general.setString(text, forType: .string)
             if let html { NSPasteboard.general.setData(Data(html.utf8), forType: .html) }
+            clipboardAutoSendGate.noteOwnWrite(changeCount: NSPasteboard.general.changeCount) // not the user copying: it must not bounce back
             diagnostics.record(category: "clipboard", event: html == nil ? "text_received" : "rich_received", outcome: "ble")
             noteClipboardArrival(from: deviceID)
             send(to: deviceID, kind: "clipboard.ack", payload: Data(), messageID: messageID, deliveryClass: .smallControl)
