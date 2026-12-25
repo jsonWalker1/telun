@@ -57,6 +57,7 @@ internal fun SetupWizard(
                 onClick = {
                     when (step) {
                         SetupStep.WELCOME -> onStep(SetupSteps.next(step, status))
+                        SetupStep.PHONE_APPS -> if (status.pairedCount == 1) { acted = true; onPrimary(step) } else onStep(SetupSteps.next(step, status))
                         SetupStep.DONE -> onFinish()
                         else -> { acted = true; onPrimary(step) }
                     }

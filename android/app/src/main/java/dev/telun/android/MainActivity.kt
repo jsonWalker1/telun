@@ -332,6 +332,7 @@ class MainActivity : ComponentActivity() {
             SetupStep.NOTIFICATIONS -> requestAppNotifications()
             SetupStep.BLUETOOTH -> { telunSettings.setBleTransportEnabled(true); requestNearbyDevices() }
             SetupStep.PAIR -> pairing.startQrScan()
+            SetupStep.PHONE_APPS -> pairing.trustedDevices.value.singleOrNull()?.let { requestPhoneApps(it.id) }
             SetupStep.BACKGROUND -> BackgroundRunning.request(this)
             SetupStep.NOTIFICATION_FORWARDING -> startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS))
             SetupStep.WELCOME, SetupStep.DONE -> Unit
@@ -858,6 +859,9 @@ private fun TelunApp(
                 paired = setupPaired.isNotEmpty(),
                 background = backgroundUnrestricted,
                 forwarding = notificationAccessEnabled,
+                phoneApps = settingsState.phoneAppsEnabled,
+                pairedCount = setupPaired.size,
+                onlyMacName = setupPaired.singleOrNull()?.name,
             ),
             onPrimary = onSetupPrimary,
             onStep = onSetupStep,

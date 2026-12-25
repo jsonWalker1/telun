@@ -4,7 +4,7 @@ package dev.telun.android
 // Pure logic and copy here (tested); the screen is SetupWizard.kt. Every step except pairing can be skipped
 // ("Not now"), a skipped step is never asked again by itself, and the wizard can be reopened from Settings.
 
-internal enum class SetupStep { WELCOME, NOTIFICATIONS, BLUETOOTH, PAIR, BACKGROUND, NOTIFICATION_FORWARDING, DONE }
+internal enum class SetupStep { WELCOME, NOTIFICATIONS, BLUETOOTH, PAIR, PHONE_APPS, BACKGROUND, NOTIFICATION_FORWARDING, DONE }
 
 /** What is true now, read live (never cached): a permission can be revoked at any time. */
 internal data class SetupStatus(
@@ -13,6 +13,11 @@ internal data class SetupStatus(
     val paired: Boolean,
     val background: Boolean,
     val forwarding: Boolean,
+    /** A Mac is allowed to use Phone & Messages on this phone. */
+    val phoneApps: Boolean = false,
+    /** Paired Macs, and the name of the only one (null with none or several). */
+    val pairedCount: Int = if (paired) 1 else 0,
+    val onlyMacName: String? = null,
 )
 
 internal data class SetupCopy(val title: String, val body: String, val primary: String, val secondary: String?)
@@ -27,12 +32,16 @@ internal object SetupSteps {
         SetupStep.PAIR -> status.paired
         SetupStep.BACKGROUND -> status.background
         SetupStep.NOTIFICATION_FORWARDING -> status.forwarding
+        SetupStep.PHONE_APPS -> status.phoneApps
     }
+
+    /** Phone & Messages is about a paired Mac, so it is only offered once one is paired. */
+    private fun applies(step: SetupStep, status: SetupStatus) = step != SetupStep.PHONE_APPS || status.paired
 
     /** The step after [from]; a step whose permission is already in place is not shown again. */
     fun next(from: SetupStep, status: SetupStatus): SetupStep {
         var i = order.indexOf(from) + 1
-        while (i < order.lastIndex && isSatisfied(order[i], status)) i++
+        while (i < order.lastIndex && (isSatisfied(order[i], status) || !applies(order[i], status))) i++
         return order[i.coerceAtMost(order.lastIndex)]
     }
 
@@ -45,7 +54,7 @@ internal object SetupSteps {
 
     /** Steps the user skipped or that are still open, for the Done screen. */
     fun open(status: SetupStatus): List<SetupStep> =
-        order.filter { it != SetupStep.WELCOME && it != SetupStep.DONE && !isSatisfied(it, status) }
+        order.filter { it != SetupStep.WELCOME && it != SetupStep.DONE && applies(it, status) && !isSatisfied(it, status) }
 
     fun copy(step: SetupStep, status: SetupStatus): SetupCopy = when (step) {
         SetupStep.WELCOME -> SetupCopy(
@@ -73,6 +82,18 @@ internal object SetupSteps {
             "On the Mac, open ${ProductName.DISPLAY} and choose Pair New Phone to show a QR code, then scan it here. " +
                 "Android will ask to use the camera, only for this scan. Pairing is what makes the two devices trust each other.",
             "Scan QR code", "Pair later",
+        )
+        SetupStep.PHONE_APPS -> if (status.pairedCount == 1) SetupCopy(
+            "Phone & Messages on ${status.onlyMacName ?: "your Mac"}",
+            "Lets ${status.onlyMacName ?: "your Mac"} show this phone's contacts, recent calls and texts, and send texts through this phone, in the Phone and Messages windows on the Mac. " +
+                "Android will ask for access to contacts, the call log and texts. Only the Mac you allow here can use it, and you can turn it off any time. " +
+                "You can also switch it on from the Mac later: this phone then asks you.",
+            "Allow for ${status.onlyMacName ?: "this Mac"}", "Not now",
+        ) else SetupCopy(
+            "Phone & Messages on your Macs",
+            "A Mac can show this phone's contacts, recent calls and texts, and send texts through this phone. " +
+                "You have several Macs paired, so you choose which ones in Settings \u2192 Phone & Messages. Android asks for contacts, the call log and texts when you allow the first one.",
+            "Continue", null,
         )
         SetupStep.BACKGROUND -> SetupCopy(
             "Stay connected with the screen off",
@@ -102,6 +123,7 @@ internal object SetupSteps {
         SetupStep.NOTIFICATIONS -> "notifications"
         SetupStep.BLUETOOTH -> "Bluetooth"
         SetupStep.PAIR -> "pairing"
+        SetupStep.PHONE_APPS -> "Phone & Messages"
         SetupStep.BACKGROUND -> "background running"
         SetupStep.NOTIFICATION_FORWARDING -> "notification forwarding"
         else -> ""

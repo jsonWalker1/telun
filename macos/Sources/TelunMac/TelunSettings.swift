@@ -160,14 +160,16 @@ final class TelunSettings: ObservableObject {
     @Published private(set) var refuseSensitiveClipboard: Bool
     /// What the user copies on this Mac goes to the connected phone by itself (like Universal Clipboard); on by default.
     @Published private(set) var autoSendClipboard: Bool
-    /// BLE transport: the authenticated BLE link behind the BLE control plane. On by default; read
-    /// once at launch, no UI. Off for testing: `defaults write dev.telun.mac settings.transport.ble.enabled -bool false`.
-    let bleTransportEnabled: Bool
+    /// BLE transport: the authenticated BLE link behind the BLE control plane. Off until the user turns it on (setup
+    /// guide, Settings); a change starts or stops it at once.
+    @Published private(set) var bleTransportEnabled: Bool
+    /// The setup guide's current step (raw value of `MacSetupStep`), so it resumes where the user left it.
+    @Published private(set) var setupStep: String
 
     nonisolated static let bleTransportKey = "settings.transport.ble.enabled"
 
     nonisolated static func bleTransportEnabled(in defaults: UserDefaults) -> Bool {
-        defaults.object(forKey: bleTransportKey) as? Bool ?? true
+        defaults.object(forKey: bleTransportKey) as? Bool ?? false
     }
 
     /// On unless the user turned it off: a missing key (a fresh install) means on.
@@ -202,6 +204,7 @@ final class TelunSettings: ObservableObject {
         refuseSensitiveClipboard = storedDefaults.object(forKey: "settings.clipboard.refuseSensitive") as? Bool ?? true
         autoSendClipboard = storedDefaults.object(forKey: "settings.clipboard.autoSend") as? Bool ?? true
         bleTransportEnabled = Self.bleTransportEnabled(in: storedDefaults)
+        setupStep = storedDefaults.string(forKey: "settings.onboarding.step") ?? MacSetupStep.welcome.rawValue
         globalFeatures = Dictionary(uniqueKeysWithValues: TelunFeature.allCases.map {
             ($0, storedDefaults.object(forKey: "settings.global.\($0.rawValue)") as? Bool ?? !(([.media, .photoSync] as Set<TelunFeature>).union(TelunFeature.optIn).contains($0)))
         })
@@ -237,6 +240,24 @@ final class TelunSettings: ObservableObject {
     func completeOnboarding() {
         defaults.set(true, forKey: "settings.onboarding.completed")
         hasCompletedOnboarding = true
+        setSetupStep(.welcome)
+    }
+
+    /// Settings > Setup guide: the guide starts again from its first step.
+    func reopenOnboarding() {
+        setSetupStep(.welcome)
+        defaults.set(false, forKey: "settings.onboarding.completed")
+        hasCompletedOnboarding = false
+    }
+
+    func setSetupStep(_ step: MacSetupStep) {
+        defaults.set(step.rawValue, forKey: "settings.onboarding.step")
+        setupStep = step.rawValue
+    }
+
+    func setBleTransportEnabled(_ enabled: Bool) {
+        defaults.set(enabled, forKey: Self.bleTransportKey)
+        bleTransportEnabled = enabled
     }
 
     func setGlobal(_ feature: TelunFeature, enabled: Bool) {

@@ -180,9 +180,11 @@ final class BleTransportTests: XCTestCase {
         }
     }
 
-    func testTheTransportIsOnByDefault() {
+    func testTheTransportIsOffByDefaultUntilTheUserTurnsItOn() {
         let defaults = UserDefaults(suiteName: "BleTransportTests-\(UUID().uuidString)")!
-        XCTAssertTrue(TelunSettings.bleTransportEnabled(in: defaults), "BLE control plane release: on by default")
+        XCTAssertFalse(TelunSettings.bleTransportEnabled(in: defaults), "setup guide 2026-12-25: the user turns Bluetooth on")
+        defaults.set(true, forKey: TelunSettings.bleTransportKey)
+        XCTAssertTrue(TelunSettings.bleTransportEnabled(in: defaults))
         defaults.set(false, forKey: TelunSettings.bleTransportKey)
         XCTAssertFalse(TelunSettings.bleTransportEnabled(in: defaults))
         defaults.set(true, forKey: TelunSettings.bleTransportKey)

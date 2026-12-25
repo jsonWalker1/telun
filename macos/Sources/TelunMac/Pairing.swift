@@ -3172,8 +3172,18 @@ final class PairingCoordinator: ObservableObject {
     /// dead is gone, or the peer is forgotten: its session is no longer suspect.
     func sessionNoLongerSuspect(_ deviceID: String) { sessionSuspect.remove(deviceID) }
 
-    /// Read once at launch, like the flag itself (shows the Diagnostics test button).
     var bleTransportRunning: Bool { settings.bleTransportEnabled }
+
+    /// Setup guide or Settings: Bluetooth turned on or off. Starts or ends the BLE link at once; Wi-Fi is not affected.
+    func setBleTransportEnabled(_ enabled: Bool) {
+        settings.setBleTransportEnabled(enabled)
+        if enabled {
+            startBleTransportIfEnabled()
+        } else {
+            bleCentral?.stop()
+            bleCentral = nil
+        }
+    }
 
     private func startBleTransportIfEnabled() {
         guard settings.bleTransportEnabled, bleCentral == nil else { return }

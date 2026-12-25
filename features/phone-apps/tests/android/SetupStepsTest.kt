@@ -9,28 +9,48 @@ import org.junit.Test
 class SetupStepsTest {
     private val none = SetupStatus(notifications = false, bluetooth = false, paired = false, background = false, forwarding = false)
 
-    @Test
-    fun theWizardWalksEveryStepInOrderWhenNothingIsSet() {
+    private fun walk(status: SetupStatus): List<SetupStep> {
         var step = SetupStep.WELCOME
         val seen = mutableListOf(step)
-        while (step != SetupStep.DONE) { step = SetupSteps.next(step, none); seen += step }
+        while (step != SetupStep.DONE) { step = SetupSteps.next(step, status); seen += step }
+        return seen
+    }
+
+    @Test
+    fun theWizardWalksEveryStepInOrderWithoutPhoneAppsUntilAMacIsPaired() {
         assertEquals(
             listOf(SetupStep.WELCOME, SetupStep.NOTIFICATIONS, SetupStep.BLUETOOTH, SetupStep.PAIR,
                    SetupStep.BACKGROUND, SetupStep.NOTIFICATION_FORWARDING, SetupStep.DONE),
-            seen,
+            walk(none),
         )
+    }
+
+    @Test
+    fun phoneAppsComesRightAfterPairingWhenAMacIsPairedAndIsSkippedOnceAllowed() {
+        val paired = none.copy(paired = true, notifications = true, bluetooth = true)
+        assertEquals(SetupStep.PHONE_APPS, SetupSteps.next(SetupStep.WELCOME, paired))
+        assertEquals(SetupStep.BACKGROUND, SetupSteps.next(SetupStep.WELCOME, paired.copy(phoneApps = true)))
+    }
+
+    @Test
+    fun phoneAppsCopyNamesTheOnlyMacAndExplainsTheScope() {
+        val c = SetupSteps.copy(SetupStep.PHONE_APPS, none.copy(paired = true, pairedCount = 1, onlyMacName = "Tomas's MacBook"))
+        assertTrue(c.title.contains("Tomas's MacBook"))
+        assertTrue(c.body.contains("contacts") && c.body.contains("texts") && c.body.contains("turn it off"))
+        assertTrue(c.secondary != null)
     }
 
     @Test
     fun aStepAlreadyInPlaceIsSkipped() {
         val s = none.copy(notifications = true, paired = true)
         assertEquals(SetupStep.BLUETOOTH, SetupSteps.next(SetupStep.WELCOME, s))
-        assertEquals(SetupStep.BACKGROUND, SetupSteps.next(SetupStep.BLUETOOTH, s))
+        assertEquals(SetupStep.PHONE_APPS, SetupSteps.next(SetupStep.BLUETOOTH, s))
+        assertEquals(SetupStep.BACKGROUND, SetupSteps.next(SetupStep.PHONE_APPS, s))
     }
 
     @Test
     fun everythingInPlaceGoesStraightToDone() {
-        val all = SetupStatus(true, true, true, true, true)
+        val all = SetupStatus(true, true, true, true, true, phoneApps = true)
         assertEquals(SetupStep.DONE, SetupSteps.next(SetupStep.WELCOME, all))
         assertTrue(SetupSteps.open(all).isEmpty())
     }
@@ -39,14 +59,14 @@ class SetupStepsTest {
     fun positionCountsOnlyTheMiddleSteps() {
         assertNull(SetupSteps.position(SetupStep.WELCOME))
         assertNull(SetupSteps.position(SetupStep.DONE))
-        assertEquals(1 to 5, SetupSteps.position(SetupStep.NOTIFICATIONS))
-        assertEquals(5 to 5, SetupSteps.position(SetupStep.NOTIFICATION_FORWARDING))
+        assertEquals(1 to 6, SetupSteps.position(SetupStep.NOTIFICATIONS))
+        assertEquals(6 to 6, SetupSteps.position(SetupStep.NOTIFICATION_FORWARDING))
     }
 
     @Test
     fun everyStepButWelcomeAndDoneCanBeSkippedAndNothingPushesAllow() {
         for (step in SetupStep.entries) {
-            val c = SetupSteps.copy(step, none)
+            val c = SetupSteps.copy(step, none.copy(paired = true, pairedCount = 1, onlyMacName = "Mac"))
             if (step == SetupStep.WELCOME || step == SetupStep.DONE) assertNull(c.secondary) else assertTrue("$step skippable", c.secondary != null)
             assertFalse(c.title.isBlank() || c.body.isBlank() || c.primary.isBlank())
         }

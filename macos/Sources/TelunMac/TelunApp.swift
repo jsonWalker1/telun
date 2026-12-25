@@ -195,7 +195,7 @@ private struct TelunPanel: View {
                 .panelInset()
             }
             if !settings.hasCompletedOnboarding {
-                welcomeCard
+                setupCard
             } else {
                 if !attentionItems.isEmpty { attentionSection }
                 Group {
@@ -493,25 +493,71 @@ private struct TelunPanel: View {
         return nil
     }
 
-    private var welcomeCard: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            Label(L10n.text("welcome.title", fallback: "Welcome to \(ProductName.display)"), systemImage: "link.circle.fill")
-                .font(.headline)
-            Text(L10n.text(
-                "welcome.body",
-                fallback: "Keep your Mac and phone on the same local network. Click Pair New Phone… and scan the QR code with Telun on the phone. Optional permissions are requested only when you use the related feature."
-            ))
-            .font(.caption)
-            .foregroundStyle(.secondary)
-            Button(L10n.text("welcome.continue", fallback: "Get started")) {
-                settings.completeOnboarding()
+    /// First-run setup (and Settings > Setup guide): one step at a time, each explained before the system asks.
+    @State private var setupTick = 0
+
+    private var setupStatus: MacSetupStatus {
+        let phones = state.pairedDevices.filter { !$0.isMacPin }
+        let waiting: String? = phones.first(where: { phone in
+            if case .waiting? = settings.phoneAppsRequests[phone.id] { return true } else { return false }
+        })?.name
+        return MacSetupStatus(
+            notifications: state.notificationsAuthorized,
+            bluetooth: settings.bleTransportEnabled,
+            paired: !phones.isEmpty,
+            accessibility: AXIsProcessTrusted(),
+            phoneApps: settings.phoneAppsEnabled,
+            pairedPhoneCount: phones.count,
+            onlyPhoneName: phones.count == 1 ? phones.first?.name : nil,
+            waitingOnPhone: waiting)
+    }
+
+    private var setupCard: some View {
+        let status = setupStatus
+        _ = setupTick // re-read the live status (Accessibility has no callback)
+        let step = MacSetupStep(rawValue: settings.setupStep) ?? .welcome
+        let copy = MacSetupSteps.copy(step, status)
+        func advance() { settings.setSetupStep(MacSetupSteps.next(after: step, status)) }
+        return VStack(alignment: .leading, spacing: 12) {
+            if let (i, n) = MacSetupSteps.position(step) {
+                Text("Step \(i) of \(n)").font(.caption).foregroundStyle(.secondary)
+            }
+            Label(copy.title, systemImage: "link.circle.fill").font(.headline)
+            Text(copy.body).font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            Button(copy.primary) {
+                switch step {
+                case .welcome: advance()
+                case .done: settings.completeOnboarding()
+                case .notifications: actions.enableNotifications()
+                case .bluetooth: actions.setBleTransportEnabled(true)
+                case .pair: actions.showQrPairing(repair: nil)
+                case .accessibility:
+                    _ = AXIsProcessTrustedWithOptions([kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String: true] as CFDictionary)
+                case .notch: settings.setNotchIslandEnabled(true); advance()
+                case .phoneApps:
+                    if status.pairedPhoneCount == 1, status.waitingOnPhone == nil,
+                       let phone = state.pairedDevices.first(where: { !$0.isMacPin }) { actions.requestPhoneApps(phone.id) }
+                    else if status.pairedPhoneCount != 1 { advance() }
+                }
             }
             .buttonStyle(.borderedProminent)
-            .accessibilityHint("Closes the welcome guide and starts device discovery")
+            .disabled(step == .phoneApps && status.waitingOnPhone != nil)
+            if let secondary = copy.secondary {
+                Button(secondary) {
+                    if step == .notch { settings.setNotchIslandEnabled(false) }
+                    advance()
+                }
+                .buttonStyle(.borderless)
+            }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .panelInset()
         .padding(.vertical, 6)
+        .onReceive(Timer.publish(every: 1, on: .main, in: .common).autoconnect()) { _ in
+            setupTick += 1
+            // Back from System Settings or the phone's answer: carry on by itself once the thing is in place.
+            if step != .welcome, step != .done, step != .notch, MacSetupSteps.isSatisfied(step, setupStatus) { advance() }
+        }
     }
 
     private func commandLook(_ command: DeviceCommand, deviceName: String) -> (title: String, icon: String, help: String) {
@@ -992,6 +1038,24 @@ private struct SettingsView: View {
                 set: { settings.setLaunchAtLogin($0) }
             ))
             if let message = settings.loginItemMessage { Text(message).font(.caption).foregroundStyle(.red) }
+        }
+        Section("Setup") {
+            Toggle(isOn: Binding(get: { settings.bleTransportEnabled }, set: { actions.setBleTransportEnabled($0) })) {
+                VStack(alignment: .leading, spacing: 1) {
+                    Text("Bluetooth link")
+                    Text("Keeps your phone connected without shared Wi-Fi. It is one more way for a device within a few metres to try to reach \(ProductName.display); it uses the same pairing as Wi-Fi. Off until you turn it on.")
+                        .font(.caption).foregroundStyle(.secondary)
+                }
+            }
+            LabeledContent {
+                Button("Open guide") { settings.reopenOnboarding() }
+            } label: {
+                VStack(alignment: .leading, spacing: 1) {
+                    Text("Setup guide")
+                    Text("Walks through notifications, Bluetooth, pairing, remote control, the notch and Phone & Messages again.")
+                        .font(.caption).foregroundStyle(.secondary)
+                }
+            }
         }
         Section("Files and photos") {
             folderRow("Received files", path: settings.receiveFolderPath) { settings.chooseReceiveFolder() }

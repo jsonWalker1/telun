@@ -514,6 +514,8 @@ protocol AppActions {
     /// Labs: ask a phone to let this Mac use Phone & Messages (its user decides), or turn it off for that phone.
     func requestPhoneApps(_ deviceID: String)
     func disablePhoneApps(_ deviceID: String)
+    /// Setup guide / Settings: Bluetooth on or off, effective at once.
+    func setBleTransportEnabled(_ enabled: Bool)
     /// PROD-10 notch stack: Dismiss also clears them on the phone.
     func dismissPhoneNotifications(_ items: [PhoneNotification])
     func openPhoneNotification(_ item: PhoneNotification)
@@ -596,6 +598,7 @@ struct PairingActions: AppActions {
     func phoneAppsTurnedOff() { pairing.phoneAppsTurnedOff() }
     func requestPhoneApps(_ deviceID: String) { pairing.requestPhoneApps(deviceID) }
     func disablePhoneApps(_ deviceID: String) { pairing.disablePhoneApps(deviceID) }
+    func setBleTransportEnabled(_ enabled: Bool) { pairing.setBleTransportEnabled(enabled) }
     func dismissPhoneNotifications(_ items: [PhoneNotification]) { pairing.dismissPhoneNotifications(items) }
     func openPhoneNotification(_ item: PhoneNotification) { pairing.openPhoneNotification(item) }
     func clickPhoneNotification(_ item: PhoneNotification) { pairing.clickPhoneNotification(item) }
