@@ -1518,7 +1518,7 @@ class PairingCoordinator(
     @Volatile private var tlsControl: TlsControlTransport? = null
 
     private fun startTlsControl() {
-        if (tlsControl != null) return
+        tlsControl?.let { it.start(); return } // after a pause (C-24): the same transport listens again
         val control = TlsControlTransport(localDeviceId, trustStore, revocations, tlsIdentity, { identity }, trust)
         control.record = { event, outcome, peer -> diagnostics.record("tls", event, outcome, peer = peer) }
         control.onAdopted = { adopted -> adoptTlsSession(adopted) }
@@ -1546,6 +1546,7 @@ class PairingCoordinator(
     private fun adoptTlsSession(adopted: TlsControlTransport.Adopted) {
         val tls = adopted.session
         val id = tls.peerDeviceId
+        if (!running) return tls.close() // C-24: a handshake that finished after Turn off is not a session
         val device = registry.device(id) ?: return tls.close()
         val current = Session(adopted.socket, SessionWriter(scope), tls)
         current.id = tls.connectionId.joinToString("") { "%02x".format(it) }
@@ -3368,6 +3369,9 @@ class PairingCoordinator(
         diagnostics.record("app", "paused")
         running = false
         hotspotWatch?.cancel() // review: the recheck ends with the coordinator
+        // Audit C-24: Turn off closes the TLS listener and ends handshakes in progress (start() opens it again); it used to keep
+        // accepting, and a finished dial could still become a session after the pause.
+        tlsControl?.stop()
         synchronized(bleLock) { blePeripheral?.stop() }
         reconnectJobs.values.forEach(Job::cancel)
         reconnectJobs.clear()
@@ -3594,6 +3598,8 @@ class PairingCoordinator(
             android.util.Log.i("Telun", "CONNECT simultaneous dial with peer=${remoteId.take(8)}: keeping the lower-id initiated connection")
             diagnostics.record("session", "displaced", "simultaneous_dial", peer = remoteId, attempt = it.shadowAttempt)
             it.close()
+            // Audit C-22: identify already took it out of the table, so no later end finds it: its per-device state ends here.
+            peerLifecycle.sessionEnded(remoteId, it)
             retryShadow.attemptSuperseded(remoteId, it.shadowAttempt)
         }
         return true

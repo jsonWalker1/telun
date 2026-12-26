@@ -3952,6 +3952,8 @@ final class PairingCoordinator: ObservableObject {
             displaced.heartbeatWork?.cancel()
             displaced.timeoutWork?.cancel()
             displaced.close()
+            // Audit C-22: identify already took it out of the table, so no later end finds it: its per-device state ends here.
+            peerLifecycle.sessionEnded(deviceID: remoteID, session: displaced)
             retryShadow.attemptSuperseded(remoteID, attempt: displaced.shadowAttempt)
         }
         return true

@@ -87,6 +87,9 @@ internal class BlePeripheral(
         var queueFullReported = false
         var inFlight = false
         var inFlightSinceMs = 0L
+        /** C-25: busy answers in a row (the retry backoff) and whether a retry is already scheduled. */
+        var busyRetries = 0
+        var busyRetryScheduled = false
         val decoder = BleFrameDecoder()
         var handshake: BleResponderHandshake? = null
         var authStartedAtMs = 0L
@@ -589,12 +592,24 @@ internal class BlePeripheral(
                 server.notifyCharacteristicChanged(connection.device, tx, false)
             }
         }.getOrDefault(false)
-        if (started) connection.notifyStats.started(connection.queue.size(), SystemClock.elapsedRealtime())
+        if (started) {
+            connection.notifyStats.started(connection.queue.size(), SystemClock.elapsedRealtime())
+            synchronized(connection) { connection.busyRetries = 0 }
+        }
         if (!started) {
             connection.notifyStats.busy()
-            // Busy stack: put it back and retry shortly - a stream chunk is never dropped.
-            synchronized(connection) { connection.queue.putBack(next); connection.inFlight = false }
-            later(5) { pump(connection) }
+            // Busy stack: put it back and retry - a stream chunk is never dropped. Audit C-25: one retry at a time per connection,
+            // after 5, 10, 20 … 200 ms (it used to retry every 5 ms, ~200 times a second, until the link closed).
+            val delayMs = synchronized(connection) {
+                connection.queue.putBack(next)
+                connection.inFlight = false
+                if (connection.busyRetryScheduled) null
+                else bleBusyRetryDelayMs(connection.busyRetries++).also { connection.busyRetryScheduled = true }
+            }
+            if (delayMs != null) later(delayMs) {
+                synchronized(connection) { connection.busyRetryScheduled = false }
+                pump(connection)
+            }
         }
     }
 

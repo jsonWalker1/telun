@@ -21,6 +21,14 @@ class BleLinkLimitsTest {
         assertFalse(source.contains("""?: return record("advertising", "failed""""))
     }
 
+    /** Audit C-25: a busy stack is retried with a backoff up to 200 ms, one retry at a time, not every 5 ms. */
+    @Test fun aBusyNotificationIsRetriedWithABackoffOneAtATime() {
+        assertEquals(listOf(5L, 10L, 20L, 40L, 80L, 160L, 200L, 200L), (0..7).map(::bleBusyRetryDelayMs))
+        val source = AppSources.file("BlePeripheral.kt").readText()
+        assertTrue(source.contains("if (connection.busyRetryScheduled) null"))
+        assertFalse(source.contains("later(5) { pump(connection) }"))
+    }
+
     @Test fun admissionRefusesTheNewcomerWhenNoUnauthenticatedConnectionIsOldEnough() {
         val admission = BleAdmission(maxConnections = 2)
         val a = admission.onConnected("a", 1_000)!!
