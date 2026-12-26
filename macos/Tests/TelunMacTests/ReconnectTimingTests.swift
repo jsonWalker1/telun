@@ -2,6 +2,17 @@ import XCTest
 @testable import TelunMac
 
 final class ReconnectTimingTests: XCTestCase {
+    /// Audit 2026-12-26 C-03 (source pin; the limits themselves are LimiterTests): every accepted connection is admitted before TLS,
+    /// its ticket is released at the attempt's end or registration, and the deadline covers accepted connections as well as dials.
+    func testTheListenerAdmitsBeforeTlsAndEveryAttemptHasTheDeadline() throws {
+        let source = try String(contentsOf: XCTUnwrap(AppSources.file(named: "TlsControlTransport.swift")), encoding: .utf8)
+        XCTAssertTrue(source.contains("guard let ticket = admit(connection) else { return }"))
+        XCTAssertTrue(source.contains("admission.admit"))
+        XCTAssertEqual(source.components(separatedBy: "tickets.removeValue(forKey: ").count - 1, 2) // registered + attempt ended
+        XCTAssertTrue(source.contains("asyncAfter(deadline: .now() + dialDeadline)"))
+        XCTAssertFalse(source.contains("if initiatedLocally {\n            // No dial holds"))
+    }
+
     func testTheBackoffDoublesAndStopsAtThirtySeconds() {
         XCTAssertEqual((0...6).map(reconnectDelay), [1, 2, 4, 8, 16, 30, 30])
         XCTAssertEqual(reconnectDelay(attempt: -3), 1)
@@ -67,11 +78,17 @@ final class ReconnectTimingTests: XCTestCase {
         XCTAssertTrue(heartbeatExpired(supported: true, lastReceivedAt: Date(timeIntervalSince1970: 69), now: now))
     }
 
-    func testOnlyAFailedOwnDialThatWillBeRetriedRefreshesTheEndpoint() {
-        XCTAssertTrue(shouldRefreshEndpoint(scheduleReconnect: true, initiatedLocally: true, transportReady: false))
-        XCTAssertFalse(shouldRefreshEndpoint(scheduleReconnect: false, initiatedLocally: true, transportReady: false))
-        XCTAssertFalse(shouldRefreshEndpoint(scheduleReconnect: true, initiatedLocally: false, transportReady: false))
-        XCTAssertFalse(shouldRefreshEndpoint(scheduleReconnect: true, initiatedLocally: true, transportReady: true))
+    /// Audit 2026-12-26 C-01: the dial's own end decides (a failed dial never becomes a session since TLS step 5).
+    func testOnlyAFailedOwnDialThatWillBeRetriedRefreshesTheServiceItDialled() {
+        let endpoints = [(host: "phone-old.local", serviceName: "Telun A"), (host: "192.168.0.39", serviceName: "Telun B")]
+        XCTAssertEqual(serviceToRefresh(after: .of(TlsEnd.transportFailed), willRetry: true, dialledHost: "phone-old.local", endpoints: endpoints), "Telun A")
+        XCTAssertEqual(serviceToRefresh(after: .of(TlsEnd.peerClosed), willRetry: true, dialledHost: "192.168.0.39", endpoints: endpoints), "Telun B")
+        XCTAssertNil(serviceToRefresh(after: .of(TlsEnd.transportFailed), willRetry: false, dialledHost: "phone-old.local", endpoints: endpoints))
+        XCTAssertNil(serviceToRefresh(after: .of(TlsEnd.authenticationFailed), willRetry: true, dialledHost: "phone-old.local", endpoints: endpoints))
+        XCTAssertNil(serviceToRefresh(after: .of(TlsEnd.noPin), willRetry: true, dialledHost: "phone-old.local", endpoints: endpoints))
+        // The last endpoint or a hotspot address: no service advertises it, nothing to resolve.
+        XCTAssertNil(serviceToRefresh(after: .of(TlsEnd.transportFailed), willRetry: true, dialledHost: "192.168.43.1", endpoints: endpoints))
+        XCTAssertNil(serviceToRefresh(after: .of(TlsEnd.transportFailed), willRetry: true, dialledHost: nil, endpoints: endpoints))
     }
 
     func testTheFallbackGraceOutlastsTheNormalDialer() {

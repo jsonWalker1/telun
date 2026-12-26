@@ -33,7 +33,15 @@ class SslSocketByteStream(private val socket: SSLSocket) : ByteStream {
         synchronized(writeLock) { try { socket.outputStream.write(bytes); socket.outputStream.flush() } catch (e: IOException) { closeQuietly() } }
     }
 
-    override fun close() { synchronized(lock) { closedLocally = true }; closeQuietly() }
+    /**
+     * Never blocks the caller (audit 2026-12-26, QA R1): the socket is closed on its own short-lived thread. A close of an
+     * SSLSocket may wait for a write that is stuck on a dead link (unverified for Conscrypt), and the callers are the heartbeat
+     * watchdog, the registry's deadline and teardown, which must go on to schedule the reconnect.
+     */
+    override fun close() {
+        synchronized(lock) { closedLocally = true }
+        Thread({ closeQuietly() }, "tls-close").apply { isDaemon = true; start() }
+    }
 
     private fun closeQuietly() { try { socket.close() } catch (_: IOException) {} }
 

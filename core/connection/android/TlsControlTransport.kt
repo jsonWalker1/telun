@@ -1,8 +1,12 @@
 package dev.telun.android
 
+import dev.telun.core.tlsauth.AdmissionDecision
+import dev.telun.core.tlsauth.AdmissionTicket
 import dev.telun.core.tlsauth.AuthOutcome
 import dev.telun.core.tlsauth.HandshakeHandle
 import dev.telun.core.tlsauth.KnownSources
+import dev.telun.core.tlsauth.ListenerAdmission
+import dev.telun.core.tlsauth.RemoteAddress
 import dev.telun.core.tlsauth.SigningBudget
 import dev.telun.core.tlsauth.TlsAuthEnvironment
 import dev.telun.core.tlsauth.TlsAuthLimits
@@ -48,7 +52,12 @@ internal class TlsControlTransport(
 
     private val clock = SystemMonotonicClock()
     private val limits = TlsAuthLimits()
-    private val budget = SigningBudget(limits, clock, KnownSources(limits, clock))
+    private val known = KnownSources(limits, clock)
+    private val budget = SigningBudget(limits, clock, known)
+    /** Audit C-03: every accepted TCP connection is admitted (pending and rate limits per source) BEFORE any TLS work (interfaces.md, C3). */
+    private val admission = ListenerAdmission(limits, clock, known)
+    /** The admission ticket of each accepted attempt, released when the attempt ends or registers. */
+    private val tickets = ConcurrentHashMap<Long, AdmissionTicket>()
     private val timerExecutor = Executors.newSingleThreadScheduledExecutor { Thread(it, "tls-auth-timers").apply { isDaemon = true } }
     @Volatile private var leaf: TlsLeafIdentity? = null
     @Volatile private var context: SSLContext? = null
@@ -72,17 +81,19 @@ internal class TlsControlTransport(
         registry.sink = object : TlsSessionSink {
             override fun sessionRegistered(session: TlsSession) {
                 dialing.remove(session.peerDeviceId)
+                tickets.remove(session.id.value)?.release()
                 val entry = sockets[session.id.value] ?: return session.close()
                 handles.remove(session.id.value)
                 onAdopted(Adopted(session, entry.first, entry.second))
             }
             override fun sessionEnded(session: TlsSession, reason: TlsEnd) {
-                sockets.remove(session.id.value)?.let { runCatching { it.first.close() } }
+                sockets.remove(session.id.value)?.let { it.first.closeInBackground() }
                 onEnded(session, reason)
             }
             override fun attemptEnded(id: TlsAttemptId, expectedPeer: String?, end: TlsAttemptEnd) {
-                sockets.remove(id.value)?.let { runCatching { it.first.close() } }
+                sockets.remove(id.value)?.let { it.first.closeInBackground() }
                 handles.remove(id.value)
+                tickets.remove(id.value)?.release()
                 expectedPeer?.let(dialing::remove)
                 onAttemptEnded(expectedPeer, end)
             }
@@ -102,8 +113,13 @@ internal class TlsControlTransport(
         record("listener_started", "ok", null)
         Thread({
             while (!listener.isClosed) {
-                val socket = runCatching { listener.accept() as SSLSocket }.getOrNull() ?: continue
-                Thread({ run(socket, initiatedLocally = false, expectedPeer = null) }, "tls-accept").apply { isDaemon = true; start() }
+                val socket = runCatching { listener.accept() as SSLSocket }.getOrElse {
+                    // A persistent accept error (no file descriptors left) must not spin the CPU (audit C-03).
+                    if (!listener.isClosed) runCatching { Thread.sleep(ACCEPT_ERROR_PAUSE_MILLIS) }
+                    null
+                } ?: continue
+                val ticket = admit(socket) ?: continue
+                Thread({ run(socket, initiatedLocally = false, expectedPeer = null, ticket = ticket) }, "tls-accept").apply { isDaemon = true; start() }
             }
         }, "tls-listener").apply { isDaemon = true; start() }
     }
@@ -138,13 +154,32 @@ internal class TlsControlTransport(
 
     // region one connection: TLS, ALPN check, tls.auth, registration
 
-    private fun run(socket: SSLSocket, initiatedLocally: Boolean, expectedPeer: String?) {
-        val leaf = leaf ?: run { expectedPeer?.let(dialing::remove); return socket.closeQuietly() }
+    /** The admission of one accepted TCP connection (audit C-03); null when it was refused and closed. */
+    private fun admit(socket: SSLSocket): AdmissionTicket? {
+        val address = socket.inetAddress?.address?.let { runCatching { RemoteAddress.of(it) }.getOrNull() }
+        val refusal = when (val decision = address?.let(admission::admit)) {
+            is AdmissionDecision.Admit -> return decision.ticket
+            is AdmissionDecision.Refuse -> decision.reason.name.lowercase()
+            null -> "no_address"
+        }
+        socket.closeQuietly()
+        // A flood is recorded, not each connection of it (at most one entry per window).
+        val now = System.nanoTime()
+        val last = lastRefusalRecordedAt.get()
+        if (now - last >= REFUSAL_RECORD_WINDOW_NANOS && lastRefusalRecordedAt.compareAndSet(last, now)) record("admission_refused", refusal, null)
+        return null
+    }
+
+    private val lastRefusalRecordedAt = java.util.concurrent.atomic.AtomicLong(System.nanoTime() - REFUSAL_RECORD_WINDOW_NANOS)
+
+    private fun run(socket: SSLSocket, initiatedLocally: Boolean, expectedPeer: String?, ticket: AdmissionTicket? = null) {
+        val leaf = leaf ?: run { ticket?.release(); expectedPeer?.let(dialing::remove); return socket.closeQuietly() }
         val active = identity.authorization() as? TlsIdentityAuthorization.Active
         val key = identityKey()
         val signer = key?.let { TlsIdentitySigner.create(identity, it) }
         if (active == null || signer == null) {
             record("attempt_refused", "identity_not_active", expectedPeer)
+            ticket?.release()
             expectedPeer?.let(dialing::remove)
             return socket.closeQuietly()
         }
@@ -155,9 +190,26 @@ internal class TlsControlTransport(
         val id = registry.beginAttempt(initiatedLocally, expectedPeer, environment) { revoked ->
             val handle = attempt?.let { handles[it] }
             if (revoked != null && handle != null) handle.revocationChanged(revoked) else { stream?.close(); socket.closeQuietly() }
-        } ?: run { expectedPeer?.let(dialing::remove); return socket.closeQuietly() }
+        } ?: run { ticket?.release(); expectedPeer?.let(dialing::remove); return socket.closeQuietly() }
         attempt = id.value
         sockets[id.value] = socket to initiatedLocally
+        if (ticket != null) {
+            tickets[id.value] = ticket
+            // Ended in between (an abort on another thread): its end found no ticket to release. null: already out of the
+            // registry's bounded history, ended too (review L-3).
+            if (registry.state(id).let { it == null || it is TlsAttemptState.Closed || it is TlsAttemptState.Rejected }) tickets.remove(id.value)?.release()
+        }
+        // Audit C-03 / C-04: no attempt, dialled or accepted, stays unauthenticated for longer than the deadline. A per-read
+        // socket timeout does not bound a handshake that trickles one byte at a time, and a dial would hold the device's slot.
+        timerExecutor.schedule({
+            val state = registry.state(id)
+            if (state == TlsAttemptState.Connecting || state == TlsAttemptState.Authenticating) {
+                record(if (initiatedLocally) "dial_deadline" else "accept_deadline", if (state == TlsAttemptState.Connecting) "connecting" else "authenticating", expectedPeer)
+                // Its end closes the socket (the sink), which ends a blocked handshake. Not on the timer thread: every tls.auth
+                // timer shares it, and a close that waits on the stuck handshake must not stall them (review U-1).
+                Thread({ registry.attemptFailed(id, TlsEnd.TRANSPORT_FAILED) }, "tls-deadline").apply { isDaemon = true; start() }
+            }
+        }, ATTEMPT_DEADLINE_MILLIS, TimeUnit.MILLISECONDS)
         try {
             TlsContextFactory.configure(socket, server = !initiatedLocally, platform = AndroidPlatformTls)
             socket.sslParameters = socket.sslParameters.apply { applicationProtocols = arrayOf(ALPN) }
@@ -229,12 +281,19 @@ internal class TlsControlTransport(
 
     private fun SSLSocket.closeQuietly() { runCatching { close() } }
 
+    /** The registry's end of an attempt or session closes its socket without waiting (QA R1: a close may wait for a stuck write). */
+    private fun SSLSocket.closeInBackground() { Thread({ closeQuietly() }, "tls-close").apply { isDaemon = true; start() } }
+
     // endregion
 
     companion object {
         const val PORT = 42_458
         const val ALPN = "telun/1"
         private const val HANDSHAKE_TIMEOUT_MILLIS = 10_000
+        /** As the Mac's `dialDeadline`, counted from the TCP connection (the connect has its own 5 s). */
+        internal const val ATTEMPT_DEADLINE_MILLIS = 15_000L
+        private const val ACCEPT_ERROR_PAUSE_MILLIS = 1_000L
+        private const val REFUSAL_RECORD_WINDOW_NANOS = 10_000_000_000L
     }
 }
 

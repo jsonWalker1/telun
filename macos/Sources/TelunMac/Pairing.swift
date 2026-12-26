@@ -471,6 +471,8 @@ final class PairingCoordinator: ObservableObject {
     /// TLS-30: Forgets waiting for their notice.
     private var pendingForgets = PendingForgets()
     private var lastEndpoints: [String: (host: String, port: Int, name: String)] = [:]
+    /// ENDPOINT REFRESH (audit C-01): the host of each device's dial in flight, for its attempt end.
+    private var dialledHosts: [String: String] = [:]
     private lazy var briefPing = BriefValue<String> { [weak self] in self?.pingStatus = $0 }
     private var remoteFeatureStateReceived = false
     /// MD-5: clipboard sends per (deviceId, messageId).
@@ -961,7 +963,10 @@ final class PairingCoordinator: ObservableObject {
                            data: ["endpointKind": classifyEndpoint(host)])
         NSLog("CONNECT tls attempting %@ peer=%@", host, peerName)
         // Review S-2: marked only for a dial that started, so the next attempt end is this dial's (one in flight per device).
-        if tlsControl.dial(host: host, deviceID: expectedDeviceID), fromHotspot { hotspotDialsInFlight.insert(expectedDeviceID) }
+        if tlsControl.dial(host: host, deviceID: expectedDeviceID) {
+            dialledHosts[expectedDeviceID] = host
+            if fromHotspot { hotspotDialsInFlight.insert(expectedDeviceID) }
+        }
     }
 
     /// Clears a shown failure. Connected devices are not affected.
@@ -1086,6 +1091,7 @@ final class PairingCoordinator: ObservableObject {
         reconnectWork.removeValue(forKey: deviceID)?.cancel()
         reconnectAttempts[deviceID] = nil
         lastEndpoints[deviceID] = nil
+        dialledHosts[deviceID] = nil
         hotspotAddresses[deviceID] = nil
         hotspotDialsInFlight.remove(deviceID)
         hotspotRefusals[deviceID] = nil
@@ -3601,7 +3607,16 @@ final class PairingCoordinator: ObservableObject {
             }
             // Transient: try again with the usual backoff. Permanent (no pin, revoked, pin changed): never a retry loop, except
             // from a hotspot address, which says nothing about the phone (with it dropped, the rotation goes on without it).
-            if verdict.retry, peers.connectedSession(for: expectedPeer) == nil { scheduleReconnect(expectedPeer) }
+            let willRetry = verdict.retry && peers.connectedSession(for: expectedPeer) == nil
+            // ENDPOINT REFRESH (audit C-01): a dial that never reached the phone re-resolves the service it dialled, so the retry
+            // below uses the phone's current host (Android picks a new mDNS hostname after a network change; the browser says nothing).
+            if let serviceName = serviceToRefresh(after: end, willRetry: willRetry, dialledHost: dialledHosts.removeValue(forKey: expectedPeer),
+                                                  endpoints: registry.endpoints(for: expectedPeer).map { (host: $0.host, serviceName: $0.serviceName) }),
+               let discovery {
+                diagnostics.record(category: "reconnect", event: "endpoint_refresh", outcome: String(describing: end.end), peer: expectedPeer)
+                discovery.refresh(serviceName: serviceName)
+            }
+            if willRetry { scheduleReconnect(expectedPeer) }
         }
         tlsControl = control
         tlsSessions = control.registry
@@ -3619,6 +3634,7 @@ final class PairingCoordinator: ObservableObject {
         // next dial's end (which would then pass as a hotspot one: not counted as forgotten there, retried though permanent).
         hotspotRefusals[id] = nil
         hotspotDialsInFlight.remove(id)
+        dialledHosts[id] = nil
         let current = Session(connection: adopted.connection, peerName: device.name, tls: tls)
         current.id = tls.connectionID.map { String(format: "%02x", $0) }.joined()
         current.initiatedLocally = adopted.initiatedLocally
@@ -3873,19 +3889,7 @@ final class PairingCoordinator: ObservableObject {
                 retryShadow.attemptFailed(target, reason: reason, identityMismatch: current.shadowIdentityMismatch, attempt: current.shadowAttempt)
             }
         }
-        // ENDPOINT REFRESH: our own dial ended before TCP connected (e.g. stuck resolving a hostname
-        // the peer no longer uses - Android picks a new mDNS hostname after a network change and the
-        // browser reports nothing). Discovery resolves that service again, so the next attempt the
-        // existing backoff makes uses the current host. Retry timing and selection are unchanged.
-        if shouldRefreshEndpoint(scheduleReconnect: scheduleReconnect, initiatedLocally: current.initiatedLocally,
-                                 transportReady: current.transportReady),
-           let target = identifiedDeviceID ?? current.expectedDeviceID,
-           let serviceName = registry.endpoints(for: target).first(where: { $0.host == current.remoteHost })?.serviceName,
-           let discovery {
-            diagnostics.record(category: "reconnect", event: "endpoint_refresh", outcome: endReason, peer: target,
-                               attempt: current.shadowAttempt, data: ["nwState": current.lastTransportState])
-            discovery.refresh(serviceName: serviceName)
-        }
+        // ENDPOINT REFRESH runs on the dial's own end (onAttemptEnded, audit C-01): a session here was always ready.
         // R3a attempt journal: an attempt that lost to another connected session of the same peer.
         if !wasConnected, let attempt = current.shadowAttempt, let target = identifiedDeviceID ?? current.expectedDeviceID,
            peers.connectedSession(for: target) != nil {
