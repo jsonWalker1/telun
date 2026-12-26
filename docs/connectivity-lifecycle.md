@@ -115,3 +115,17 @@ Second round (P1, branch `fix/connectivity-p1`):
 - **Losing mobile data no longer drops a session over the phone's hotspot.**
 - **A Mac that closes the connection right after it starts cannot make the phone redial in a tight loop**, and a connection
   that goes dark before its first heartbeat now expires on the Mac too.
+
+Third round (P2, branch `fix/connectivity-p2`):
+
+- **No addresses or device names in system logs.** Connection lines in the macOS unified log and Android logcat name the
+  kind of address and a short device id only; the diagnostics export was already redacted.
+- **Quitting Telun on the Mac tells the phone at once**: the listener, discovery and Bluetooth stop, so the phone does not
+  keep retrying a Mac that is gone.
+- **Turning Telun off on the phone really stops it listening**, and nothing that finishes connecting afterwards becomes a
+  session.
+- **Reconnecting never stops by itself**: a dial that could not even start is retried, and an error inside one connection
+  can no longer leave the device marked as "connecting" for good.
+- **Discovery on the phone no longer brings back a Mac's old address** after a network change.
+- **Less work on a busy Bluetooth stack**: a busy send is retried with a short backoff instead of 200 times a second.
+
