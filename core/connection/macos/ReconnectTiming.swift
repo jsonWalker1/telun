@@ -40,6 +40,13 @@ func newEndpointBypassAllowed(lastBypassAt: Date?, now: Date, window: TimeInterv
     lastBypassAt.map { now.timeIntervalSince($0) >= window } ?? true
 }
 
+/// Review L-1 of abandonDial: a dial to an old address is ended for a new one at most once in this window per device.
+let abandonDialWindow: TimeInterval = 5
+
+func abandonDialAllowed(lastAbandonAt: Date?, now: Date, window: TimeInterval = abandonDialWindow) -> Bool {
+    lastAbandonAt.map { now.timeIntervalSince($0) >= window } ?? true
+}
+
 /// C-07: wake and network events this close together are handled as one (QA RR1, review S-2).
 let connectivityChangeSettle: TimeInterval = 1
 

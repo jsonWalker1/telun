@@ -40,7 +40,12 @@ final class ReconnectTimingTests: XCTestCase {
     /// the old hostname instead of waiting out its 15 s deadline, and only an unauthenticated dial is ended.
     func testJoiningTheHotspotEndsADialToTheOldAddress() throws {
         let pairing = try String(contentsOf: XCTUnwrap(AppSources.file(named: "Pairing.swift")), encoding: .utf8)
-        XCTAssertTrue(pairing.contains("if inHotspotSubnet(deviceID) { tlsControl?.abandonDial(deviceID: deviceID) }"))
+        XCTAssertTrue(pairing.contains("inFlight != reconnectTargets(deviceID).first?.host"))
+        // Review L-1: at most once per 5 s per device.
+        let t = Date(timeIntervalSince1970: 100)
+        XCTAssertTrue(abandonDialAllowed(lastAbandonAt: nil, now: t))
+        XCTAssertFalse(abandonDialAllowed(lastAbandonAt: t, now: t.addingTimeInterval(4.9)))
+        XCTAssertTrue(abandonDialAllowed(lastAbandonAt: t, now: t.addingTimeInterval(5)))
         let transport = try String(contentsOf: XCTUnwrap(AppSources.file(named: "TlsControlTransport.swift")), encoding: .utf8)
         XCTAssertTrue(transport.contains("state == .connecting || state == .authenticating else { return false }"))
         XCTAssertTrue(transport.contains("registry.attemptFailed(id, .localClose)"))

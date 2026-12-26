@@ -1083,7 +1083,7 @@ class PairingCoordinator(
     /**
      * HOTSPOT: the tethering module (not the system uid) sends TETHER_STATE_CHANGED, so a RECEIVER_NOT_EXPORTED receiver never
      * got it (audit C-17, hardware 2026-12-26: a hotspot turned on during a live link was never announced; the Mac on it dialled
-     * an old hostname for good). Exported is safe here: it is a protected broadcast only the platform may send. The address may
+     * an old hostname for good). Exported is safe even if an app spoofed it (review I-1): no extras are read, it only re-reads this phone's own interfaces. The address may
      * come a moment after the state change, so it looks again shortly after; `watchHotspot` is the safety net.
      */
     private val tetherReceiver = object : android.content.BroadcastReceiver() {
@@ -3367,6 +3367,7 @@ class PairingCoordinator(
         diagnostics.flushSuppressedAttempts()
         diagnostics.record("app", "paused")
         running = false
+        hotspotWatch?.cancel() // review: the recheck ends with the coordinator
         synchronized(bleLock) { blePeripheral?.stop() }
         reconnectJobs.values.forEach(Job::cancel)
         reconnectJobs.clear()

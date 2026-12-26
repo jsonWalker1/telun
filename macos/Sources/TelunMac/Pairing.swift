@@ -476,6 +476,8 @@ final class PairingCoordinator: ObservableObject {
     /// C-06: the endpoint hosts of the last discovery pass, per device, and when a new one last replaced a pending retry.
     private var discoveredEndpoints: [String: Set<String>] = [:]
     private var newEndpointBypassAt: [String: Date] = [:]
+    /// Review L-1: when a dial to an old address was last ended for a new hotspot address or network.
+    private var lastAbandonAt: [String: Date] = [:]
     /// C-07 (review S-2, QA RR1): the reasons of a burst of wake / network events, handled once.
     private var pendingConnectivityReasons: [String] = []
     private lazy var briefPing = BriefValue<String> { [weak self] in self?.pingStatus = $0 }
@@ -4725,8 +4727,14 @@ final class PairingCoordinator: ObservableObject {
         guard peers.connectedSession(for: deviceID) == nil, !peers.isBusy(deviceID) else { return }
         reconnectWork.removeValue(forKey: deviceID)?.cancel()
         // A dial still aimed at the old address (the phone's old hostname) would hold the slot for up to 15 s (hardware 2026-12-26).
-        // Only from inside the hotspot's subnet: elsewhere the dial in flight may be the right one.
-        if inHotspotSubnet(deviceID) { tlsControl?.abandonDial(deviceID: deviceID) }
+        // Only from inside the hotspot's subnet (elsewhere the dial in flight may be the right one), only a dial to another host
+        // than the one preferred now, and at most once per `abandonDialWindow` (review L-1: a flapping announcement or network
+        // must not drive the dial rate or end the hotspot dial itself).
+        if inHotspotSubnet(deviceID), let inFlight = dialledHosts[deviceID], inFlight != reconnectTargets(deviceID).first?.host,
+           abandonDialAllowed(lastAbandonAt: lastAbandonAt[deviceID], now: Date()),
+           tlsControl?.abandonDial(deviceID: deviceID) == true {
+            lastAbandonAt[deviceID] = Date()
+        }
         reconnectAttempts[deviceID] = 0
         diagnostics.record(category: "reconnect", event: "retry_now", outcome: "hotspot", peer: deviceID)
         scheduleReconnect(deviceID)
