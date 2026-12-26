@@ -1076,12 +1076,41 @@ class PairingCoordinator(
                     diagnostics.record("power", "device_idle", if (powerManager?.isDeviceIdleMode == true) "on" else "off")
                 PowerManager.ACTION_POWER_SAVE_MODE_CHANGED ->
                     diagnostics.record("power", "power_save", if (powerManager?.isPowerSaveMode == true) "on" else "off")
-                // HOTSPOT: the hotspot's address may come a moment after the state change, so look again shortly after.
-                TETHER_STATE_CHANGED -> scope.launch {
-                    announceHotspotToLinks()
-                    delay(3_000)
-                    announceHotspotToLinks()
-                }
+            }
+        }
+    }
+
+    /**
+     * HOTSPOT: the tethering module (not the system uid) sends TETHER_STATE_CHANGED, so a RECEIVER_NOT_EXPORTED receiver never
+     * got it (audit C-17, hardware 2026-12-26: a hotspot turned on during a live link was never announced; the Mac on it dialled
+     * an old hostname for good). Exported is safe here: it is a protected broadcast only the platform may send. The address may
+     * come a moment after the state change, so it looks again shortly after; `watchHotspot` is the safety net.
+     */
+    private val tetherReceiver = object : android.content.BroadcastReceiver() {
+        override fun onReceive(context: Context, intent: android.content.Intent) {
+            if (intent.action != TETHER_STATE_CHANGED) return
+            scope.launch {
+                announceHotspotToLinks()
+                delay(3_000)
+                announceHotspotToLinks()
+            }
+        }
+    }
+    private var tetherReceiverRegistered = false
+
+    /**
+     * HOTSPOT safety net (audit C-17): while a linked Mac has no TCP session, the hotspot is looked at every
+     * [HOTSPOT_RECHECK_MILLIS] and a change is announced (announceHotspot sends only a change). Nothing runs while every linked
+     * Mac has its session.
+     */
+    private var hotspotWatch: Job? = null
+
+    private fun watchHotspot() {
+        if (hotspotWatch?.isActive == true) return
+        hotspotWatch = scope.launch {
+            while (true) {
+                delay(HOTSPOT_RECHECK_MILLIS)
+                if (running && lastLinkDevices.any { peers.connectedSession(it) == null }) announceHotspotToLinks()
             }
         }
     }
@@ -1129,7 +1158,6 @@ class PairingCoordinator(
             addAction(android.content.Intent.ACTION_SCREEN_OFF)
             addAction(PowerManager.ACTION_DEVICE_IDLE_MODE_CHANGED)
             addAction(PowerManager.ACTION_POWER_SAVE_MODE_CHANGED)
-            addAction(TETHER_STATE_CHANGED)
         }
         runCatching {
             if (Build.VERSION.SDK_INT >= 33) {
@@ -1139,6 +1167,15 @@ class PairingCoordinator(
                 appContext.registerReceiver(powerReceiver, filter)
             }
         }.onSuccess { powerReceiverRegistered = true }
+        if (!tetherReceiverRegistered) runCatching {
+            val tether = android.content.IntentFilter(TETHER_STATE_CHANGED)
+            if (Build.VERSION.SDK_INT >= 33) {
+                appContext.registerReceiver(tetherReceiver, tether, Context.RECEIVER_EXPORTED)
+            } else {
+                @Suppress("UnspecifiedRegisterReceiverFlag")
+                appContext.registerReceiver(tetherReceiver, tether)
+            }
+        }.onSuccess { tetherReceiverRegistered = true }
     }
 
     private fun defaultNetworkType(network: Network): String = runCatching {
@@ -1414,6 +1451,7 @@ class PairingCoordinator(
         running = true
         applyBleTransport(settings.state.value.bleTransportEnabled)
         startTlsControl()
+        watchHotspot()
         connectTrustedPeersIfNeeded(RetryTrigger.APP_START)
     }
 
@@ -5112,6 +5150,8 @@ class PairingCoordinator(
     private companion object {
         /** HOTSPOT: the (hidden) system broadcast for a tethering change, received by its documented action string. */
         const val TETHER_STATE_CHANGED = "android.net.conn.TETHER_STATE_CHANGED"
+        /** C-17: how often the hotspot is looked at while a linked Mac has no session. */
+        const val HOTSPOT_RECHECK_MILLIS = 15_000L
         /** NetworkCapabilities.NET_CAPABILITY_LOCAL_NETWORK (API 35): a network without internet, e.g. this phone's hotspot. */
         const val NET_CAPABILITY_LOCAL_NETWORK = 36
         /** A call lock never outlives this, whatever ended the call (a ringing one, an ongoing one). */

@@ -9,6 +9,15 @@ import java.io.IOException
 import java.net.ServerSocket
 
 class ReconnectTimingTest {
+    /** Audit C-17 (hardware 2026-12-26): a hotspot turned on during a live link is announced: exported receiver + a 15 s recheck. */
+    @Test fun `a hotspot turned on during a live link is announced`() {
+        val source = AppSources.file("PairingCoordinator.kt").readText()
+        assertTrue(source.contains("registerReceiver(tetherReceiver, tether, Context.RECEIVER_EXPORTED)"))
+        assertTrue(source.contains("if (running && lastLinkDevices.any { peers.connectedSession(it) == null }) announceHotspotToLinks()"))
+        assertTrue(source.contains("startTlsControl()\n        watchHotspot()"))
+        assertFalse(source.contains("addAction(TETHER_STATE_CHANGED)"))
+    }
+
     /** Audit C-08: losing mobile data does not end a session over the phone's own hotspot; an unknown address ends it as before. */
     @Test fun `only a session on the lost network ends`() {
         val wifi = java.net.InetAddress.getByName("192.168.0.72")
