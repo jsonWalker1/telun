@@ -20,6 +20,36 @@ internal fun heartbeatExpired(
 ): Boolean = nowMillis - lastReceivedAtMillis >= if (supported) timeoutMillis else fallbackTimeoutMillis
 
 /**
+ * PEER_DIALS FALLBACK (audit C-05, the twin of ReconnectTiming.swift). Only the lower deviceId dials from discovery; when that
+ * peer cannot reach or see us both sides wait. A trusted peer we discover and that does not connect within this grace gets ONE
+ * dial from us. The grace is the longest step of the normal dialer's backoff plus 5 s for its resolve, so normally the lower-id
+ * peer dials first.
+ */
+internal val PEER_DIALS_FALLBACK_GRACE_MILLIS: Long = reconnectDelayMillis(Int.MAX_VALUE) + 5_000L
+
+/** At most one grace timer per peer; a repeated discovery pass never re-arms a pending one. */
+internal class PeerDialsFallback(
+    private val graceMillis: Long = PEER_DIALS_FALLBACK_GRACE_MILLIS,
+    private val schedule: (Long, () -> Unit) -> Unit,
+) {
+    private val waiting = HashSet<String>()
+
+    /** Starts a timer for each of [peers] not already waiting and returns those, sorted. [fire] runs once per timer and must look at the peer again. */
+    fun arm(peers: Set<String>, fire: (String) -> Unit): List<String> {
+        val fresh = synchronized(waiting) { (peers - waiting).sorted().also { waiting.addAll(it) } }
+        fresh.forEach { peer ->
+            schedule(graceMillis) {
+                synchronized(waiting) { waiting.remove(peer) }
+                fire(peer)
+            }
+        }
+        return fresh
+    }
+
+    fun isPending(peer: String): Boolean = synchronized(waiting) { peer in waiting }
+}
+
+/**
  * HEARTBEAT WATCHDOG (audit 2026-12-26, C-02): decides a session's expiry on its own coroutine, every [intervalMillis] while
  * [alive], and calls [onExpired] once when [expired]. It used to be decided by the session's read loop, which also sends the
  * pings and handles messages: a TLS write has no timeout, so one write stuck on a dead link (a full send buffer) held the read

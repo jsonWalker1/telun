@@ -213,6 +213,11 @@ final class BleCentral: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate
         }
     }
 
+    /// Audit C-13: a phone's TCP session ended or this Mac's network changed: a missing link is looked for now (BleLinkLifecycle.lookNow).
+    func lookNow(reason: String) {
+        queue.async { [self] in acquisition.lookNow(reason: reason) }
+    }
+
     /// Trust changed (a phone paired): look for its link.
     func peersChanged() {
         queue.async { [self] in

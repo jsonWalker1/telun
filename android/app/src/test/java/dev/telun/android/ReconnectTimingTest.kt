@@ -9,6 +9,35 @@ import java.io.IOException
 import java.net.ServerSocket
 
 class ReconnectTimingTest {
+    /** Audit C-05: the phone's fallback grace outlasts the Mac's whole backoff step, as on the Mac. */
+    @Test fun `the fallback grace outlasts the normal dialer`() {
+        assertEquals(35_000L, PEER_DIALS_FALLBACK_GRACE_MILLIS)
+        assertTrue(PEER_DIALS_FALLBACK_GRACE_MILLIS > reconnectDelayMillis(Int.MAX_VALUE))
+    }
+
+    @Test fun `a peer is armed once until its timer fires, then again`() {
+        val timers = mutableListOf<Pair<Long, () -> Unit>>()
+        val fallback = PeerDialsFallback { delay, work -> timers += delay to work }
+        val fired = mutableListOf<String>()
+        assertEquals(listOf("a", "b"), fallback.arm(setOf("b", "a")) { fired += it })
+        assertEquals(emptyList<String>(), fallback.arm(setOf("a")) { fired += it }) // a repeated discovery pass
+        assertEquals(2, timers.size)
+        assertTrue(timers.all { it.first == PEER_DIALS_FALLBACK_GRACE_MILLIS })
+        assertTrue(fallback.isPending("a"))
+        timers[0].second()
+        assertEquals(listOf("a"), fired)
+        assertFalse(fallback.isPending("a"))
+        assertEquals(listOf("a"), fallback.arm(setOf("a")) { fired += it }) // armed again after it fired
+    }
+
+    /** The coordinator waits only for peers the planner leaves to the other side (reasons: ReconnectDiagnosticsTest). */
+    @Test fun `the coordinator arms the fallback from its discovery pass`() {
+        val source = AppSources.file("PairingCoordinator.kt").readText()
+        assertTrue(source.contains("armPeerDialsFallback()\n        }\n    }"))
+        assertTrue(source.contains("""filter { peerSkipReason(it) == "peer_dials" }"""))
+        assertTrue(source.contains("""if (reason != "peer_dials" || presence == null || presence.endpoints.isEmpty())"""))
+    }
+
     @Test fun `the backoff doubles and stops at thirty seconds`() {
         assertEquals(listOf(1_000L, 2_000L, 4_000L, 8_000L, 16_000L, 30_000L, 30_000L), (0..6).map(::reconnectDelayMillis))
         assertEquals(1_000L, reconnectDelayMillis(-5))

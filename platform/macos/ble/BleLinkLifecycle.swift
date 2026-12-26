@@ -135,10 +135,29 @@ final class BleLinkAcquisition {
         return true
     }
 
-    /// An established link ended: look for it again (after the first backoff step) unless already looking.
+    /// An established link ended: look for it again (after the first backoff step) unless already looking. Audit C-13: while
+    /// another phone's link is still being looked for in the backoff (up to `slowRetryDelay`), this phone was just in range, so
+    /// it is looked for now.
     func linkLost() {
-        guard state == .idle else { return }
-        scheduleRetry(reason: "link_lost")
+        switch state {
+        case .idle: scheduleRetry(reason: "link_lost")
+        case .backoff: lookNow(reason: "link_lost")
+        default: return
+        }
+    }
+
+    /// Audit C-13: a sign that a phone may be reachable over Bluetooth now (its link ended, its TCP session ended, this Mac's
+    /// network changed): a missing link is looked for at once instead of after the rest of the backoff, which after ten
+    /// failures is `slowRetryDelay` (hardware 2026-12-26: the hotspot came ~100 s late because of it). The backoff goes on
+    /// from below the slow step, so a phone that is really away is still looked for at the normal pace, not more often.
+    func lookNow(reason: String) {
+        guard case .backoff = state else {
+            if state == .idle { attemptIfNeeded() }
+            return
+        }
+        onEvent("look_now", ["reason": reason, "failures": failures])
+        failures = min(failures, slowAfterFailures - 1)
+        attemptIfNeeded()
     }
 
     /// Trust changed (a phone paired or forgotten): start looking if a link is now missing.

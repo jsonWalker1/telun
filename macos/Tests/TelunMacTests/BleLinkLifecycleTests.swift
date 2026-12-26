@@ -53,6 +53,54 @@ final class BleLinkLifecycleTests: XCTestCase {
         return (a, g)
     }
 
+    /// Ten failed attempts: the acquisition is in the slow backoff (120 s), as on 2026-12-26 with the phone's Bluetooth off.
+    private func inSlowBackoff() -> BleLinkAcquisition {
+        let a = make()
+        missing = 2
+        a.bluetoothAvailable(true)
+        a.start()
+        for _ in 0..<a.slowAfterFailures {
+            XCTAssertTrue(a.attemptFailed(generation: attempts.last!, reason: "attempt_timeout"))
+            clock.fireNext()
+        }
+        XCTAssertTrue(a.attemptFailed(generation: attempts.last!, reason: "attempt_timeout"))
+        XCTAssertEqual(clock.live.last?.delay, a.slowRetryDelay)
+        return a
+    }
+
+    /// Audit C-13: a sign that a phone is reachable (its TCP session ended, the network changed) looks for the link at once, not
+    /// after the slow wait; the backoff goes on below the slow step.
+    func testLookNowEndsTheSlowWaitAndKeepsTheNormalBackoff() {
+        let a = inSlowBackoff()
+        let before = attempts.count
+        a.lookNow(reason: "session_lost")
+        XCTAssertEqual(attempts.count, before + 1, "an attempt now")
+        XCTAssertTrue(a.attemptFailed(generation: attempts.last!, reason: "attempt_timeout"))
+        XCTAssertEqual(clock.live.last?.delay, reconnectDelay(attempt: a.slowAfterFailures - 1), "the normal step, not 120 s")
+        XCTAssertTrue(events.contains("look_now"))
+    }
+
+    /// Audit C-13 (review F2): a phone's link that ends while another phone is still looked for in the slow backoff is looked for now.
+    func testALinkLostDuringTheSlowBackoffIsLookedForNow() {
+        let a = inSlowBackoff()
+        let before = attempts.count
+        a.linkLost()
+        XCTAssertEqual(attempts.count, before + 1)
+    }
+
+    func testLookNowDoesNothingWhileAttemptingSuspendedOrWithoutBluetooth() {
+        let a = make()
+        a.bluetoothAvailable(true)
+        a.start()
+        let before = attempts.count
+        a.lookNow(reason: "network_changed") // attempting already
+        XCTAssertEqual(attempts.count, before)
+        a.bluetoothAvailable(false)
+        a.lookNow(reason: "network_changed")
+        XCTAssertEqual(a.state, .waitingForBluetooth)
+        XCTAssertEqual(attempts.count, before)
+    }
+
     func testALostLinkIsLookedForAgainWithTheExistingBackoff() {
         let (a, _) = linked()
         missing = 1

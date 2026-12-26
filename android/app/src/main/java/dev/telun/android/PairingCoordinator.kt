@@ -3627,8 +3627,42 @@ class PairingCoordinator(
                 android.util.Log.i("Telun", "RECONNECT auto-pair match peer=$name")
                 dial(endpoint.host, endpoint.port, name, id, trigger)
             }
+            armPeerDialsFallback()
         }
     }
+
+    /** The trusted, discovered peers this phone waits for because their id is lower (they dial), and nothing else holds them. */
+    private fun peerSkipReason(id: String): String? = reconnectSkipReason(
+        localDeviceId, id, trusted = id in registry.trustedDeviceIds(), state = peers.state(id), sessionBusy = peers.isBusy(id),
+        dialInFlight = false, backoffPending = reconnectJobs.containsKey(id), presence = registry.presence()[id],
+    )
+
+    /**
+     * PEER_DIALS FALLBACK (audit C-05, as the Mac's): a Mac this phone sees but that does not connect within the grace gets one dial
+     * from the phone. Hardware 2026-12-26: the phone saw the Mac after an outage and waited, because only the lower id dials.
+     */
+    private fun armPeerDialsFallback() {
+        val waitFor = registry.trustedDeviceIds().filter { peerSkipReason(it) == "peer_dials" }.toSet()
+        peerDialsFallback.arm(waitFor) { peer -> firePeerDialsFallback(peer) }.forEach { peer ->
+            diagnostics.record("reconnect", "fallback_armed", "peer_dials", peer = peer, data = mapOf("graceMs" to PEER_DIALS_FALLBACK_GRACE_MILLIS))
+        }
+    }
+
+    private fun firePeerDialsFallback(peer: String) = synchronized(coreLock) {
+        val reason = if (running && identity != null) peerSkipReason(peer) else "not_listening"
+        val presence = registry.presence()[peer]
+        if (reason != "peer_dials" || presence == null || presence.endpoints.isEmpty()) {
+            // Connected, handshaking, already retrying, no longer discovered or trusted: nothing to do.
+            diagnostics.record("reconnect", "fallback_skipped", reason ?: "dialled_normally", peer = peer)
+            return@synchronized
+        }
+        val endpoint = presence.endpoints[(reconnectAttempts[peer] ?: 0).mod(presence.endpoints.size)]
+        android.util.Log.i("Telun", "RECONNECT peer_dials fallback: peer=${peer.take(8)} did not connect within ${PEER_DIALS_FALLBACK_GRACE_MILLIS / 1000}s")
+        diagnostics.record("reconnect", "fallback_dial", "peer_dials_grace_expired", peer = peer, data = mapOf("endpointKind" to classifyEndpoint(endpoint.host)))
+        dial(endpoint.host, endpoint.port, presence.name, peer, RetryTrigger.PRESENCE)
+    }
+
+    private val peerDialsFallback = PeerDialsFallback { delayMillis, work -> scope.launch { delay(delayMillis); work() } }
 
     /**
      * RECONNECT DIAGNOSTICS: why each trusted peer is (not) dialled by this pass, recorded only when

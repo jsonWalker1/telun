@@ -3538,6 +3538,7 @@ final class PairingCoordinator: ObservableObject {
                     if !gateways.isEmpty {
                         // Only a phone whose hotspot this Mac is now in (review F3: no backoff reset for one elsewhere).
                         for id in self.registry.trustedDeviceIDs where self.inHotspotSubnet(id) { self.retryNow(id) }
+                        self.connectivityChanged(reason: "network_changed")
                     }
                 }
                 guard signature != self.lastPathSignature else { return }
@@ -3558,7 +3559,10 @@ final class PairingCoordinator: ObservableObject {
         ]
         lifecycleObservers = power.map { name, event, outcome in
             workspace.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
-                MainActor.assumeIsolated { self?.diagnostics.record(category: "power", event: event, outcome: outcome) }
+                MainActor.assumeIsolated {
+                    self?.diagnostics.record(category: "power", event: event, outcome: outcome)
+                    if name == NSWorkspace.didWakeNotification { self?.connectivityChanged(reason: "wake") }
+                }
             }
         }
         lifecycleObservers.append(NotificationCenter.default.addObserver(
@@ -3900,6 +3904,7 @@ final class PairingCoordinator: ObservableObject {
         if let identifiedDeviceID { peerLifecycle.sessionEnded(deviceID: identifiedDeviceID, session: current) }
         if scheduleReconnect, let deviceID, registry.trustedDeviceIDs.contains(deviceID) {
             self.scheduleReconnect(deviceID)
+            bleCentral?.lookNow(reason: "session_lost") // C-13: the Bluetooth fallback matters most now
         }
     }
 
@@ -4754,8 +4759,37 @@ final class PairingCoordinator: ObservableObject {
             && !registry.endpoints(for: deviceID).contains { $0.host == host }
     }
 
-    /// Per-device reconnect backoff. One device's retries never affect another device.
-    private func scheduleReconnect(_ deviceID: String) {
+    /**
+     * Audit C-07: this Mac woke or joined another network. Each connected session is asked for a sign of life and ends if none
+     * comes within `sessionProbeTimeout` (it used to live on until the 30 s heartbeat, hardware 2026-12-26 after a switch to the
+     * phone's hotspot); each paired phone without a session is dialled now instead of after the rest of its backoff (the attempt
+     * count is kept, so the backoff still grows); the Bluetooth link is looked for now (C-13).
+     */
+    private func connectivityChanged(reason: String) {
+        diagnostics.record(category: "net", event: "connectivity_changed", outcome: reason)
+        bleCentral?.lookNow(reason: reason)
+        for current in peers.identifiedSessions where peers.phase(of: current) == .connected {
+            let askedAt = Date()
+            current.send(PairingMessage(kind: "heartbeat.ping", sessionId: current.id, messageId: UUID().uuidString.lowercased()))
+            DispatchQueue.main.asyncAfter(deadline: .now() + sessionProbeTimeout) { [weak self, weak current] in
+                guard let self, let current, self.peers.phase(of: current) == .connected,
+                      sessionProbeFailed(askedAt: askedAt, lastReceivedAt: current.lastReceivedAt) else { return }
+                NSLog("CONNECTION lost: no answer after %@ peer=%@", reason, String(current.remoteDeviceID.prefix(8)))
+                self.diagnostics.record(category: "heartbeat", event: "probe_failed", outcome: reason, peer: current.remoteDeviceID,
+                                        session: sessionPseudonym(current.id))
+                current.closeReason = .networkLost
+                current.close()
+            }
+        }
+        for id in registry.trustedDeviceIDs where peers.connectedSession(for: id) == nil && !peers.isBusy(id) {
+            reconnectWork.removeValue(forKey: id)?.cancel()
+            scheduleReconnect(id, soon: true)
+        }
+    }
+
+    /// Per-device reconnect backoff. One device's retries never affect another device. `soon`: this attempt goes out now
+    /// (with the jitter only), the attempt count still grows (C-07).
+    private func scheduleReconnect(_ deviceID: String, soon: Bool = false) {
         let attempt = reconnectAttempts[deviceID, default: 0]
         // Retries rotate through a device's endpoints, so a stale advert cannot pin every attempt (HOTSPOT: and its hotspot).
         let candidates = reconnectTargets(deviceID)
@@ -4772,7 +4806,7 @@ final class PairingCoordinator: ObservableObject {
         // Jitter is added here (not inside reconnectDelay, which stays a pure, tested function)
         // so two devices racing to reconnect at the same moment don't stay in lockstep and keep
         // colliding on every subsequent retry.
-        let delay = reconnectDelay(attempt: attempt) + TimeInterval.random(in: 0..<1)
+        let delay = (soon ? 0 : reconnectDelay(attempt: attempt)) + TimeInterval.random(in: 0..<1)
         reconnectAttempts[deviceID] = attempt + 1
         let name = registry.device(deviceID)?.name ?? lastEndpoints[deviceID]?.name ?? "\(ProductName.display) device"
         NSLog("RECONNECT scheduling attempt to peer=%@ %@:%d in %.1fs", String(deviceID.prefix(8)), endpoint.host, endpoint.port, delay)

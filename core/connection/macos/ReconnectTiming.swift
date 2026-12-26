@@ -12,10 +12,18 @@ func heartbeatExpired(supported: Bool, lastReceivedAt: Date, now: Date = Date(),
 
 /// Whether an ended TLS session is retried by the per-device backoff. A heartbeat timeout is our own close of a session that went
 /// silent (hardware 2026-12-25: three of them, each left the phone on Bluetooth only for 3 to 10 minutes, because a local close is
-/// "neutral"), so it is retried like a lost connection.
+/// "neutral"), so it is retried like a lost connection. So is a session that did not answer after a wake or a network change
+/// (`networkLost`, audit C-07).
 func shouldRetryEndedSession(end: TlsAttemptEnd, closeReason: LinkReason?) -> Bool {
-    end.failureClass == .transient || closeReason == .heartbeat
+    end.failureClass == .transient || closeReason == .heartbeat || closeReason == .networkLost
 }
+
+/// Audit C-07: after a wake or a network change a connected session must show a sign of life (any message: the phone answers
+/// the ping at once) within this long, or it ends and is redialled. Short against the 30 s heartbeat, long against a slow link.
+let sessionProbeTimeout: TimeInterval = 5
+
+/// Nothing arrived since the probe was sent.
+func sessionProbeFailed(askedAt: Date, lastReceivedAt: Date) -> Bool { lastReceivedAt < askedAt }
 
 /// A dial that is not authenticated this long after it started is abandoned (TCP connectionTimeout covers only the connect, and a
 /// handshake or tls.auth that never ends would hold the per-device dial for good: seen on hardware, 9 minutes and 2 minutes).

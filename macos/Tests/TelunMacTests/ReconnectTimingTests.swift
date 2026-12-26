@@ -2,6 +2,16 @@ import XCTest
 @testable import TelunMac
 
 final class ReconnectTimingTests: XCTestCase {
+    /// Audit C-07: a session that did not answer after a wake or a network change is redialled like a heartbeat timeout.
+    func testASessionThatDidNotAnswerAfterANetworkChangeIsRetried() {
+        XCTAssertTrue(shouldRetryEndedSession(end: .of(TlsEnd.localClose), closeReason: .networkLost))
+        XCTAssertFalse(shouldRetryEndedSession(end: .of(TlsEnd.localClose), closeReason: nil))
+        let asked = Date(timeIntervalSince1970: 100)
+        XCTAssertTrue(sessionProbeFailed(askedAt: asked, lastReceivedAt: Date(timeIntervalSince1970: 99)))
+        XCTAssertFalse(sessionProbeFailed(askedAt: asked, lastReceivedAt: Date(timeIntervalSince1970: 100.2)))
+        XCTAssertLessThan(sessionProbeTimeout, 30)
+    }
+
     /// Audit 2026-12-26 C-03 (source pin; the limits themselves are LimiterTests): every accepted connection is admitted before TLS,
     /// its ticket is released at the attempt's end or registration, and the deadline covers accepted connections as well as dials.
     func testTheListenerAdmitsBeforeTlsAndEveryAttemptHasTheDeadline() throws {
