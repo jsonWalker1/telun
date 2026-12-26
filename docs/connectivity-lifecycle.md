@@ -28,8 +28,8 @@ start ─▶ discovery ─▶ dial (lower device id) ─▶ TCP ─▶ TLS 1.3 +
    starts from the app, after a reboot or after an app update (`BOOT_COMPLETED`, `MY_PACKAGE_REPLACED`) when Telun is on
    and the user is the device's primary user; it registers a network callback, the BLE peripheral, the TLS listener and NSD.
 2. **Discovery.** Each side keeps the trusted peers it currently sees and their addresses. Only the side with the lower
-   device id dials from discovery, so two dials do not race. A Mac that sees a trusted phone which does not connect within
-   35 s dials it once anyway (peer-dials fallback). A phone that runs a hotspot tells its Macs the hotspot address over
+   device id dials from discovery, so two dials do not race. A side that sees a trusted peer which does not connect within
+   35 s dials it once anyway (peer-dials fallback, on the Mac and on the phone). A phone that runs a hotspot tells its Macs the hotspot address over
    the authenticated Bluetooth link (`net.hotspot`); a Mac inside that subnet dials it first.
 3. **Dial.** At most one dial per device at a time. TCP connect has 5 s. Every attempt, dialled or accepted, that is not
    authenticated 15 s after it started is abandoned (on Android counted from the TCP connection), so a stalled handshake
@@ -49,10 +49,14 @@ start ─▶ discovery ─▶ dial (lower device id) ─▶ TCP ─▶ TLS 1.3 +
    backoff of 1, 2, 4, 8, 16 and then 30 s, plus up to 1 s of jitter, without a limit on attempts. A permanent end (no pin,
    revoked, pin changed) is not retried. A dial that never reached the phone makes the Mac resolve the phone's Bonjour
    service again, because Android picks a new mDNS hostname after a network change and the browser does not report it.
-8. **Network change.** The phone closes its sessions when the default network is lost (debounced 3 s) and restarts NSD
-   when a network becomes available. The Mac retries at once a phone whose hotspot subnet it has just joined.
-9. **Bluetooth.** Independent of TCP: the Mac keeps one BLE link per trusted phone with its own backoff and sleep/wake
-   handling; the phone advertises and, when a start of advertising fails, tries again after 2, 4, 8 … 60 s for as long as
+8. **Network change and wake.** The phone closes its sessions when the default network is lost (debounced 3 s) and
+   restarts NSD when a network becomes available. When the Mac wakes or joins another network it pings each connected
+   phone and ends a session that does not answer within 5 s, dials each paired phone without a session at once (the
+   backoff count is kept), retries at once a phone whose hotspot subnet it has just joined, and looks for the Bluetooth
+   link at once.
+9. **Bluetooth.** Independent of TCP: the Mac keeps one BLE link per trusted phone with its own backoff (after ten failed
+   attempts every 120 s) and sleep/wake handling; a phone's TCP session ending, a link ending or a network change makes
+   it look for a missing link at once; the phone advertises and, when a start of advertising fails, tries again after 2, 4, 8 … 60 s for as long as
    Bluetooth is on. Over the link go the control plane (notifications, calls, hotspot announcements) when TCP is down.
 
 ## Timing
@@ -67,7 +71,9 @@ start ─▶ discovery ─▶ dial (lower device id) ─▶ TCP ─▶ TLS 1.3 +
 | Heartbeat interval | 10 s | both |
 | Heartbeat timeout | 30 s (Android: 90 s for a peer that never answered one) | `heartbeatExpired` |
 | Reconnect backoff | 1, 2, 4, 8, 16, 30 s + 0–1 s jitter | `reconnectDelay(Millis)` |
-| Peer-dials fallback (Mac) | 35 s | `peerDialsFallbackGrace` |
+| Peer-dials fallback | 35 s | Mac `peerDialsFallbackGrace`, Android `PEER_DIALS_FALLBACK_GRACE_MILLIS` |
+| Session check after wake or network change (Mac) | 5 s | `sessionProbeTimeout` |
+| BLE link search (Mac) | backoff, after 10 failures 120 s; at once on a sign | `BleLinkAcquisition`, `lookNow` |
 | Network loss debounce (Android) | 3 s | `shouldActOnNetworkLoss` |
 | Hotspot address | dropped after 3 refusals or 10 min without a link | `hotspotRefusalLimit`, `hotspotLinkGrace` |
 | BLE advertising retry (Android) | 2, 4, 8, 16, 32, 60 s | `bleAdvertiseRetryDelayMs` |
@@ -87,3 +93,13 @@ Fixes from the connectivity lifecycle audit of 2026-12-26 (branch `fix/connectiv
 - **Other devices on the network cannot exhaust the connection listener.** Connections are admitted per source before any
   TLS work, and an error accepting connections no longer spins the phone's CPU.
 - **The phone stays visible over Bluetooth** when Android fails to start advertising: it tries again with a backoff.
+
+Second round (P1, branch `fix/connectivity-p1`):
+
+- **The phone connects to a Mac that cannot reach it.** Only the device with the lower id used to dial; when the Mac could
+  not reach or see the phone, both waited. The phone now dials a Mac it sees after 35 s, as the Mac already did.
+- **After waking or switching networks the Mac reconnects in seconds.** It used to keep a dead connection until the 30 s
+  heartbeat and then wait out the backoff; now it checks each connection within 5 s and dials at once.
+- **Bluetooth fallback and the phone's hotspot come back without a two-minute wait.** After repeated failures the Mac looked
+  for the Bluetooth link only every 120 s, even right after the Wi-Fi connection dropped; it now looks at once when that
+  happens.
