@@ -71,6 +71,17 @@ final class ReconnectTimingTests: XCTestCase {
         XCTAssertTrue(pairing.contains("self.tlsControl?.stop()\n                self.discovery?.stop()\n                self.bleCentral?.stop()"))
     }
 
+    /// Audit C-20 / C-21: a dial that started nothing is retried with the backoff; the dial slot is keyed by the canonical id.
+    func testADialThatStartedNothingIsRetriedAndSlotsAreCanonical() throws {
+        XCTAssertEqual(TlsControlTransport.slot("89AA4FFF-0000-4000-8000-000000000000"), "89aa4fff-0000-4000-8000-000000000000")
+        XCTAssertEqual(TlsControlTransport.slot("not-a-uuid"), "not-a-uuid")
+        let pairing = try String(contentsOf: XCTUnwrap(AppSources.file(named: "Pairing.swift")), encoding: .utf8)
+        XCTAssertTrue(pairing.contains("} else if !tlsControl.isDialing(expectedDeviceID) {"))
+        let transport = try String(contentsOf: XCTUnwrap(AppSources.file(named: "TlsControlTransport.swift")), encoding: .utf8)
+        XCTAssertFalse(transport.contains("dialing.insert(deviceID)"))
+        XCTAssertFalse(transport.contains("dialing.remove(expectedPeer)"))
+    }
+
     /// Audit C-06: only an address discovery did not report before counts as new; a lost one or the same one does not.
     func testOnlyANewlyDiscoveredEndpointIsNew() {
         let before = ["a": Set(["old.local:42458"]), "b": Set(["10.0.0.5:42458"])]

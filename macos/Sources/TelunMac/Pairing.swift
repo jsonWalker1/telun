@@ -973,6 +973,11 @@ final class PairingCoordinator: ObservableObject {
         if tlsControl.dial(host: host, deviceID: expectedDeviceID) {
             dialledHosts[expectedDeviceID] = host
             if fromHotspot { hotspotDialsInFlight.insert(expectedDeviceID) }
+        } else if !tlsControl.isDialing(expectedDeviceID) {
+            // Audit C-20: nothing started (no TLS leaf or identity yet) and no attempt end will come: the retry above was already
+            // cancelled, so without this the device would never be dialled again.
+            diagnostics.record(category: "connect", event: "not_started", peer: expectedDeviceID)
+            scheduleReconnect(expectedDeviceID)
         }
     }
 

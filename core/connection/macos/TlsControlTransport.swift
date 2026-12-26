@@ -133,19 +133,26 @@ final class TlsControlTransport {
     /// True when a dial was ended.
     @discardableResult
     func abandonDial(deviceID: String) -> Bool {
-        guard let id = dialAttempts[deviceID], let state = registry.state(of: id), state == .connecting || state == .authenticating else { return false }
+        guard let id = dialAttempts[Self.slot(deviceID)], let state = registry.state(of: id), state == .connecting || state == .authenticating else { return false }
         record("dial_abandoned", state == .connecting ? "connecting" : "authenticating", deviceID)
         registry.attemptFailed(id, .localClose)
         connections[id]?.connection.cancel()
         return true
     }
 
+    /// Audit C-21: the dial slot of a device by its canonical id, so adding and removing agree whatever the casing (a successful
+    /// dial is released by the registry's canonical `peerDeviceID`).
+    nonisolated static func slot(_ deviceID: String) -> String { DeviceIds.canonical(deviceID) ?? deviceID }
+
+    /// Audit C-20: whether a dial to `deviceID` is in flight (a `dial` that returned false for another reason started nothing).
+    func isDialing(_ deviceID: String) -> Bool { dialing.contains(Self.slot(deviceID)) }
+
     /// One dial to `deviceID` at `host`. Results arrive through `onAdopted` or `onAttemptEnded`.
     /// False when no attempt started (no leaf, a dial already in flight, no identity): then no `onAttemptEnded` follows.
     @discardableResult
     func dial(host: String, deviceID: String) -> Bool {
         guard let leaf = currentLeaf() else { return false }
-        guard dialing.insert(deviceID).inserted else { record("dial_skipped", "in_flight", deviceID); return false }
+        guard dialing.insert(Self.slot(deviceID)).inserted else { record("dial_skipped", "in_flight", deviceID); return false }
         let connection = NWConnection(host: NWEndpoint.Host(host), port: NWEndpoint.Port(rawValue: Self.port)!,
                                       using: TlsTransportParameters.make(identity: leaf, queue: queue, alpn: [Self.alpn], connectTimeoutSeconds: 5))
         return run(connection, leaf: leaf, initiatedLocally: true, expectedPeer: deviceID)
@@ -195,7 +202,7 @@ final class TlsControlTransport {
             ticket?.release()
             connection.cancel()
             record("attempt_refused", "identity_not_active", expectedPeer)
-            if let expectedPeer { dialing.remove(expectedPeer) }
+            if let expectedPeer { dialing.remove(Self.slot(expectedPeer)) }
             return false
         }
         var stream: NWByteStream?
@@ -213,12 +220,12 @@ final class TlsControlTransport {
         }) else {
             ticket?.release()
             connection.cancel()
-            if let expectedPeer { dialing.remove(expectedPeer) }
+            if let expectedPeer { dialing.remove(Self.slot(expectedPeer)) }
             return false
         }
         attempt = id
         connections[id] = (connection, initiatedLocally)
-        if let expectedPeer { dialAttempts[expectedPeer] = id }
+        if let expectedPeer { dialAttempts[Self.slot(expectedPeer)] = id }
         if let ticket { tickets[id] = ticket }
         connection.stateUpdateHandler = { [weak self] state in
             DispatchQueue.main.async {
@@ -319,9 +326,9 @@ final class TlsControlTransport {
     // MARK: registry events
 
     fileprivate func registered(_ session: TlsSession) {
-        dialing.remove(session.peerDeviceID)
+        dialing.remove(Self.slot(session.peerDeviceID))
         tickets.removeValue(forKey: session.id)?.release()
-        if dialAttempts[session.peerDeviceID] == session.id { dialAttempts[session.peerDeviceID] = nil }
+        if dialAttempts[Self.slot(session.peerDeviceID)] == session.id { dialAttempts[Self.slot(session.peerDeviceID)] = nil }
         guard let entry = connections[session.id] else { session.close(); return }
         handles[session.id] = nil
         onAdopted(Adopted(session: session, connection: entry.connection, initiatedLocally: entry.initiatedLocally))
@@ -339,8 +346,8 @@ final class TlsControlTransport {
         handles[id] = nil
         tickets.removeValue(forKey: id)?.release()
         if let expectedPeer {
-            dialing.remove(expectedPeer)
-            if dialAttempts[expectedPeer] == id { dialAttempts[expectedPeer] = nil }
+            dialing.remove(Self.slot(expectedPeer))
+            if dialAttempts[Self.slot(expectedPeer)] == id { dialAttempts[Self.slot(expectedPeer)] = nil }
         }
         onAttemptEnded(expectedPeer, end)
     }

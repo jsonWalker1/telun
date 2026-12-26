@@ -9,6 +9,15 @@ import java.io.IOException
 import java.net.ServerSocket
 
 class ReconnectTimingTest {
+    /** Audit C-21: an exception in a connection frees its dial slot (the attempt is failed, or cleaned up); slots are canonical. */
+    @Test fun `a failing connection never keeps its dial slot`() {
+        val source = AppSources.file("TlsControlTransport.kt").readText()
+        assertTrue(source.contains("runAttempt(socket, initiatedLocally, expectedPeer, ticket)\n        } catch (failure: Throwable) {"))
+        assertTrue(source.contains("registry.attemptFailed(TlsAttemptId(id), TlsEnd.TRANSPORT_FAILED)"))
+        assertFalse(source.contains("dialing::remove"))
+        assertFalse(source.contains("dialing.add(deviceId)"))
+    }
+
     /** Audit C-26: connection logs carry the kind of address and an id prefix, never an address, a hostname, a device name or an exception message. */
     @Test fun `connection logs carry no address or name`() {
         val source = AppSources.file("PairingCoordinator.kt").readText()
