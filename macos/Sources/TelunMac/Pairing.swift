@@ -4842,7 +4842,11 @@ final class PairingCoordinator: ObservableObject {
                                data: ["reconnectAttempts": attempt])
             return
         }
-        let endpoint = candidates[attempt % candidates.count]
+        // A `soon` attempt (a new network, a wake) takes the preferred candidate, the hotspot from its own subnet first: the
+        // rotation would pick by the grown attempt count (hardware 2026-12-26: a second network-change burst replaced the
+        // hotspot retry and dialled the old hostname, which hangs 15 s on the hotspot).
+        let index = soon ? 0 : attempt
+        let endpoint = candidates[index % candidates.count]
         let viaHotspot = isHotspotTarget(deviceID, endpoint.host)
         reconnectWork[deviceID]?.cancel()
         // Jitter is added here (not inside reconnectDelay, which stays a pure, tested function)
@@ -4865,7 +4869,7 @@ final class PairingCoordinator: ObservableObject {
             }
             // Picked again now: discovery or the announced hotspot may have changed while this waited.
             let current = self.reconnectTargets(deviceID)
-            let target = current.isEmpty ? endpoint : current[attempt % current.count]
+            let target = current.isEmpty ? endpoint : current[index % current.count]
             NSLog("RECONNECT attempting peer=%@ %@:%d", String(deviceID.prefix(8)), target.host, target.port)
             self.diagnostics.record(category: "reconnect", event: "attempt", peer: deviceID, attempts: attempt)
             self.dial(host: target.host, port: target.port, peerName: name, expectedDeviceID: deviceID, trigger: .backoff,

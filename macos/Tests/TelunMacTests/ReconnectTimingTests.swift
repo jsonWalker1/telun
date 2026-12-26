@@ -46,6 +46,16 @@ final class ReconnectTimingTests: XCTestCase {
         XCTAssertTrue(transport.contains("registry.attemptFailed(id, .localClose)"))
     }
 
+    /// Hardware 2026-12-26: a dial `soon` after a network change takes the preferred candidate (the hotspot from its subnet),
+    /// never the one the grown attempt count rotates to.
+    func testASoonDialTakesThePreferredCandidate() throws {
+        let pairing = try String(contentsOf: XCTUnwrap(AppSources.file(named: "Pairing.swift")), encoding: .utf8)
+        XCTAssertTrue(pairing.contains("let index = soon ? 0 : attempt"))
+        XCTAssertTrue(pairing.contains("current[index % current.count]"))
+        XCTAssertEqual(reconnectCandidates(discovered: [], last: (host: "phone-old.local", port: 42458), announced: ["10.211.63.10"],
+                                           localIPv4: ["10.211.63.131"], port: 42458).first?.host, "10.211.63.10")
+    }
+
     /// Audit C-06: only an address discovery did not report before counts as new; a lost one or the same one does not.
     func testOnlyANewlyDiscoveredEndpointIsNew() {
         let before = ["a": Set(["old.local:42458"]), "b": Set(["10.0.0.5:42458"])]
