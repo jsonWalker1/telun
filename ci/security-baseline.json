@@ -29,8 +29,6 @@
     "activity:.MainActivity",
     "activity:.SendTextToMacActivity",
     "activity:.WebHandoffShareActivity",
-    "service:.BooksHandoffTileService",
-    "service:.ClipboardTileService",
-    "service:.WebHandoffPocService"
+    "service:.ClipboardTileService"
   ]
 }
