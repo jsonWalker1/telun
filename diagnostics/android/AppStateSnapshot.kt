@@ -72,13 +72,16 @@ internal object AppStateSnapshot {
 
     private fun standbyBucket(context: Context): String {
         val manager = context.getSystemService(Context.USAGE_STATS_SERVICE) as UsageStatsManager
-        return when (manager.appStandbyBucket) {
+        val bucket = manager.appStandbyBucket
+        return when (bucket) {
             UsageStatsManager.STANDBY_BUCKET_ACTIVE -> "active"
             UsageStatsManager.STANDBY_BUCKET_WORKING_SET -> "working_set"
             UsageStatsManager.STANDBY_BUCKET_FREQUENT -> "frequent"
             UsageStatsManager.STANDBY_BUCKET_RARE -> "rare"
             UsageStatsManager.STANDBY_BUCKET_RESTRICTED -> "restricted"
-            else -> "other"
+            5 -> "exempted" // hidden constant: the system exempts the app (for example a foreground service app on some builds)
+            50 -> "never"
+            else -> "bucket_$bucket"
         }
     }
 }

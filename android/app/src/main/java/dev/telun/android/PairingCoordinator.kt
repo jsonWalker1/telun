@@ -1424,6 +1424,7 @@ class PairingCoordinator(
     }
 
     private var lastCandidateSummary: Pair<Int, Int>? = null
+    private var lastCandidateAtMillis = 0L
 
     /**
      * Diagnostics: how many adverts are on the network and how many of them share one address and port (old registrations
@@ -1434,6 +1435,10 @@ class PairingCoordinator(
         val shared = located.values.filter { it.size > 1 }.sumOf { it.size }
         val summary = discovered.size to shared
         if (summary == lastCandidateSummary) return
+        // mDNS flaps for a second or two on a busy network: one line per 5 s is enough to see the numbers.
+        val now = SystemClock.elapsedRealtime()
+        if (now - lastCandidateAtMillis < CANDIDATE_LOG_INTERVAL_MILLIS) return
+        lastCandidateAtMillis = now
         lastCandidateSummary = summary
         diagnostics.record("discovery", "candidates", data = mapOf("adverts" to discovered.size, "sharingEndpoint" to shared, "endpoints" to located.size))
     }
@@ -5060,6 +5065,8 @@ class PairingCoordinator(
         const val TETHER_STATE_CHANGED = "android.net.conn.TETHER_STATE_CHANGED"
         /** NetworkCapabilities.NET_CAPABILITY_LOCAL_NETWORK (API 35): a network without internet, e.g. this phone's hotspot. */
         const val NET_CAPABILITY_LOCAL_NETWORK = 36
+        /** Diagnostics: at most one discovery/candidates line per this long. */
+        const val CANDIDATE_LOG_INTERVAL_MILLIS = 5_000L
         /** A call lock never outlives this, whatever ended the call (a ringing one, an ongoing one). */
         const val CALL_LOCK_RINGING_MAX_MS = 2 * 60_000L
         const val CALL_LOCK_ONGOING_MAX_MS = 3 * 60 * 60_000L
