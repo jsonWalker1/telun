@@ -30,7 +30,9 @@ start ─▶ discovery ─▶ dial (lower device id) ─▶ TCP ─▶ TLS 1.3 +
 2. **Discovery.** Each side keeps the trusted peers it currently sees and their addresses. Only the side with the lower
    device id dials from discovery, so two dials do not race. A side that sees a trusted peer which does not connect within
    35 s dials it once anyway (peer-dials fallback, on the Mac and on the phone). A phone that runs a hotspot tells its Macs the hotspot address over
-   the authenticated Bluetooth link (`net.hotspot`); a Mac inside that subnet dials it first.
+   the authenticated Bluetooth link (`net.hotspot`); a Mac inside that subnet dials it first. A peer that shows up at a
+   new address is dialled there at once, even while a retry aimed at its old address is pending. On the Mac a failed
+   browse, resolve or publish is tried again, and a resolve that ends after its service was removed is ignored.
 3. **Dial.** At most one dial per device at a time. TCP connect has 5 s. Every attempt, dialled or accepted, that is not
    authenticated 15 s after it started is abandoned (on Android counted from the TCP connection), so a stalled handshake
    never blocks the device's next dial.
@@ -41,15 +43,17 @@ start ─▶ discovery ─▶ dial (lower device id) ─▶ TCP ─▶ TLS 1.3 +
    exchange 5 s). The registry checks the pin, revocation and trust generation and decides between two connections to the
    same device (`ConnectionArbitration`).
 6. **Session and heartbeat.** Both sides ping after 10 s without traffic. A peer that answers heartbeats is declared gone
-   after 30 s of silence. On Android the expiry runs on its own watchdog, independent of the session's reads and writes, so
+   after 30 s of silence, one that never answered a heartbeat after 90 s. On Android the expiry runs on its own watchdog, independent of the session's reads and writes, so
    a write stuck on a dead link cannot keep the session looking connected; an expiry counts only if it still holds a second
    later (right after the CPU wakes from Doze the reader may not have delivered what arrived), and closing the socket never
    blocks the teardown that schedules the reconnect.
 7. **End and reconnect.** A transient end (network, timeout, closed by the peer, heartbeat) is retried per device with a
-   backoff of 1, 2, 4, 8, 16 and then 30 s, plus up to 1 s of jitter, without a limit on attempts. A permanent end (no pin,
+   backoff of 1, 2, 4, 8, 16 and then 30 s, plus up to 1 s of jitter, without a limit on attempts. On the phone a session
+   that lived at least 30 s is redialled at once with a fresh backoff; a shorter one keeps its backoff. A permanent end (no pin,
    revoked, pin changed) is not retried. A dial that never reached the phone makes the Mac resolve the phone's Bonjour
    service again, because Android picks a new mDNS hostname after a network change and the browser does not report it.
-8. **Network change and wake.** The phone closes its sessions when the default network is lost (debounced 3 s) and
+8. **Network change and wake.** The phone closes the sessions that ran over the default network when it is lost
+   (debounced 3 s; a session over its own hotspot stays) and
    restarts NSD when a network becomes available. When the Mac wakes or joins another network it pings each connected
    phone and ends a session that does not answer within 5 s, dials each paired phone without a session at once (the
    backoff count is kept), retries at once a phone whose hotspot subnet it has just joined, and looks for the Bluetooth
@@ -69,7 +73,9 @@ start ─▶ discovery ─▶ dial (lower device id) ─▶ TCP ─▶ TLS 1.3 +
 | `tls.auth` hello / exchange | 2 s / 5 s | `TlsAuthLimits` |
 | Listener admission | 64 pending, 8 per source, 20 (known 40) per source in 10 s | `TlsAuthLimits`, `ListenerAdmission` |
 | Heartbeat interval | 10 s | both |
-| Heartbeat timeout | 30 s (Android: 90 s for a peer that never answered one) | `heartbeatExpired` |
+| Heartbeat timeout | 30 s; 90 s for a peer that never answered one | `heartbeatExpired` |
+| Immediate redial after a loss (Android) | session lived ≥ 30 s | `SHORT_SESSION_MILLIS` |
+| TLS listener restart (Mac) | 1, 2, 4 … 30 s | `listenerFailed` |
 | Reconnect backoff | 1, 2, 4, 8, 16, 30 s + 0–1 s jitter | `reconnectDelay(Millis)` |
 | Peer-dials fallback | 35 s | Mac `peerDialsFallbackGrace`, Android `PEER_DIALS_FALLBACK_GRACE_MILLIS` |
 | Session check after wake or network change (Mac) | 5 s | `sessionProbeTimeout` |
@@ -103,3 +109,9 @@ Second round (P1, branch `fix/connectivity-p1`):
 - **Bluetooth fallback and the phone's hotspot come back without a two-minute wait.** After repeated failures the Mac looked
   for the Bluetooth link only every 120 s, even right after the Wi-Fi connection dropped; it now looks at once when that
   happens.
+- **A phone at a new address is reached at once**, not after the rest of a retry aimed at its old one.
+- **The Mac's listener and discovery recover by themselves**: a failed listener, browse, resolve or publish is retried, and a
+  late answer about a phone that already left no longer brings back a ghost with an old address.
+- **Losing mobile data no longer drops a session over the phone's hotspot.**
+- **A Mac that closes the connection right after it starts cannot make the phone redial in a tight loop**, and a connection
+  that goes dark before its first heartbeat now expires on the Mac too.
