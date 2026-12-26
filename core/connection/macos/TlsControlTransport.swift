@@ -46,6 +46,8 @@ final class TlsControlTransport {
     private var tickets: [TlsAttemptID: AdmissionTicket] = [:]
     /// Monotonic (review I-2: a wall clock set back would silence the refusals).
     private var lastRefusalRecordedAt: TimeInterval?
+    /// The attempt of each device's dial in flight (abandonDial).
+    private var dialAttempts: [String: TlsAttemptID] = [:]
     /// Devices with a dial in flight: at most one per device (hardware 2026-12-13: parallel redials raced each other in the arbitration).
     private var dialing: Set<String> = []
     private let sinkAdapter = SinkAdapter()
@@ -123,6 +125,19 @@ final class TlsControlTransport {
             guard let self, self.running, self.listener == nil else { return }
             self.start()
         }
+    }
+
+    /// Hardware 2026-12-26 (C-17 follow-up): the Mac joined the phone's hotspot while a dial to the phone's old hostname was still
+    /// connecting; the hotspot dial was skipped as "in flight" and the old one held the slot for its whole 15 s deadline. A new
+    /// address or network ends such a dial (a neutral local end: no retry of its own) so the new target is dialled at once.
+    /// True when a dial was ended.
+    @discardableResult
+    func abandonDial(deviceID: String) -> Bool {
+        guard let id = dialAttempts[deviceID], let state = registry.state(of: id), state == .connecting || state == .authenticating else { return false }
+        record("dial_abandoned", state == .connecting ? "connecting" : "authenticating", deviceID)
+        registry.attemptFailed(id, .localClose)
+        connections[id]?.connection.cancel()
+        return true
     }
 
     /// One dial to `deviceID` at `host`. Results arrive through `onAdopted` or `onAttemptEnded`.
@@ -203,6 +218,7 @@ final class TlsControlTransport {
         }
         attempt = id
         connections[id] = (connection, initiatedLocally)
+        if let expectedPeer { dialAttempts[expectedPeer] = id }
         if let ticket { tickets[id] = ticket }
         connection.stateUpdateHandler = { [weak self] state in
             DispatchQueue.main.async {
@@ -305,6 +321,7 @@ final class TlsControlTransport {
     fileprivate func registered(_ session: TlsSession) {
         dialing.remove(session.peerDeviceID)
         tickets.removeValue(forKey: session.id)?.release()
+        if dialAttempts[session.peerDeviceID] == session.id { dialAttempts[session.peerDeviceID] = nil }
         guard let entry = connections[session.id] else { session.close(); return }
         handles[session.id] = nil
         onAdopted(Adopted(session: session, connection: entry.connection, initiatedLocally: entry.initiatedLocally))
@@ -321,7 +338,10 @@ final class TlsControlTransport {
         connections[id] = nil
         handles[id] = nil
         tickets.removeValue(forKey: id)?.release()
-        if let expectedPeer { dialing.remove(expectedPeer) }
+        if let expectedPeer {
+            dialing.remove(expectedPeer)
+            if dialAttempts[expectedPeer] == id { dialAttempts[expectedPeer] = nil }
+        }
         onAttemptEnded(expectedPeer, end)
     }
 

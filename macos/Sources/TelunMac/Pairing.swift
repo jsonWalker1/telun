@@ -4724,6 +4724,9 @@ final class PairingCoordinator: ObservableObject {
     private func retryNow(_ deviceID: String) {
         guard peers.connectedSession(for: deviceID) == nil, !peers.isBusy(deviceID) else { return }
         reconnectWork.removeValue(forKey: deviceID)?.cancel()
+        // A dial still aimed at the old address (the phone's old hostname) would hold the slot for up to 15 s (hardware 2026-12-26).
+        // Only from inside the hotspot's subnet: elsewhere the dial in flight may be the right one.
+        if inHotspotSubnet(deviceID) { tlsControl?.abandonDial(deviceID: deviceID) }
         reconnectAttempts[deviceID] = 0
         diagnostics.record(category: "reconnect", event: "retry_now", outcome: "hotspot", peer: deviceID)
         scheduleReconnect(deviceID)

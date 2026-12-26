@@ -36,6 +36,16 @@ final class ReconnectTimingTests: XCTestCase {
         XCTAssertTrue(source.contains("dialledHosts[id] == nil {"))
     }
 
+    /// Hardware 2026-12-26 (C-17 follow-up, source pin; needs the network): joining the phone's hotspot ends a dial still aimed at
+    /// the old hostname instead of waiting out its 15 s deadline, and only an unauthenticated dial is ended.
+    func testJoiningTheHotspotEndsADialToTheOldAddress() throws {
+        let pairing = try String(contentsOf: XCTUnwrap(AppSources.file(named: "Pairing.swift")), encoding: .utf8)
+        XCTAssertTrue(pairing.contains("if inHotspotSubnet(deviceID) { tlsControl?.abandonDial(deviceID: deviceID) }"))
+        let transport = try String(contentsOf: XCTUnwrap(AppSources.file(named: "TlsControlTransport.swift")), encoding: .utf8)
+        XCTAssertTrue(transport.contains("state == .connecting || state == .authenticating else { return false }"))
+        XCTAssertTrue(transport.contains("registry.attemptFailed(id, .localClose)"))
+    }
+
     /// Audit C-06: only an address discovery did not report before counts as new; a lost one or the same one does not.
     func testOnlyANewlyDiscoveredEndpointIsNew() {
         let before = ["a": Set(["old.local:42458"]), "b": Set(["10.0.0.5:42458"])]
