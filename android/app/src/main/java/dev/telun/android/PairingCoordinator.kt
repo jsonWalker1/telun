@@ -1512,6 +1512,7 @@ class PairingCoordinator(
         sendFeatureState(current)
         refreshState()
         scope.launch(Dispatchers.IO) { readLoop(current, null) }
+        watchHeartbeat(current)
     }
 
     /** Runs [change] on [forgottenThere] and publishes both sets; true when [change] said the shown state changed. */
@@ -3335,7 +3336,34 @@ class PairingCoordinator(
         refreshState()
     }
 
-    /** The session's read loop, heartbeat and teardown (its input is fed by the TLS registry). */
+    /**
+     * Per-session heartbeat expiry (audit C-02): on its own coroutine, so a read loop stuck in a write cannot keep a dead session
+     * connected. A timeout ends only this device's session, the way the read loop ends a connected one that went away.
+     */
+    private fun watchHeartbeat(current: Session) = scope.launch(Dispatchers.Default) {
+        watchSessionLiveness(
+            HEARTBEAT_INTERVAL_MILLIS,
+            alive = { peers.contains(current) },
+            expired = {
+                peers.phase(current) == PeerSessionPhase.CONNECTED &&
+                    heartbeatExpired(current.heartbeatSupported, current.lastReceivedAtMillis, SystemClock.elapsedRealtime())
+            },
+        ) {
+            val sinceLastReceivedMs = SystemClock.elapsedRealtime() - current.lastReceivedAtMillis
+            android.util.Log.w("Telun", "CONNECTION lost: heartbeat timed out (sinceLastReceivedMs=$sinceLastReceivedMs)")
+            diagnostics.record(
+                "heartbeat", "timeout", peer = peers.deviceId(current), attempt = current.shadowAttempt,
+                session = sessionPseudonym(current.id),
+                data = mapOf("sinceLastReceivedMs" to sinceLastReceivedMs, "heartbeatSupported" to current.heartbeatSupported),
+            )
+            if (current.closeReason == null) current.closeReason = LinkReason.HEARTBEAT // a cause already known stays (QA R3)
+            diagnostics.record("transport", "disconnected", "reconnecting")
+            peers.deviceId(current)?.let(reconnectAttempts::remove)
+            endSession(current, Reconnect.IMMEDIATE)
+        }
+    }
+
+    /** The session's read loop, pings and teardown (its input is fed by the TLS registry; the expiry is watchHeartbeat's). */
     private fun readLoop(current: Session, deadlineWatchdog: Job?) {
         val result = runCatching {
             while (true) {
@@ -3358,30 +3386,10 @@ class PairingCoordinator(
                     }
                 } catch (_: SocketTimeoutException) {
                     if (!peers.contains(current)) break
-                    val sinceLastReceivedMs = SystemClock.elapsedRealtime() - current.lastReceivedAtMillis
                     // Handshake and verification deadlines run on watchHandshakeDeadlines, not here:
                     // this branch only runs after 10 s of silence, which a peer can always prevent.
-                    val phase = peers.phase(current)
-                    // Per-session heartbeat: a timeout ends only this device's session.
-                    if (phase == PeerSessionPhase.CONNECTED) {
-                        if (heartbeatExpired(
-                                supported = current.heartbeatSupported,
-                                lastReceivedAtMillis = current.lastReceivedAtMillis,
-                                nowMillis = SystemClock.elapsedRealtime(),
-                            )
-                        ) {
-                            android.util.Log.w(
-                                "${ProductName.DISPLAY}",
-                                "CONNECTION lost: heartbeat timed out (sinceLastReceivedMs=$sinceLastReceivedMs)",
-                            )
-                            diagnostics.record(
-                                "heartbeat", "timeout", peer = peers.deviceId(current), attempt = current.shadowAttempt,
-                                session = sessionPseudonym(current.id),
-                                data = mapOf("sinceLastReceivedMs" to sinceLastReceivedMs, "heartbeatSupported" to current.heartbeatSupported),
-                            )
-                            current.closeReason = LinkReason.HEARTBEAT
-                            break
-                        }
+                    // The expiry itself is decided by watchHeartbeat (audit C-02), never here: this loop can block in a write.
+                    if (peers.phase(current) == PeerSessionPhase.CONNECTED) {
                         if (!current.send(Message(
                                 kind = "heartbeat.ping",
                                 sessionId = current.id,

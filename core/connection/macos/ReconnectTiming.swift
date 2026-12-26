@@ -96,10 +96,15 @@ let hotspotLinkGrace: TimeInterval = 600
 /// HOTSPOT (review S-4): permanent refusals at an announced address before it is dropped until the phone announces again.
 let hotspotRefusalLimit = 3
 
-/// ENDPOINT REFRESH: a dial of ours that ended before TCP connected, and will be retried, asks discovery to resolve the
-/// peer's service again (its advertised host may have changed).
-func shouldRefreshEndpoint(scheduleReconnect: Bool, initiatedLocally: Bool, transportReady: Bool) -> Bool {
-    scheduleReconnect && initiatedLocally && !transportReady
+/// ENDPOINT REFRESH: a dial of ours that never reached the peer (no route, timeout, refused, deadline) and will be retried asks
+/// discovery to resolve the service it dialled again (its advertised host may have changed). The service whose host was dialled;
+/// nil for any other end, an address no service advertises (the last endpoint, a hotspot) or no retry.
+/// Audit 2026-12-26 C-01: this was decided in `endSession` on a session that was never ready, but since TLS step 5 a failed dial
+/// never becomes a session, so the refresh never ran. It is now decided from the dial's own end.
+func serviceToRefresh(after end: TlsAttemptEnd, willRetry: Bool, dialledHost: String?,
+                      endpoints: [(host: String, serviceName: String)]) -> String? {
+    guard willRetry, end.end == .transportFailed || end.end == .peerClosed, let dialledHost else { return nil }
+    return endpoints.first { $0.host == dialledHost }?.serviceName
 }
 
 /// PEER_DIALS FALLBACK. Only the lower deviceId dials from discovery (`ReconnectPlanner`). When that peer cannot see us

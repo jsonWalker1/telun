@@ -32,6 +32,69 @@ class ReconnectTimingTest {
         assertFalse(heartbeatExpired(false, now, now))
     }
 
+    /**
+     * Audit 2026-12-26 C-03 / C-04 (source pin; the limits themselves are LimiterTest): every accepted socket is admitted before TLS, its ticket is
+     * released at the attempt's end or registration, every attempt (dialled or accepted) has the deadline, and an accept error pauses the loop.
+     */
+    @Test fun `the listener admits before TLS and every attempt has the deadline`() {
+        val source = AppSources.file("TlsControlTransport.kt").readText()
+        assertTrue(source.contains("val ticket = admit(socket) ?: continue"))
+        assertTrue(source.contains("admission::admit"))
+        assertEquals(2, Regex("""tickets\.remove\(""").findAll(source).count() - 1) // registered + attempt ended (+ the race guard in run)
+        assertTrue(source.contains("}, ATTEMPT_DEADLINE_MILLIS, TimeUnit.MILLISECONDS)"))
+        assertTrue(source.contains("Thread.sleep(ACCEPT_ERROR_PAUSE_MILLIS)"))
+        assertFalse(source.contains(".getOrNull() ?: continue"))
+    }
+
+    /** Audit 2026-12-26 C-02: a read loop stuck in a write (its session's lock held for good) cannot keep a dead session alive. */
+    @Test fun `the heartbeat watchdog expires a session whose writer is stuck, exactly once`() {
+        val sessionLock = Any()
+        val writerStuck = java.util.concurrent.CountDownLatch(1)
+        val writer = Thread {
+            synchronized(sessionLock) { writerStuck.countDown(); Thread.sleep(Long.MAX_VALUE) } // a TLS write on a dead link
+        }.apply { isDaemon = true; start() }
+        writerStuck.await()
+        val start = System.nanoTime()
+        var ended = 0
+        kotlinx.coroutines.runBlocking {
+            kotlinx.coroutines.withTimeout(5_000) {
+                watchSessionLiveness(
+                    intervalMillis = 10,
+                    alive = { ended == 0 },
+                    expired = { System.nanoTime() - start >= 50_000_000L },
+                    confirmMillis = 10,
+                ) { ended++ }
+            }
+        }
+        assertEquals(1, ended)
+        assertTrue(writer.isAlive)
+    }
+
+    /** QA R2: an expiry seen right after the CPU resumes, gone a moment later (the reader delivered what arrived), ends nothing. */
+    @Test fun `the heartbeat watchdog ends a session only when the expiry still holds a moment later`() {
+        var ended = false
+        var checks = 0
+        kotlinx.coroutines.runBlocking {
+            kotlinx.coroutines.withTimeout(5_000) {
+                // Expired at the first check only, then fresh data; the session goes away after a few rounds.
+                watchSessionLiveness(intervalMillis = 5, alive = { checks < 6 }, expired = { ++checks == 1 }, confirmMillis = 5) { ended = true }
+            }
+        }
+        assertFalse(ended)
+    }
+
+    @Test fun `the heartbeat watchdog stops with its session and never ends it then`() {
+        var ended = false
+        var checks = 0
+        kotlinx.coroutines.runBlocking {
+            kotlinx.coroutines.withTimeout(5_000) {
+                watchSessionLiveness(intervalMillis = 5, alive = { ++checks < 3 }, expired = { false }) { ended = true }
+            }
+        }
+        assertFalse(ended)
+        assertEquals(3, checks)
+    }
+
     @Test fun `network loss acts at once the first time and then only after the debounce`() {
         assertTrue(shouldActOnNetworkLoss(lastHandledElapsedMs = 0, nowMillis = 500_000))
         assertFalse(shouldActOnNetworkLoss(lastHandledElapsedMs = 100_000, nowMillis = 102_999))

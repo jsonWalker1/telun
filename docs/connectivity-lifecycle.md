@@ -1,0 +1,89 @@
+# Connectivity lifecycle
+
+How a Mac and a phone find each other, connect, notice that the connection died and connect again. This page describes
+the behaviour as implemented; it is the reference for the connection code on both platforms and the source for the
+user-facing pages (website, FAQ). Protocol details: `docs/protocol.md`; TLS and `tls.auth`: `docs/architecture/security/tls13/`.
+
+## Parts
+
+| Part | Mac | Android |
+|---|---|---|
+| Discovery (mDNS/Bonjour) | `core/presence/macos/Discovery.swift` | `platform/android/discovery/.../NsdDiscoveryService.kt` |
+| Who dials, when | `ReconnectPlanner` (`DeviceCore.swift`), `Pairing.swift` `scheduleReconnect` | `ReconnectPlanner` (`DeviceCore.kt`), `PairingCoordinator.kt` `scheduleReconnect` |
+| TLS control connection | `core/connection/macos/TlsControlTransport.swift` | `core/connection/android/TlsControlTransport.kt` |
+| Attempts and sessions | `TlsConnectionRegistry.swift` | `TlsConnectionRegistry.kt` |
+| Timing rules (pure, tested) | `core/connection/macos/ReconnectTiming.swift` | `core/connection/android/ReconnectTiming.kt` |
+| Bluetooth link (fallback) | `platform/macos/ble/BleCentral.swift`, `BleLinkLifecycle.swift` | `platform/android/ble/BlePeripheral.kt` |
+| App start | `TelunApp.swift` → `PairingCoordinator.init` | `TelunApplication.onCreate`, `BootCompletedReceiver`, `TelunConnectionService` |
+
+## Flow
+
+```
+start ─▶ discovery ─▶ dial (lower device id) ─▶ TCP ─▶ TLS 1.3 + ALPN telun/1 ─▶ tls.auth ─▶ registry ─▶ session
+                                                                                                          │
+   ◀──────── backoff 1, 2, 4 … 30 s (+ up to 1 s jitter) ◀──── session or attempt ended ◀── heartbeat ──┘
+```
+
+1. **Start.** The Mac starts Bonjour (browse and publish), the BLE central and the TLS listener on port 42458. The phone
+   starts from the app, after a reboot or after an app update (`BOOT_COMPLETED`, `MY_PACKAGE_REPLACED`) when Telun is on
+   and the user is the device's primary user; it registers a network callback, the BLE peripheral, the TLS listener and NSD.
+2. **Discovery.** Each side keeps the trusted peers it currently sees and their addresses. Only the side with the lower
+   device id dials from discovery, so two dials do not race. A Mac that sees a trusted phone which does not connect within
+   35 s dials it once anyway (peer-dials fallback). A phone that runs a hotspot tells its Macs the hotspot address over
+   the authenticated Bluetooth link (`net.hotspot`); a Mac inside that subnet dials it first.
+3. **Dial.** At most one dial per device at a time. TCP connect has 5 s. Every attempt, dialled or accepted, that is not
+   authenticated 15 s after it started is abandoned (on Android counted from the TCP connection), so a stalled handshake
+   never blocks the device's next dial.
+4. **Listener admission.** Every accepted TCP connection is admitted before any TLS work: at most 64 pending connections
+   in total and 8 per source, and at most 20 new connections per source in 10 s (40 for a source that authenticated before).
+   A refused connection is closed at once; a flood is recorded once per 10 s, not per connection.
+5. **Authentication.** TLS with a throw-away certificate, then `tls.auth` proves the device identity (hello 2 s, whole
+   exchange 5 s). The registry checks the pin, revocation and trust generation and decides between two connections to the
+   same device (`ConnectionArbitration`).
+6. **Session and heartbeat.** Both sides ping after 10 s without traffic. A peer that answers heartbeats is declared gone
+   after 30 s of silence. On Android the expiry runs on its own watchdog, independent of the session's reads and writes, so
+   a write stuck on a dead link cannot keep the session looking connected; an expiry counts only if it still holds a second
+   later (right after the CPU wakes from Doze the reader may not have delivered what arrived), and closing the socket never
+   blocks the teardown that schedules the reconnect.
+7. **End and reconnect.** A transient end (network, timeout, closed by the peer, heartbeat) is retried per device with a
+   backoff of 1, 2, 4, 8, 16 and then 30 s, plus up to 1 s of jitter, without a limit on attempts. A permanent end (no pin,
+   revoked, pin changed) is not retried. A dial that never reached the phone makes the Mac resolve the phone's Bonjour
+   service again, because Android picks a new mDNS hostname after a network change and the browser does not report it.
+8. **Network change.** The phone closes its sessions when the default network is lost (debounced 3 s) and restarts NSD
+   when a network becomes available. The Mac retries at once a phone whose hotspot subnet it has just joined.
+9. **Bluetooth.** Independent of TCP: the Mac keeps one BLE link per trusted phone with its own backoff and sleep/wake
+   handling; the phone advertises and, when a start of advertising fails, tries again after 2, 4, 8 … 60 s for as long as
+   Bluetooth is on. Over the link go the control plane (notifications, calls, hotspot announcements) when TCP is down.
+
+## Timing
+
+| Rule | Value | Where |
+|---|---|---|
+| TCP connect | 5 s | both transports |
+| Attempt deadline (not authenticated) | 15 s | Mac `dialDeadline`, Android `ATTEMPT_DEADLINE_MILLIS` |
+| TLS handshake read (Android) | 10 s per read | `HANDSHAKE_TIMEOUT_MILLIS` |
+| `tls.auth` hello / exchange | 2 s / 5 s | `TlsAuthLimits` |
+| Listener admission | 64 pending, 8 per source, 20 (known 40) per source in 10 s | `TlsAuthLimits`, `ListenerAdmission` |
+| Heartbeat interval | 10 s | both |
+| Heartbeat timeout | 30 s (Android: 90 s for a peer that never answered one) | `heartbeatExpired` |
+| Reconnect backoff | 1, 2, 4, 8, 16, 30 s + 0–1 s jitter | `reconnectDelay(Millis)` |
+| Peer-dials fallback (Mac) | 35 s | `peerDialsFallbackGrace` |
+| Network loss debounce (Android) | 3 s | `shouldActOnNetworkLoss` |
+| Hotspot address | dropped after 3 refusals or 10 min without a link | `hotspotRefusalLimit`, `hotspotLinkGrace` |
+| BLE advertising retry (Android) | 2, 4, 8, 16, 32, 60 s | `bleAdvertiseRetryDelayMs` |
+
+## Reliability changes
+
+Fixes from the connectivity lifecycle audit of 2026-12-26 (branch `fix/connectivity-p0`). Each item names what users saw.
+
+- **A dead connection on the phone is noticed in about 30 s again.** The phone's heartbeat used to be decided by the same
+  loop that writes to the connection; a write stuck on a dead Wi-Fi link held it, and the phone showed the Mac as
+  connected for up to about 15 minutes. The expiry now runs on its own watchdog.
+- **The Mac finds the phone again after the phone changes network.** Re-resolving the phone's Bonjour service after a
+  failed dial had stopped running when the connection moved to TLS; the Mac kept dialling the phone's old hostname.
+- **Telun on the phone comes back after an app update**, not only after a reboot. It also no longer tries to start in a
+  work profile or for a secondary user, where Android would stop the app.
+- **A stalled connection attempt never blocks reconnecting.** Every attempt, on both devices, has a 15 s deadline.
+- **Other devices on the network cannot exhaust the connection listener.** Connections are admitted per source before any
+  TLS work, and an error accepting connections no longer spins the phone's CPU.
+- **The phone stays visible over Bluetooth** when Android fails to start advertising: it tries again with a backoff.
