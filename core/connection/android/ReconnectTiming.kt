@@ -25,7 +25,13 @@ internal fun heartbeatExpired(
  * the session is ended, as before.
  */
 internal fun sessionRanOnLostNetwork(local: java.net.InetAddress?, lostAddresses: Set<java.net.InetAddress>?): Boolean =
-    local == null || lostAddresses == null || local in lostAddresses
+    local == null || local.isAnyLocalAddress || lostAddresses == null || local in lostAddresses // wildcard: unknown (QA RR5)
+
+/** Review S-1 of C-06: a newly discovered endpoint replaces a peer's pending retry at most once in this window. */
+internal const val NEW_ENDPOINT_BYPASS_WINDOW_MILLIS = 30_000L
+
+internal fun newEndpointBypassAllowed(lastBypassAtMillis: Long?, nowMillis: Long, windowMillis: Long = NEW_ENDPOINT_BYPASS_WINDOW_MILLIS): Boolean =
+    lastBypassAtMillis == null || nowMillis - lastBypassAtMillis >= windowMillis
 
 /** Audit C-16: a connected session younger than this that goes away keeps its backoff instead of an immediate redial. */
 internal const val SHORT_SESSION_MILLIS = 30_000L

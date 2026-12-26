@@ -32,6 +32,17 @@ func newlyDiscoveredEndpoints(previous: [String: Set<String>], current: [String:
     return result
 }
 
+/// Review S-1 of C-06: a newly discovered endpoint replaces a device's pending retry at most once in this window (an advert that
+/// comes and goes, or a spoofed one, would otherwise dial at once on every discovery pass).
+let newEndpointBypassWindow: TimeInterval = 30
+
+func newEndpointBypassAllowed(lastBypassAt: Date?, now: Date, window: TimeInterval = newEndpointBypassWindow) -> Bool {
+    lastBypassAt.map { now.timeIntervalSince($0) >= window } ?? true
+}
+
+/// C-07: wake and network events this close together are handled as one (QA RR1, review S-2).
+let connectivityChangeSettle: TimeInterval = 1
+
 /// Audit C-07: after a wake or a network change a connected session must show a sign of life (any message: the phone answers
 /// the ping at once) within this long, or it ends and is redialled. Short against the 30 s heartbeat, long against a slow link.
 let sessionProbeTimeout: TimeInterval = 5

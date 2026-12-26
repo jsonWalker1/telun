@@ -105,6 +105,7 @@ final class BonjourDiscovery: NSObject, ObservableObject {
         var peer = DiscoveryTXTRecord.parse(serviceName: service.name, attributes: attributes)
         // Our own advert after an mDNS rename ("Telun-xxxx (2)") is recognised by deviceId.
         guard peer.deviceIDHint != deviceID.lowercased() else { return }
+        resolveRetried.remove(service.name) // resolved: a later failure (after a wake) gets its one retry again (QA RR8)
         peer.host = service.hostName
         peer.port = service.port > 0 ? service.port : nil
         peers = (peers.filter { $0.id != peer.id } + [peer])

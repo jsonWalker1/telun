@@ -1183,12 +1183,12 @@ class PairingCoordinator(
         override fun onLost(network: Network) {
             val now = SystemClock.elapsedRealtime()
             lastLinkSignature = null
+            val lostAddresses = defaultNetworkAddresses.remove(network) // also when debounced (no stale entry)
             if (!shouldActOnNetworkLoss(lastNetworkLossHandledElapsedMs, now)) {
                 diagnostics.record("net", "default_lost", "debounced")
                 return
             }
             lastNetworkLossHandledElapsedMs = now
-            val lostAddresses = defaultNetworkAddresses.remove(network)
             if (!anyPeerConnected.value) {
                 diagnostics.record("net", "default_lost", "no_session")
                 return
@@ -3627,11 +3627,16 @@ class PairingCoordinator(
         }
         synchronized(coreLock) {
             recordReconnectDecisions(trigger, listening = true)
-            // C-06: a peer at a new address is not held by a retry aimed at its old one; the planner below dials it now.
-            val endpointsNow = registry.presence().mapValues { (_, p) -> p.endpoints.map { "${it.host}:${it.port}" }.toSet() }
+            // C-06: a peer at a new address is not held by a retry aimed at its old one; the planner below dials it now. Review S-1:
+            // keyed by host, at most once per NEW_ENDPOINT_BYPASS_WINDOW_MILLIS per peer and counted as an attempt.
+            val endpointsNow = registry.presence().mapValues { (_, p) -> p.endpoints.map { it.host }.toSet() }
+            val now = SystemClock.elapsedRealtime()
             newlyDiscoveredEndpoints(discoveredEndpoints, endpointsNow).keys.forEach { id ->
-                if (peers.connectedSession(id) == null) reconnectJobs.remove(id)?.let { job ->
+                if (peers.connectedSession(id) != null || !newEndpointBypassAllowed(newEndpointBypassAt[id], now)) return@forEach
+                reconnectJobs.remove(id)?.let { job ->
                     job.cancel()
+                    newEndpointBypassAt[id] = now
+                    reconnectAttempts[id] = ((reconnectAttempts[id] ?: 0) + 1).coerceAtMost(30)
                     diagnostics.record("reconnect", "retry_now", "new_endpoint", peer = id)
                 }
             }
@@ -3683,8 +3688,9 @@ class PairingCoordinator(
         dial(endpoint.host, endpoint.port, presence.name, peer, RetryTrigger.PRESENCE)
     }
 
-    /** C-06: the endpoints of the last discovery pass, per device ("host:port"); under coreLock. */
+    /** C-06: the endpoint hosts of the last discovery pass, per device, and when a new one last replaced a retry; under coreLock. */
     private var discoveredEndpoints: Map<String, Set<String>> = emptyMap()
+    private val newEndpointBypassAt = HashMap<String, Long>()
 
     private val peerDialsFallback = PeerDialsFallback { delayMillis, work -> scope.launch { delay(delayMillis); work() } }
 

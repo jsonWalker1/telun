@@ -473,8 +473,11 @@ final class PairingCoordinator: ObservableObject {
     private var lastEndpoints: [String: (host: String, port: Int, name: String)] = [:]
     /// ENDPOINT REFRESH (audit C-01): the host of each device's dial in flight, for its attempt end.
     private var dialledHosts: [String: String] = [:]
-    /// C-06: the endpoints of the last discovery pass, per device ("host:port").
+    /// C-06: the endpoint hosts of the last discovery pass, per device, and when a new one last replaced a pending retry.
     private var discoveredEndpoints: [String: Set<String>] = [:]
+    private var newEndpointBypassAt: [String: Date] = [:]
+    /// C-07 (review S-2, QA RR1): the reasons of a burst of wake / network events, handled once.
+    private var pendingConnectivityReasons: [String] = []
     private lazy var briefPing = BriefValue<String> { [weak self] in self?.pingStatus = $0 }
     private var remoteFeatureStateReceived = false
     /// MD-5: clipboard sends per (deviceId, messageId).
@@ -4612,13 +4615,18 @@ final class PairingCoordinator: ObservableObject {
         }
         recordReconnectDecisions(trigger: RetryTrigger.presence.rawValue)
         // C-06: a phone at a new address replaces a pending retry aimed at its old one and is dialled there now (one dial per
-        // device still: TlsControlTransport skips a second one in flight).
-        let endpointsNow = registry.presence.mapValues { Set($0.endpoints.map { "\($0.host):\($0.port)" }) }
+        // device still: TlsControlTransport skips a second one in flight). Review S-1: keyed by host (the Mac always dials the
+        // fixed port), at most once per `newEndpointBypassWindow` per device, and counted as an attempt, so adverts that come and
+        // go cannot replace the backoff or starve the rotation.
+        let endpointsNow = registry.presence.mapValues { Set($0.endpoints.map(\.host)) }
         let fresh = newlyDiscoveredEndpoints(previous: discoveredEndpoints, current: endpointsNow)
         discoveredEndpoints = endpointsNow
         for (id, _) in fresh where reconnectWork[id] != nil && registry.trustedDeviceIDs.contains(id)
-            && peers.connectedSession(for: id) == nil && !peers.isBusy(id) {
-            guard let endpoint = registry.presence[id]?.endpoints.first(where: { fresh[id]?.contains("\($0.host):\($0.port)") == true }) else { continue }
+            && peers.connectedSession(for: id) == nil && !peers.isBusy(id)
+            && newEndpointBypassAllowed(lastBypassAt: newEndpointBypassAt[id], now: Date()) {
+            guard let endpoint = registry.presence[id]?.endpoints.first(where: { fresh[id]?.contains($0.host) == true }) else { continue }
+            newEndpointBypassAt[id] = Date()
+            reconnectAttempts[id, default: 0] += 1
             reconnectWork.removeValue(forKey: id)?.cancel()
             diagnostics.record(category: "reconnect", event: "retry_now", outcome: "new_endpoint", peer: id,
                                data: ["endpointKind": classifyEndpoint(endpoint.host)])
@@ -4782,6 +4790,20 @@ final class PairingCoordinator: ObservableObject {
      * count is kept, so the backoff still grows); the Bluetooth link is looked for now (C-13).
      */
     private func connectivityChanged(reason: String) {
+        // A wake comes with one or more network changes (Ethernet + Wi-Fi, gateways [] then [x]): they are handled once,
+        // a second later, so a burst gives one dial per device and one attempt, not one per event (QA RR1, review S-2).
+        let first = pendingConnectivityReasons.isEmpty
+        if !pendingConnectivityReasons.contains(reason) { pendingConnectivityReasons.append(reason) }
+        guard first else { return }
+        DispatchQueue.main.asyncAfter(deadline: .now() + connectivityChangeSettle) { [weak self] in
+            guard let self else { return }
+            let reasons = self.pendingConnectivityReasons.joined(separator: "+")
+            self.pendingConnectivityReasons = []
+            self.handleConnectivityChange(reason: reasons)
+        }
+    }
+
+    private func handleConnectivityChange(reason: String) {
         diagnostics.record(category: "net", event: "connectivity_changed", outcome: reason)
         bleCentral?.lookNow(reason: reason)
         for current in peers.identifiedSessions where peers.phase(of: current) == .connected {
@@ -4797,7 +4819,8 @@ final class PairingCoordinator: ObservableObject {
                 current.close()
             }
         }
-        for id in registry.trustedDeviceIDs where peers.connectedSession(for: id) == nil && !peers.isBusy(id) {
+        // A device with a dial in flight (e.g. the hotspot retryNow of the same network change) keeps it.
+        for id in registry.trustedDeviceIDs where peers.connectedSession(for: id) == nil && !peers.isBusy(id) && dialledHosts[id] == nil {
             reconnectWork.removeValue(forKey: id)?.cancel()
             scheduleReconnect(id, soon: true)
         }

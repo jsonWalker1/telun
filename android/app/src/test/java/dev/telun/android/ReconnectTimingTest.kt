@@ -20,6 +20,19 @@ class ReconnectTimingTest {
         assertTrue(sessionRanOnLostNetwork(null, mobile))
     }
 
+    /** Review S-1: a new endpoint replaces a pending retry at most once per 30 s per peer (adverts that come and go). */
+    @Test fun `a new endpoint skips the backoff at most once per window`() {
+        assertTrue(newEndpointBypassAllowed(null, 1_000))
+        assertFalse(newEndpointBypassAllowed(1_000, 30_999))
+        assertTrue(newEndpointBypassAllowed(1_000, 31_000))
+    }
+
+    /** QA RR5: a closed socket's wildcard local address is unknown, so the session ends as before. */
+    @Test fun `a wildcard local address counts as unknown`() {
+        assertTrue(sessionRanOnLostNetwork(java.net.InetAddress.getByName("0.0.0.0"), setOf(java.net.InetAddress.getByName("100.109.34.162"))))
+        assertTrue(sessionRanOnLostNetwork(java.net.InetAddress.getByName("::"), setOf(java.net.InetAddress.getByName("100.109.34.162"))))
+    }
+
     /** Audit C-16: only a session that lived 30 s gets an immediate redial; a shorter one keeps its backoff. */
     @Test fun `a short session keeps its backoff`() {
         assertFalse(redialAtOnceAfterLoss(0))

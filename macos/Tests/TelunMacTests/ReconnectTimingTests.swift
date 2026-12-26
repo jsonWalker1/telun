@@ -23,6 +23,19 @@ final class ReconnectTimingTests: XCTestCase {
         XCTAssertTrue(source.contains("didNotPublish"))
     }
 
+    /// Review S-1: a new endpoint replaces a pending retry at most once per 30 s per device; a burst of wake and network events is
+    /// handled once (QA RR1).
+    func testANewEndpointSkipsTheBackoffAtMostOncePerWindow() throws {
+        let t = Date(timeIntervalSince1970: 1_000)
+        XCTAssertTrue(newEndpointBypassAllowed(lastBypassAt: nil, now: t))
+        XCTAssertFalse(newEndpointBypassAllowed(lastBypassAt: t, now: t.addingTimeInterval(29.9)))
+        XCTAssertTrue(newEndpointBypassAllowed(lastBypassAt: t, now: t.addingTimeInterval(30)))
+        let source = try String(contentsOf: XCTUnwrap(AppSources.file(named: "Pairing.swift")), encoding: .utf8)
+        XCTAssertTrue(source.contains("registry.presence.mapValues { Set($0.endpoints.map(\\.host)) }"))
+        XCTAssertTrue(source.contains("guard first else { return }"))
+        XCTAssertTrue(source.contains("dialledHosts[id] == nil {"))
+    }
+
     /// Audit C-06: only an address discovery did not report before counts as new; a lost one or the same one does not.
     func testOnlyANewlyDiscoveredEndpointIsNew() {
         let before = ["a": Set(["old.local:42458"]), "b": Set(["10.0.0.5:42458"])]
