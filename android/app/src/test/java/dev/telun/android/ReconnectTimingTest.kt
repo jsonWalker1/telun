@@ -41,6 +41,8 @@ class ReconnectTimingTest {
         val source = AppSources.file("PairingCoordinator.kt").readText()
         assertEquals(3, Regex("""endSession\(current, reconnectAfterLoss\(current\)\)""").findAll(source).count())
         assertFalse(source.contains("reconnectAttempts::remove)\n            endSession(current, Reconnect.IMMEDIATE)"))
+        // Hardware 2026-12-26: reset at every connect, the backoff after short sessions stayed at ~1 s.
+        assertFalse(source.contains("reconnectJobs.remove(id)?.cancel()\n        reconnectAttempts.remove(id)\n        failureMessage = null"))
     }
 
     /** Audit C-06: only an address discovery did not report before counts as new. */

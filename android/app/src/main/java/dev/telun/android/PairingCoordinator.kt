@@ -1193,9 +1193,13 @@ class PairingCoordinator(
                 diagnostics.record("net", "default_lost", "no_session")
                 return
             }
-            android.util.Log.w("Telun", "CONNECTION network lost (ConnectivityManager.onLost) - closing sessions early")
-            diagnostics.record("net", "default_lost", "closing_sessions")
-            peers.identifiedSessions().filter { sessionRanOnLostNetwork(it.localAddress, lostAddresses) }.forEach {
+            val sessions = peers.identifiedSessions()
+            val closing = sessions.filter { sessionRanOnLostNetwork(it.localAddress, lostAddresses) }
+            android.util.Log.w("Telun", "CONNECTION network lost (ConnectivityManager.onLost) - closing ${closing.size} of ${sessions.size} sessions")
+            // C-08: how many sessions the loss ended and how many ran over another network (the hotspot) and stay.
+            diagnostics.record("net", "default_lost", if (closing.isEmpty()) "sessions_kept" else "closing_sessions",
+                data = mapOf("closed" to closing.size, "kept" to sessions.size - closing.size))
+            closing.forEach {
                 if (it.closeReason == null) it.closeReason = LinkReason.NETWORK_LOST
                 it.close()
             }
@@ -4459,7 +4463,8 @@ class PairingCoordinator(
         peers.markConnected(current)
         registry.recordConnection(id, current.peerName, System.currentTimeMillis())
         reconnectJobs.remove(id)?.cancel()
-        reconnectAttempts.remove(id)
+        // C-16 (hardware 2026-12-26): the backoff is not reset here but when the session has lived SHORT_SESSION_MILLIS
+        // (reconnectAfterLoss); reset at every connect, sessions closed right after they start never let it grow.
         failureMessage = null
         diagnostics.record(
             "session", "authenticated", peer = id, attempt = current.shadowAttempt, session = sessionPseudonym(current.id),
