@@ -9,6 +9,16 @@ import java.io.IOException
 import java.net.ServerSocket
 
 class ReconnectTimingTest {
+    /** Audit C-26: connection logs carry the kind of address and an id prefix, never an address, a hostname, a device name or an exception message. */
+    @Test fun `connection logs carry no address or name`() {
+        val source = AppSources.file("PairingCoordinator.kt").readText()
+        val logs = Regex("""android\.util\.Log\.[iwde]\("Telun", "(CONNECT|RECONNECT|CONNECTION|KVM|REMOTE)[^\n]*""").findAll(source).map { it.value }.toList()
+        assertTrue(logs.isNotEmpty())
+        logs.forEach { line ->
+            assertFalse(line, line.contains("\$host") || line.contains("peerName") || line.contains("\$name") || line.contains("it.message"))
+        }
+    }
+
     /** Audit C-17 (hardware 2026-12-26): a hotspot turned on during a live link is announced: exported receiver + a 15 s recheck. */
     @Test fun `a hotspot turned on during a live link is announced`() {
         val source = AppSources.file("PairingCoordinator.kt").readText()

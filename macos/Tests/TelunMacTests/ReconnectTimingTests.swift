@@ -61,6 +61,16 @@ final class ReconnectTimingTests: XCTestCase {
                                            localIPv4: ["10.211.63.131"], port: 42458).first?.host, "10.211.63.10")
     }
 
+    /// Audit C-26: connection logs name the kind of address and an id prefix, never an address, a hostname or a device name
+    /// (NSLog is public in the unified log). C-23: quitting stops the listener, discovery and Bluetooth.
+    func testConnectionLogsCarryNoAddressOrNameAndQuitCleansUp() throws {
+        let pairing = try String(contentsOf: XCTUnwrap(AppSources.file(named: "Pairing.swift")), encoding: .utf8)
+        XCTAssertFalse(pairing.contains("%@:%d"))
+        XCTAssertFalse(pairing.contains("attempting %@ peer=%@\", host, peerName"))
+        XCTAssertFalse(pairing.contains("discovery match peer=%@\", name"))
+        XCTAssertTrue(pairing.contains("self.tlsControl?.stop()\n                self.discovery?.stop()\n                self.bleCentral?.stop()"))
+    }
+
     /// Audit C-06: only an address discovery did not report before counts as new; a lost one or the same one does not.
     func testOnlyANewlyDiscoveredEndpointIsNew() {
         let before = ["a": Set(["old.local:42458"]), "b": Set(["10.0.0.5:42458"])]

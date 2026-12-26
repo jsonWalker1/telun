@@ -357,7 +357,7 @@ class PairingCoordinator(
 
         // REL-29: KVM is Labs only; a release build does not register the route, so the kind is unknown to it.
         if (LabsBuild.ENABLED) features.register("kvm.switchKeyboard", maxBytes = 4_096) { inbound ->
-            android.util.Log.i("Telun", "KVM switchKeyboard request received from trusted peer=${inbound.current.peerName}")
+            android.util.Log.i("Telun", "KVM switchKeyboard request received from trusted peer=${inbound.current.deviceIdForLog()}")
             KvmKeyboardSwitcher.toggle(appContext)
         }
     }
@@ -1255,7 +1255,7 @@ class PairingCoordinator(
                     acquire()
                 }
             }.onSuccess { connectionWakeLock = it }
-                .onFailure { android.util.Log.w("Telun", "CONNECTION wake lock acquire failed: ${it.message}") }
+                .onFailure { android.util.Log.w("Telun", "CONNECTION wake lock acquire failed: ${it.javaClass.simpleName}") }
         }
         if (connectionWifiLock == null) {
             runCatching {
@@ -1264,7 +1264,7 @@ class PairingCoordinator(
                     acquire()
                 }
             }.onSuccess { connectionWifiLock = it }
-                .onFailure { android.util.Log.w("Telun", "CONNECTION wifi lock acquire failed: ${it.message}") }
+                .onFailure { android.util.Log.w("Telun", "CONNECTION wifi lock acquire failed: ${it.javaClass.simpleName}") }
         }
     }
 
@@ -1446,7 +1446,7 @@ class PairingCoordinator(
         if (!networkCallbackRegistered) {
             runCatching { connectivityManager?.registerDefaultNetworkCallback(networkCallback) }
                 .onSuccess { networkCallbackRegistered = true }
-                .onFailure { android.util.Log.w("Telun", "CONNECTION could not register network callback: ${it.message}") }
+                .onFailure { android.util.Log.w("Telun", "CONNECTION could not register network callback: ${it.javaClass.simpleName}") }
         }
         running = true
         applyBleTransport(settings.state.value.bleTransportEnabled)
@@ -1638,7 +1638,7 @@ class PairingCoordinator(
         expectedDeviceId?.let { reconnectJobs.remove(it)?.cancel() }
         val control = tlsControl ?: return
         diagnostics.record("connect", "attempt_started", trigger.token, peer = expectedDeviceId, data = mapOf("endpointKind" to classifyEndpoint(host)))
-        android.util.Log.i("Telun", "CONNECT tls attempting $host peer=$peerName")
+        android.util.Log.i("Telun", "CONNECT tls attempting ${classifyEndpoint(host)} peer=${expectedDeviceId.take(8)}") // C-26: no address, no name
         control.dial(host, expectedDeviceId)
     }
 
@@ -2247,7 +2247,7 @@ class PairingCoordinator(
             sendFeatureState()
             return
         }
-        android.util.Log.i("Telun", "REMOTE_START request received from trusted peer=${current.peerName}")
+        android.util.Log.i("Telun", "REMOTE_START request received from trusted peer=${current.deviceIdForLog()}")
         if (screenCapture.isActive.value) {
             android.util.Log.i("Telun", "REMOTE_START: MediaProjection session already alive - resuming with no user interaction")
             current.send(Message(kind = "screenshare.remoteStartResult", sessionId = current.id, messageId = messageId, status = "already_active"))
@@ -2267,7 +2267,7 @@ class PairingCoordinator(
     private fun receiveRemoteScreenShareStop(@Suppress("UNUSED_PARAMETER") inbound: FeatureRouter.Inbound) {
         val current = activeSession ?: return
         if (!featureEnabled(TelunFeature.REMOTE_SCREEN_SHARE, current)) return
-        android.util.Log.i("Telun", "REMOTE_STOP request received from trusted peer=${current.peerName}, active=${screenCapture.isActive.value}")
+        android.util.Log.i("Telun", "REMOTE_STOP request received from trusted peer=${current.deviceIdForLog()}, active=${screenCapture.isActive.value}")
         if (screenCapture.isActive.value) screenCapture.stop()
         clearRemoteScreenShareRequest()
     }
@@ -3463,7 +3463,7 @@ class PairingCoordinator(
         }
         deadlineWatchdog?.cancel()
         result.exceptionOrNull()?.let {
-            android.util.Log.w("Telun", "CONNECTION read loop ended with exception: ${it.javaClass.simpleName}: ${it.message}")
+            android.util.Log.w("Telun", "CONNECTION read loop ended with exception: ${it.javaClass.simpleName}") // C-26: a message may name the address
         }
         if (!peers.contains(current)) return // already ended (duplicate, displaced, forgotten, paused)
         if (current.closeReason == null) current.closeReason = classifyReadLoopEnd(result.exceptionOrNull())
@@ -3693,7 +3693,7 @@ class PairingCoordinator(
                 peers.isBusy(id) || reconnectJobs.containsKey(id)
             }.forEach { (id, endpoint) ->
                 val name = registry.presence()[id]?.name ?: "${ProductName.DISPLAY} device"
-                android.util.Log.i("Telun", "RECONNECT auto-pair match peer=$name")
+                android.util.Log.i("Telun", "RECONNECT auto-pair match peer=${id.take(8)}")
                 dial(endpoint.host, endpoint.port, name, id, trigger)
             }
             armPeerDialsFallback()
