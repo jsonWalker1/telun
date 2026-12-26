@@ -1173,6 +1173,7 @@ class PairingCoordinator(
         // PERSISTENT DIAGNOSTICS V1: observation only (address families of the default network).
         override fun onLinkPropertiesChanged(network: Network, linkProperties: android.net.LinkProperties) {
             val addresses = linkProperties.linkAddresses.mapNotNull { it.address }
+            defaultNetworkAddresses[network] = addresses.toSet() // C-08: which sessions a loss of this network ends
             val signature = "ipv4=${addresses.count { it is java.net.Inet4Address }}_ipv6=${addresses.count { it is java.net.Inet6Address }}"
             if (signature == lastLinkSignature) return
             lastLinkSignature = signature
@@ -1187,18 +1188,22 @@ class PairingCoordinator(
                 return
             }
             lastNetworkLossHandledElapsedMs = now
+            val lostAddresses = defaultNetworkAddresses.remove(network)
             if (!anyPeerConnected.value) {
                 diagnostics.record("net", "default_lost", "no_session")
                 return
             }
             android.util.Log.w("Telun", "CONNECTION network lost (ConnectivityManager.onLost) - closing sessions early")
             diagnostics.record("net", "default_lost", "closing_sessions")
-            peers.identifiedSessions().forEach {
+            peers.identifiedSessions().filter { sessionRanOnLostNetwork(it.localAddress, lostAddresses) }.forEach {
                 if (it.closeReason == null) it.closeReason = LinkReason.NETWORK_LOST
                 it.close()
             }
         }
     }
+
+    /** C-08: the addresses of each default network seen, so its loss ends only the sessions that ran over it. */
+    private val defaultNetworkAddresses = java.util.concurrent.ConcurrentHashMap<Network, Set<java.net.InetAddress>>()
 
     @Suppress("DEPRECATION")
     private fun acquireConnectionLocksIfNeeded() {
@@ -1560,11 +1565,20 @@ class PairingCoordinator(
         if (current.closeReason == null) current.closeReason = LinkReason.PEER_CLOSED
         // A replaced, aborted or closed-on-purpose session is no outage; anything else reconnects as the read loop did for a clean end.
         if (!tlsEndReconnects(reason)) return endSession(current, Reconnect.NONE)
-        if (peers.phase(current) == PeerSessionPhase.CONNECTED) {
-            diagnostics.record("transport", "disconnected", "reconnecting")
-            peers.deviceId(current)?.let(reconnectAttempts::remove)
-        }
-        endSession(current, Reconnect.IMMEDIATE)
+        if (peers.phase(current) != PeerSessionPhase.CONNECTED) return endSession(current, Reconnect.IMMEDIATE)
+        diagnostics.record("transport", "disconnected", "reconnecting")
+        endSession(current, reconnectAfterLoss(current))
+    }
+
+    /**
+     * How a connected session that went away is reconnected. Audit C-16: a session that lived at least [SHORT_SESSION_MILLIS] is
+     * redialled at once with a fresh backoff; a shorter one keeps its backoff, so a Mac that closes every session right after it
+     * starts (a flood, a broken message) cannot drive a tight reconnect loop.
+     */
+    private fun reconnectAfterLoss(current: Session): Reconnect {
+        if (!redialAtOnceAfterLoss(SystemClock.elapsedRealtime() - current.createdAtMillis)) return Reconnect.BACKOFF
+        peers.deviceId(current)?.let(reconnectAttempts::remove)
+        return Reconnect.IMMEDIATE
     }
 
     // endregion
@@ -3358,8 +3372,7 @@ class PairingCoordinator(
             )
             if (current.closeReason == null) current.closeReason = LinkReason.HEARTBEAT // a cause already known stays (QA R3)
             diagnostics.record("transport", "disconnected", "reconnecting")
-            peers.deviceId(current)?.let(reconnectAttempts::remove)
-            endSession(current, Reconnect.IMMEDIATE)
+            endSession(current, reconnectAfterLoss(current))
         }
     }
 
@@ -3422,8 +3435,7 @@ class PairingCoordinator(
             }
             current.deviceIdForLog().let { android.util.Log.i("Telun", "CONNECTION lost: clean disconnect after being connected peer=$it") }
             diagnostics.record("transport", "disconnected", "reconnecting")
-            peers.deviceId(current)?.let(reconnectAttempts::remove)
-            endSession(current, Reconnect.IMMEDIATE)
+            endSession(current, reconnectAfterLoss(current))
         } else if (current.closedWithExplanation) {
             // Closed on purpose; the device list or a card already says why (not a dialog per attempt).
             endSession(current, Reconnect.NONE)
@@ -3615,6 +3627,15 @@ class PairingCoordinator(
         }
         synchronized(coreLock) {
             recordReconnectDecisions(trigger, listening = true)
+            // C-06: a peer at a new address is not held by a retry aimed at its old one; the planner below dials it now.
+            val endpointsNow = registry.presence().mapValues { (_, p) -> p.endpoints.map { "${it.host}:${it.port}" }.toSet() }
+            newlyDiscoveredEndpoints(discoveredEndpoints, endpointsNow).keys.forEach { id ->
+                if (peers.connectedSession(id) == null) reconnectJobs.remove(id)?.let { job ->
+                    job.cancel()
+                    diagnostics.record("reconnect", "retry_now", "new_endpoint", peer = id)
+                }
+            }
+            discoveredEndpoints = endpointsNow
             ReconnectPlanner.discoveryDialTargets(
                 localDeviceId,
                 registry.trustedDeviceIds(),
@@ -3661,6 +3682,9 @@ class PairingCoordinator(
         diagnostics.record("reconnect", "fallback_dial", "peer_dials_grace_expired", peer = peer, data = mapOf("endpointKind" to classifyEndpoint(endpoint.host)))
         dial(endpoint.host, endpoint.port, presence.name, peer, RetryTrigger.PRESENCE)
     }
+
+    /** C-06: the endpoints of the last discovery pass, per device ("host:port"); under coreLock. */
+    private var discoveredEndpoints: Map<String, Set<String>> = emptyMap()
 
     private val peerDialsFallback = PeerDialsFallback { delayMillis, work -> scope.launch { delay(delayMillis); work() } }
 
@@ -5118,6 +5142,8 @@ class PairingCoordinator(
         // Used by VideoChannelManager to dial the dedicated video/input socket to the same peer
         // this control session is already talking to - no separate discovery/addressing needed.
         val remoteHost: String? = socket.inetAddress?.hostAddress
+        /** C-08: this phone's address of the session, to tell whether a lost network carried it. */
+        val localAddress: java.net.InetAddress? = socket.localAddress
         private val tlsInput = TlsLineInput(HEARTBEAT_INTERVAL_MILLIS)
         val input = BufferedInputStream(tlsInput)
 

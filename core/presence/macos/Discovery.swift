@@ -15,6 +15,11 @@ final class BonjourDiscovery: NSObject, ObservableObject {
     private var services: [String: NetService] = [:]
     private var refreshedAt: [String: Date] = [:]
     private var isRunning = false
+    /// Audit C-12: failed browses / publishes in a row (the restart backoff); a found service or a publish resets it.
+    private var browseFailures = 0
+    private var publishFailures = 0
+    /// Audit C-12: services whose failed resolve was already retried once.
+    private var resolveRetried: Set<String> = []
     private let deviceID: String
     private var deviceName: String
     private let platform: String
@@ -93,7 +98,9 @@ final class BonjourDiscovery: NSObject, ObservableObject {
     }
 
     private func accept(_ service: NetService) {
-        guard service.name != ownServiceName else { return }
+        // Audit C-11: only the instance browsed now, while running. A resolve that ends after its service was removed (or
+        // replaced, or discovery stopped) would otherwise bring the peer back with its old host, and nothing would remove it.
+        guard isRunning, services[service.name] === service, service.name != ownServiceName else { return }
         let attributes = service.txtRecordData().map(NetService.dictionary(fromTXTRecord:)) ?? [:]
         var peer = DiscoveryTXTRecord.parse(serviceName: service.name, attributes: attributes)
         // Our own advert after an mDNS rename ("Telun-xxxx (2)") is recognised by deviceId.
@@ -109,7 +116,9 @@ final class BonjourDiscovery: NSObject, ObservableObject {
 extension BonjourDiscovery: NetServiceBrowserDelegate {
     nonisolated func netServiceBrowser(_ browser: NetServiceBrowser, didFind service: NetService, moreComing: Bool) {
         Task { @MainActor in
-            guard service.name != ownServiceName else { return }
+            guard isRunning, service.name != ownServiceName else { return }
+            browseFailures = 0
+            services[service.name]?.stop()
             services[service.name] = service
             service.delegate = self
             service.resolve(withTimeout: 5)
@@ -118,15 +127,27 @@ extension BonjourDiscovery: NetServiceBrowserDelegate {
 
     nonisolated func netServiceBrowser(_ browser: NetServiceBrowser, didRemove service: NetService, moreComing: Bool) {
         Task { @MainActor in
-            services.removeValue(forKey: service.name)
+            services.removeValue(forKey: service.name)?.stop() // C-11: a resolve still running ends here
             refreshedAt.removeValue(forKey: service.name)
+            resolveRetried.remove(service.name)
             peers.removeAll { $0.serviceName == service.name }
             TelunLog.discovery("peer lost service=\(service.name)")
         }
     }
 
+    /// Audit C-12: a failed browse is started again after the reconnect backoff (it used to stay failed for the whole run:
+    /// no presence, no dial from discovery).
     nonisolated func netServiceBrowser(_ browser: NetServiceBrowser, didNotSearch errorDict: [String: NSNumber]) {
-        TelunLog.discovery("browse failed")
+        Task { @MainActor in
+            let delay = reconnectDelay(attempt: browseFailures)
+            browseFailures += 1
+            TelunLog.discovery("browse failed, again in \(Int(delay)) s")
+            browser.stop()
+            DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self] in
+                guard let self, self.isRunning else { return }
+                self.browser.searchForServices(ofType: Self.serviceType, inDomain: "local.")
+            }
+        }
     }
 }
 
@@ -135,12 +156,38 @@ extension BonjourDiscovery: NetServiceDelegate {
         Task { @MainActor in accept(sender) }
     }
 
+    /// Audit C-12: a failed resolve (often right after a wake or a network change) is tried once more; the service used to
+    /// stay browsed but never became a peer.
     nonisolated func netService(_ sender: NetService, didNotResolve errorDict: [String: NSNumber]) {
-        TelunLog.discovery("resolve failed service=\(sender.name)")
+        Task { @MainActor in
+            TelunLog.discovery("resolve failed service=\(sender.name)")
+            guard isRunning, services[sender.name] === sender, resolveRetried.insert(sender.name).inserted else { return }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 2) { [weak self] in
+                guard let self, self.isRunning, self.services[sender.name] === sender else { return }
+                sender.resolve(withTimeout: 5)
+            }
+        }
     }
 
     nonisolated func netServiceDidPublish(_ sender: NetService) {
+        Task { @MainActor in publishFailures = 0 }
         TelunLog.discovery("service published name=\(sender.name)")
+    }
+
+    /// Audit C-12: a failed publish is tried again after the backoff (without the advert the phone never finds this Mac).
+    nonisolated func netService(_ sender: NetService, didNotPublish errorDict: [String: NSNumber]) {
+        Task { @MainActor in
+            guard isRunning, publishedService === sender else { return }
+            let delay = reconnectDelay(attempt: publishFailures)
+            publishFailures += 1
+            TelunLog.discovery("publish failed, again in \(Int(delay)) s")
+            sender.stop()
+            publishedService = nil
+            DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self] in
+                guard let self, self.isRunning, self.publishedService == nil else { return }
+                self.publish()
+            }
+        }
     }
 }
 

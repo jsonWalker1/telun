@@ -20,6 +20,26 @@ internal fun heartbeatExpired(
 ): Boolean = nowMillis - lastReceivedAtMillis >= if (supported) timeoutMillis else fallbackTimeoutMillis
 
 /**
+ * Audit C-08: whether the loss of the default network ends a session. Only one whose local address belonged to that network
+ * (a session over the phone's own hotspot or another LAN survives the loss of mobile data); when either address is unknown
+ * the session is ended, as before.
+ */
+internal fun sessionRanOnLostNetwork(local: java.net.InetAddress?, lostAddresses: Set<java.net.InetAddress>?): Boolean =
+    local == null || lostAddresses == null || local in lostAddresses
+
+/** Audit C-16: a connected session younger than this that goes away keeps its backoff instead of an immediate redial. */
+internal const val SHORT_SESSION_MILLIS = 30_000L
+
+internal fun redialAtOnceAfterLoss(sessionAgeMillis: Long): Boolean = sessionAgeMillis >= SHORT_SESSION_MILLIS
+
+/**
+ * Audit C-06 (the twin of ReconnectTiming.swift): per device, the endpoints ("host:port") discovery reports now that it did not
+ * report before. A peer at a new address replaces a pending retry, so it is dialled now, not after the rest of the backoff.
+ */
+internal fun newlyDiscoveredEndpoints(previous: Map<String, Set<String>>, current: Map<String, Set<String>>): Map<String, Set<String>> =
+    current.mapValues { (id, endpoints) -> endpoints - previous[id].orEmpty() }.filterValues { it.isNotEmpty() }
+
+/**
  * PEER_DIALS FALLBACK (audit C-05, the twin of ReconnectTiming.swift). Only the lower deviceId dials from discovery; when that
  * peer cannot reach or see us both sides wait. A trusted peer we discover and that does not connect within this grace gets ONE
  * dial from us. The grace is the longest step of the normal dialer's backoff plus 5 s for its resolve, so normally the lower-id

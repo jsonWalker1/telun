@@ -9,6 +9,36 @@ import java.io.IOException
 import java.net.ServerSocket
 
 class ReconnectTimingTest {
+    /** Audit C-08: losing mobile data does not end a session over the phone's own hotspot; an unknown address ends it as before. */
+    @Test fun `only a session on the lost network ends`() {
+        val wifi = java.net.InetAddress.getByName("192.168.0.72")
+        val hotspot = java.net.InetAddress.getByName("10.211.63.10")
+        val mobile = setOf(java.net.InetAddress.getByName("100.109.34.162"))
+        assertFalse(sessionRanOnLostNetwork(hotspot, mobile))
+        assertTrue(sessionRanOnLostNetwork(wifi, setOf(wifi)))
+        assertTrue(sessionRanOnLostNetwork(wifi, null))
+        assertTrue(sessionRanOnLostNetwork(null, mobile))
+    }
+
+    /** Audit C-16: only a session that lived 30 s gets an immediate redial; a shorter one keeps its backoff. */
+    @Test fun `a short session keeps its backoff`() {
+        assertFalse(redialAtOnceAfterLoss(0))
+        assertFalse(redialAtOnceAfterLoss(29_999))
+        assertTrue(redialAtOnceAfterLoss(30_000))
+        val source = AppSources.file("PairingCoordinator.kt").readText()
+        assertEquals(3, Regex("""endSession\(current, reconnectAfterLoss\(current\)\)""").findAll(source).count())
+        assertFalse(source.contains("reconnectAttempts::remove)\n            endSession(current, Reconnect.IMMEDIATE)"))
+    }
+
+    /** Audit C-06: only an address discovery did not report before counts as new. */
+    @Test fun `only a newly discovered endpoint is new`() {
+        val before = mapOf("a" to setOf("old.local:42458"), "b" to setOf("10.0.0.5:42458"))
+        val now = mapOf("a" to setOf("old.local:42458", "new.local:42458"), "b" to setOf("10.0.0.5:42458"), "c" to setOf("10.0.0.9:42458"))
+        assertEquals(mapOf("a" to setOf("new.local:42458"), "c" to setOf("10.0.0.9:42458")), newlyDiscoveredEndpoints(before, now))
+        assertEquals(emptyMap<String, Set<String>>(), newlyDiscoveredEndpoints(now, before))
+        assertEquals(emptyMap<String, Set<String>>(), newlyDiscoveredEndpoints(now, now))
+    }
+
     /** Audit C-05: the phone's fallback grace outlasts the Mac's whole backoff step, as on the Mac. */
     @Test fun `the fallback grace outlasts the normal dialer`() {
         assertEquals(35_000L, PEER_DIALS_FALLBACK_GRACE_MILLIS)

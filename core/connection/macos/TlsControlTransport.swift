@@ -34,6 +34,9 @@ final class TlsControlTransport {
     private let budget: SigningBudget
     private var leaf: TlsLeafIdentity?
     private var listener: NWListener?
+    /// Between start() and stop(); a failed listener is replaced only while running (C-10).
+    private var running = false
+    private var listenerRestarts = 0
     /// The TLS connection of every attempt still running or registered, by attempt.
     private var connections: [TlsAttemptID: (connection: NWConnection, initiatedLocally: Bool)] = [:]
     private var handles: [TlsAttemptID: HandshakeHandle] = [:]
@@ -73,6 +76,7 @@ final class TlsControlTransport {
     // MARK: lifecycle
 
     func start() {
+        running = true
         guard listener == nil, let leaf = currentLeaf() else { return }
         do {
             // Shared port (owner decision 2026-12-13): the control connection and, while a QR offer exists, pairing (pair-v1).
@@ -81,23 +85,44 @@ final class TlsControlTransport {
             listener.newConnectionHandler = { [weak self] connection in
                 DispatchQueue.main.async { self?.accept(connection) }
             }
-            listener.stateUpdateHandler = { [weak self] state in
-                if case let .failed(error) = state {
-                    DispatchQueue.main.async { self?.record("listener_down", String(describing: error), nil) }
+            listener.stateUpdateHandler = { [weak self, weak listener] state in
+                switch state {
+                case .ready: DispatchQueue.main.async { self?.listenerRestarts = 0 }
+                case let .failed(error):
+                    DispatchQueue.main.async {
+                        guard let self, let listener, self.listener === listener else { return }
+                        self.listenerFailed(String(describing: error))
+                    }
+                default: break
                 }
             }
             listener.start(queue: queue)
             self.listener = listener
             record("listener_started", "ok", nil)
         } catch {
-            record("listener_down", String(describing: error), nil)
+            listenerFailed(String(describing: error))
         }
     }
 
     func stop() {
+        running = false
         listener?.cancel()
         listener = nil
         registry.abortAll()
+    }
+
+    /// Audit C-10: a failed listener is replaced after the reconnect backoff (1, 2, 4 … 30 s) for as long as the transport runs. It
+    /// used to be only recorded, and `start()` never got past its guard again: the phone could no longer connect to this Mac.
+    private func listenerFailed(_ reason: String) {
+        listener?.cancel()
+        listener = nil
+        let delay = reconnectDelay(attempt: listenerRestarts)
+        listenerRestarts += 1
+        record("listener_down", reason, nil)
+        DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self] in
+            guard let self, self.running, self.listener == nil else { return }
+            self.start()
+        }
     }
 
     /// One dial to `deviceID` at `host`. Results arrive through `onAdopted` or `onAttemptEnded`.

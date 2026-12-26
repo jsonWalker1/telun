@@ -473,6 +473,8 @@ final class PairingCoordinator: ObservableObject {
     private var lastEndpoints: [String: (host: String, port: Int, name: String)] = [:]
     /// ENDPOINT REFRESH (audit C-01): the host of each device's dial in flight, for its attempt end.
     private var dialledHosts: [String: String] = [:]
+    /// C-06: the endpoints of the last discovery pass, per device ("host:port").
+    private var discoveredEndpoints: [String: Set<String>] = [:]
     private lazy var briefPing = BriefValue<String> { [weak self] in self?.pingStatus = $0 }
     private var remoteFeatureStateReceived = false
     /// MD-5: clipboard sends per (deviceId, messageId).
@@ -4609,6 +4611,20 @@ final class PairingCoordinator: ObservableObject {
             return
         }
         recordReconnectDecisions(trigger: RetryTrigger.presence.rawValue)
+        // C-06: a phone at a new address replaces a pending retry aimed at its old one and is dialled there now (one dial per
+        // device still: TlsControlTransport skips a second one in flight).
+        let endpointsNow = registry.presence.mapValues { Set($0.endpoints.map { "\($0.host):\($0.port)" }) }
+        let fresh = newlyDiscoveredEndpoints(previous: discoveredEndpoints, current: endpointsNow)
+        discoveredEndpoints = endpointsNow
+        for (id, _) in fresh where reconnectWork[id] != nil && registry.trustedDeviceIDs.contains(id)
+            && peers.connectedSession(for: id) == nil && !peers.isBusy(id) {
+            guard let endpoint = registry.presence[id]?.endpoints.first(where: { fresh[id]?.contains("\($0.host):\($0.port)") == true }) else { continue }
+            reconnectWork.removeValue(forKey: id)?.cancel()
+            diagnostics.record(category: "reconnect", event: "retry_now", outcome: "new_endpoint", peer: id,
+                               data: ["endpointKind": classifyEndpoint(endpoint.host)])
+            dial(host: endpoint.host, port: endpoint.port, peerName: registry.presence[id]?.name ?? "\(ProductName.display) device",
+                 expectedDeviceID: id, trigger: .presence)
+        }
         let targets = ReconnectPlanner.discoveryDialTargets(
             localDeviceID: deviceID,
             trustedDeviceIDs: registry.trustedDeviceIDs,

@@ -5,9 +5,12 @@ func reconnectDelay(attempt: Int) -> TimeInterval {
     min(pow(2.0, Double(min(max(attempt, 0), 30))), 30)
 }
 
-/// Whether a session has been silent for too long. Only a peer that agreed to heartbeats can be late with one.
-func heartbeatExpired(supported: Bool, lastReceivedAt: Date, now: Date = Date(), timeout: TimeInterval = 30) -> Bool {
-    supported && now.timeIntervalSince(lastReceivedAt) >= timeout
+/// Whether a session has been silent for too long. A peer that answered a heartbeat is late after `timeout`; one that never did
+/// gets `fallbackTimeout` (audit C-09, as on Android): a session that went dark before its first heartbeat round trip used to
+/// never expire on the Mac, and its CONNECTED slot refused every later connection until TCP itself gave up.
+func heartbeatExpired(supported: Bool, lastReceivedAt: Date, now: Date = Date(), timeout: TimeInterval = 30,
+                      fallbackTimeout: TimeInterval = 90) -> Bool {
+    now.timeIntervalSince(lastReceivedAt) >= (supported ? timeout : fallbackTimeout)
 }
 
 /// Whether an ended TLS session is retried by the per-device backoff. A heartbeat timeout is our own close of a session that went
@@ -16,6 +19,17 @@ func heartbeatExpired(supported: Bool, lastReceivedAt: Date, now: Date = Date(),
 /// (`networkLost`, audit C-07).
 func shouldRetryEndedSession(end: TlsAttemptEnd, closeReason: LinkReason?) -> Bool {
     end.failureClass == .transient || closeReason == .heartbeat || closeReason == .networkLost
+}
+
+/// Audit C-06: per device, the endpoints ("host:port") discovery reports now that it did not report before. A device that
+/// shows up at a new address is dialled there at once, not after the rest of a backoff aimed at its old one (up to ~31 s).
+func newlyDiscoveredEndpoints(previous: [String: Set<String>], current: [String: Set<String>]) -> [String: Set<String>] {
+    var result: [String: Set<String>] = [:]
+    for (id, endpoints) in current {
+        let fresh = endpoints.subtracting(previous[id] ?? [])
+        if !fresh.isEmpty { result[id] = fresh }
+    }
+    return result
 }
 
 /// Audit C-07: after a wake or a network change a connected session must show a sign of life (any message: the phone answers

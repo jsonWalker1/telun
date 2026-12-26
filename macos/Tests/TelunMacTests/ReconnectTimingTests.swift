@@ -2,6 +2,36 @@ import XCTest
 @testable import TelunMac
 
 final class ReconnectTimingTests: XCTestCase {
+    /// Audit C-10 (source pin; NWListener failure needs the network): a failed listener is replaced after the backoff while the
+    /// transport runs, and stop() ends that.
+    func testAFailedListenerIsReplacedWhileTheTransportRuns() throws {
+        let source = try String(contentsOf: XCTUnwrap(AppSources.file(named: "TlsControlTransport.swift")), encoding: .utf8)
+        XCTAssertTrue(source.contains("self.listenerFailed(String(describing: error))"))
+        XCTAssertTrue(source.contains("guard let self, self.running, self.listener == nil else { return }"))
+        XCTAssertTrue(source.contains("let delay = reconnectDelay(attempt: listenerRestarts)"))
+        XCTAssertFalse(source.contains(#"DispatchQueue.main.async { self?.record("listener_down""#))
+    }
+
+    /// Audit C-11 / C-12 (source pin; NetService needs mDNS): a late resolve of a removed or replaced service is dropped, a removed
+    /// service's resolve is stopped, and a failed browse, resolve or publish is tried again.
+    func testBonjourDropsLateResolvesAndRecoversFromFailures() throws {
+        let source = try String(contentsOf: XCTUnwrap(AppSources.file(named: "Discovery.swift")), encoding: .utf8)
+        XCTAssertTrue(source.contains("guard isRunning, services[service.name] === service, service.name != ownServiceName else { return }"))
+        XCTAssertTrue(source.contains("services.removeValue(forKey: service.name)?.stop()"))
+        XCTAssertTrue(source.contains("self.browser.searchForServices(ofType: Self.serviceType, inDomain: \"local.\")"))
+        XCTAssertTrue(source.contains("resolveRetried.insert(sender.name).inserted"))
+        XCTAssertTrue(source.contains("didNotPublish"))
+    }
+
+    /// Audit C-06: only an address discovery did not report before counts as new; a lost one or the same one does not.
+    func testOnlyANewlyDiscoveredEndpointIsNew() {
+        let before = ["a": Set(["old.local:42458"]), "b": Set(["10.0.0.5:42458"])]
+        let now = ["a": Set(["old.local:42458", "new.local:42458"]), "b": Set(["10.0.0.5:42458"]), "c": Set(["10.0.0.9:42458"])]
+        XCTAssertEqual(newlyDiscoveredEndpoints(previous: before, current: now), ["a": ["new.local:42458"], "c": ["10.0.0.9:42458"]])
+        XCTAssertEqual(newlyDiscoveredEndpoints(previous: now, current: before), [:])
+        XCTAssertEqual(newlyDiscoveredEndpoints(previous: now, current: now), [:])
+    }
+
     /// Audit C-07: a session that did not answer after a wake or a network change is redialled like a heartbeat timeout.
     func testASessionThatDidNotAnswerAfterANetworkChangeIsRetried() {
         XCTAssertTrue(shouldRetryEndedSession(end: .of(TlsEnd.localClose), closeReason: .networkLost))
@@ -80,9 +110,12 @@ final class ReconnectTimingTests: XCTestCase {
         XCTAssertFalse(sameIPv4Subnet24("010.211.63.10", "10.211.63.131"))
     }
 
-    func testHeartbeatsAreOnlyDueFromPeersThatAgreedToThem() {
+    /// Audit C-09: a peer that never answered a heartbeat expires after 90 s (as on Android), not never.
+    func testHeartbeatsAreDueAfterThirtySecondsOrNinetyWithoutAnAnsweredOne() {
         let now = Date(timeIntervalSince1970: 100)
-        XCTAssertFalse(heartbeatExpired(supported: false, lastReceivedAt: .distantPast, now: now))
+        XCTAssertTrue(heartbeatExpired(supported: false, lastReceivedAt: .distantPast, now: now))
+        XCTAssertFalse(heartbeatExpired(supported: false, lastReceivedAt: Date(timeIntervalSince1970: 10.001), now: now))
+        XCTAssertTrue(heartbeatExpired(supported: false, lastReceivedAt: Date(timeIntervalSince1970: 10), now: now))
         XCTAssertFalse(heartbeatExpired(supported: true, lastReceivedAt: Date(timeIntervalSince1970: 80), now: now))
         XCTAssertTrue(heartbeatExpired(supported: true, lastReceivedAt: Date(timeIntervalSince1970: 70), now: now))
         XCTAssertTrue(heartbeatExpired(supported: true, lastReceivedAt: Date(timeIntervalSince1970: 69), now: now))
