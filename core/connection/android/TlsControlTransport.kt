@@ -62,6 +62,9 @@ internal class TlsControlTransport(
     @Volatile private var leaf: TlsLeafIdentity? = null
     @Volatile private var context: SSLContext? = null
     @Volatile private var server: SSLServerSocket? = null
+    /** Between start() and stop(); a failed listener is replaced only while running. */
+    @Volatile private var running = false
+    @Volatile private var listenerRestarts = 0
     private val sockets = ConcurrentHashMap<Long, Pair<SSLSocket, Boolean>>()
     private val handles = ConcurrentHashMap<Long, HandshakeHandle>()
     /** Devices with a dial in flight: at most one per device (hardware 2026-12-13: parallel redials raced each other in the arbitration). */
@@ -103,13 +106,15 @@ internal class TlsControlTransport(
     // region lifecycle
 
     fun start() {
+        running = true
         if (server != null) return
         val context = sslContext() ?: return
         val listener = runCatching { context.serverSocketFactory.createServerSocket(PORT) as SSLServerSocket }.getOrElse {
             record("listener_down", it.javaClass.simpleName, null)
-            return
+            return scheduleListenerRestart()
         }
         server = listener
+        listenerRestarts = 0
         record("listener_started", "ok", null)
         Thread({
             while (!listener.isClosed) {
@@ -121,10 +126,27 @@ internal class TlsControlTransport(
                 val ticket = admit(socket) ?: continue
                 Thread({ run(socket, initiatedLocally = false, expectedPeer = null, ticket = ticket) }, "tls-accept").apply { isDaemon = true; start() }
             }
+            // Closed by something else than stop() (the system, a network change): replaced like a failed start.
+            if (running && server === listener) {
+                server = null
+                record("listener_down", "closed", null)
+                scheduleListenerRestart()
+            }
         }, "tls-listener").apply { isDaemon = true; start() }
     }
 
+    /**
+     * Parity with the Mac's C-10: a listener that could not be opened or that closed by itself is opened again after the
+     * reconnect backoff (1, 2, 4 … 30 s) for as long as the transport runs. Without it the phone accepted no connection until
+     * the app restarted, and the Mac (the lower id, which dials) could not reach it.
+     */
+    private fun scheduleListenerRestart() {
+        val delay = reconnectDelayMillis(listenerRestarts++)
+        runCatching { timerExecutor.schedule({ if (running && server == null) start() }, delay, TimeUnit.MILLISECONDS) }
+    }
+
     fun stop() {
+        running = false
         runCatching { server?.close() }
         server = null
         registry.abortAll()

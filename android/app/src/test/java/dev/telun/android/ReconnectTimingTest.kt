@@ -9,6 +9,14 @@ import java.io.IOException
 import java.net.ServerSocket
 
 class ReconnectTimingTest {
+    /** Parity with C-10: the phone's TLS listener is opened again after a failure or an unexpected close, while running. */
+    @Test fun `a failed or closed phone listener is opened again`() {
+        val source = AppSources.file("TlsControlTransport.kt").readText()
+        assertTrue(source.contains("return scheduleListenerRestart()"))
+        assertTrue(source.contains("if (running && server === listener) {"))
+        assertTrue(source.contains("timerExecutor.schedule({ if (running && server == null) start() }, delay, TimeUnit.MILLISECONDS)"))
+    }
+
     /** Audit C-21: an exception in a connection frees its dial slot (the attempt is failed, or cleaned up); slots are canonical. */
     @Test fun `a failing connection never keeps its dial slot`() {
         val source = AppSources.file("TlsControlTransport.kt").readText()

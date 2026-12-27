@@ -15,6 +15,8 @@ class TlsAuthLimits {
     var admissionPerKnownSource = 40
     var maxPending = 64
     var maxPendingPerSource = 8
+    /** Review L-1: pending slots of maxPending kept for sources that authenticated before. */
+    var reservedPendingForKnown = 8
     var helloTimeoutSeconds = 2.0
     var handshakeTimeoutSeconds = 5.0
     var silentCloseDeadlineSeconds = 0.3

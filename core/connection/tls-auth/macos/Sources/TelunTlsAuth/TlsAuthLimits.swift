@@ -15,6 +15,8 @@ public struct TlsAuthLimits: Equatable {
     /// Finite on purpose: a known source is not exempt from admission (an assumption of this design, not measured).
     public var admissionPerKnownSource = 40
     public var maxPending = 64, maxPendingPerSource = 8
+    /// Review L-1: pending slots of maxPending kept for sources that authenticated before.
+    public var reservedPendingForKnown = 8
     public var helloTimeout: TimeInterval = 2, handshakeTimeout: TimeInterval = 5, silentCloseDeadline: TimeInterval = 0.3
     public var preAuthFrameCap = 1024
     public var knownSourceTTL: TimeInterval = 600
