@@ -2,6 +2,8 @@
 
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 
+**Home: [telun.app](https://telun.app)**
+
 **Telun connects your Android phone and your Mac over your own network: notifications, calls, music,
 clipboard, files, photos (even straight into your iCloud Photos) and more, with no account, no cloud service and no analytics SDK.**
 
@@ -206,6 +208,13 @@ sync, files); camera (QR pairing and Webcam); Bluetooth (the Bluetooth fallback)
 **macOS:** Local Network (discovery and direct connections); Notifications (show phone notifications);
 Input Monitoring (see the keyboard's media keys); Accessibility (let a media key meant for the phone stop at
 Telun instead of also opening Music); Automation (control Music or Spotify from the phone).
+
+## Feedback
+
+I would be really glad if you try Telun and tell me how it went: what works, what breaks, what is confusing,
+what is missing. Even a short note helps. Open an [issue](../../issues) (the templates ask for the versions of
+both apps and redacted logs), or look at [telun.app](https://telun.app) for the project's home and more
+information. If you found a security problem, please report it privately, see [SECURITY.md](SECURITY.md).
 
 ## Documentation
 

@@ -35,6 +35,6 @@ several phones per Mac. The control connection and QR pairing use TLS 1.3 only. 
 - This beta has not been independently security-audited ([SECURITY.md](SECURITY.md)).
 - Call and notification behaviour differs between phone makers; it is tested mainly on Samsung.
 - Anything not listed above may not work yet. Open an issue with the version of both apps and
-  redacted logs.
+  redacted logs; feedback of any kind is very welcome. More at https://telun.app.
 
 Built with AI coding agents and tested on real devices.
