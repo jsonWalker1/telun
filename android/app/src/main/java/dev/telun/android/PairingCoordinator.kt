@@ -3755,7 +3755,11 @@ class PairingCoordinator(
     }
 
     private fun firePeerDialsFallback(peer: String) = synchronized(coreLock) {
-        val reason = if (running && identity != null) peerSkipReason(peer) else "not_listening"
+        val reason = when {
+            !running || identity == null -> "not_listening"
+            peer in pausedDeviceIds -> "paused" // C-27: the user disconnected it
+            else -> peerSkipReason(peer)
+        }
         val presence = registry.presence()[peer]
         if (reason != "peer_dials" || presence == null || presence.endpoints.isEmpty()) {
             // Connected, handshaking, already retrying, no longer discovered or trusted: nothing to do.
