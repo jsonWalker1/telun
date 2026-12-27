@@ -3233,7 +3233,7 @@ final class PairingCoordinator: ObservableObject {
                                              durationMs: durationMs, session: session, data: data)
                 }
             },
-            acceptedMessageKinds: BleWire.macAcceptedMessageKinds, // P5: media only
+            acceptedMessageKinds: BleWire.macAcceptedMessageKinds, // the phone-to-Mac BLE table (PeerDelivery)
             onMessage: { [weak self] deviceID, kind, plaintext, session in
                 DispatchQueue.main.async { self?.receiveBleMessage(deviceID: deviceID, kind: kind, plaintext: plaintext, linkSession: session) }
             },
@@ -3266,6 +3266,7 @@ final class PairingCoordinator: ObservableObject {
     /// The transport gate comes first: only a kind of the phone-to-Mac BLE table is ever dispatched
     /// (BleWire already drops the rest; this keeps the dispatcher itself table-driven).
     private func receiveBleMessage(deviceID: String, kind: String, plaintext: Data, linkSession: String) {
+        guard registry.trustedDeviceIDs.contains(deviceID) else { return } // forgotten while this message was queued
         guard PeerDelivery.acceptsOverLink(kind: kind) else {
             diagnostics.record(category: "transport", event: "ble_message_ignored", outcome: "kind_not_allowed", peer: deviceID)
             return

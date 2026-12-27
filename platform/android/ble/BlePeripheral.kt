@@ -50,7 +50,7 @@ internal class BlePeripheral(
     /** The pinned identity key of a trusted device (live read), null when it is not trusted. */
     private val trustedKey: (String) -> String?,
     private val diagnostics: TelunDiagnostics,
-    /** P5: kinds this phone accepts from a Mac over a link (media only). */
+    /** P5: kinds this phone accepts from a Mac over a link (the BLE table of PeerDelivery). */
     private val acceptedMessageKinds: Set<String> = emptySet(),
     /** P5: an accepted application message from an authenticated Mac (called on the BLE thread). */
     private val onMessage: (deviceId: String, kind: String, plaintext: ByteArray, session: String) -> Unit = { _, _, _, _ -> },

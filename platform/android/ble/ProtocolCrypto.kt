@@ -104,6 +104,12 @@ internal object Crypto {
         val parameters = AlgorithmParameters.getInstance("EC").apply { init(ECGenParameterSpec("secp256r1")) }
             .getParameterSpec(ECParameterSpec::class.java)
         val point = ECPoint(BigInteger(1, raw.copyOfRange(1, 33)), BigInteger(1, raw.copyOfRange(33, 65)))
+        val p = (parameters.curve.field as java.security.spec.ECFieldFp).p
+        val x = point.affineX
+        val y = point.affineY
+        val onCurve = x < p && y < p &&
+            y.pow(2).mod(p) == (x.pow(3) + parameters.curve.a * x + parameters.curve.b).mod(p)
+        require(onCurve) { "point is not on P-256" }
         return KeyFactory.getInstance("EC").generatePublic(ECPublicKeySpec(point, parameters))
     }
 }

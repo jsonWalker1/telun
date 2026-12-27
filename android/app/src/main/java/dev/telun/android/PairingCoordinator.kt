@@ -1361,7 +1361,7 @@ class PairingCoordinator(
             ),
             trustedKey = { deviceId -> registry.identityKey(deviceId)?.takeIf { deviceId in registry.trustedDeviceIds() } },
             diagnostics = diagnostics,
-            acceptedMessageKinds = BleWire.PHONE_ACCEPTED_MESSAGE_KINDS, // P5: media only
+            acceptedMessageKinds = BleWire.PHONE_ACCEPTED_MESSAGE_KINDS, // the Mac-to-phone BLE table (PeerDelivery)
             onMessage = { deviceId, kind, plaintext, linkSession ->
                 // The transport gate first: only a kind of the Mac-to-phone BLE table is ever dispatched.
                 if (!PeerDelivery.acceptsOverLink(kind)) {
@@ -3868,6 +3868,7 @@ class PairingCoordinator(
      * the ack goes back over that link. An invalid message is ignored (there is no session to fail).
      */
     private fun receiveBleMediaAction(sender: String, plaintext: ByteArray) {
+        if (sender !in registry.trustedDeviceIds()) return // forgotten while this message was queued
         peerReachedOverLink(sender)
         if (!acceptsMediaRemoteAction(sender, mediaTargets.target)) {
             diagnostics.record("media", "ble_message_ignored", outcome = "not_target", peer = sender)
@@ -3991,6 +3992,7 @@ class PairingCoordinator(
     // the link's AEAD sequence already refuses replay and reordering). Same checks as over TCP.
 
     private fun receiveBleControlMessage(sender: String, kind: String, plaintext: ByteArray) {
+        if (sender !in registry.trustedDeviceIds()) return // forgotten while this message was queued
         peerReachedOverLink(sender)
         when (kind) {
             "notifications.action" -> receiveLinkCallAction(sender, plaintext)
@@ -4853,6 +4855,7 @@ class PairingCoordinator(
 
     /** PROD-36: a Mac's feature state over its link; the session's features.update decides while there is one. */
     private fun receiveLinkFeatureState(sender: String, plaintext: ByteArray, linkSession: String) {
+        if (sender !in registry.trustedDeviceIds()) return // forgotten while this message was queued
         peerReachedOverLink(sender)
         if (peers.connectedSession(sender) != null || sender !in registry.trustedDeviceIds()) return
         val capabilities = parseLinkFeatureState(plaintext) { featureEnabledByLegacyPeer(it) } ?: run {

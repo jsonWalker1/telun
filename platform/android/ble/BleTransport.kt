@@ -36,8 +36,8 @@ internal object BleWire {
     val CCCD_UUID: UUID = UUID.fromString("00002902-0000-1000-8000-00805f9b34fb")
 
     /**
-     * P5: the only application kinds the phone accepts over a link (media only). Security work must
-     * not widen this; KVM, files and video never travel over BLE (BleTransportTest pins the set).
+     * P5: the only application kinds the phone accepts over a link (the Mac-to-phone BLE table of
+     * PeerDelivery). Security work must not widen this; KVM, files and video never travel over BLE (BleTransportTest pins the set).
      */
     val PHONE_ACCEPTED_MESSAGE_KINDS: Set<String> = PeerDelivery.BLE_KINDS_MAC_TO_PHONE
 
