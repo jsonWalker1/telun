@@ -11,6 +11,8 @@ DEST=/Applications/Telun.app
 STAGE="$(mktemp -d "${TMPDIR:-/private/tmp}/telun-install.XXXXXX")/Telun.app"
 ditto "$SRC" "$STAGE"
 pkill -x Telun 2>/dev/null || true
+# A running Control Center extension keeps serving the old controls (the system reuses the process), so it goes too.
+pkill -x TelunControls 2>/dev/null || true
 if [ -d "$DEST" ]; then
   python3 -I -c 'import ctypes, os, sys
 libc = ctypes.CDLL(None, use_errno=True)
