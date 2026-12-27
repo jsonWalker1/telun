@@ -126,6 +126,14 @@ internal fun callStyleFallbackActions(callType: String): List<CallStyleFallbackA
     else -> emptyList()
 }
 
+/**
+ * Without the Phone permission an answered Samsung call cannot be told from a ringing one: both post CALL_TYPE_ONGOING
+ * with a full-screen intent and only a hang-up intent, so it resolves to "incoming". Its Decline then ends the call
+ * through the hang-up intent, which ends a ringing and an answered call alike; without it the Mac had no button.
+ */
+internal fun fallbackCallActionExtra(extraKey: String): String? =
+    if (extraKey == Notification.EXTRA_DECLINE_INTENT) Notification.EXTRA_HANG_UP_INTENT else null
+
 internal fun shouldDelayCallPost(callType: String?): Boolean = callType == "ongoing"
 
 /** The phone process uid (`android.os.Process.PHONE_UID`): Samsung's in-call UI posts as it. */
@@ -180,7 +188,9 @@ internal fun notificationActionCandidates(
     }.toMutableList()
     if (callType != null) {
         callStyleFallbackActions(callType).forEach { action ->
-            val pendingIntent = notification.extras.callActionPendingIntent(action.extraKey) ?: return@forEach
+            val pendingIntent = notification.extras.callActionPendingIntent(action.extraKey)
+                ?: fallbackCallActionExtra(action.extraKey)?.let { notification.extras.callActionPendingIntent(it) }
+                ?: return@forEach
             if (candidates.none { it.pendingIntent == pendingIntent }) {
                 candidates += NotificationActionCandidate(action.title, pendingIntent)
             }

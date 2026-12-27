@@ -1,5 +1,6 @@
 package dev.telun.android
 
+import android.app.Notification
 import android.telephony.TelephonyManager
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -29,6 +30,14 @@ class CallsControllerTest {
         assertTrue(callStyleFallbackActions("ongoing").map { it.title } == listOf("Hang Up"))
         assertTrue(callStyleFallbackActions("screening").map { it.title } == listOf("Hang Up", "Answer"))
         assertTrue(callStyleFallbackActions("unknown").isEmpty())
+    }
+
+    @Test fun declineFallsBackToHangUpWhenTheNotificationHasNoDeclineIntent() {
+        // HW 2026-12-27: an answered Samsung call without the Phone permission resolves to "incoming" and has only a
+        // hang-up intent; the Mac showed the call with no button at all.
+        assertTrue(fallbackCallActionExtra(Notification.EXTRA_DECLINE_INTENT) == Notification.EXTRA_HANG_UP_INTENT)
+        assertTrue(fallbackCallActionExtra(Notification.EXTRA_ANSWER_INTENT) == null)
+        assertTrue(fallbackCallActionExtra(Notification.EXTRA_HANG_UP_INTENT) == null)
     }
 
     @Test fun requiredCallIntentsOverrideAnIncorrectReportedCallType() {
