@@ -36,6 +36,9 @@ its connected session and stops dialling the sender automatically (backoff,
 discovery, peer-dials fallback, network change, hotspot) until a new session
 with it authenticates (the user connected again on either side) or the app
 restarts. Nothing is deleted; trust is untouched; an older peer ignores the kind.
+`status: "off"` (TLN-0037, phone to Mac): Telun is being turned off on the
+sender; the receiver does not pause, it only shows that Telun is off there
+until a new session authenticates.
 
 BLE (below) is unchanged and keeps its own encryption.
 

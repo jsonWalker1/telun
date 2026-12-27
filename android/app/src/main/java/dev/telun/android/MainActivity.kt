@@ -193,7 +193,19 @@ class MainActivity : ComponentActivity() {
             setContent { TelunTheme { UnsupportedProfile() } }
             return
         }
-        telun.enableTelun()
+        // TLN-0037: opening the app (from the launcher, a tile or a share) never turns Telun back on; it shows that Telun is off.
+        if (!telun.isTelunEnabled) {
+            val sharing = intent.toSharedContent() != null
+            setContent {
+                TelunTheme {
+                    TelunOff(sharing = sharing) {
+                        telun.enableTelun()
+                        recreate() // the same intent: a share goes on
+                    }
+                }
+            }
+            return
+        }
         showOnboarding = !getSharedPreferences("telun_onboarding", MODE_PRIVATE)
             .getBoolean("completed", false)
         pairing = telun.pairing
@@ -292,6 +304,7 @@ class MainActivity : ComponentActivity() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
+        if (!(application as TelunApplication).isTelunEnabled) return recreate() // TLN-0037: the off screen, with this intent kept
         sharedContent = intent.toSharedContent()
         handleRemoteStartIfRequested(intent)
     }
@@ -611,6 +624,19 @@ private fun UnsupportedProfile() = Surface(Modifier.fillMaxSize()) {
         Text("${ProductName.DISPLAY}", style = MaterialTheme.typography.headlineLarge, fontWeight = FontWeight.Bold)
         Text("Already active in the main phone profile", style = MaterialTheme.typography.titleLarge)
         Text("Open ${ProductName.DISPLAY} from the main profile to avoid showing this phone twice.", color = MaterialTheme.colorScheme.onSurfaceVariant)
+    }
+}
+
+/** TLN-0037: what the app shows while Telun is turned off; Turn on is the only way back (opening the app is not). */
+@Composable
+private fun TelunOff(sharing: Boolean, onTurnOn: () -> Unit) = Surface(Modifier.fillMaxSize()) {
+    Column(Modifier.padding(28.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        Text("${ProductName.DISPLAY} is off", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold,
+             modifier = Modifier.semantics { heading() })
+        Text("Your Macs can't reach this phone. Nothing is shared and ${ProductName.DISPLAY} isn't running in the background. Your pairings are kept.",
+             color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Button(onClick = onTurnOn, modifier = Modifier.fillMaxWidth()) { Text("Turn on ${ProductName.DISPLAY}") }
+        if (sharing) Text("Turn on ${ProductName.DISPLAY} to send this to your Mac.", color = MaterialTheme.colorScheme.onSurfaceVariant)
     }
 }
 
@@ -1202,6 +1228,8 @@ private fun SettingsScreen(
         when {
             page == null -> {
                 val on = TelunFeature.entries.filterNot { it in LABS_FEATURES }
+                // TLN-0037: the main switch, first, with what turning off means (it used to be a bare button at the end of General).
+                item { UseTelunSwitch(onTurnOff) }
                 item { SettingsLink("General", "Name, notifications, background", onClick = { onNavigate(SettingsPage.GENERAL) }) }
                 item {
                     SettingsLink("Devices", when (pairedDevices.size) { 0 -> "No paired devices"; 1 -> "1 paired device"; else -> "${pairedDevices.size} paired devices" },
@@ -1287,12 +1315,6 @@ private fun SettingsScreen(
                     )
                 }
                 item { SettingsNote("Quick Settings", "Edit the tiles in your notification shade and add ‘${ProductName.DISPLAY} clipboard’ to send copied text.") }
-                item { HorizontalDivider(Modifier.padding(vertical = 12.dp)) }
-                item {
-                    OutlinedButton(onClick = onTurnOff, modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp)) {
-                        Text("Turn off ${ProductName.DISPLAY}")
-                    }
-                }
             }
 
             page == SettingsPage.DEVICES -> {
@@ -1634,6 +1656,25 @@ private fun SettingsAction(title: String, detail: String, action: String, onClic
         trailingContent = { TextButton(onClick = onClick) { Text(action) } },
         colors = ListItemDefaults.colors(containerColor = Color.Transparent),
         modifier = Modifier.padding(start = if (indent) 16.dp else 0.dp),
+    )
+}
+
+/** TLN-0037: "Use Telun" (always on while the app shows its pages); turning it off asks first, because calls and notifications stop. */
+@Composable
+private fun UseTelunSwitch(onTurnOff: () -> Unit) {
+    var asking by remember { mutableStateOf(false) }
+    ListItem(
+        headlineContent = { Text("Use ${ProductName.DISPLAY}") },
+        supportingContent = { Text("Off: your Macs can't reach this phone") },
+        trailingContent = { Switch(checked = true, onCheckedChange = { if (!it) asking = true }) },
+        modifier = Modifier.toggleable(value = true, role = Role.Switch, onValueChange = { if (!it) asking = true }),
+    )
+    if (asking) AlertDialog(
+        onDismissRequest = { asking = false },
+        title = { Text("Turn off ${ProductName.DISPLAY}?") },
+        text = { Text("Your Macs won't be able to reach this phone. Notifications, calls and clipboard stop until you turn ${ProductName.DISPLAY} on again. Your Macs stay paired.") },
+        confirmButton = { TextButton(onClick = { asking = false; onTurnOff() }) { Text("Turn off") } },
+        dismissButton = { TextButton(onClick = { asking = false }) { Text("Cancel") } },
     )
 }
 

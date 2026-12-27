@@ -1685,6 +1685,19 @@ class PairingCoordinator(
      * Off the main thread (a socket write there is NetworkOnMainThreadException: hardware 2026-12-27, the Disconnect button
      * crashed the app), and in this order, so the message leaves before the session closes.
      */
+    /**
+     * TLN-0037: each connected Mac is told that Telun is turning off (`link.pause`, status "off": it shows "Telun is off on <phone>"
+     * instead of Offline, and does not pause), best effort and off the main thread, waiting at most 500 ms before the sessions end.
+     */
+    private fun announceOff() {
+        val sessions = peers.identifiedSessions().filter { peers.phase(it) == PeerSessionPhase.CONNECTED }
+        if (sessions.isEmpty()) return
+        val sender = Thread({ sessions.forEach { runCatching { it.send(Message(kind = "link.pause", sessionId = it.id, status = "off")) } } }, "telun-off")
+        sender.isDaemon = true
+        sender.start()
+        runCatching { sender.join(500) }
+    }
+
     private fun pauseThenEnd(current: Session) = scope.launch(Dispatchers.IO) {
         runCatching { current.send(Message(kind = "link.pause", sessionId = current.id)) }
         endSession(current, Reconnect.NONE)
@@ -3395,6 +3408,7 @@ class PairingCoordinator(
     }
 
     fun pause() {
+        announceOff()
         recordPresence(presenceDebouncer.flushAll(SystemClock.elapsedRealtime()))
         diagnostics.flushSuppressedAttempts()
         diagnostics.record("app", "paused")

@@ -428,8 +428,8 @@ class TelunConnectionService : Service() {
                 PendingIntent.getActivity(this, 5, wifiSettings, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE),
             )
         }
-        // Turn off stays reachable while nothing is connected (Settings has it always).
-        if (connectedDeviceId == null) notification.addAction(android.R.drawable.ic_menu_close_clear_cancel, "Turn off", turnOff)
+        // TLN-0037: Turn off is always there, also while a Mac is connected (it used to vanish exactly then).
+        notification.addAction(android.R.drawable.ic_menu_close_clear_cancel, "Turn off", turnOff)
         return notification.build()
     }
 

@@ -31,7 +31,8 @@ class ClipboardTileService : TileService() {
                     val target = target(app)
                     state = if (target != null) Tile.STATE_ACTIVE else Tile.STATE_UNAVAILABLE
                     label = "Send to Mac"
-                    if (Build.VERSION.SDK_INT >= 29) subtitle = target?.item?.name?.let(::shownName) ?: "Not connected"
+                    // TLN-0037: while Telun is off a tap opens the off screen, never turns it on.
+                    if (Build.VERSION.SDK_INT >= 29) subtitle = if (!app.isTelunEnabled) "${ProductName.DISPLAY} is off" else target?.item?.name?.let(::shownName) ?: "Not connected"
                     updateTile()
                 }
             }

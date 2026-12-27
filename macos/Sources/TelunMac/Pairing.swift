@@ -950,6 +950,16 @@ final class PairingCoordinator: ObservableObject {
      */
     private var pausedDeviceIDs: Set<String> = []
 
+    /// TLN-0037: phones that said Telun is turning off on them (`link.pause` status "off"); shown as "Telun is off on <phone>".
+    /// Cleared when a session with the phone authenticates again. In memory only.
+    @Published private(set) var turnedOffDeviceIDs: Set<String> = []
+
+    private func phoneTurnedOff(_ deviceID: String) {
+        guard turnedOffDeviceIDs.insert(deviceID).inserted else { return }
+        diagnostics.record(category: "reconnect", event: "peer_turned_off", peer: deviceID)
+        refreshState()
+    }
+
     private func pauseDevice(_ deviceID: String, by who: String) {
         guard pausedDeviceIDs.insert(deviceID).inserted else { return }
         reconnectWork.removeValue(forKey: deviceID)?.cancel()
@@ -4254,7 +4264,8 @@ final class PairingCoordinator: ObservableObject {
             case "link.pause":
                 guard message.sessionId == current.id, peers.phase(of: current) == .connected,
                       let id = peers.connectedDeviceID(of: current) else { return }
-                pauseDevice(id, by: "peer")
+                // TLN-0037: "off" = Telun is turning off on the phone: shown as such, no pause (it dials again when it is back).
+                if message.status == "off" { phoneTurnedOff(id) } else { pauseDevice(id, by: "peer") }
             case "features.update":
                 // A repeat, a stray or an unconnected one is ignored like any other kind.
                 guard peers.phase(of: current) == .connected,
@@ -4392,6 +4403,7 @@ final class PairingCoordinator: ObservableObject {
         reconnectAttempts[id] = 0
         reconnectWork.removeValue(forKey: id)?.cancel()
         pausedDeviceIDs.remove(id) // C-27: connected again (the user on either side)
+        turnedOffDeviceIDs.remove(id) // TLN-0037
         // Per-device last endpoint from current discovery, whichever side initiated.
         if let endpoint = registry.endpoints(for: id).first {
             lastEndpoints[id] = (endpoint.host, endpoint.port, current.peerName)

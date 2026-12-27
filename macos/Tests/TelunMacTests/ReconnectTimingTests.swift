@@ -93,6 +93,13 @@ final class ReconnectTimingTests: XCTestCase {
         XCTAssertTrue(pairing.contains("case \"link.pause\":"))
     }
 
+    /// TLN-0037: a phone that turns Telun off says so (`link.pause` status "off"): shown, not paused, cleared by a new session.
+    func testAPhoneTurningTelunOffIsShownNotPaused() throws {
+        let pairing = try String(contentsOf: XCTUnwrap(AppSources.file(named: "Pairing.swift")), encoding: .utf8)
+        XCTAssertTrue(pairing.contains("if message.status == \"off\" { phoneTurnedOff(id) } else { pauseDevice(id, by: \"peer\") }"))
+        XCTAssertTrue(pairing.contains("turnedOffDeviceIDs.remove(id) // TLN-0037"))
+    }
+
     /// Audit C-06: only an address discovery did not report before counts as new; a lost one or the same one does not.
     func testOnlyANewlyDiscoveredEndpointIsNew() {
         let before = ["a": Set(["old.local:42458"]), "b": Set(["10.0.0.5:42458"])]
