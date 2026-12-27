@@ -23,6 +23,7 @@ ACCEPT_ANY_FILES = {
 # so the main manifest (the release APK) must name none of them; permissions are covered by the baseline, services are not.
 LABS_ONLY_COMPONENTS = (
     "TelunInputMethodService", "ScreenCaptureService", "mediaProjection", "BIND_INPUT_METHOD",
+    "WebHandoffPocService", "BooksHandoffTileService",  # REL-32: Web Handoff is Labs only
 )
 
 
