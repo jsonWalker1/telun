@@ -340,9 +340,13 @@ class TelunConnectionService : Service() {
         val pairing = (application as TelunApplication).pairing
         disconnectedMac()?.let { (_, name) -> return "Disconnected from $name" }
         val bluetoothMac = pairing.bluetoothLinkedDeviceIds.value.firstNotNullOfOrNull { id ->
-            pairing.deviceDirectory().firstOrNull { it.deviceId == id && it.connection != PeerConnectionState.CONNECTED }?.name
+            pairing.deviceDirectory().firstOrNull { it.deviceId == id && it.connection != PeerConnectionState.CONNECTED }
         }
-        return connectionStatusText(pairing.state.value, wifiAvailable.value, pairing.trustedDevices.value.isNotEmpty(), bluetoothMac)
+        // Chosen Bluetooth only: the Wi-Fi hint would read as a fault, so name the mode instead.
+        if (bluetoothMac != null && pairing.connectionModes.mode(bluetoothMac.deviceId) == ConnectionMode.BLUETOOTH_ONLY) {
+            return chosenBluetoothOnlyStatus(bluetoothMac.name)
+        }
+        return connectionStatusText(pairing.state.value, wifiAvailable.value, pairing.trustedDevices.value.isNotEmpty(), bluetoothMac?.name)
     }
 
     /** Event-driven (no polling): Wi-Fi networks appearing/disappearing, delivered on the main thread. */
@@ -621,6 +625,7 @@ internal fun ongoingNotificationText(state: PairingState, status: String): Pair<
     else ProductName.DISPLAY to status
 
 internal fun bluetoothOnlyStatus(macName: String) = "Connected to $macName over Bluetooth · same Wi-Fi needed for files"
+internal fun chosenBluetoothOnlyStatus(macName: String) = "Connected to $macName · Bluetooth only"
 
 /** Status line of the persistent notification. "No Wi-Fi" wins over a plain "Not connected" only
  *  when there is a paired Mac to reach and no Wi-Fi network at all; a live session is never hidden.
