@@ -42,19 +42,20 @@ enum TelunShared {
     }
 }
 
+// Off while Telun.app is not running or has no phone (`available` false): nothing would apply a switch then.
 struct ConnectionValue: ControlValueProvider {
     var previewValue: Bool { true }
-    func currentValue() async throws -> Bool { TelunShared.state().connected }
+    func currentValue() async throws -> Bool { let state = TelunShared.state(); return state.available && state.connected }
 }
 
 struct BluetoothOnlyValue: ControlValueProvider {
     var previewValue: Bool { false }
-    func currentValue() async throws -> Bool { TelunShared.state().bluetoothOnly }
+    func currentValue() async throws -> Bool { let state = TelunShared.state(); return state.available && state.bluetoothOnly }
 }
 
 struct RingingValue: ControlValueProvider {
     var previewValue: Bool { false }
-    func currentValue() async throws -> Bool { TelunShared.state().ringing ?? false }
+    func currentValue() async throws -> Bool { let state = TelunShared.state(); return state.available && (state.ringing ?? false) }
 }
 
 struct SetFindPhoneIntent: SetValueIntent {

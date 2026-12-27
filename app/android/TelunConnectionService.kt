@@ -342,8 +342,11 @@ class TelunConnectionService : Service() {
         val bluetoothMac = pairing.bluetoothLinkedDeviceIds.value.firstNotNullOfOrNull { id ->
             pairing.deviceDirectory().firstOrNull { it.deviceId == id && it.connection != PeerConnectionState.CONNECTED }
         }
-        // Chosen Bluetooth only: the Wi-Fi hint would read as a fault, so name the mode instead.
-        if (bluetoothMac != null && pairing.connectionModes.mode(bluetoothMac.deviceId) == ConnectionMode.BLUETOOTH_ONLY) {
+        // Chosen Bluetooth only: the Wi-Fi hint would read as a fault, so name the mode instead. A live session to another
+        // Mac is never hidden by it (review N1).
+        if (bluetoothMac != null && pairing.state.value !is PairingState.Connected &&
+            pairing.connectionModes.mode(bluetoothMac.deviceId) == ConnectionMode.BLUETOOTH_ONLY
+        ) {
             return chosenBluetoothOnlyStatus(bluetoothMac.name)
         }
         return connectionStatusText(pairing.state.value, wifiAvailable.value, pairing.trustedDevices.value.isNotEmpty(), bluetoothMac?.name)

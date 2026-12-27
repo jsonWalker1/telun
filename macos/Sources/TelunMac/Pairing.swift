@@ -464,6 +464,8 @@ final class PairingCoordinator: ObservableObject {
     /// PROD-57: state and requests of the Control Center toggles; nil without an app group (tests, ad-hoc builds).
     private var controlCenter: ControlCenterBridge?
     private var controlCenterCancellable: AnyCancellable?
+    /// The "Connect to …?" confirmation of a Control Center request is open (review N2).
+    private var controlCenterConfirming = false
     private var notificationIntentTimer: Timer?
     private var reconnectWork: [String: DispatchWorkItem] = [:]
     /// The TLS control connection: the only transport to a phone (TLS step 5).
@@ -2620,7 +2622,9 @@ final class PairingCoordinator: ObservableObject {
     /// cancelled request shows the real state again.
     private func applyControlRequest(_ request: ControlCenterBridge.Request) {
         defer { publishControlCenterState(force: true) }
-        guard let target = controlCenterTarget else { return }
+        // Review N2: the confirmation is modal and the request handler still runs under it; a second toggle meanwhile is
+        // dropped (its control is reloaded to the real state), else it would nest a second alert and be overwritten.
+        guard !controlCenterConfirming, let target = controlCenterTarget else { return }
         let current = connectionModes.mode(of: target)
         if request.control == "action" {
             let commands: [String: DeviceCommand] = [
@@ -2666,7 +2670,11 @@ final class PairingCoordinator: ObservableObject {
             alert.informativeText = "Notifications, calls and the clipboard will be shared again."
             alert.addButton(withTitle: "Connect")
             alert.addButton(withTitle: "Cancel")
-            guard NotchModal.runAlert(alert) == .alertFirstButtonReturn else { return }
+            controlCenterConfirming = true
+            let confirmed = NotchModal.runAlert(alert) == .alertFirstButtonReturn
+            controlCenterConfirming = false
+            // Changed meanwhile (the phone, the panel): the answer was to a question that no longer holds.
+            guard confirmed, connectionModes.mode(of: target) == current else { return }
         }
         setConnectionMode(mode, for: target)
     }
@@ -3789,6 +3797,8 @@ final class PairingCoordinator: ObservableObject {
         ) { [weak self] _ in
             MainActor.assumeIsolated {
                 guard let self else { return }
+                // Review N3: without Telun the Control Center toggles show off, not the last state.
+                self.controlCenter?.publish(.init(available: false, connected: false, bluetoothOnly: false, phoneName: nil, ringing: false))
                 self.recordPresence(self.presenceDebouncer.flushAll(nowMs: Self.presenceNowMs()))
                 // TLS-30: a Forget still waiting for its notice is not lost with the app.
                 for deviceID in Array(self.pendingForgets.waiting.keys) { self.finishPendingForget(deviceID, outcome: "app_quit") }
