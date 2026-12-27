@@ -1126,7 +1126,7 @@ class PairingCoordinator(
         val networkInterfaces = connectivityManager?.allNetworks.orEmpty()
             .filterNot { network ->
                 Build.VERSION.SDK_INT >= 35 &&
-                    connectivityManager?.getNetworkCapabilities(network)?.hasCapability(NET_CAPABILITY_LOCAL_NETWORK) == true
+                    connectivityManager?.getNetworkCapabilities(network)?.hasCapability(android.net.NetworkCapabilities.NET_CAPABILITY_LOCAL_NETWORK) == true
             }
             .mapNotNull { connectivityManager?.getLinkProperties(it)?.interfaceName }.toSet()
         val interfaces = java.net.NetworkInterface.getNetworkInterfaces().toList()
@@ -5302,8 +5302,6 @@ class PairingCoordinator(
         const val TETHER_STATE_CHANGED = "android.net.conn.TETHER_STATE_CHANGED"
         /** C-17: how often the hotspot is looked at while a linked Mac has no session. */
         const val HOTSPOT_RECHECK_MILLIS = 15_000L
-        /** NetworkCapabilities.NET_CAPABILITY_LOCAL_NETWORK (API 35): a network without internet, e.g. this phone's hotspot. */
-        const val NET_CAPABILITY_LOCAL_NETWORK = 36
         /** A call lock never outlives this, whatever ended the call (a ringing one, an ongoing one). */
         const val CALL_LOCK_RINGING_MAX_MS = 2 * 60_000L
         const val CALL_LOCK_ONGOING_MAX_MS = 3 * 60 * 60_000L

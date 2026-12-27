@@ -139,7 +139,8 @@ extension BonjourDiscovery: NetServiceBrowserDelegate {
     /// Audit C-12: a failed browse is started again after the reconnect backoff (it used to stay failed for the whole run:
     /// no presence, no dial from discovery).
     nonisolated func netServiceBrowser(_ browser: NetServiceBrowser, didNotSearch errorDict: [String: NSNumber]) {
-        Task { @MainActor in
+        Task { @MainActor [weak self] in
+            guard let self else { return }
             let delay = reconnectDelay(attempt: browseFailures)
             browseFailures += 1
             TelunLog.discovery("browse failed, again in \(Int(delay)) s")
@@ -160,7 +161,8 @@ extension BonjourDiscovery: NetServiceDelegate {
     /// Audit C-12: a failed resolve (often right after a wake or a network change) is tried once more; the service used to
     /// stay browsed but never became a peer.
     nonisolated func netService(_ sender: NetService, didNotResolve errorDict: [String: NSNumber]) {
-        Task { @MainActor in
+        Task { @MainActor [weak self] in
+            guard let self else { return }
             TelunLog.discovery("resolve failed service=\(sender.name)")
             guard isRunning, services[sender.name] === sender, resolveRetried.insert(sender.name).inserted else { return }
             DispatchQueue.main.asyncAfter(deadline: .now() + 2) { [weak self] in
@@ -177,8 +179,8 @@ extension BonjourDiscovery: NetServiceDelegate {
 
     /// Audit C-12: a failed publish is tried again after the backoff (without the advert the phone never finds this Mac).
     nonisolated func netService(_ sender: NetService, didNotPublish errorDict: [String: NSNumber]) {
-        Task { @MainActor in
-            guard isRunning, publishedService === sender else { return }
+        Task { @MainActor [weak self] in
+            guard let self, isRunning, publishedService === sender else { return }
             let delay = reconnectDelay(attempt: publishFailures)
             publishFailures += 1
             TelunLog.discovery("publish failed, again in \(Int(delay)) s")
