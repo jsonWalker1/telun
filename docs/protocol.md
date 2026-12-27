@@ -29,6 +29,14 @@ on its connected session, deletes nothing, ends the session and the Bluetooth
 link, stops dialling that device until it pairs again and tells the user. See
 wire.md §12.
 
+**`link.pause`** (audit C-27, 2026-12-27): no payload, only the session's
+`sessionId`. The user disconnected the peer on the sender; the sender sends it
+over the live session and then ends the session. The receiver accepts it only on
+its connected session and stops dialling the sender automatically (backoff,
+discovery, peer-dials fallback, network change, hotspot) until a new session
+with it authenticates (the user connected again on either side) or the app
+restarts. Nothing is deleted; trust is untouched; an older peer ignores the kind.
+
 BLE (below) is unchanged and keeps its own encryption.
 
 ## Discovery

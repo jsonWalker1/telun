@@ -1626,11 +1626,30 @@ class PairingCoordinator(
 
     // endregion
 
+    /**
+     * C-27: Macs the user disconnected (here, or on the Mac, `link.pause`): never dialled automatically until a session with
+     * them authenticates again (the user's Connect here dials with RetryTrigger.USER) or the app restarts. In memory only.
+     */
+    private val pausedDeviceIds = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
+
+    private fun pauseDevice(deviceId: String, by: String) {
+        if (!pausedDeviceIds.add(deviceId)) return
+        reconnectJobs.remove(deviceId)?.cancel()
+        diagnostics.record("reconnect", "paused", by, peer = deviceId)
+        refreshState()
+    }
+
     private fun dial(host: String, port: Int, peerName: String, expectedDeviceId: String?, trigger: RetryTrigger) {
         // Without its own key this phone cannot connect to anyone (the recovery card explains).
         if (identity == null) return
         // QR §8.2 item 2: only pinned Macs are dialled (reconnect).
         if (expectedDeviceId == null || registry.identityKey(expectedDeviceId) == null) return
+        // C-27: a Mac the user disconnected is dialled only by the user's own Connect, which ends the pause.
+        if (trigger == RetryTrigger.USER) pausedDeviceIds.remove(expectedDeviceId)
+        if (expectedDeviceId in pausedDeviceIds) {
+            diagnostics.record("connect", "skipped", "paused", peer = expectedDeviceId)
+            return
+        }
         // TLS-30: it said it forgot this phone; it connects again itself after a new pairing.
         if (!synchronized(forgottenThere) { forgottenThere.mayDial(expectedDeviceId) }) {
             diagnostics.record("connect", "skipped", "forgotten_there", peer = expectedDeviceId)
@@ -1655,6 +1674,8 @@ class PairingCoordinator(
         val id = activePeerId
         val current = activeSession
         if (id == null || current == null) return refreshState()
+        current.send(Message(kind = "link.pause", sessionId = current.id)) // C-27: the Mac does not dial back either
+        pauseDevice(id, by = "user")
         reconnectJobs.remove(id)?.cancel()
         reconnectAttempts.remove(id)
         endSession(current, Reconnect.NONE)
@@ -1667,6 +1688,8 @@ class PairingCoordinator(
     fun disconnect(deviceId: String) {
         val current = peers.session(deviceId) ?: return
         failureMessage = null
+        current.send(Message(kind = "link.pause", sessionId = current.id)) // C-27: the Mac does not dial back either
+        pauseDevice(deviceId, by = "user")
         reconnectJobs.remove(deviceId)?.cancel()
         reconnectAttempts.remove(deviceId)
         endSession(current, Reconnect.NONE)
@@ -3696,7 +3719,7 @@ class PairingCoordinator(
                 registry.presence(),
                 endpointIndex = { id -> reconnectAttempts[id] ?: 0 },
             ) { id ->
-                peers.isBusy(id) || reconnectJobs.containsKey(id)
+                peers.isBusy(id) || reconnectJobs.containsKey(id) || id in pausedDeviceIds // C-27
             }.forEach { (id, endpoint) ->
                 val name = registry.presence()[id]?.name ?: "${ProductName.DISPLAY} device"
                 android.util.Log.i("Telun", "RECONNECT auto-pair match peer=${id.take(8)}")
@@ -3717,7 +3740,7 @@ class PairingCoordinator(
      * from the phone. Hardware 2026-12-26: the phone saw the Mac after an outage and waited, because only the lower id dials.
      */
     private fun armPeerDialsFallback() {
-        val waitFor = registry.trustedDeviceIds().filter { peerSkipReason(it) == "peer_dials" }.toSet()
+        val waitFor = registry.trustedDeviceIds().filter { peerSkipReason(it) == "peer_dials" && it !in pausedDeviceIds }.toSet()
         peerDialsFallback.arm(waitFor) { peer -> firePeerDialsFallback(peer) }.forEach { peer ->
             diagnostics.record("reconnect", "fallback_armed", "peer_dials", peer = peer, data = mapOf("graceMs" to PEER_DIALS_FALLBACK_GRACE_MILLIS))
         }
@@ -3768,6 +3791,8 @@ class PairingCoordinator(
         "heartbeat.ping", "heartbeat.pong", "features.update",
         // TLS-30: the Mac forgot this phone (sent just before its Forget closes the session).
         "trust.forgotten",
+        // C-27: the user disconnected this phone on the Mac: no automatic dial until a new session.
+        "link.pause",
     )
 
     /** MD-3: features that address devices explicitly; consumed from every connected session. */
@@ -3853,6 +3878,11 @@ class PairingCoordinator(
             "features.update" -> receiveFeatureState(current, message)
             "trust.forgotten" -> {
                 if (message.sessionId == current.id && peers.phase(current) == PeerSessionPhase.CONNECTED) peerForgotThisPhone(current)
+            }
+            "link.pause" -> {
+                if (message.sessionId == current.id && peers.phase(current) == PeerSessionPhase.CONNECTED) {
+                    peers.connectedDeviceId(current)?.let { pauseDevice(it, by = "peer") }
+                }
             }
             "clipboard.update" -> receiveClipboard(current, message, rich = false)
             "clipboard.rich" -> receiveClipboard(current, message, rich = true)
@@ -4508,6 +4538,7 @@ class PairingCoordinator(
         peers.markConnected(current)
         registry.recordConnection(id, current.peerName, System.currentTimeMillis())
         reconnectJobs.remove(id)?.cancel()
+        pausedDeviceIds.remove(id) // C-27: connected again (the user on either side)
         // C-16 (hardware 2026-12-26): the backoff is not reset here but when the session has lived SHORT_SESSION_MILLIS
         // (reconnectAfterLoss); reset at every connect, sessions closed right after they start never let it grow.
         failureMessage = null
@@ -5101,6 +5132,7 @@ class PairingCoordinator(
     var onDialFailed: (() -> Unit)? = null
 
     private fun scheduleReconnect(deviceId: String) {
+        if (deviceId in pausedDeviceIds) return // C-27: the user disconnected it
         val attempt = reconnectAttempts[deviceId] ?: 0
         reconnectAttempts[deviceId] = (attempt + 1).coerceAtMost(30)
         // Jitter is added here (not inside reconnectDelayMillis, which stays a pure, tested

@@ -9,6 +9,17 @@ import java.io.IOException
 import java.net.ServerSocket
 
 class ReconnectTimingTest {
+    /** Audit C-27: the user's Disconnect pauses automatic dials on both sides until a new session or the user's own Connect. */
+    @Test fun `disconnect pauses automatic dials until the user connects`() {
+        val source = AppSources.file("PairingCoordinator.kt").readText()
+        assertEquals(2, Regex("""current\.send\(Message\(kind = "link\.pause", sessionId = current\.id\)\)""").findAll(source).count())
+        assertTrue(source.contains("if (trigger == RetryTrigger.USER) pausedDeviceIds.remove(expectedDeviceId)"))
+        assertTrue(source.contains("|| id in pausedDeviceIds // C-27"))
+        assertTrue(source.contains("if (deviceId in pausedDeviceIds) return // C-27"))
+        assertTrue(source.contains("pausedDeviceIds.remove(id) // C-27: connected again"))
+        assertTrue(source.contains("\"link.pause\" -> {"))
+    }
+
     /** Parity with C-10: the phone's TLS listener is opened again after a failure or an unexpected close, while running. */
     @Test fun `a failed or closed phone listener is opened again`() {
         val source = AppSources.file("TlsControlTransport.kt").readText()
@@ -115,7 +126,7 @@ class ReconnectTimingTest {
     @Test fun `the coordinator arms the fallback from its discovery pass`() {
         val source = AppSources.file("PairingCoordinator.kt").readText()
         assertTrue(source.contains("armPeerDialsFallback()\n        }\n    }"))
-        assertTrue(source.contains("""filter { peerSkipReason(it) == "peer_dials" }"""))
+        assertTrue(source.contains("""filter { peerSkipReason(it) == "peer_dials" && it !in pausedDeviceIds }"""))
         assertTrue(source.contains("""if (reason != "peer_dials" || presence == null || presence.endpoints.isEmpty())"""))
     }
 

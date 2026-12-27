@@ -82,6 +82,17 @@ final class ReconnectTimingTests: XCTestCase {
         XCTAssertFalse(transport.contains("dialing.remove(expectedPeer)"))
     }
 
+    /// Audit C-27 (source pin; the session flow needs a peer): the user's Disconnect pauses automatic dials on both sides until a
+    /// new session or the user's own Connect; the peer is told with `link.pause`.
+    func testDisconnectPausesAutomaticDialsUntilTheUserConnects() throws {
+        let pairing = try String(contentsOf: XCTUnwrap(AppSources.file(named: "Pairing.swift")), encoding: .utf8)
+        XCTAssertTrue(pairing.contains("current.send(PairingMessage(kind: \"link.pause\", sessionId: current.id))"))
+        XCTAssertTrue(pairing.contains("if trigger == .user { pausedDeviceIDs.remove(expectedDeviceID) }"))
+        XCTAssertTrue(pairing.contains("guard !pausedDeviceIDs.contains(deviceID) else { return } // C-27"))
+        XCTAssertTrue(pairing.contains("pausedDeviceIDs.remove(id) // C-27: connected again"))
+        XCTAssertTrue(pairing.contains("case \"link.pause\":"))
+    }
+
     /// Audit C-06: only an address discovery did not report before counts as new; a lost one or the same one does not.
     func testOnlyANewlyDiscoveredEndpointIsNew() {
         let before = ["a": Set(["old.local:42458"]), "b": Set(["10.0.0.5:42458"])]

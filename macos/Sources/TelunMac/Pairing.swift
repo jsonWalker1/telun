@@ -944,6 +944,19 @@ final class PairingCoordinator: ObservableObject {
         dial(host: host, port: port, peerName: peerName, expectedDeviceID: peerID, trigger: .user)
     }
 
+    /**
+     * C-27: devices the user disconnected (here, or on the device, `link.pause`): never dialled automatically until a session
+     * with them authenticates again (the user's Connect here dials with trigger `.user`) or the app restarts. In memory only.
+     */
+    private var pausedDeviceIDs: Set<String> = []
+
+    private func pauseDevice(_ deviceID: String, by who: String) {
+        guard pausedDeviceIDs.insert(deviceID).inserted else { return }
+        reconnectWork.removeValue(forKey: deviceID)?.cancel()
+        diagnostics.record(category: "reconnect", event: "paused", outcome: who, peer: deviceID)
+        refreshState()
+    }
+
     /// Opens one outgoing session. Never touches any other device's session.
     private func dial(host: String, port: Int, peerName: String, expectedDeviceID: String?, trigger: RetryTrigger, fromHotspot: Bool = false) {
         // Without its own key this Mac cannot connect to anyone (the recovery card explains).
@@ -954,6 +967,12 @@ final class PairingCoordinator: ObservableObject {
         // QR §8.2 item 2: only pinned devices are dialled (reconnect).
         guard let expectedDeviceID, registry.identityKey(for: expectedDeviceID) != nil else {
             NSLog("CONNECT skipped: not a paired device")
+            return
+        }
+        // C-27: a device the user disconnected is dialled only by the user's own Connect, which ends the pause.
+        if trigger == .user { pausedDeviceIDs.remove(expectedDeviceID) }
+        guard !pausedDeviceIDs.contains(expectedDeviceID) else {
+            diagnostics.record(category: "connect", event: "skipped", outcome: "paused", peer: expectedDeviceID)
             return
         }
         // TLS-30: it said it forgot this Mac; it connects again itself after a new pairing.
@@ -1004,6 +1023,10 @@ final class PairingCoordinator: ObservableObject {
     func disconnect(deviceID: String) {
         guard let current = peers.session(for: deviceID) else { return }
         failureMessage = nil
+        // C-27: the user's Disconnect holds until they connect again (or a new session from the phone, or a restart); the phone
+        // is told so it does not dial this Mac either.
+        current.send(PairingMessage(kind: "link.pause", sessionId: current.id))
+        pauseDevice(deviceID, by: "user")
         reconnectWork.removeValue(forKey: deviceID)?.cancel()
         reconnectAttempts[deviceID] = 0
         // P5: the user ended it - the player is not kept over BLE.
@@ -1104,6 +1127,7 @@ final class PairingCoordinator: ObservableObject {
         reconnectAttempts[deviceID] = nil
         lastEndpoints[deviceID] = nil
         dialledHosts[deviceID] = nil
+        pausedDeviceIDs.remove(deviceID) // C-27
         hotspotAddresses[deviceID] = nil
         hotspotDialsInFlight.remove(deviceID)
         hotspotRefusals[deviceID] = nil
@@ -4026,6 +4050,8 @@ final class PairingCoordinator: ObservableObject {
         "heartbeat.ping", "heartbeat.pong", "features.update",
         // TLS-30: the device forgot this Mac (sent just before its Forget closes the session).
         "trust.forgotten",
+        // C-27: the user disconnected this Mac on the phone: no automatic dial until a new session.
+        "link.pause",
     ]
 
     /// MD-3: features that address devices explicitly; consumed from every connected session.
@@ -4225,6 +4251,10 @@ final class PairingCoordinator: ObservableObject {
             case "trust.forgotten":
                 guard message.sessionId == current.id, peers.phase(of: current) == .connected else { return }
                 peerForgotThisMac(current)
+            case "link.pause":
+                guard message.sessionId == current.id, peers.phase(of: current) == .connected,
+                      let id = peers.connectedDeviceID(of: current) else { return }
+                pauseDevice(id, by: "peer")
             case "features.update":
                 // A repeat, a stray or an unconnected one is ignored like any other kind.
                 guard peers.phase(of: current) == .connected,
@@ -4361,6 +4391,7 @@ final class PairingCoordinator: ObservableObject {
         retryShadow.attemptAuthenticated(id, attempt: current.shadowAttempt, session: sessionPseudonym(current.id))
         reconnectAttempts[id] = 0
         reconnectWork.removeValue(forKey: id)?.cancel()
+        pausedDeviceIDs.remove(id) // C-27: connected again (the user on either side)
         // Per-device last endpoint from current discovery, whichever side initiated.
         if let endpoint = registry.endpoints(for: id).first {
             lastEndpoints[id] = (endpoint.host, endpoint.port, current.peerName)
@@ -4852,6 +4883,7 @@ final class PairingCoordinator: ObservableObject {
     /// Per-device reconnect backoff. One device's retries never affect another device. `soon`: this attempt goes out now
     /// (with the jitter only), the attempt count still grows (C-07).
     private func scheduleReconnect(_ deviceID: String, soon: Bool = false) {
+        guard !pausedDeviceIDs.contains(deviceID) else { return } // C-27: the user disconnected it
         let attempt = reconnectAttempts[deviceID, default: 0]
         // Retries rotate through a device's endpoints, so a stale advert cannot pin every attempt (HOTSPOT: and its hotspot).
         let candidates = reconnectTargets(deviceID)
