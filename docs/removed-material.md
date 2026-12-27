@@ -11,7 +11,7 @@ documents and code comments still mention these paths.
 | `security-knowledge/` | local reference library of third-party standards and papers used during reviews |
 | `agent-knowledge/`, `.claude/`, `CLAUDE.md`, `AGENTS.md`, `OPENCODE.md`, `tools/lai*` | instructions and knowledge for the AI agents that helped build Telun |
 | `KVM_*.md`, `TELUN_*_STATE.md` | per-feature status and measurement notes (KVM, notifications, telemetry, web handoff) |
-| `design/`, `design-study/`, `branding/telun-app-icon-b-concept.png` | brand and UX studies |
+| `design/`, `design-study/`, `branding/` | brand and UX studies, app icon master and concept images |
 | `docs/project-handbook.md`, `REPO_INDEX.md` | an internal handbook and a generated file index |
 
 Read a removed file from history (the removal is commit `4c34a34`):
