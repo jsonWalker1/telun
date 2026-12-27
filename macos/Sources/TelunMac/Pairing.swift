@@ -959,7 +959,7 @@ final class PairingCoordinator: ObservableObject {
     /// The user chose `mode` for `deviceID` (panel, settings, Control Center): kept, told to the phone, applied.
     func setConnectionMode(_ mode: ConnectionMode, for deviceID: String) {
         guard registry.trustedDeviceIDs.contains(deviceID) else { return }
-        let state = ConnectionModeState(mode: mode, changedAt: Int64(Date().timeIntervalSince1970 * 1000))
+        let state = ConnectionModeState(mode: mode, changedAt: ConnectionModeSync.stamp(after: connectionModes.state(of: deviceID), now: ConnectionModeSync.nowMs))
         connectionModes.set(state, for: deviceID)
         modesSetByPeer.remove(deviceID)
         diagnostics.record(category: "reconnect", event: "mode_set", outcome: mode.rawValue, peer: deviceID)
@@ -977,8 +977,10 @@ final class PairingCoordinator: ObservableObject {
     }
 
     /// A phone's `link.mode` (session or link): the later change wins on both devices.
-    private func receiveConnectionMode(_ remote: ConnectionModeState, from deviceID: String) {
+    private func receiveConnectionMode(_ received: ConnectionModeState, from deviceID: String) {
         guard registry.trustedDeviceIDs.contains(deviceID) else { return }
+        if turnedOffDeviceIDs.remove(deviceID) != nil { refreshState() } // it speaks, so Telun is on there (review D4)
+        let remote = ConnectionModeSync.bounded(received, now: ConnectionModeSync.nowMs)
         let local = connectionModes.state(of: deviceID)
         switch ConnectionModeSync.resolve(local: local, remote: remote) {
         case .adopt:
@@ -1028,7 +1030,7 @@ final class PairingCoordinator: ObservableObject {
     @Published private(set) var turnedOffDeviceIDs: Set<String> = []
 
     private func phoneTurnedOff(_ deviceID: String) {
-        guard turnedOffDeviceIDs.insert(deviceID).inserted else { return }
+        guard registry.trustedDeviceIDs.contains(deviceID), turnedOffDeviceIDs.insert(deviceID).inserted else { return } // review L-2
         diagnostics.record(category: "reconnect", event: "peer_turned_off", peer: deviceID)
         refreshState()
     }
@@ -1198,6 +1200,10 @@ final class PairingCoordinator: ObservableObject {
         lastEndpoints[deviceID] = nil
         dialledHosts[deviceID] = nil
         connectionModes.forget(deviceID) // PROD-57
+        modesSetByPeer.remove(deviceID)
+        turnedOffDeviceIDs.remove(deviceID)
+        bleCentral?.setMuted(mutedLinkDeviceIDs()) // review F2: a re-paired phone's link is not left muted
+        connectionModesRevision += 1
         hotspotAddresses[deviceID] = nil
         hotspotDialsInFlight.remove(deviceID)
         hotspotRefusals[deviceID] = nil
@@ -2589,6 +2595,18 @@ final class PairingCoordinator: ObservableObject {
         guard let target else { return }
         let current = connectionModes.mode(of: target)
         diagnostics.record(category: "reconnect", event: "control_center", outcome: link == .toggleConnection ? "connection" : "bluetooth_only", peer: target)
+        // Security review M-1: any app can open this link. Leaving Disconnected shares again, so the user confirms it here;
+        // the other way (less sharing) needs no confirmation.
+        if current == .disconnected {
+            let name = trustedDevices.first { $0.id == target }?.name ?? "your phone"
+            NSApp.activate(ignoringOtherApps: true)
+            let alert = NSAlert()
+            alert.messageText = "Connect to \(name)?"
+            alert.informativeText = "Notifications, calls and the clipboard will be shared again."
+            alert.addButton(withTitle: "Connect")
+            alert.addButton(withTitle: "Cancel")
+            guard NotchModal.runAlert(alert) == .alertFirstButtonReturn else { return }
+        }
         switch link {
         case .toggleConnection: current == .disconnected ? connect(deviceID: target) : setConnectionMode(.disconnected, for: target)
         case .toggleBluetoothOnly: setConnectionMode(current == .bluetoothOnly ? .automatic : .bluetoothOnly, for: target)
@@ -3410,7 +3428,7 @@ final class PairingCoordinator: ObservableObject {
             return
         }
         if kind == "link.mode" {
-            if String(decoding: plaintext, as: UTF8.self).contains("\"off\"") { phoneTurnedOff(deviceID); return } // TLN-0037
+            if parseTurnedOff(plaintext) { phoneTurnedOff(deviceID); return } // TLN-0037, review D5/L-2
             guard let state = parseConnectionMode(plaintext) else { return }
             receiveConnectionMode(state, from: deviceID)
             return
@@ -3604,6 +3622,9 @@ final class PairingCoordinator: ObservableObject {
         if up {
             bleLinkedDeviceIDs.insert(deviceID)
             hotspotLinkLostAt[deviceID] = nil
+            turnedOffDeviceIDs.remove(deviceID) // review D4: a link means Telun runs there
+            // Review D3: a change made while the phone was away reaches it over the link too (on a session it goes at auth).
+            if peers.connectedSession(for: deviceID) == nil { sendConnectionMode(connectionModes.state(of: deviceID), to: deviceID) }
             // BLE CONTROL PLANE: a phone reachable only over its link gets this Mac's battery.
             if peers.connectedSession(for: deviceID) == nil {
                 sendLinkFeatureState(to: deviceID) // PROD-36: what this Mac takes, before anything else

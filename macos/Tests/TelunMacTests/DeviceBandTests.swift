@@ -16,7 +16,7 @@ final class DeviceBandTests: XCTestCase {
         XCTAssertEqual(DeviceBand.statusLine(device(battery: .value(RemoteBatteryStatus(level: 78, isCharging: false)))),
                        "Wi\u{2011}Fi · secure · 78 %")
         XCTAssertEqual(DeviceBand.statusLine(device(bluetoothOnly: true, battery: .value(RemoteBatteryStatus(level: 40, isCharging: true)))),
-                       "Bluetooth only · 40 % · charging")
+                       "Bluetooth · 40 % · charging")
         XCTAssertEqual(DeviceBand.statusLine(device()), "Wi\u{2011}Fi · secure")
         XCTAssertEqual(DeviceBand.statusLine(device(connected: false, forgottenThere: true)), "May need to be paired again")
     }

@@ -1433,7 +1433,7 @@ class PairingCoordinator(
                 }
             },
         ).also { blePeripheral = it }
-        peripheral.setMuted(connectionModes.all().filterValues { it.mode.linkMuted }.keys) // PROD-57
+        peripheral.setMuted(connectionModes.all().filterValues { it.mode.linkMuted }.keys) // PROD-57 (blePeripheral is set just above)
         peripheral.start()
     }
 
@@ -1650,14 +1650,13 @@ class PairingCoordinator(
     /** The user chose [mode] for [deviceId] (detail, settings, card, a tile): kept, told to the Mac, applied. */
     internal fun setConnectionMode(deviceId: String, mode: ConnectionMode) {
         if (deviceId !in registry.trustedDeviceIds()) return
-        val state = ConnectionModeState(mode, System.currentTimeMillis())
-        connectionModes.set(deviceId, state)
+        val state = connectionModes.setByUser(deviceId, mode, System.currentTimeMillis()) // review F1/F3
         modesSetByPeer.remove(deviceId)
         diagnostics.record("reconnect", "mode_set", mode.wire, peer = deviceId)
         // Off the main thread (a session write there is NetworkOnMainThreadException), in order: sent, then applied.
         scope.launch(Dispatchers.IO) {
             sendConnectionMode(deviceId, state)
-            applyConnectionMode(deviceId)
+            applyConnectionMode(deviceId, RetryTrigger.USER)
         }
     }
 
@@ -1672,15 +1671,15 @@ class PairingCoordinator(
     }
 
     /** A Mac's `link.mode` (session or link): the later change wins on both devices. */
-    private fun receiveConnectionMode(deviceId: String, remote: ConnectionModeState) {
+    private fun receiveConnectionMode(deviceId: String, received: ConnectionModeState) {
         if (deviceId !in registry.trustedDeviceIds()) return
-        val local = connectionModes.state(deviceId)
-        when (ConnectionModeSync.resolve(local, remote)) {
+        val remote = ConnectionModeSync.bounded(received, System.currentTimeMillis()) // review L-1
+        val (outcome, local) = connectionModes.resolveRemote(deviceId, remote) // review F3: one step
+        when (outcome) {
             ConnectionModeSync.Outcome.ADOPT -> {
-                connectionModes.set(deviceId, remote)
                 modesSetByPeer.add(deviceId)
                 diagnostics.record("reconnect", "mode_adopted", remote.mode.wire, peer = deviceId)
-                scope.launch(Dispatchers.IO) { applyConnectionMode(deviceId) }
+                scope.launch(Dispatchers.IO) { applyConnectionMode(deviceId, RetryTrigger.PRESENCE) }
             }
             ConnectionModeSync.Outcome.REPLY -> scope.launch(Dispatchers.IO) { sendConnectionMode(deviceId, local) }
             ConnectionModeSync.Outcome.KEEP -> Unit
@@ -1692,16 +1691,17 @@ class PairingCoordinator(
      * nothing dials), Automatic dials at once (the phone may be the side that dials: the Mac may not see it), and a Disconnected
      * link stays open but muted. The phone's hotspot is told again, so a Connect over the link alone finds it.
      */
-    private fun applyConnectionMode(deviceId: String) {
+    private fun applyConnectionMode(deviceId: String, trigger: RetryTrigger) {
         mutableConnectionModesRevision.value++
-        synchronized(bleLock) { blePeripheral }?.setMuted(connectionModes.all().filterValues { it.mode.linkMuted }.keys)
+        refreshLinkMute()
         val mode = connectionModes.mode(deviceId)
         if (mode.usesWiFi) {
             announceHotspot(deviceId, force = true)
             if (peers.connectedSession(deviceId) == null && !peers.isBusy(deviceId)) {
                 reconnectAttempts.remove(deviceId)
                 reconnectJobs.remove(deviceId)?.cancel()
-                registry.presence()[deviceId]?.endpoints?.firstOrNull()?.let { dial(it.host, it.port, registry.presence()[deviceId]?.name ?: "Mac", deviceId, RetryTrigger.USER) }
+                // Review F4: the normal planner (every endpoint, under coreLock), with where the change came from.
+                connectTrustedPeersIfNeeded(trigger)
             }
         } else {
             reconnectJobs.remove(deviceId)?.cancel()
@@ -1711,6 +1711,11 @@ class PairingCoordinator(
             }
         }
         refreshState()
+    }
+
+    /** PROD-57: the Bluetooth link mutes exactly the Disconnected Macs (after a mode change, a forget, at start). */
+    private fun refreshLinkMute() {
+        synchronized(bleLock) { blePeripheral }?.setMuted(connectionModes.all().filterValues { it.mode.linkMuted }.keys)
     }
 
     private fun dial(host: String, port: Int, peerName: String, expectedDeviceId: String?, trigger: RetryTrigger) {
@@ -1756,8 +1761,14 @@ class PairingCoordinator(
      */
     private fun announceOff() {
         val sessions = peers.identifiedSessions().filter { peers.phase(it) == PeerSessionPhase.CONNECTED }
-        if (sessions.isEmpty()) return
-        val sender = Thread({ sessions.forEach { runCatching { it.send(Message(kind = "link.mode", sessionId = it.id, status = "off")) } } }, "telun-off")
+        val withSession = sessions.mapNotNull { peers.connectedDeviceId(it) }.toSet()
+        // Review D5: a Mac reached only over its link (Bluetooth only, Disconnected) is told over the link.
+        val linkOnly = synchronized(bleLock) { blePeripheral }?.status()?.links?.keys.orEmpty() - withSession
+        if (sessions.isEmpty() && linkOnly.isEmpty()) return
+        val sender = Thread({
+            sessions.forEach { runCatching { it.send(Message(kind = "link.mode", sessionId = it.id, status = "off")) } }
+            linkOnly.forEach { id -> runCatching { synchronized(bleLock) { blePeripheral }?.sendMessage(id, "link.mode", ConnectionModeState.turnedOffPayload()) } }
+        }, "telun-off")
         sender.isDaemon = true
         sender.start()
         runCatching { sender.join(500) }
@@ -1984,6 +1995,9 @@ class PairingCoordinator(
         reconnectJobs.remove(deviceId)?.cancel()
         reconnectAttempts.remove(deviceId)
         connectionModes.forget(deviceId) // PROD-57
+        modesSetByPeer.remove(deviceId)
+        refreshLinkMute() // review F2: a re-paired Mac's link is not left muted
+        mutableConnectionModesRevision.value++
         // Files shared to it while it was away are never sent to whatever pairs with that id later.
         outbox.clear(deviceId)
         mutableQueuedFiles.value = outbox.counts()
@@ -3040,6 +3054,10 @@ class PairingCoordinator(
         mutableBluetoothLinkedDeviceIds.value = now
         (previous - now).forEach { sessionSuspect.remove(it); hotspotAnnounced.remove(it) } // the link that showed the session dead is gone
         (now - previous).forEach { announceHotspot(it, force = true) } // HOTSPOT: a new link learns where the hotspot is
+        // Review D3: a change made while the Mac was away reaches it over the link too (on a session it goes at auth).
+        (now - previous).filter { peers.connectedSession(it) == null }.forEach { id ->
+            scope.launch(Dispatchers.IO) { sendConnectionMode(id, connectionModes.state(id)) }
+        }
         (previous - now).filter { peers.connectedSession(it) == null }.forEach(::deviceUnreachable)
         (now - previous).filter { peers.connectedSession(it) == null }.forEach {
             sendLinkFeatureState(it) // PROD-36: what this phone takes, before anything else over the link
@@ -4630,7 +4648,7 @@ class PairingCoordinator(
         // device is not Automatic ends unless the Mac's newer Automatic arrives first (its user pressed Connect).
         scope.launch(Dispatchers.IO) {
             sendConnectionMode(id, connectionModes.state(id))
-            if (!connectionModes.mode(id).usesWiFi) applyConnectionMode(id)
+            if (!connectionModes.mode(id).usesWiFi) applyConnectionMode(id, RetryTrigger.SESSION_LOST)
         }
         // C-16 (hardware 2026-12-26): the backoff is not reset here but when the session has lived SHORT_SESSION_MILLIS
         // (reconnectAfterLoss); reset at every connect, sessions closed right after they start never let it grow.

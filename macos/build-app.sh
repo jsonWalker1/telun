@@ -72,7 +72,7 @@ xcrun swiftc $SWIFT_OPTIMIZE -sdk "$SDK_PATH" -target "$(uname -m)-apple-macos15
 CONTROLS_PATH="$APP_PATH/Contents/PlugIns/TelunControls.appex"
 rm -rf "$CONTROLS_PATH"
 SDK_MAJOR="$(xcrun --sdk macosx --show-sdk-version | cut -d. -f1)"
-if [ "$SDK_MAJOR" -ge 26 ]; then
+build_controls() {
   CONTROLS_BUILD="$CACHE_ROOT/controls"
   rm -rf "$CONTROLS_BUILD"; mkdir -p "$CONTROLS_BUILD" "$CONTROLS_PATH/Contents/MacOS" "$CONTROLS_PATH/Contents/Resources"
   cp ControlsExtension/Info.plist "$CONTROLS_PATH/Contents/Info.plist"
@@ -97,8 +97,17 @@ if [ "$SDK_MAJOR" -ge 26 ]; then
     --source-file-list "$CONTROLS_BUILD/sources.txt" --swift-const-vals-list "$CONTROLS_BUILD/consts.txt" \
     --binary-file "$CONTROLS_PATH/Contents/MacOS/TelunControls" >/dev/null
   test -d "$CONTROLS_PATH/Contents/Resources/Metadata.appintents"
+}
+# Review F6: a failure here (no Xcode, a processor error) leaves the app without the controls, never without a build.
+if [ "$SDK_MAJOR" -ge 26 ] && xcodebuild -version >/dev/null 2>&1; then
+  # set -e is ignored inside `||`/`if`, so the step runs in its own subshell and its status is read afterwards.
+  set +e; ( set -e; build_controls ); CONTROLS_STATUS=$?; set -e
+  if [ "$CONTROLS_STATUS" -ne 0 ]; then
+    echo "warning: Control Center controls failed to build; building without them" >&2
+    rm -rf "$CONTROLS_PATH"
+  fi
 else
-  echo "warning: macOS SDK $SDK_MAJOR has no ControlWidget; building without Control Center controls" >&2
+  echo "warning: no macOS 26 SDK with Xcode; building without Control Center controls" >&2
 fi
 
 # Telun Phone / Telun Messages: launcher apps (macos/Launchers) inside Telun's Resources; Settings ▸

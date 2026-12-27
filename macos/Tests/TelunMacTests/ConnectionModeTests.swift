@@ -56,4 +56,29 @@ final class ConnectionModeTests: XCTestCase {
         XCTAssertEqual(DeviceList.items([entry(connected: false)], bluetoothLinked: ["p"]).first?.statusText, "Connected over Bluetooth")
         XCTAssertEqual(DeviceList.items([entry(connected: false)], turnedOff: ["p"]).first?.statusText, "\(ProductName.display) is off on Pixel")
     }
+
+    /// Review D1: equal stamps, different modes: both devices end on the more private one.
+    func testATieConvergesOnTheMorePrivateModeOnBothDevices() {
+        let a = ConnectionModeState(mode: .automatic, changedAt: 500), b = ConnectionModeState(mode: .disconnected, changedAt: 500)
+        XCTAssertEqual(ConnectionModeSync.resolve(local: a, remote: b), .adopt)
+        XCTAssertEqual(ConnectionModeSync.resolve(local: b, remote: a), .reply)
+    }
+
+    /// Review F1/L-1: a peer's far-future stamp is capped, and the user's next change still wins.
+    func testASkewedOrHostileClockNeverPinsAMode() {
+        let now: Int64 = 1_735_300_000_000
+        let adopted = ConnectionModeSync.bounded(.init(mode: .disconnected, changedAt: .max), now: now)
+        XCTAssertEqual(adopted.changedAt, now + ConnectionModeSync.maxClockSkewMs)
+        let connect = ConnectionModeState(mode: .automatic, changedAt: ConnectionModeSync.stamp(after: adopted, now: now))
+        XCTAssertEqual(ConnectionModeSync.resolve(local: adopted, remote: connect), .adopt)
+        XCTAssertEqual(ConnectionModeSync.stamp(after: .init(mode: .automatic, changedAt: .max), now: now), .max)
+    }
+
+    /// The shared vector (also in ConnectionModeTest.kt) and the Bluetooth "off" payload, parsed, never searched (review L-2).
+    func testTheSharedPayloadVectorAndOffParse() {
+        XCTAssertEqual(parseConnectionMode(Data(#"{"mode":"disconnected","changedAt":1735300000000}"#.utf8)), .init(mode: .disconnected, changedAt: 1_735_300_000_000))
+        XCTAssertTrue(parseTurnedOff(Data(#"{"status":"off"}"#.utf8)))
+        XCTAssertFalse(parseTurnedOff(Data(#"{"mode":"automatic","note":"off"}"#.utf8)))
+        XCTAssertNil(parseConnectionMode(Data(#"{"status":"off"}"#.utf8)))
+    }
 }
