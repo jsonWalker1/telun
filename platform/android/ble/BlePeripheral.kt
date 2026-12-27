@@ -87,6 +87,9 @@ internal class BlePeripheral(
         var queueFullReported = false
         var inFlight = false
         var inFlightSinceMs = 0L
+        /** C-25: busy answers in a row (the retry backoff) and whether a retry is already scheduled. */
+        var busyRetries = 0
+        var busyRetryScheduled = false
         val decoder = BleFrameDecoder()
         var handshake: BleResponderHandshake? = null
         var authStartedAtMs = 0L
@@ -186,11 +189,17 @@ internal class BlePeripheral(
         )
     }
 
+    /** PROD-57: Macs whose link is muted (Disconnected): only the control kinds go over it. Any thread. */
+    @Volatile private var mutedDeviceIds: Set<String> = emptySet()
+
+    fun setMuted(deviceIds: Set<String>) { mutedDeviceIds = deviceIds }
+
     /**
      * P5: one application message to [deviceId]'s authenticated link (async on the BLE thread). False
      * when that Mac has no link now or the message is too large - never another device.
      */
     fun sendMessage(deviceId: String, kind: String, plaintext: ByteArray): Boolean {
+        if (deviceId in mutedDeviceIds && kind !in ConnectionModeSync.LINK_CONTROL_KINDS) return false
         if (links.get(deviceId) == null) return false
         val message = BleWire.appMessage(kind, plaintext) ?: return false
         post {
@@ -259,20 +268,44 @@ internal class BlePeripheral(
         gattServer = server
         txCharacteristic = tx
         radio.started()
+        advertiseFailures = 0
+        startAdvertising(server)
+    }
+
+    /**
+     * Audit 2026-12-26 C-14: a failed start of advertising (no advertiser yet, an exception, `onStartFailure`) is retried with a
+     * backoff for as long as this GATT server runs. It used to be only recorded, and since the server was already open no later
+     * `startBle` got past its guard: the phone stayed invisible over Bluetooth until Bluetooth or the app restarted.
+     */
+    private fun startAdvertising(server: BluetoothGattServer) {
+        if (!running || gattServer !== server) return
         val settings = AdvertiseSettings.Builder()
             .setAdvertiseMode(AdvertiseSettings.ADVERTISE_MODE_BALANCED)
             .setTxPowerLevel(AdvertiseSettings.ADVERTISE_TX_POWER_MEDIUM)
             .setConnectable(true)
             .build()
         val data = AdvertiseData.Builder().setIncludeDeviceName(false).addServiceUuid(ParcelUuid(BleWire.SERVICE_UUID)).build()
-        val advertiser = adapter!!.bluetoothLeAdvertiser ?: return record("advertising", "failed", data = mapOf("reason" to "no_advertiser"))
+        val advertiser = context.getSystemService(BluetoothManager::class.java)?.adapter?.bluetoothLeAdvertiser
+            ?: return advertisingFailed(server, mapOf("reason" to "no_advertiser"))
         runCatching { advertiser.startAdvertising(settings, data, advertiseCallback) }
-            .onFailure { record("advertising", "failed", data = mapOf("reason" to it.javaClass.simpleName)) }
+            .onFailure { advertisingFailed(server, mapOf("reason" to it.javaClass.simpleName)) }
     }
 
+    private fun advertisingFailed(server: BluetoothGattServer, facts: Map<String, Any?>) {
+        val delayMs = bleAdvertiseRetryDelayMs(advertiseFailures++)
+        record("advertising", "failed", data = facts + ("retryInMs" to delayMs))
+        later(delayMs) { startAdvertising(server) }
+    }
+
+    private var advertiseFailures = 0
+
     private val advertiseCallback = object : AdvertiseCallback() {
-        override fun onStartSuccess(settingsInEffect: AdvertiseSettings) = post { if (running) record("available") }
-        override fun onStartFailure(errorCode: Int) = post { record("advertising", "failed", data = mapOf("errorCode" to errorCode)) }
+        override fun onStartSuccess(settingsInEffect: AdvertiseSettings) = post { advertiseFailures = 0; if (running) record("available") }
+        override fun onStartFailure(errorCode: Int) = post {
+            // Already advertising with this callback: nothing failed.
+            if (errorCode == ADVERTISE_FAILED_ALREADY_STARTED) return@post
+            gattServer?.let { advertisingFailed(it, mapOf("errorCode" to errorCode)) }
+        }
     }
 
     /** Ends the BLE side: advertising, GATT server, every connection and link (on Bluetooth off or stop). */
@@ -565,12 +598,24 @@ internal class BlePeripheral(
                 server.notifyCharacteristicChanged(connection.device, tx, false)
             }
         }.getOrDefault(false)
-        if (started) connection.notifyStats.started(connection.queue.size(), SystemClock.elapsedRealtime())
+        if (started) {
+            connection.notifyStats.started(connection.queue.size(), SystemClock.elapsedRealtime())
+            synchronized(connection) { connection.busyRetries = 0 }
+        }
         if (!started) {
             connection.notifyStats.busy()
-            // Busy stack: put it back and retry shortly - a stream chunk is never dropped.
-            synchronized(connection) { connection.queue.putBack(next); connection.inFlight = false }
-            later(5) { pump(connection) }
+            // Busy stack: put it back and retry - a stream chunk is never dropped. Audit C-25: one retry at a time per connection,
+            // after 5, 10, 20 … 200 ms (it used to retry every 5 ms, ~200 times a second, until the link closed).
+            val delayMs = synchronized(connection) {
+                connection.queue.putBack(next)
+                connection.inFlight = false
+                if (connection.busyRetryScheduled) null
+                else bleBusyRetryDelayMs(connection.busyRetries++).also { connection.busyRetryScheduled = true }
+            }
+            if (delayMs != null) later(delayMs) {
+                synchronized(connection) { connection.busyRetryScheduled = false }
+                pump(connection)
+            }
         }
     }
 

@@ -85,7 +85,11 @@ class ListenerAdmission(private val limits: TlsAuthLimits, private val clock: Mo
             val now = clock.nowSeconds()
             val times = recent.getOrPut(key) { mutableListOf() }
             times.removeAll { now - it >= limits.windowSeconds }
-            if (pendingTotal >= limits.maxPending) return AdmissionDecision.Refuse(AdmissionRefusal.PENDING_TOTAL)
+            pruneIdle(now)
+            // Review L-1: the last reservedPendingForKnown slots are for sources that authenticated before, so a flood of unknown
+            // sources (8 addresses x 8 pending, held to the 15 s deadline) cannot keep the paired device out.
+            val totalCap = if (isKnown) limits.maxPending else limits.maxPending - limits.reservedPendingForKnown
+            if (pendingTotal >= totalCap) return AdmissionDecision.Refuse(AdmissionRefusal.PENDING_TOTAL)
             if ((pendingBySource[key] ?: 0) >= limits.maxPendingPerSource) return AdmissionDecision.Refuse(AdmissionRefusal.PENDING_PER_SOURCE)
             if (times.size >= (if (isKnown) limits.admissionPerKnownSource else limits.admissionPerUnknownSource)) return AdmissionDecision.Refuse(AdmissionRefusal.RATE)
             times.add(now); pendingBySource[key] = (pendingBySource[key] ?: 0) + 1; pendingTotal += 1
@@ -96,8 +100,19 @@ class ListenerAdmission(private val limits: TlsAuthLimits, private val clock: Mo
     internal fun release(key: SourceKey) {
         synchronized(this) {
             val n = pendingBySource[key] ?: 0
-            if (n > 0) pendingBySource[key] = n - 1
+            if (n > 1) pendingBySource[key] = n - 1 else pendingBySource.remove(key) // review L-2: no empty entries
             if (pendingTotal > 0) pendingTotal -= 1
         }
     }
+
+    /** Review L-2: sources seen once are forgotten when their window passed (a key per new address used to stay for the run). */
+    private fun pruneIdle(now: Double) {
+        if (recent.size <= PRUNE_ABOVE) return
+        recent.entries.removeAll { (key, times) -> (pendingBySource[key] ?: 0) == 0 && times.all { now - it >= limits.windowSeconds } }
+    }
+
+    /** The number of sources remembered now (tests). */
+    internal val rememberedSources: Int get() = synchronized(this) { recent.size }
+
+    private companion object { const val PRUNE_ABOVE = 256 }
 }

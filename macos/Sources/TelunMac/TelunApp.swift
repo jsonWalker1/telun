@@ -141,6 +141,32 @@ private struct TelunPanel: View {
 
     /// Connected devices, and devices that only need attention (never shown as connected).
     private var connectedItems: [DeviceListItem] { state.connectedDevices.map(\.item) }
+    /// PROD-57 / TLN-0037: paired phones that are Disconnected (here or on the phone) or whose Telun is off: listed, never as
+    /// Nearby, with Connect when it is a mode.
+    private var pausedItems: [DeviceListItem] { deviceItems.filter { !$0.isConnected && !$0.needsAttention && ($0.mode == .disconnected || $0.turnedOff) } }
+
+    @ViewBuilder
+    private var pausedDevices: some View {
+        PanelSeparator()
+        ForEach(pausedItems) { item in
+            HStack(spacing: 10) {
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(item.name).fontWeight(.semibold).lineLimit(1)
+                    Text(item.statusText).font(.caption).foregroundStyle(.secondary)
+                    if item.mode == .disconnected {
+                        Text("Still paired. Click Connect to use it again.").font(.caption).foregroundStyle(.secondary)
+                    }
+                }
+                Spacer()
+                if item.mode == .disconnected {
+                    Button("Connect") { actions.connect(item.deviceID) }
+                        .help("Connect to \(item.name)")
+                        .accessibilityLabel("Connect to \(item.name)")
+                }
+            }
+            .panelInset()
+        }
+    }
     private var attentionItems: [DeviceListItem] { state.attentionDevices.map(\.item) }
 
     /// MD-4b: the selected peer, kept apart from the peer legacy features are routed through.
@@ -233,9 +259,11 @@ private struct TelunPanel: View {
                 }
                 .panelInset()
                 if !connectedItems.isEmpty { deviceShell }
+                if !pausedItems.isEmpty { pausedDevices }
                 if !state.recentFiles.isEmpty { recentFilesSection }
-                // Nearby never disappears: always while nothing is connected, else when it lists anyone.
-                if connectedItems.isEmpty || !nearbyPeers.isEmpty { nearbyDevices }
+                // Nearby with "Looking for phones…" only until a phone is paired; after that it shows when it lists
+                // anyone (discovery always runs, it also finds the paired phones). A new phone: Pair New Phone….
+                if state.trustedDeviceIDs.isEmpty || !nearbyPeers.isEmpty { nearbyDevices }
                 // MD-7: handoff cards from every peer, each naming its sender - also after the
                 // sender disconnected (opening a link or a book needs no connection).
                 QuickActionsPanel(actions: features.quickActions)
@@ -455,7 +483,8 @@ private struct TelunPanel: View {
                 // use; MD-3/4b: Ping and Find act on this peer itself. The model decides which show.
                 ForEach(deviceState?.commands ?? [], id: \.self) { command in
                     let look = commandLook(command, deviceName: device.name)
-                    actionButton(look.title, icon: look.icon, label: look.help) { actions.perform(command, on: device.deviceID) }
+                    actionButton(look.title, icon: look.icon, label: look.help,
+                                 active: command == .bluetoothOnly && device.mode == .bluetoothOnly) { actions.perform(command, on: device.deviceID) }
                         .help(look.help)
                 }
             }
@@ -530,9 +559,10 @@ private struct TelunPanel: View {
 
 
     /// A Control-Center-style round action; the same commands, symbols and labels as the notch.
-    private func actionButton(_ title: String, icon: String, label: String, action: @escaping () -> Void) -> some View {
+    private func actionButton(_ title: String, icon: String, label: String, active: Bool = false, action: @escaping () -> Void) -> some View {
         PanelRoundAction(title: title.replacingOccurrences(of: "…", with: ""), symbol: icon, label: label,
-                         active: icon == "stop.circle", action: action)
+                         active: active || icon == "stop.circle", action: action)
+            .accessibilityValue(icon == "dot.radiowaves.left.and.right" ? (active ? "On" : "Off") : "")
     }
 
     /// MD-4c: details of the selected peer's own telemetry.
@@ -640,13 +670,19 @@ private struct TelunPanel: View {
 
         }
         .panelInset()
-        if !device.bluetoothOnly { // no TCP session to disconnect
-            PanelSeparator()
-            Button { actions.disconnect(device.deviceID) } label: { Text("Disconnect") }
-                .buttonStyle(PanelRowButtonStyle())
-                .disabled((state.routedDeviceID == device.deviceID) && state.fileTransferActive)
-                .help("Disconnect \(device.name)")
+        // PROD-57: the connection mode; Disconnect also over Bluetooth (the way back is Connect, never hidden).
+        PanelSeparator()
+        Picker("Connection", selection: Binding(get: { device.mode }, set: { actions.setConnectionMode($0, for: device.deviceID) })) {
+            Text("Automatic").tag(ConnectionMode.automatic)
+            Text("Bluetooth Only").tag(ConnectionMode.bluetoothOnly)
+            Text("Disconnected").tag(ConnectionMode.disconnected)
         }
+        .pickerStyle(.menu)
+        .panelInset()
+        Button { actions.disconnect(device.deviceID) } label: { Text("Disconnect") }
+            .buttonStyle(PanelRowButtonStyle())
+            .disabled((state.routedDeviceID == device.deviceID) && state.fileTransferActive)
+            .help(state.fileTransferActive ? "Wait for the file transfer to finish" : "Disconnect \(device.name)")
     }
 
     private func formattedByteCount(_ bytes: Int64) -> String {
@@ -1492,6 +1528,14 @@ private struct SettingsView: View {
                 Text("720p").tag("720p")
             }
             .disabled(!settings.webcamEnabled)
+        }
+        Section("Quick Actions") {
+            // PROD-57: which buttons the panel and the notch show (the same on every phone's card). Disconnect is not here.
+            ForEach([("clipboard", "Clipboard"), ("sendFiles", "Send Files"), ("ping", "Ping"), ("ring", "Ring"),
+                     ("bluetoothOnly", "Bluetooth Only")], id: \.0) { name, title in
+                Toggle(title, isOn: Binding(get: { !settings.hiddenQuickActions.contains(name) },
+                                            set: { settings.setQuickActionShown(name, $0) }))
+            }
         }
         Section {
             Toggle(isOn: Binding(

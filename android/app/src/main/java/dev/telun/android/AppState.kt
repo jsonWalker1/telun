@@ -19,7 +19,11 @@ import kotlinx.coroutines.flow.merge
 // permissions are the activity's own state, not the core's, and stay there.
 
 /** A command on one device's card. What it does is [AppActions]' job. */
-internal enum class DeviceCommand { CLIPBOARD, SEND_FILE, PING, RING, STOP_RING }
+internal enum class DeviceCommand {
+    CLIPBOARD, SEND_FILE, PING, RING, STOP_RING,
+    /** PROD-57: a toggle tile, Bluetooth only on/off for this Mac (shown only if the user added it in Settings ▸ Quick actions). */
+    BLUETOOTH_ONLY,
+}
 
 /** A telemetry value as the dashboard shows it: not offered, offered but not received yet, or received. */
 internal sealed interface Metric<out T> {
@@ -155,6 +159,11 @@ internal data class CoreSnapshot(
     /** Paired devices this phone sends no phone alerts to (their notifications grant is off). */
     val alertsOff: Set<String> = emptySet(),
     val bluetoothLinked: Set<String> = emptySet(),
+    /** PROD-57: each Mac's connection mode and the Macs whose mode the Mac itself chose. */
+    val connectionModes: Map<String, ConnectionMode> = emptyMap(),
+    val modesByPeer: Set<String> = emptySet(),
+    /** PROD-57: the quick-action tiles the user hid (Settings ▸ Quick actions). */
+    val hiddenQuickActions: Set<DeviceCommand> = setOf(DeviceCommand.BLUETOOTH_ONLY), // as TelunSettings.DEFAULT_HIDDEN_QUICK_ACTIONS
     val blocked: Set<String> = emptySet(),
     val forgottenThere: Set<String> = emptySet(),
     val forgotThisPhone: Set<String> = emptySet(),
@@ -203,6 +212,8 @@ internal object AppStateProjector {
             forgottenThere = core.forgottenThere,
             forgotThisPhone = core.forgotThisPhone,
             identityLostThere = core.identityLostThere,
+            modes = core.connectionModes,
+            modesByPeer = core.modesByPeer,
         ).let { items -> withPhoneAlerts(items, core) }
         val routed = core.directory.firstOrNull { it.isRouted }?.deviceId
         val shown = items.map { it.deviceId }.toSet()
@@ -278,21 +289,22 @@ internal object AppStateProjector {
         }
         val id = item.deviceId
         val ringing = id in core.remoteRinging
-        val commands = buildSet {
+        val commands = if (item.mode == ConnectionMode.DISCONNECTED) emptySet() else buildSet { // PROD-57: nothing over a muted link
             if (id in core.clipboardOffered) add(DeviceCommand.CLIPBOARD)
             if (id in core.filesShown) add(DeviceCommand.SEND_FILE)
             if (id in core.pingTargets || item.bluetoothOnly && id in core.pingShown) add(DeviceCommand.PING)
             if (ringing) add(DeviceCommand.STOP_RING) else if (id in core.findTargets) add(DeviceCommand.RING)
-        }
+            if (item.isConnected) add(DeviceCommand.BLUETOOTH_ONLY)
+        }.filterNot { it in core.hiddenQuickActions && it != DeviceCommand.STOP_RING }.toSet()
         val legacy = item.isConnected && (isRouted || item.bluetoothOnly)
         return DeviceState(
             item = item,
             canRepair = item.deviceId in core.repairable,
             isRouted = isRouted,
-            bluetoothNote = if (item.bluetoothOnly) {
-                bluetoothOnlyNote(item.name, capabilitiesKnown = item.deviceId in core.linkCapabilitiesKnown)
-            } else {
-                null
+            bluetoothNote = when {
+                item.mode == ConnectionMode.BLUETOOTH_ONLY -> BLUETOOTH_ONLY_MODE_NOTE
+                item.bluetoothOnly -> bluetoothOnlyNote(item.name, capabilitiesKnown = item.deviceId in core.linkCapabilitiesKnown)
+                else -> null
             },
             // As before on Android: a received battery level is shown whenever it is there (the
             // coordinator prunes it when its grant goes away).
@@ -325,7 +337,7 @@ internal class AppStateStore(
         pairing.bluetoothLinkedDeviceIds, pairing.trustedDeviceIds, pairing.telemetry,
         pairing.deviceDirectoryRevision, pairing.remoteFeatures, pairing.remoteRinging, pairing.fileTransfers, pairing.recentFiles,
         pairing.phoneRinging, pairing.clipboardStatus, pairing.pingStatus, pairing.wifiRequired, pairing.trustedDevices,
-        pairing.screenCapture.isActive, settings.state, discovery.peers,
+        pairing.screenCapture.isActive, settings.state, discovery.peers, pairing.connectionModesRevision,
     )
 
     fun current(): AppState = AppStateProjector.project(pairing.appStateSnapshot(discovery.peers.value))
@@ -393,6 +405,11 @@ internal interface AppActions {
     /** The share sheet's text to [deviceId] (clipboard). */
     fun sendText(deviceId: String, text: String)
 
+    /** PROD-57: Connect (Automatic on both devices), any mode, and which quick-action tiles the cards show. */
+    fun connect(deviceId: String)
+    fun setConnectionMode(deviceId: String, mode: ConnectionMode)
+    fun setQuickActionShown(command: DeviceCommand, shown: Boolean)
+
     fun closeQr()
 }
 
@@ -405,8 +422,18 @@ internal class PairingActions(private val pairing: PairingCoordinator) : AppActi
             DeviceCommand.PING -> pairing.sendPing(deviceId)
             DeviceCommand.RING -> pairing.startFinding(deviceId)
             DeviceCommand.STOP_RING -> pairing.stopFinding(deviceId)
+            // PROD-57: the toggle tile flips Bluetooth only ↔ Automatic for this Mac.
+            DeviceCommand.BLUETOOTH_ONLY -> pairing.setConnectionMode(
+                deviceId,
+                if (pairing.connectionModes.mode(deviceId) == ConnectionMode.BLUETOOTH_ONLY) ConnectionMode.AUTOMATIC else ConnectionMode.BLUETOOTH_ONLY,
+            )
         }
     }
+
+    /** PROD-57: Connect / Disconnect and the full mode picker of one Mac. */
+    override fun connect(deviceId: String) = pairing.connect(deviceId)
+    override fun setConnectionMode(deviceId: String, mode: ConnectionMode) = pairing.setConnectionMode(deviceId, mode)
+    override fun setQuickActionShown(command: DeviceCommand, shown: Boolean) = pairing.settingsSetQuickActionShown(command.name, shown)
 
     override fun networkReady(deviceId: String?): Boolean = pairing.requireNetwork(deviceId)
 
@@ -481,3 +508,7 @@ internal fun nearbyWithoutGhosts(discovered: List<dev.telun.core.discovery.Disco
     val oneEach = located.groupBy { endpoint(it) }.values.map { group -> group.maxBy { it.seenAtMillis } }
     return discovered.filter { it in oneEach || it in unlocated }
 }
+
+/** PROD-57: the card's note while the user chose Bluetooth only for this Mac. */
+internal const val BLUETOOTH_ONLY_MODE_NOTE = "Bluetooth only. Notifications, calls, clipboard, battery and Ring work; files and media need Wi‑Fi."
+

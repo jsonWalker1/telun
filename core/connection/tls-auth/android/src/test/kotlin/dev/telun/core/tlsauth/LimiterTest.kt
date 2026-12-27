@@ -120,10 +120,27 @@ class LimiterTest {
         repeat(8) { (e.admission.admit(ipv4(9)) as? AdmissionDecision.Admit)?.let { held.add(it.ticket) } }
         assertEquals(AdmissionDecision.Refuse(AdmissionRefusal.PENDING_PER_SOURCE), e.admission.admit(ipv4(9)))
         for (last in 10..16) repeat(8) { (e.admission.admit(ipv4(last)) as? AdmissionDecision.Admit)?.let { held.add(it.ticket) } }
-        assertEquals(64, held.size)
+        assertEquals(56, held.size) // review L-1: unknown sources get maxPending - reservedPendingForKnown
         assertEquals(AdmissionDecision.Refuse(AdmissionRefusal.PENDING_TOTAL), e.admission.admit(ipv4(30)))
         held[0].release()
         if (e.admission.admit(ipv4(30)) !is AdmissionDecision.Admit) fail("a released slot is reusable")
+    }
+
+    /** Review L-1: a flood of unknown sources cannot keep a source that authenticated before out. */
+    @Test fun aKnownSourceIsAdmittedWhileUnknownSourcesHoldTheirShare() {
+        val e = Env(); e.known.markAuthenticated(ipv4(72))
+        for (last in 10..20) repeat(8) { e.admission.admit(ipv4(last)) }
+        assertEquals(AdmissionDecision.Refuse(AdmissionRefusal.PENDING_TOTAL), e.admission.admit(ipv4(30)))
+        assertTrue(e.admission.admit(ipv4(72)) is AdmissionDecision.Admit)
+    }
+
+    /** Review L-2: sources seen once are forgotten after their window; the map does not grow with every new address. */
+    @Test fun sourcesSeenOnceAreForgottenAfterTheirWindow() {
+        val e = Env()
+        for (i in 0 until 600) (e.admission.admit(RemoteAddress.of(byteArrayOf(10, 0, (i / 256).toByte(), (i % 256).toByte()))) as? AdmissionDecision.Admit)?.ticket?.release()
+        e.clock.advance(10.1)
+        (e.admission.admit(ipv4(1)) as AdmissionDecision.Admit).ticket.release()
+        assertTrue(e.admission.rememberedSources <= 2)
     }
 
     @Test fun knownSourceAdmissionLimitIsFiniteNotAnExemption() {

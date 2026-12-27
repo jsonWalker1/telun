@@ -1076,12 +1076,41 @@ class PairingCoordinator(
                     diagnostics.record("power", "device_idle", if (powerManager?.isDeviceIdleMode == true) "on" else "off")
                 PowerManager.ACTION_POWER_SAVE_MODE_CHANGED ->
                     diagnostics.record("power", "power_save", if (powerManager?.isPowerSaveMode == true) "on" else "off")
-                // HOTSPOT: the hotspot's address may come a moment after the state change, so look again shortly after.
-                TETHER_STATE_CHANGED -> scope.launch {
-                    announceHotspotToLinks()
-                    delay(3_000)
-                    announceHotspotToLinks()
-                }
+            }
+        }
+    }
+
+    /**
+     * HOTSPOT: the tethering module (not the system uid) sends TETHER_STATE_CHANGED, so a RECEIVER_NOT_EXPORTED receiver never
+     * got it (audit C-17, hardware 2026-12-26: a hotspot turned on during a live link was never announced; the Mac on it dialled
+     * an old hostname for good). Exported is safe even if an app spoofed it (review I-1): no extras are read, it only re-reads this phone's own interfaces. The address may
+     * come a moment after the state change, so it looks again shortly after; `watchHotspot` is the safety net.
+     */
+    private val tetherReceiver = object : android.content.BroadcastReceiver() {
+        override fun onReceive(context: Context, intent: android.content.Intent) {
+            if (intent.action != TETHER_STATE_CHANGED) return
+            scope.launch {
+                announceHotspotToLinks()
+                delay(3_000)
+                announceHotspotToLinks()
+            }
+        }
+    }
+    private var tetherReceiverRegistered = false
+
+    /**
+     * HOTSPOT safety net (audit C-17): while a linked Mac has no TCP session, the hotspot is looked at every
+     * [HOTSPOT_RECHECK_MILLIS] and a change is announced (announceHotspot sends only a change). Nothing runs while every linked
+     * Mac has its session.
+     */
+    private var hotspotWatch: Job? = null
+
+    private fun watchHotspot() {
+        if (hotspotWatch?.isActive == true) return
+        hotspotWatch = scope.launch {
+            while (true) {
+                delay(HOTSPOT_RECHECK_MILLIS)
+                if (running && lastLinkDevices.any { peers.connectedSession(it) == null }) announceHotspotToLinks()
             }
         }
     }
@@ -1097,7 +1126,7 @@ class PairingCoordinator(
         val networkInterfaces = connectivityManager?.allNetworks.orEmpty()
             .filterNot { network ->
                 Build.VERSION.SDK_INT >= 35 &&
-                    connectivityManager?.getNetworkCapabilities(network)?.hasCapability(NET_CAPABILITY_LOCAL_NETWORK) == true
+                    connectivityManager?.getNetworkCapabilities(network)?.hasCapability(android.net.NetworkCapabilities.NET_CAPABILITY_LOCAL_NETWORK) == true
             }
             .mapNotNull { connectivityManager?.getLinkProperties(it)?.interfaceName }.toSet()
         val interfaces = java.net.NetworkInterface.getNetworkInterfaces().toList()
@@ -1129,7 +1158,6 @@ class PairingCoordinator(
             addAction(android.content.Intent.ACTION_SCREEN_OFF)
             addAction(PowerManager.ACTION_DEVICE_IDLE_MODE_CHANGED)
             addAction(PowerManager.ACTION_POWER_SAVE_MODE_CHANGED)
-            addAction(TETHER_STATE_CHANGED)
         }
         runCatching {
             if (Build.VERSION.SDK_INT >= 33) {
@@ -1139,6 +1167,15 @@ class PairingCoordinator(
                 appContext.registerReceiver(powerReceiver, filter)
             }
         }.onSuccess { powerReceiverRegistered = true }
+        if (!tetherReceiverRegistered) runCatching {
+            val tether = android.content.IntentFilter(TETHER_STATE_CHANGED)
+            if (Build.VERSION.SDK_INT >= 33) {
+                appContext.registerReceiver(tetherReceiver, tether, Context.RECEIVER_EXPORTED)
+            } else {
+                @Suppress("UnspecifiedRegisterReceiverFlag")
+                appContext.registerReceiver(tetherReceiver, tether)
+            }
+        }.onSuccess { tetherReceiverRegistered = true }
     }
 
     private fun defaultNetworkType(network: Network): String = runCatching {
@@ -1173,6 +1210,7 @@ class PairingCoordinator(
         // PERSISTENT DIAGNOSTICS V1: observation only (address families of the default network).
         override fun onLinkPropertiesChanged(network: Network, linkProperties: android.net.LinkProperties) {
             val addresses = linkProperties.linkAddresses.mapNotNull { it.address }
+            defaultNetworkAddresses[network] = addresses.toSet() // C-08: which sessions a loss of this network ends
             val signature = "ipv4=${addresses.count { it is java.net.Inet4Address }}_ipv6=${addresses.count { it is java.net.Inet6Address }}"
             if (signature == lastLinkSignature) return
             lastLinkSignature = signature
@@ -1182,6 +1220,7 @@ class PairingCoordinator(
         override fun onLost(network: Network) {
             val now = SystemClock.elapsedRealtime()
             lastLinkSignature = null
+            val lostAddresses = defaultNetworkAddresses.remove(network) // also when debounced (no stale entry)
             if (!shouldActOnNetworkLoss(lastNetworkLossHandledElapsedMs, now)) {
                 diagnostics.record("net", "default_lost", "debounced")
                 return
@@ -1191,14 +1230,21 @@ class PairingCoordinator(
                 diagnostics.record("net", "default_lost", "no_session")
                 return
             }
-            android.util.Log.w("Telun", "CONNECTION network lost (ConnectivityManager.onLost) - closing sessions early")
-            diagnostics.record("net", "default_lost", "closing_sessions")
-            peers.identifiedSessions().forEach {
+            val sessions = peers.identifiedSessions()
+            val closing = sessions.filter { sessionRanOnLostNetwork(it.localAddress, lostAddresses) }
+            android.util.Log.w("Telun", "CONNECTION network lost (ConnectivityManager.onLost) - closing ${closing.size} of ${sessions.size} sessions")
+            // C-08: how many sessions the loss ended and how many ran over another network (the hotspot) and stay.
+            diagnostics.record("net", "default_lost", if (closing.isEmpty()) "sessions_kept" else "closing_sessions",
+                data = mapOf("closed" to closing.size, "kept" to sessions.size - closing.size))
+            closing.forEach {
                 if (it.closeReason == null) it.closeReason = LinkReason.NETWORK_LOST
                 it.close()
             }
         }
     }
+
+    /** C-08: the addresses of each default network seen, so its loss ends only the sessions that ran over it. */
+    private val defaultNetworkAddresses = java.util.concurrent.ConcurrentHashMap<Network, Set<java.net.InetAddress>>()
 
     @Suppress("DEPRECATION")
     private fun acquireConnectionLocksIfNeeded() {
@@ -1209,7 +1255,7 @@ class PairingCoordinator(
                     acquire()
                 }
             }.onSuccess { connectionWakeLock = it }
-                .onFailure { android.util.Log.w("Telun", "CONNECTION wake lock acquire failed: ${it.message}") }
+                .onFailure { android.util.Log.w("Telun", "CONNECTION wake lock acquire failed: ${it.javaClass.simpleName}") }
         }
         if (connectionWifiLock == null) {
             runCatching {
@@ -1218,7 +1264,7 @@ class PairingCoordinator(
                     acquire()
                 }
             }.onSuccess { connectionWifiLock = it }
-                .onFailure { android.util.Log.w("Telun", "CONNECTION wifi lock acquire failed: ${it.message}") }
+                .onFailure { android.util.Log.w("Telun", "CONNECTION wifi lock acquire failed: ${it.javaClass.simpleName}") }
         }
     }
 
@@ -1366,6 +1412,11 @@ class PairingCoordinator(
                 // The transport gate first: only a kind of the Mac-to-phone BLE table is ever dispatched.
                 if (!PeerDelivery.acceptsOverLink(kind)) {
                     diagnostics.record("transport", "ble_message_ignored", outcome = "kind_not_allowed", peer = deviceId)
+                } else if (!ConnectionModeSync.linkAllows(kind, connectionModes.mode(deviceId))) {
+                    // PROD-57: a Disconnected Mac's link is muted: only the control kinds pass.
+                    diagnostics.record("transport", "ble_message_ignored", outcome = "disconnected", peer = deviceId)
+                } else if (kind == "link.mode") {
+                    ConnectionModeState.parse(plaintext)?.let { receiveConnectionMode(deviceId, it) }
                 } else if (kind == "features.link") {
                     // Bound to the link that delivered it (security review 2026-11-29 F1/F2).
                     scope.launch(bleControlMessages) { receiveLinkFeatureState(deviceId, plaintext, linkSession) }
@@ -1383,6 +1434,7 @@ class PairingCoordinator(
                 }
             },
         ).also { blePeripheral = it }
+        peripheral.setMuted(connectionModes.all().filterValues { it.mode.linkMuted }.keys) // PROD-57 (blePeripheral is set just above)
         peripheral.start()
     }
 
@@ -1401,11 +1453,12 @@ class PairingCoordinator(
         if (!networkCallbackRegistered) {
             runCatching { connectivityManager?.registerDefaultNetworkCallback(networkCallback) }
                 .onSuccess { networkCallbackRegistered = true }
-                .onFailure { android.util.Log.w("Telun", "CONNECTION could not register network callback: ${it.message}") }
+                .onFailure { android.util.Log.w("Telun", "CONNECTION could not register network callback: ${it.javaClass.simpleName}") }
         }
         running = true
         applyBleTransport(settings.state.value.bleTransportEnabled)
         startTlsControl()
+        watchHotspot()
         connectTrustedPeersIfNeeded(RetryTrigger.APP_START)
     }
 
@@ -1480,6 +1533,8 @@ class PairingCoordinator(
             startQrScan()
             return
         }
+        // PROD-57: the user's Connect is Automatic on both devices (it ends Disconnected / Bluetooth only).
+        if (connectionModes.mode(deviceId) != ConnectionMode.AUTOMATIC) return setConnectionMode(deviceId, ConnectionMode.AUTOMATIC)
         if (peers.isBusy(deviceId)) {
             refreshState()
             return
@@ -1493,7 +1548,7 @@ class PairingCoordinator(
     @Volatile private var tlsControl: TlsControlTransport? = null
 
     private fun startTlsControl() {
-        if (tlsControl != null) return
+        tlsControl?.let { it.start(); return } // after a pause (C-24): the same transport listens again
         val control = TlsControlTransport(localDeviceId, trustStore, revocations, tlsIdentity, { identity }, trust)
         control.record = { event, outcome, peer, data -> diagnostics.record("tls", event, outcome, peer = peer, data = data) }
         control.onAdopted = { adopted -> adoptTlsSession(adopted) }
@@ -1521,6 +1576,7 @@ class PairingCoordinator(
     private fun adoptTlsSession(adopted: TlsControlTransport.Adopted) {
         val tls = adopted.session
         val id = tls.peerDeviceId
+        if (!running) return tls.close() // C-24: a handshake that finished after Turn off is not a session
         val device = registry.device(id) ?: return tls.close()
         val current = Session(adopted.socket, SessionWriter(scope), tls)
         current.id = tls.connectionId.joinToString("") { "%02x".format(it) }
@@ -1534,6 +1590,7 @@ class PairingCoordinator(
         sendFeatureState(current)
         refreshState()
         scope.launch(Dispatchers.IO) { readLoop(current, null) }
+        watchHeartbeat(current)
     }
 
     /** Runs [change] on [forgottenThere] and publishes both sets; true when [change] said the shown state changed. */
@@ -1581,20 +1638,118 @@ class PairingCoordinator(
         if (current.closeReason == null) current.closeReason = LinkReason.PEER_CLOSED
         // A replaced, aborted or closed-on-purpose session is no outage; anything else reconnects as the read loop did for a clean end.
         if (!tlsEndReconnects(reason)) return endSession(current, Reconnect.NONE)
-        if (peers.phase(current) == PeerSessionPhase.CONNECTED) {
-            diagnostics.record("transport", "disconnected", "reconnecting")
-            peers.deviceId(current)?.let(reconnectAttempts::remove)
-        }
-        endSession(current, Reconnect.IMMEDIATE)
+        if (peers.phase(current) != PeerSessionPhase.CONNECTED) return endSession(current, Reconnect.IMMEDIATE)
+        diagnostics.record("transport", "disconnected", "reconnecting")
+        endSession(current, reconnectAfterLoss(current))
+    }
+
+    /**
+     * How a connected session that went away is reconnected. Audit C-16: a session that lived at least [SHORT_SESSION_MILLIS] is
+     * redialled at once with a fresh backoff; a shorter one keeps its backoff, so a Mac that closes every session right after it
+     * starts (a flood, a broken message) cannot drive a tight reconnect loop.
+     */
+    private fun reconnectAfterLoss(current: Session): Reconnect {
+        if (!redialAtOnceAfterLoss(SystemClock.elapsedRealtime() - current.createdAtMillis)) return Reconnect.BACKOFF
+        peers.deviceId(current)?.let(reconnectAttempts::remove)
+        return Reconnect.IMMEDIATE
     }
 
     // endregion
+
+    /**
+     * PROD-57 (C-27): each Mac's connection mode, chosen on either device and kept on both across restarts. Only Automatic dials
+     * or keeps Wi-Fi; Disconnected also mutes the Bluetooth link to the control kinds (link.mode, net.hotspot).
+     */
+    internal val connectionModes = ConnectionModeStore(appContext.getSharedPreferences("telun_connection_modes", Context.MODE_PRIVATE))
+    private val mutableConnectionModesRevision = MutableStateFlow(0)
+    val connectionModesRevision: StateFlow<Int> = mutableConnectionModesRevision
+    /** The Macs whose current mode the Mac chose ("Disconnected on <Mac>"); in memory, the UI only. */
+    private val modesSetByPeer = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
+    internal fun modesByPeer(): Set<String> = HashSet(modesSetByPeer)
+    internal fun settingsState(): TelunSettingsState = settings.state.value
+    internal fun settingsSetQuickActionShown(name: String, shown: Boolean) = settings.setQuickActionShown(name, shown)
+
+    /** The user chose [mode] for [deviceId] (detail, settings, card, a tile): kept, told to the Mac, applied. */
+    internal fun setConnectionMode(deviceId: String, mode: ConnectionMode) {
+        if (deviceId !in registry.trustedDeviceIds()) return
+        val state = connectionModes.setByUser(deviceId, mode, System.currentTimeMillis()) // review F1/F3
+        modesSetByPeer.remove(deviceId)
+        diagnostics.record("reconnect", "mode_set", mode.wire, peer = deviceId)
+        // Off the main thread (a session write there is NetworkOnMainThreadException), in order: sent, then applied.
+        scope.launch(Dispatchers.IO) {
+            sendConnectionMode(deviceId, state)
+            applyConnectionMode(deviceId, RetryTrigger.USER)
+        }
+    }
+
+    /** `link.mode` over the session if there is one, else over the Bluetooth link (a muted link still carries it). Not on main. */
+    private fun sendConnectionMode(deviceId: String, state: ConnectionModeState, status: String? = null) {
+        val current = peers.connectedSession(deviceId)
+        if (current != null) {
+            runCatching { current.send(Message(kind = "link.mode", sessionId = current.id, status = status ?: state.mode.wire, sequence = state.changedAt)) }
+        } else {
+            synchronized(bleLock) { blePeripheral }?.sendMessage(deviceId, "link.mode", state.payload())
+        }
+    }
+
+    /** A Mac's `link.mode` (session or link): the later change wins on both devices. */
+    private fun receiveConnectionMode(deviceId: String, received: ConnectionModeState) {
+        if (deviceId !in registry.trustedDeviceIds()) return
+        val remote = ConnectionModeSync.bounded(received, System.currentTimeMillis()) // review L-1
+        val (outcome, local) = connectionModes.resolveRemote(deviceId, remote) // review F3: one step
+        when (outcome) {
+            ConnectionModeSync.Outcome.ADOPT -> {
+                modesSetByPeer.add(deviceId)
+                diagnostics.record("reconnect", "mode_adopted", remote.mode.wire, peer = deviceId)
+                scope.launch(Dispatchers.IO) { applyConnectionMode(deviceId, RetryTrigger.PRESENCE) }
+            }
+            ConnectionModeSync.Outcome.REPLY -> scope.launch(Dispatchers.IO) { sendConnectionMode(deviceId, local) }
+            ConnectionModeSync.Outcome.KEEP -> Unit
+        }
+    }
+
+    /**
+     * What a mode means now (not on main): no Wi-Fi outside Automatic (its session ends after a moment for the mode to leave,
+     * nothing dials), Automatic dials at once (the phone may be the side that dials: the Mac may not see it), and a Disconnected
+     * link stays open but muted. The phone's hotspot is told again, so a Connect over the link alone finds it.
+     */
+    private fun applyConnectionMode(deviceId: String, trigger: RetryTrigger) {
+        mutableConnectionModesRevision.value++
+        refreshLinkMute()
+        val mode = connectionModes.mode(deviceId)
+        if (mode.usesWiFi) {
+            announceHotspot(deviceId, force = true)
+            if (peers.connectedSession(deviceId) == null && !peers.isBusy(deviceId)) {
+                reconnectAttempts.remove(deviceId)
+                reconnectJobs.remove(deviceId)?.cancel()
+                // Review F4: the normal planner (every endpoint, under coreLock), with where the change came from.
+                connectTrustedPeersIfNeeded(trigger)
+            }
+        } else {
+            reconnectJobs.remove(deviceId)?.cancel()
+            peers.connectedSession(deviceId)?.let { current ->
+                Thread.sleep(1_500)
+                if (peers.contains(current) && !connectionModes.mode(deviceId).usesWiFi) endSession(current, Reconnect.NONE)
+            }
+        }
+        refreshState()
+    }
+
+    /** PROD-57: the Bluetooth link mutes exactly the Disconnected Macs (after a mode change, a forget, at start). */
+    private fun refreshLinkMute() {
+        synchronized(bleLock) { blePeripheral }?.setMuted(connectionModes.all().filterValues { it.mode.linkMuted }.keys)
+    }
 
     private fun dial(host: String, port: Int, peerName: String, expectedDeviceId: String?, trigger: RetryTrigger) {
         // Without its own key this phone cannot connect to anyone (the recovery card explains).
         if (identity == null) return
         // QR §8.2 item 2: only pinned Macs are dialled (reconnect).
         if (expectedDeviceId == null || registry.identityKey(expectedDeviceId) == null) return
+        // PROD-57: only Automatic dials (Bluetooth only / Disconnected never do, the user's Connect sets Automatic first).
+        if (!connectionModes.mode(expectedDeviceId).usesWiFi) {
+            diagnostics.record("connect", "skipped", connectionModes.mode(expectedDeviceId).wire, peer = expectedDeviceId)
+            return
+        }
         // TLS-30: it said it forgot this phone; it connects again itself after a new pairing.
         if (!synchronized(forgottenThere) { forgottenThere.mayDial(expectedDeviceId) }) {
             diagnostics.record("connect", "skipped", "forgotten_there", peer = expectedDeviceId)
@@ -1619,9 +1774,26 @@ class PairingCoordinator(
         val id = activePeerId
         val current = activeSession
         if (id == null || current == null) return refreshState()
-        reconnectJobs.remove(id)?.cancel()
-        reconnectAttempts.remove(id)
-        endSession(current, Reconnect.NONE)
+        setConnectionMode(id, ConnectionMode.DISCONNECTED) // PROD-57 (C-27)
+    }
+
+    /**
+     * TLN-0037: each connected Mac is told that Telun is turning off (`link.mode`, status "off": it shows "Telun is off on <phone>"
+     * instead of Offline, and does not pause), best effort and off the main thread, waiting at most 500 ms before the sessions end.
+     */
+    private fun announceOff() {
+        val sessions = peers.identifiedSessions().filter { peers.phase(it) == PeerSessionPhase.CONNECTED }
+        val withSession = sessions.mapNotNull { peers.connectedDeviceId(it) }.toSet()
+        // Review D5: a Mac reached only over its link (Bluetooth only, Disconnected) is told over the link.
+        val linkOnly = synchronized(bleLock) { blePeripheral }?.status()?.links?.keys.orEmpty() - withSession
+        if (sessions.isEmpty() && linkOnly.isEmpty()) return
+        val sender = Thread({
+            sessions.forEach { runCatching { it.send(Message(kind = "link.mode", sessionId = it.id, status = "off")) } }
+            linkOnly.forEach { id -> runCatching { synchronized(bleLock) { blePeripheral }?.sendMessage(id, "link.mode", ConnectionModeState.turnedOffPayload()) } }
+        }, "telun-off")
+        sender.isDaemon = true
+        sender.start()
+        runCatching { sender.join(500) }
     }
 
     /**
@@ -1629,12 +1801,12 @@ class PairingCoordinator(
      * routed device are untouched (unless this is the routed device). No reconnect is scheduled.
      */
     fun disconnect(deviceId: String) {
-        val current = peers.session(deviceId) ?: return
         failureMessage = null
-        reconnectJobs.remove(deviceId)?.cancel()
-        reconnectAttempts.remove(deviceId)
-        endSession(current, Reconnect.NONE)
+        setConnectionMode(deviceId, ConnectionMode.DISCONNECTED) // PROD-57 (C-27): kept on both devices until Connect on either
     }
+
+    /** PROD-57: Connect, the counterpart of Disconnect (Automatic on both devices). */
+    fun connect(deviceId: String) = setConnectionMode(deviceId, ConnectionMode.AUTOMATIC)
 
     /**
      * Reset identity, offered only while this phone's own key is lost ([identityLost]). Creates a new key
@@ -1844,6 +2016,10 @@ class PairingCoordinator(
         settings.removeDevice(deviceId)
         reconnectJobs.remove(deviceId)?.cancel()
         reconnectAttempts.remove(deviceId)
+        connectionModes.forget(deviceId) // PROD-57
+        modesSetByPeer.remove(deviceId)
+        refreshLinkMute() // review F2: a re-paired Mac's link is not left muted
+        mutableConnectionModesRevision.value++
         // Files shared to it while it was away are never sent to whatever pairs with that id later.
         outbox.clear(deviceId)
         mutableQueuedFiles.value = outbox.counts()
@@ -2900,6 +3076,10 @@ class PairingCoordinator(
         mutableBluetoothLinkedDeviceIds.value = now
         (previous - now).forEach { sessionSuspect.remove(it); hotspotAnnounced.remove(it) } // the link that showed the session dead is gone
         (now - previous).forEach { announceHotspot(it, force = true) } // HOTSPOT: a new link learns where the hotspot is
+        // Review D3: a change made while the Mac was away reaches it over the link too (on a session it goes at auth).
+        (now - previous).filter { peers.connectedSession(it) == null }.forEach { id ->
+            scope.launch(Dispatchers.IO) { sendConnectionMode(id, connectionModes.state(id)) }
+        }
         (previous - now).filter { peers.connectedSession(it) == null }.forEach(::deviceUnreachable)
         (now - previous).filter { peers.connectedSession(it) == null }.forEach {
             sendLinkFeatureState(it) // PROD-36: what this phone takes, before anything else over the link
@@ -3328,10 +3508,15 @@ class PairingCoordinator(
     }
 
     fun pause() {
+        announceOff()
         recordPresence(presenceDebouncer.flushAll(SystemClock.elapsedRealtime()))
         diagnostics.flushSuppressedAttempts()
         diagnostics.record("app", "paused")
         running = false
+        hotspotWatch?.cancel() // review: the recheck ends with the coordinator
+        // Audit C-24: Turn off closes the TLS listener and ends handshakes in progress (start() opens it again); it used to keep
+        // accepting, and a finished dial could still become a session after the pause.
+        tlsControl?.stop()
         synchronized(bleLock) { blePeripheral?.stop() }
         reconnectJobs.values.forEach(Job::cancel)
         reconnectJobs.clear()
@@ -3357,7 +3542,37 @@ class PairingCoordinator(
         refreshState()
     }
 
-    /** The session's read loop, heartbeat and teardown (its input is fed by the TLS registry). */
+    /**
+     * Per-session heartbeat expiry (audit C-02): on its own coroutine, so a read loop stuck in a write cannot keep a dead session
+     * connected. A timeout ends only this device's session, the way the read loop ends a connected one that went away.
+     */
+    private fun watchHeartbeat(current: Session) = scope.launch(Dispatchers.Default) {
+        watchSessionLiveness(
+            HEARTBEAT_INTERVAL_MILLIS,
+            alive = { peers.contains(current) },
+            expired = {
+                peers.phase(current) == PeerSessionPhase.CONNECTED &&
+                    heartbeatExpired(current.heartbeatSupported, current.lastReceivedAtMillis, SystemClock.elapsedRealtime())
+            },
+        ) {
+            val sinceLastReceivedMs = SystemClock.elapsedRealtime() - current.lastReceivedAtMillis
+            android.util.Log.w("Telun", "CONNECTION lost: heartbeat timed out (sinceLastReceivedMs=$sinceLastReceivedMs)")
+            diagnostics.record(
+                "heartbeat", "timeout", peer = peers.deviceId(current), attempt = current.shadowAttempt,
+                session = sessionPseudonym(current.id),
+                data = mapOf(
+                    "sinceLastReceivedMs" to sinceLastReceivedMs, "heartbeatSupported" to current.heartbeatSupported,
+                    "sinceLastSentMs" to SystemClock.elapsedRealtime() - current.lastSentAtMillis,
+                    "processUptimeMs" to SystemClock.elapsedRealtime() - android.os.Process.getStartElapsedRealtime(),
+                ) + AppStateSnapshot.facts(appContext) + networkProbe.wifiContext(),
+            )
+            if (current.closeReason == null) current.closeReason = LinkReason.HEARTBEAT // a cause already known stays (QA R3)
+            diagnostics.record("transport", "disconnected", "reconnecting")
+            endSession(current, reconnectAfterLoss(current))
+        }
+    }
+
+    /** The session's read loop, pings and teardown (its input is fed by the TLS registry; the expiry is watchHeartbeat's). */
     private fun readLoop(current: Session, deadlineWatchdog: Job?) {
         val result = runCatching {
             while (true) {
@@ -3380,34 +3595,10 @@ class PairingCoordinator(
                     }
                 } catch (_: SocketTimeoutException) {
                     if (!peers.contains(current)) break
-                    val sinceLastReceivedMs = SystemClock.elapsedRealtime() - current.lastReceivedAtMillis
                     // Handshake and verification deadlines run on watchHandshakeDeadlines, not here:
                     // this branch only runs after 10 s of silence, which a peer can always prevent.
-                    val phase = peers.phase(current)
-                    // Per-session heartbeat: a timeout ends only this device's session.
-                    if (phase == PeerSessionPhase.CONNECTED) {
-                        if (heartbeatExpired(
-                                supported = current.heartbeatSupported,
-                                lastReceivedAtMillis = current.lastReceivedAtMillis,
-                                nowMillis = SystemClock.elapsedRealtime(),
-                            )
-                        ) {
-                            android.util.Log.w(
-                                "${ProductName.DISPLAY}",
-                                "CONNECTION lost: heartbeat timed out (sinceLastReceivedMs=$sinceLastReceivedMs)",
-                            )
-                            diagnostics.record(
-                                "heartbeat", "timeout", peer = peers.deviceId(current), attempt = current.shadowAttempt,
-                                session = sessionPseudonym(current.id),
-                                data = mapOf(
-                                    "sinceLastReceivedMs" to sinceLastReceivedMs, "heartbeatSupported" to current.heartbeatSupported,
-                                    "sinceLastSentMs" to SystemClock.elapsedRealtime() - current.lastSentAtMillis,
-                                    "processUptimeMs" to SystemClock.elapsedRealtime() - android.os.Process.getStartElapsedRealtime(),
-                                ) + AppStateSnapshot.facts(appContext) + networkProbe.wifiContext(),
-                            )
-                            current.closeReason = LinkReason.HEARTBEAT
-                            break
-                        }
+                    // The expiry itself is decided by watchHeartbeat (audit C-02), never here: this loop can block in a write.
+                    if (peers.phase(current) == PeerSessionPhase.CONNECTED) {
                         if (!current.send(Message(
                                 kind = "heartbeat.ping",
                                 sessionId = current.id,
@@ -3425,7 +3616,7 @@ class PairingCoordinator(
         }
         deadlineWatchdog?.cancel()
         result.exceptionOrNull()?.let {
-            android.util.Log.w("Telun", "CONNECTION read loop ended with exception: ${it.javaClass.simpleName}: ${it.message}")
+            android.util.Log.w("Telun", "CONNECTION read loop ended with exception: ${it.javaClass.simpleName}") // C-26: a message may name the address
         }
         if (!peers.contains(current)) return // already ended (duplicate, displaced, forgotten, paused)
         if (current.closeReason == null) current.closeReason = classifyReadLoopEnd(result.exceptionOrNull())
@@ -3440,8 +3631,7 @@ class PairingCoordinator(
             }
             current.deviceIdForLog().let { android.util.Log.i("Telun", "CONNECTION lost: clean disconnect after being connected peer=$it") }
             diagnostics.record("transport", "disconnected", "reconnecting")
-            peers.deviceId(current)?.let(reconnectAttempts::remove)
-            endSession(current, Reconnect.IMMEDIATE)
+            endSession(current, reconnectAfterLoss(current))
         } else if (current.closedWithExplanation) {
             // Closed on purpose; the device list or a card already says why (not a dialog per attempt).
             endSession(current, Reconnect.NONE)
@@ -3559,6 +3749,8 @@ class PairingCoordinator(
             android.util.Log.i("Telun", "CONNECT simultaneous dial with peer=${remoteId.take(8)}: keeping the lower-id initiated connection")
             diagnostics.record("session", "displaced", "simultaneous_dial", peer = remoteId, attempt = it.shadowAttempt)
             it.close()
+            // Audit C-22: identify already took it out of the table, so no later end finds it: its per-device state ends here.
+            peerLifecycle.sessionEnded(remoteId, it)
             retryShadow.attemptSuperseded(remoteId, it.shadowAttempt)
         }
         return true
@@ -3635,20 +3827,76 @@ class PairingCoordinator(
         }
         synchronized(coreLock) {
             recordReconnectDecisions(trigger, listening = true)
+            // C-06: a peer at a new address is not held by a retry aimed at its old one; the planner below dials it now. Review S-1:
+            // keyed by host, at most once per NEW_ENDPOINT_BYPASS_WINDOW_MILLIS per peer and counted as an attempt.
+            val endpointsNow = registry.presence().mapValues { (_, p) -> p.endpoints.map { it.host }.toSet() }
+            val now = SystemClock.elapsedRealtime()
+            newlyDiscoveredEndpoints(discoveredEndpoints, endpointsNow).keys.forEach { id ->
+                if (peers.connectedSession(id) != null || !newEndpointBypassAllowed(newEndpointBypassAt[id], now)) return@forEach
+                reconnectJobs.remove(id)?.let { job ->
+                    job.cancel()
+                    newEndpointBypassAt[id] = now
+                    reconnectAttempts[id] = ((reconnectAttempts[id] ?: 0) + 1).coerceAtMost(30)
+                    diagnostics.record("reconnect", "retry_now", "new_endpoint", peer = id)
+                }
+            }
+            discoveredEndpoints = endpointsNow
             ReconnectPlanner.discoveryDialTargets(
                 localDeviceId,
                 registry.trustedDeviceIds(),
                 registry.presence(),
                 endpointIndex = { id -> reconnectAttempts[id] ?: 0 },
             ) { id ->
-                peers.isBusy(id) || reconnectJobs.containsKey(id)
+                peers.isBusy(id) || reconnectJobs.containsKey(id) || !connectionModes.mode(id).usesWiFi // PROD-57
             }.forEach { (id, endpoint) ->
                 val name = registry.presence()[id]?.name ?: "${ProductName.DISPLAY} device"
                 android.util.Log.i("Telun", "RECONNECT auto-pair match peer=${id.take(8)}")
                 dial(endpoint.host, endpoint.port, name, id, trigger)
             }
+            armPeerDialsFallback()
         }
     }
+
+    /** The trusted, discovered peers this phone waits for because their id is lower (they dial), and nothing else holds them. */
+    private fun peerSkipReason(id: String): String? = reconnectSkipReason(
+        localDeviceId, id, trusted = id in registry.trustedDeviceIds(), state = peers.state(id), sessionBusy = peers.isBusy(id),
+        dialInFlight = false, backoffPending = reconnectJobs.containsKey(id), presence = registry.presence()[id],
+    )
+
+    /**
+     * PEER_DIALS FALLBACK (audit C-05, as the Mac's): a Mac this phone sees but that does not connect within the grace gets one dial
+     * from the phone. Hardware 2026-12-26: the phone saw the Mac after an outage and waited, because only the lower id dials.
+     */
+    private fun armPeerDialsFallback() {
+        val waitFor = registry.trustedDeviceIds().filter { peerSkipReason(it) == "peer_dials" && connectionModes.mode(it).usesWiFi }.toSet()
+        peerDialsFallback.arm(waitFor) { peer -> firePeerDialsFallback(peer) }.forEach { peer ->
+            diagnostics.record("reconnect", "fallback_armed", "peer_dials", peer = peer, data = mapOf("graceMs" to PEER_DIALS_FALLBACK_GRACE_MILLIS))
+        }
+    }
+
+    private fun firePeerDialsFallback(peer: String) = synchronized(coreLock) {
+        val reason = when {
+            !running || identity == null -> "not_listening"
+            !connectionModes.mode(peer).usesWiFi -> connectionModes.mode(peer).wire // PROD-57
+            else -> peerSkipReason(peer)
+        }
+        val presence = registry.presence()[peer]
+        if (reason != "peer_dials" || presence == null || presence.endpoints.isEmpty()) {
+            // Connected, handshaking, already retrying, no longer discovered or trusted: nothing to do.
+            diagnostics.record("reconnect", "fallback_skipped", reason ?: "dialled_normally", peer = peer)
+            return@synchronized
+        }
+        val endpoint = presence.endpoints[(reconnectAttempts[peer] ?: 0).mod(presence.endpoints.size)]
+        android.util.Log.i("Telun", "RECONNECT peer_dials fallback: peer=${peer.take(8)} did not connect within ${PEER_DIALS_FALLBACK_GRACE_MILLIS / 1000}s")
+        diagnostics.record("reconnect", "fallback_dial", "peer_dials_grace_expired", peer = peer, data = mapOf("endpointKind" to classifyEndpoint(endpoint.host)))
+        dial(endpoint.host, endpoint.port, presence.name, peer, RetryTrigger.PRESENCE)
+    }
+
+    /** C-06: the endpoint hosts of the last discovery pass, per device, and when a new one last replaced a retry; under coreLock. */
+    private var discoveredEndpoints: Map<String, Set<String>> = emptyMap()
+    private val newEndpointBypassAt = HashMap<String, Long>()
+
+    private val peerDialsFallback = PeerDialsFallback { delayMillis, work -> scope.launch { delay(delayMillis); work() } }
 
     /**
      * RECONNECT DIAGNOSTICS: why each trusted peer is (not) dialled by this pass, recorded only when
@@ -3675,6 +3923,8 @@ class PairingCoordinator(
         "heartbeat.ping", "heartbeat.pong", "features.update",
         // TLS-30: the Mac forgot this phone (sent just before its Forget closes the session).
         "trust.forgotten",
+        // PROD-57: the Mac's connection mode (the later change wins on both devices).
+        "link.mode",
     )
 
     /** MD-3: features that address devices explicitly; consumed from every connected session. */
@@ -3760,6 +4010,13 @@ class PairingCoordinator(
             "features.update" -> receiveFeatureState(current, message)
             "trust.forgotten" -> {
                 if (message.sessionId == current.id && peers.phase(current) == PeerSessionPhase.CONNECTED) peerForgotThisPhone(current)
+            }
+            "link.mode" -> {
+                val mode = ConnectionMode.fromWire(message.status)
+                val at = message.sequence
+                if (message.sessionId == current.id && peers.phase(current) == PeerSessionPhase.CONNECTED && mode != null && at != null && at >= 0) {
+                    peers.connectedDeviceId(current)?.let { receiveConnectionMode(it, ConnectionModeState(mode, at)) }
+                }
             }
             "clipboard.update" -> receiveClipboard(current, message, rich = false)
             "clipboard.rich" -> receiveClipboard(current, message, rich = true)
@@ -4417,7 +4674,14 @@ class PairingCoordinator(
         peers.markConnected(current)
         registry.recordConnection(id, current.peerName, System.currentTimeMillis())
         reconnectJobs.remove(id)?.cancel()
-        reconnectAttempts.remove(id)
+        // PROD-57: both devices tell their mode on every new session; the later change wins. A session that came although this
+        // device is not Automatic ends unless the Mac's newer Automatic arrives first (its user pressed Connect).
+        scope.launch(Dispatchers.IO) {
+            sendConnectionMode(id, connectionModes.state(id))
+            if (!connectionModes.mode(id).usesWiFi) applyConnectionMode(id, RetryTrigger.SESSION_LOST)
+        }
+        // C-16 (hardware 2026-12-26): the backoff is not reset here but when the session has lived SHORT_SESSION_MILLIS
+        // (reconnectAfterLoss); reset at every connect, sessions closed right after they start never let it grow.
         failureMessage = null
         diagnostics.record(
             "session", "authenticated", peer = id, attempt = current.shadowAttempt, session = sessionPseudonym(current.id),
@@ -5010,6 +5274,7 @@ class PairingCoordinator(
     var onDialFailed: (() -> Unit)? = null
 
     private fun scheduleReconnect(deviceId: String) {
+        if (!connectionModes.mode(deviceId).usesWiFi) return // PROD-57: Bluetooth only / Disconnected
         val attempt = reconnectAttempts[deviceId] ?: 0
         reconnectAttempts[deviceId] = (attempt + 1).coerceAtMost(30)
         // Jitter is added here (not inside reconnectDelayMillis, which stays a pure, tested
@@ -5066,8 +5331,8 @@ class PairingCoordinator(
     private companion object {
         /** HOTSPOT: the (hidden) system broadcast for a tethering change, received by its documented action string. */
         const val TETHER_STATE_CHANGED = "android.net.conn.TETHER_STATE_CHANGED"
-        /** NetworkCapabilities.NET_CAPABILITY_LOCAL_NETWORK (API 35): a network without internet, e.g. this phone's hotspot. */
-        const val NET_CAPABILITY_LOCAL_NETWORK = 36
+        /** C-17: how often the hotspot is looked at while a linked Mac has no session. */
+        const val HOTSPOT_RECHECK_MILLIS = 15_000L
         /** Diagnostics: at most one discovery/candidates line per this long. */
         const val CANDIDATE_LOG_INTERVAL_MILLIS = 5_000L
         /** A call lock never outlives this, whatever ended the call (a ringing one, an ongoing one). */
@@ -5109,6 +5374,8 @@ class PairingCoordinator(
         // Used by VideoChannelManager to dial the dedicated video/input socket to the same peer
         // this control session is already talking to - no separate discovery/addressing needed.
         val remoteHost: String? = socket.inetAddress?.hostAddress
+        /** C-08: this phone's address of the session, to tell whether a lost network carried it. */
+        val localAddress: java.net.InetAddress? = socket.localAddress
         private val tlsInput = TlsLineInput(HEARTBEAT_INTERVAL_MILLIS)
         val input = BufferedInputStream(tlsInput)
 

@@ -3,11 +3,11 @@ import Foundation
 /// Reskin: what the panel's device card and the notch overview's top band both say about a device,
 /// so they use the same words, symbols and order (docs/reskin.md §4.1, §4.2).
 enum DeviceBand {
-    /// One status line: "Wi‑Fi · secure · 78 %" / "Bluetooth only · 78 %" / the attention text.
+    /// One status line: "Wi‑Fi · secure · 78 %" / "Bluetooth · 78 %" (PROD-57: "Bluetooth Only" when chosen) / the attention text.
     static func statusLine(_ device: DeviceState) -> String {
         let item = device.item
         guard item.isConnected else { return item.statusText }
-        var parts = [item.bluetoothOnly ? "Bluetooth only" : "Wi\u{2011}Fi · secure"]
+        var parts = [item.bluetoothOnly ? (item.mode == .bluetoothOnly ? "Bluetooth Only" : "Bluetooth") : "Wi\u{2011}Fi · secure"]
         if let battery = device.battery.current {
             parts.append("\(battery.level) %\(battery.isCharging ? " · charging" : "")")
         }
@@ -18,7 +18,7 @@ enum DeviceBand {
     static func accessibilityLabel(_ device: DeviceState) -> String {
         let item = device.item
         guard item.isConnected else { return "\(item.name), \(item.statusText)" }
-        var parts = [item.name, item.bluetoothOnly ? "Bluetooth only" : "Wi-Fi, secure"]
+        var parts = [item.name, item.bluetoothOnly ? (item.mode == .bluetoothOnly ? "Bluetooth Only" : "Bluetooth") : "Wi-Fi, secure"]
         if let battery = device.battery.current {
             parts.append("battery \(battery.level) percent\(battery.isCharging ? ", charging" : "")")
         }
@@ -65,6 +65,7 @@ extension DeviceCommand {
         case .stopWebcam: ("Stop", "stop.circle", "Stop the webcam on \(deviceName)")
         case .phoneApp: ("Phone", "phone", "Open the Phone app of \(deviceName)")
         case .messagesApp: ("Messages", "message", "Open the messages of \(deviceName)")
+        case .bluetoothOnly: ("Bluetooth Only", "dot.radiowaves.left.and.right", "Use only Bluetooth with \(deviceName)")
         }
     }
 }

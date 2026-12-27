@@ -163,11 +163,29 @@ final class LimiterTests: XCTestCase {
         var held: [AdmissionTicket] = []
         for _ in 0..<8 { if case .admit(let t) = admission.admit(ipv4(9)) { held.append(t) } }
         XCTAssertEqual(admission.admit(ipv4(9)), .refuseBeforeTLS(.pendingPerSource))
-        for last in 10...16 { for _ in 0..<8 { if case .admit(let t) = admission.admit(ipv4(UInt8(last))) { held.append(t) } } }   // 7 sources x 8 = 56, total 64
-        XCTAssertEqual(held.count, 64)
+        for last in 10...16 { for _ in 0..<8 { if case .admit(let t) = admission.admit(ipv4(UInt8(last))) { held.append(t) } } }
+        XCTAssertEqual(held.count, 56)   // review L-1: unknown sources get maxPending - reservedPendingForKnown
         XCTAssertEqual(admission.admit(ipv4(30)), .refuseBeforeTLS(.pendingTotal))
         held[0].release()
         if case .admit = admission.admit(ipv4(30)) {} else { XCTFail("a released slot is reusable") }
+    }
+
+    /// Review L-1: a flood of unknown sources cannot keep a source that authenticated before out.
+    func testAKnownSourceIsAdmittedWhileUnknownSourcesHoldTheirShare() {
+        let (_, known, _, admission) = make()
+        known.markAuthenticated(ipv4(72))
+        for last in 10...20 { for _ in 0..<8 { _ = admission.admit(ipv4(UInt8(last))) } }
+        XCTAssertEqual(admission.admit(ipv4(30)), .refuseBeforeTLS(.pendingTotal))
+        if case .admit = admission.admit(ipv4(72)) {} else { XCTFail("the known source is admitted") }
+    }
+
+    /// Review L-2: sources seen once are forgotten after their window; the map does not grow with every new address.
+    func testSourcesSeenOnceAreForgottenAfterTheirWindow() {
+        let (clock, _, _, admission) = make()
+        for i in 0..<600 { if case .admit(let t) = admission.admit(.ipv4([10, 0, UInt8(i / 256), UInt8(i % 256)])) { t.release() } }
+        clock.advance(10.1)
+        if case .admit(let t) = admission.admit(ipv4(1)) { t.release() }
+        XCTAssertLessThanOrEqual(admission.rememberedSources, 2)
     }
 
     func testKnownSourceAdmissionLimitIsFiniteNotAnExemption() {

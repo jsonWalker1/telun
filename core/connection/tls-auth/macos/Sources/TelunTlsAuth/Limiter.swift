@@ -117,7 +117,11 @@ public final class ListenerAdmission {
         lock.lock(); defer { lock.unlock() }
         let now = clock.now()
         recent[key] = (recent[key] ?? []).filter { now - $0 < limits.window }
-        if pendingTotal >= limits.maxPending { return .refuseBeforeTLS(.pendingTotal) }
+        pruneIdle(now)
+        // Review L-1: the last reservedPendingForKnown slots are for sources that authenticated before, so a flood of unknown
+        // sources (8 addresses x 8 pending, held to the 15 s deadline) cannot keep the paired device out.
+        let totalCap = isKnown ? limits.maxPending : limits.maxPending - limits.reservedPendingForKnown
+        if pendingTotal >= totalCap { return .refuseBeforeTLS(.pendingTotal) }
         if (pendingBySource[key] ?? 0) >= limits.maxPendingPerSource { return .refuseBeforeTLS(.pendingPerSource) }
         let rateLimit = isKnown ? limits.admissionPerKnownSource : limits.admissionPerUnknownSource
         if (recent[key] ?? []).count >= rateLimit { return .refuseBeforeTLS(.rate) }
@@ -129,7 +133,18 @@ public final class ListenerAdmission {
 
     fileprivate func release(_ key: SourceKey) {
         lock.lock(); defer { lock.unlock() }
-        if let n = pendingBySource[key], n > 0 { pendingBySource[key] = n - 1 }
+        if let n = pendingBySource[key] { pendingBySource[key] = n > 1 ? n - 1 : nil }   // review L-2: no empty entries
         if pendingTotal > 0 { pendingTotal -= 1 }
     }
+
+    /// Review L-2: sources seen once are forgotten when their window passed (a key per new address used to stay for the run).
+    private func pruneIdle(_ now: TimeInterval) {
+        guard recent.count > Self.pruneAbove else { return }
+        recent = recent.filter { key, times in (pendingBySource[key] ?? 0) > 0 || times.contains { now - $0 < limits.window } }
+    }
+
+    /// The number of sources remembered now (tests).
+    var rememberedSources: Int { lock.lock(); defer { lock.unlock() }; return recent.count }
+
+    private static let pruneAbove = 256
 }

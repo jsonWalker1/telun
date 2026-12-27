@@ -29,6 +29,28 @@ on its connected session, deletes nothing, ends the session and the Bluetooth
 link, stops dialling that device until it pairs again and tells the user. See
 wire.md §12.
 
+**`link.mode`** (PROD-57, replaces the unreleased `link.pause`): the user's
+connection mode for the pair, kept on both devices across restarts:
+`automatic` (Wi-Fi and Bluetooth), `bluetooth_only` (no Wi-Fi dialling; the
+Bluetooth link carries the control plane) or `disconnected` (nothing is
+shared; the Bluetooth link stays open but carries only `link.mode` and
+`net.hotspot`). Over the session: `status` = the mode, `sequence` = when the
+user set it (ms since 1970, the setter's clock). Over the Bluetooth link (both
+ways): `{"mode":"…","changedAt":…}`. The later change wins on both devices;
+a receiver whose own change is newer answers with it; on equal stamps the
+more private mode wins (`disconnected` > `bluetooth_only` > `automatic`).
+A received stamp is capped at the receiver's clock + 5 minutes, and a user's
+own change is stamped at least one more than the state it replaces, so a
+skewed clock can never pin a mode. Both devices send their mode on every new
+session and when a Bluetooth link comes up without a session. Outside
+`automatic` nothing dials Wi-Fi and a session ends; a manual Connect on either
+device sets `automatic` on both. Only a trusted device's mode is used. Trust
+is untouched; an older peer ignores the kind.
+"Off" (TLN-0037, phone to Mac): over the session `status: "off"`, over the
+Bluetooth link `{"status":"off"}`. Telun is being turned off on the sender;
+the receiver changes no mode, it only shows that Telun is off there until the
+phone speaks again (a session, a link or a `link.mode`). Forget clears it.
+
 BLE (below) is unchanged and keeps its own encryption.
 
 ## Discovery

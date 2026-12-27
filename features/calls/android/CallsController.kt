@@ -126,6 +126,14 @@ internal fun callStyleFallbackActions(callType: String): List<CallStyleFallbackA
     else -> emptyList()
 }
 
+/**
+ * Without the Phone permission an answered Samsung call cannot be told from a ringing one: both post CALL_TYPE_ONGOING
+ * with a full-screen intent and only a hang-up intent, so it resolves to "incoming". Its Decline then ends the call
+ * through the hang-up intent, which ends a ringing and an answered call alike; without it the Mac had no button.
+ */
+internal fun fallbackCallActionExtra(extraKey: String): String? =
+    if (extraKey == Notification.EXTRA_DECLINE_INTENT) Notification.EXTRA_HANG_UP_INTENT else null
+
 internal fun shouldDelayCallPost(callType: String?): Boolean = callType == "ongoing"
 
 /** The phone process uid (`android.os.Process.PHONE_UID`): Samsung's in-call UI posts as it. */
@@ -159,7 +167,9 @@ internal fun callSourcePolicy(isTelephonyCall: Boolean, canControlSystemCalls: B
     CallSourcePolicy(
         usesTelephonyState = isTelephonyCall,
         usesSystemCallControls = isTelephonyCall && canControlSystemCalls,
-        offersAudioRoutes = isTelephonyCall && callType == "incoming",
+        // HW 2026-12-27 (Android 17, One UI 9): Telecom owns a carrier call's audio route and drops another app's choice
+        // when the call becomes active, so a route chosen on the Mac never held. Not offered; a headset still takes the call.
+        offersAudioRoutes = false,
     )
 
 internal fun notificationActionCandidates(
@@ -170,17 +180,26 @@ internal fun notificationActionCandidates(
     if (callType != null && canControlSystemCalls) {
         return systemCallActionCandidates(callType)
     }
+    // A call notification's own CallStyle intents, with the title the Mac matches by meaning: Samsung labels its
+    // hang-up "Zavěsit" in the phone's language, which the notch could not place (HW 2026-12-27).
+    val callIntents: Map<PendingIntent, String> = if (callType == null) emptyMap() else listOf(
+        Notification.EXTRA_ANSWER_INTENT to "Answer",
+        Notification.EXTRA_DECLINE_INTENT to "Decline",
+        Notification.EXTRA_HANG_UP_INTENT to "Hang Up",
+    ).mapNotNull { (key, title) -> notification.extras.callActionPendingIntent(key)?.let { it to title } }.toMap()
     val candidates = notification.actions.orEmpty().mapNotNull { action ->
         val pendingIntent = action.actionIntent ?: return@mapNotNull null
         NotificationActionCandidate(
-            title = action.title?.toString().orEmpty(),
+            title = callIntents[pendingIntent] ?: action.title?.toString().orEmpty(),
             pendingIntent = pendingIntent,
             remoteInputs = action.remoteInputs.orEmpty().toList(),
         )
     }.toMutableList()
     if (callType != null) {
         callStyleFallbackActions(callType).forEach { action ->
-            val pendingIntent = notification.extras.callActionPendingIntent(action.extraKey) ?: return@forEach
+            val pendingIntent = notification.extras.callActionPendingIntent(action.extraKey)
+                ?: fallbackCallActionExtra(action.extraKey)?.let { notification.extras.callActionPendingIntent(it) }
+                ?: return@forEach
             if (candidates.none { it.pendingIntent == pendingIntent }) {
                 candidates += NotificationActionCandidate(action.title, pendingIntent)
             }

@@ -27,6 +27,9 @@ internal data class DeviceListItem(
     val identityLostThere: Boolean = false,
     /** Phone alerts are on this Mac now (the attention Mac), or turned off for it. */
     val alerts: PhoneAlerts = PhoneAlerts.NOT_SHOWN,
+    /** PROD-57: the connection mode chosen on either device, and whether the Mac chose it ("Disconnected on <Mac>"). */
+    val mode: ConnectionMode = ConnectionMode.AUTOMATIC,
+    val modeByPeer: Boolean = false,
 ) {
     val needsAttention: Boolean get() = blocked || forgottenThere || identityLostThere
 
@@ -54,9 +57,11 @@ internal data class DeviceListItem(
             forgotThisPhone -> "Forgot this phone"
             forgottenThere -> "May need to be paired again"
             identityLostThere -> "Waiting for $name"
+            mode == ConnectionMode.DISCONNECTED -> if (modeByPeer) "Disconnected on $name" else "Disconnected"
             alerts == PhoneAlerts.HERE && isConnected -> if (bluetoothOnly) "Alerts here · Bluetooth" else "Alerts here"
             else -> listOfNotNull(
                 when {
+                    bluetoothOnly && mode == ConnectionMode.BLUETOOTH_ONLY -> "Bluetooth only"
                     bluetoothOnly -> "Connected over Bluetooth"
                     isConnected -> "Connected"
                     else -> "Offline"
@@ -139,21 +144,26 @@ internal object DeviceList {
         forgottenThere: Set<String> = emptySet(),
         forgotThisPhone: Set<String> = emptySet(),
         identityLostThere: Set<String> = emptySet(),
+        modes: Map<String, ConnectionMode> = emptyMap(),
+        modesByPeer: Set<String> = emptySet(),
     ): List<DeviceListItem> = entries
         .map {
+            val mode = modes[it.deviceId] ?: ConnectionMode.AUTOMATIC
             val tcp = it.connection == PeerConnectionState.CONNECTED
             // TLS-30: a Mac that said it forgot this phone is not "connected over Bluetooth" (its link is closed; it must show what to do).
             val ble = !tcp && it.deviceId in bluetoothLinked && it.deviceId !in forgotThisPhone
-            val connected = tcp || ble
+            // PROD-57: a Disconnected Mac is not connected, whatever its muted link does; it stays listed (Connect).
+            val connected = (tcp || ble) && mode != ConnectionMode.DISCONNECTED
             DeviceListItem(
-                it.deviceId, it.name, it.platform, it.kind, connected, bluetoothOnly = ble,
+                it.deviceId, it.name, it.platform, it.kind, connected, bluetoothOnly = ble && connected,
+                mode = mode, modeByPeer = it.deviceId in modesByPeer,
                 blocked = !connected && it.deviceId in blocked,
                 forgottenThere = !connected && (it.deviceId in forgottenThere || it.deviceId in forgotThisPhone),
                 forgotThisPhone = !connected && it.deviceId in forgotThisPhone,
                 identityLostThere = !connected && it.deviceId in identityLostThere,
             )
         }
-        .filter { !connectedOnly || it.isConnected || it.needsAttention }
+        .filter { !connectedOnly || it.isConnected || it.needsAttention || it.mode != ConnectionMode.AUTOMATIC }
         .sortedBy { if (it.isConnected) 0 else 1 } // stable: keeps the directory order within each group
 
     /**

@@ -461,6 +461,11 @@ final class PairingCoordinator: ObservableObject {
     private weak var discovery: BonjourDiscovery?
     private var settingsCancellable: AnyCancellable?
     private var routingCancellable: AnyCancellable?
+    /// PROD-57: state and requests of the Control Center toggles; nil without an app group (tests, ad-hoc builds).
+    private var controlCenter: ControlCenterBridge?
+    private var controlCenterCancellable: AnyCancellable?
+    /// The "Connect to …?" confirmation of a Control Center request is open (review N2).
+    private var controlCenterConfirming = false
     private var notificationIntentTimer: Timer?
     private var reconnectWork: [String: DispatchWorkItem] = [:]
     /// The TLS control connection: the only transport to a phone (TLS step 5).
@@ -471,6 +476,15 @@ final class PairingCoordinator: ObservableObject {
     /// TLS-30: Forgets waiting for their notice.
     private var pendingForgets = PendingForgets()
     private var lastEndpoints: [String: (host: String, port: Int, name: String)] = [:]
+    /// ENDPOINT REFRESH (audit C-01): the host of each device's dial in flight, for its attempt end.
+    private var dialledHosts: [String: String] = [:]
+    /// C-06: the endpoint hosts of the last discovery pass, per device, and when a new one last replaced a pending retry.
+    private var discoveredEndpoints: [String: Set<String>] = [:]
+    private var newEndpointBypassAt: [String: Date] = [:]
+    /// Review L-1: when a dial to an old address was last ended for a new hotspot address or network.
+    private var lastAbandonAt: [String: Date] = [:]
+    /// C-07 (review S-2, QA RR1): the reasons of a burst of wake / network events, handled once.
+    private var pendingConnectivityReasons: [String] = []
     private lazy var briefPing = BriefValue<String> { [weak self] in self?.pingStatus = $0 }
     private var remoteFeatureStateReceived = false
     /// MD-5: clipboard sends per (deviceId, messageId).
@@ -826,6 +840,13 @@ final class PairingCoordinator: ObservableObject {
             .sink { [weak self] _ in
                 DispatchQueue.main.async { self?.recomputeActivePeer() }
             }
+        controlCenter = ControlCenterBridge { [weak self] in self?.applyControlRequest($0) }
+        if controlCenter != nil {
+            // The find state too: Find Phone shows whether the phone rings (its find.started / find.stopped).
+            controlCenterCancellable = Publishers.CombineLatest3($connectionModesRevision, $deviceDirectoryRevision, $find)
+                .debounce(for: .milliseconds(300), scheduler: RunLoop.main)
+                .sink { [weak self] _ in self?.publishControlCenterState() }
+        }
         adoptDeliveredNotifications()
         // Transition 16: an intent past its TTL ends even while nothing else happens.
         notificationIntentTimer = Timer.scheduledTimer(withTimeInterval: 60 * 60, repeats: true) { [weak self] _ in
@@ -929,11 +950,102 @@ final class PairingCoordinator: ObservableObject {
         failureMessage = nil
         guard let peerID, registry.trustedDeviceIDs.contains(peerID) else { return showQrPairingWindow() }
         settings.setPreferredDevice(peerID)
+        // PROD-57: the user's Connect is Automatic on both devices (it ends Disconnected / Bluetooth only).
+        if connectionModes.mode(of: peerID) != .automatic { return setConnectionMode(.automatic, for: peerID) }
         if peers.isBusy(peerID) {
             refreshState()
             return
         }
         dial(host: host, port: port, peerName: peerName, expectedDeviceID: peerID, trigger: .user)
+    }
+
+    /**
+     * PROD-57 (C-27): each phone's connection mode, chosen on either device and kept on both across restarts. Only Automatic dials
+     * or keeps Wi-Fi; Disconnected also mutes the Bluetooth link to the control kinds (link.mode, net.hotspot).
+     */
+    let connectionModes = ConnectionModeStore()
+    /// Bumped on every mode change, for the UI.
+    @Published private(set) var connectionModesRevision = 0
+    /// The phones whose current mode the phone chose ("Disconnected on <phone>"); in memory, the UI only.
+    private(set) var modesSetByPeer: Set<String> = []
+
+    /// The user chose `mode` for `deviceID` (panel, settings, Control Center): kept, told to the phone, applied.
+    func setConnectionMode(_ mode: ConnectionMode, for deviceID: String) {
+        guard registry.trustedDeviceIDs.contains(deviceID) else { return }
+        let state = ConnectionModeState(mode: mode, changedAt: ConnectionModeSync.stamp(after: connectionModes.state(of: deviceID), now: ConnectionModeSync.nowMs))
+        connectionModes.set(state, for: deviceID)
+        modesSetByPeer.remove(deviceID)
+        diagnostics.record(category: "reconnect", event: "mode_set", outcome: mode.rawValue, peer: deviceID)
+        sendConnectionMode(state, to: deviceID)
+        applyConnectionMode(of: deviceID)
+    }
+
+    /// `link.mode` over the session if there is one, else over the Bluetooth link (a muted link still carries it).
+    private func sendConnectionMode(_ state: ConnectionModeState, to deviceID: String, status: String? = nil) {
+        if let current = peers.connectedSession(for: deviceID) {
+            current.send(PairingMessage(kind: "link.mode", sessionId: current.id, sequence: state.changedAt, status: status ?? state.mode.rawValue))
+        } else {
+            _ = bleCentral?.sendMessage(to: deviceID, kind: "link.mode", plaintext: connectionModePayload(state))
+        }
+    }
+
+    /// A phone's `link.mode` (session or link): the later change wins on both devices.
+    private func receiveConnectionMode(_ received: ConnectionModeState, from deviceID: String) {
+        guard registry.trustedDeviceIDs.contains(deviceID) else { return }
+        if turnedOffDeviceIDs.remove(deviceID) != nil { refreshState() } // it speaks, so Telun is on there (review D4)
+        let remote = ConnectionModeSync.bounded(received, now: ConnectionModeSync.nowMs)
+        let local = connectionModes.state(of: deviceID)
+        switch ConnectionModeSync.resolve(local: local, remote: remote) {
+        case .adopt:
+            connectionModes.set(remote, for: deviceID)
+            modesSetByPeer.insert(deviceID)
+            diagnostics.record(category: "reconnect", event: "mode_adopted", outcome: remote.mode.rawValue, peer: deviceID)
+            applyConnectionMode(of: deviceID)
+        case .reply:
+            sendConnectionMode(local, to: deviceID)
+        case .keep:
+            break
+        }
+    }
+
+    /// What a mode means now: no Wi-Fi outside Automatic (its session ends, nothing dials), Automatic dials at once; the
+    /// Bluetooth link is looked for in every mode (Disconnected keeps it muted).
+    /// PROD-57: the phones whose Bluetooth link is muted now (Disconnected).
+    private func mutedLinkDeviceIDs() -> Set<String> { Set(connectionModes.states.filter { $0.value.mode.linkMuted }.keys) }
+
+    private func applyConnectionMode(of deviceID: String) {
+        connectionModesRevision += 1
+        bleCentral?.setMuted(mutedLinkDeviceIDs())
+        let mode = connectionModes.mode(of: deviceID)
+        if mode.usesWiFi {
+            if peers.connectedSession(for: deviceID) == nil, !peers.isBusy(deviceID) {
+                reconnectAttempts[deviceID] = 0
+                reconnectWork.removeValue(forKey: deviceID)?.cancel()
+                scheduleReconnect(deviceID, soon: true)
+            }
+        } else {
+            reconnectWork.removeValue(forKey: deviceID)?.cancel()
+            if let current = peers.connectedSession(for: deviceID) {
+                releaseMediaPlayer(of: deviceID)
+                // After the mode left (sent above, or the phone's own): a moment for it to leave before the session closes.
+                DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { [weak self, weak current] in
+                    guard let self, let current, self.peers.contains(current), !self.connectionModes.mode(of: deviceID).usesWiFi else { return }
+                    self.endSession(current, scheduleReconnect: false)
+                }
+            }
+        }
+        bleCentral?.lookNow(reason: "mode")
+        refreshState()
+    }
+
+    /// TLN-0037: phones that said Telun is turning off on them (`link.mode` status "off"); shown as "Telun is off on <phone>".
+    /// Cleared when a session with the phone authenticates again. In memory only.
+    @Published private(set) var turnedOffDeviceIDs: Set<String> = []
+
+    private func phoneTurnedOff(_ deviceID: String) {
+        guard registry.trustedDeviceIDs.contains(deviceID), turnedOffDeviceIDs.insert(deviceID).inserted else { return } // review L-2
+        diagnostics.record(category: "reconnect", event: "peer_turned_off", peer: deviceID)
+        refreshState()
     }
 
     /// Opens one outgoing session. Never touches any other device's session.
@@ -946,6 +1058,11 @@ final class PairingCoordinator: ObservableObject {
         // QR §8.2 item 2: only pinned devices are dialled (reconnect).
         guard let expectedDeviceID, registry.identityKey(for: expectedDeviceID) != nil else {
             NSLog("CONNECT skipped: not a paired device")
+            return
+        }
+        // C-27: a device the user disconnected is dialled only by the user's own Connect, which ends the pause.
+        guard connectionModes.mode(of: expectedDeviceID).usesWiFi else { // PROD-57: Bluetooth only / Disconnected
+            diagnostics.record(category: "connect", event: "skipped", outcome: connectionModes.mode(of: expectedDeviceID).rawValue, peer: expectedDeviceID)
             return
         }
         // TLS-30: it said it forgot this Mac; it connects again itself after a new pairing.
@@ -962,7 +1079,15 @@ final class PairingCoordinator: ObservableObject {
                            data: ["endpointKind": classifyEndpoint(host), "n": reconnectAttempts[expectedDeviceID] ?? 0])
         NSLog("CONNECT tls attempting peer=%@ kind=%@", String(expectedDeviceID.prefix(8)), classifyEndpoint(host))   // audit S-5: no address, no name in the log
         // Review S-2: marked only for a dial that started, so the next attempt end is this dial's (one in flight per device).
-        if tlsControl.dial(host: host, deviceID: expectedDeviceID), fromHotspot { hotspotDialsInFlight.insert(expectedDeviceID) }
+        if tlsControl.dial(host: host, deviceID: expectedDeviceID) {
+            dialledHosts[expectedDeviceID] = host
+            if fromHotspot { hotspotDialsInFlight.insert(expectedDeviceID) }
+        } else if !tlsControl.isDialing(expectedDeviceID) {
+            // Audit C-20: nothing started (no TLS leaf or identity yet) and no attempt end will come: the retry above was already
+            // cancelled, so without this the device would never be dialled again.
+            diagnostics.record(category: "connect", event: "not_started", peer: expectedDeviceID)
+            scheduleReconnect(expectedDeviceID)
+        }
     }
 
     /// Clears a shown failure. Connected devices are not affected.
@@ -986,14 +1111,13 @@ final class PairingCoordinator: ObservableObject {
     /// MD-4b: ends exactly this device's session, like `dismiss()` but addressed. Other peers and
     /// the routed device are untouched (unless this is the routed device). No reconnect is scheduled.
     func disconnect(deviceID: String) {
-        guard let current = peers.session(for: deviceID) else { return }
         failureMessage = nil
-        reconnectWork.removeValue(forKey: deviceID)?.cancel()
-        reconnectAttempts[deviceID] = 0
-        // P5: the user ended it - the player is not kept over BLE.
-        releaseMediaPlayer(of: deviceID)
-        endSession(current, scheduleReconnect: false)
+        // PROD-57 (C-27): Disconnect is the Disconnected mode, kept on both devices until Connect on either one.
+        setConnectionMode(.disconnected, for: deviceID)
     }
+
+    /// PROD-57: Connect, the counterpart of Disconnect (Automatic on both devices).
+    func connect(deviceID: String) { setConnectionMode(.automatic, for: deviceID) }
 
     /// P5: drops this phone's player and everything that let it continue over BLE, now (not on a
     /// later link-down event, which may then no longer find it held).
@@ -1087,6 +1211,12 @@ final class PairingCoordinator: ObservableObject {
         reconnectWork.removeValue(forKey: deviceID)?.cancel()
         reconnectAttempts[deviceID] = nil
         lastEndpoints[deviceID] = nil
+        dialledHosts[deviceID] = nil
+        connectionModes.forget(deviceID) // PROD-57
+        modesSetByPeer.remove(deviceID)
+        turnedOffDeviceIDs.remove(deviceID)
+        bleCentral?.setMuted(mutedLinkDeviceIDs()) // review F2: a re-paired phone's link is not left muted
+        connectionModesRevision += 1
         hotspotAddresses[deviceID] = nil
         hotspotDialsInFlight.remove(deviceID)
         hotspotRefusals[deviceID] = nil
@@ -2449,6 +2579,10 @@ final class PairingCoordinator: ObservableObject {
 
     /// From the Telun Phone / Telun Messages launchers. With Labs off, it says where to turn it on.
     func openAppLink(_ link: TelunAppLink) {
+        switch link {
+        case .toggleBluetoothOnly, .toggleConnection: toggleFromControlCenter(link); return
+        case .phone, .messages: break
+        }
         guard settings.phoneAppsEnabled else {
             NSApp.activate(ignoringOtherApps: true)
             let alert = NSAlert()
@@ -2460,7 +2594,89 @@ final class PairingCoordinator: ObservableObject {
         switch link {
         case .phone: showPhoneApp()
         case let .messages(to): showMessagesApp(address: to)
+        case .toggleBluetoothOnly, .toggleConnection: break
         }
+    }
+
+    /// PROD-57: the phone a Control Center toggle acts on: the routed phone, else the one that is not Automatic, else the
+    /// only paired phone; with several and none of those there is none (it never guesses among phones).
+    private var controlCenterTarget: String? {
+        let paired = trustedDevices.map(\.id)
+        return deviceDirectory.first(where: \.isRouted)?.deviceID
+            ?? paired.first { connectionModes.mode(of: $0) != .automatic }
+            ?? (paired.count == 1 ? paired.first : nil)
+    }
+
+    /// A telun://mode link: flips the mode the way the toggle would.
+    private func toggleFromControlCenter(_ link: TelunAppLink) {
+        guard let target = controlCenterTarget else { return }
+        let current = connectionModes.mode(of: target)
+        switch link {
+        case .toggleConnection: applyControlCenterMode(current == .disconnected ? .automatic : .disconnected, for: target, control: "connection")
+        case .toggleBluetoothOnly: applyControlCenterMode(current == .bluetoothOnly ? .automatic : .bluetoothOnly, for: target, control: "bluetooth_only")
+        case .phone, .messages: break
+        }
+    }
+
+    /// A toggle in Control Center was switched. The controls are reloaded afterwards in any case, so a refused or
+    /// cancelled request shows the real state again.
+    private func applyControlRequest(_ request: ControlCenterBridge.Request) {
+        defer { publishControlCenterState(force: true) }
+        // Review N2: the confirmation is modal and the request handler still runs under it; a second toggle meanwhile is
+        // dropped (its control is reloaded to the real state), else it would nest a second alert and be overwritten.
+        guard !controlCenterConfirming, let target = controlCenterTarget else { return }
+        let current = connectionModes.mode(of: target)
+        if request.control == "action" {
+            let commands: [String: DeviceCommand] = [
+                "clipboard": .clipboard, "link": .linkToPhone, "call": .callFromClipboard,
+                "files": .sendFiles, "screen": .screenShare, "webcam": .webcam,
+            ]
+            guard let action = request.action, let command = commands[action] else { return }
+            diagnostics.record(category: "reconnect", event: "control_center", outcome: "action_\(action)", peer: target)
+            PairingActions(pairing: self).perform(command, on: target)
+        } else if request.control == "ring" {
+            diagnostics.record(category: "reconnect", event: "control_center", outcome: request.value ? "ring" : "stop_ring", peer: target)
+            PairingActions(pairing: self).perform(request.value ? .ring : .stopRing, on: target)
+        } else if request.control == "connection" {
+            applyControlCenterMode(request.value ? (current == .disconnected ? .automatic : current) : .disconnected, for: target, control: "connection")
+        } else {
+            applyControlCenterMode(request.value ? .bluetoothOnly : (current == .bluetoothOnly ? .automatic : current), for: target, control: "bluetooth_only")
+        }
+    }
+
+    private func publishControlCenterState(force: Bool = false) {
+        guard let controlCenter else { return }
+        guard let target = controlCenterTarget else {
+            controlCenter.publish(.init(available: false, connected: false, bluetoothOnly: false, phoneName: nil, ringing: false), force: force)
+            return
+        }
+        let mode = connectionModes.mode(of: target)
+        controlCenter.publish(.init(available: true, connected: mode != .disconnected, bluetoothOnly: mode == .bluetoothOnly,
+                                    phoneName: trustedDevices.first { $0.id == target }?.name,
+                                    ringing: find.isRinging(target)), force: force)
+    }
+
+    private func applyControlCenterMode(_ mode: ConnectionMode, for target: String, control: String) {
+        let current = connectionModes.mode(of: target)
+        guard mode != current else { return }
+        diagnostics.record(category: "reconnect", event: "control_center", outcome: control, peer: target)
+        // Security review M-1: any app can open the link or write a request. Leaving Disconnected shares again, so the
+        // user confirms it here; the other way (less sharing) needs no confirmation.
+        if current == .disconnected {
+            let name = trustedDevices.first { $0.id == target }?.name ?? "your phone"
+            NSApp.activate(ignoringOtherApps: true)
+            let alert = NSAlert()
+            alert.messageText = "Connect to \(name)?"
+            alert.informativeText = "Notifications, calls and the clipboard will be shared again."
+            alert.addButton(withTitle: "Connect")
+            alert.addButton(withTitle: "Cancel")
+            controlCenterConfirming = true
+            let confirmed = NotchModal.runAlert(alert) == .alertFirstButtonReturn
+            controlCenterConfirming = false
+            // Changed meanwhile (the phone, the panel): the answer was to a question that no longer holds.
+            guard confirmed, connectionModes.mode(of: target) == current else { return }
+        }
+        setConnectionMode(mode, for: target)
     }
 
     /// Turned off here: the windows close and nothing of the phone's stays in memory.
@@ -3242,6 +3458,7 @@ final class PairingCoordinator: ObservableObject {
             }
         ))
         bleCentral = central
+        central.setMuted(mutedLinkDeviceIDs()) // PROD-57
         central.start()
     }
 
@@ -3269,6 +3486,17 @@ final class PairingCoordinator: ObservableObject {
         guard registry.trustedDeviceIDs.contains(deviceID) else { return } // forgotten while this message was queued
         guard PeerDelivery.acceptsOverLink(kind: kind) else {
             diagnostics.record(category: "transport", event: "ble_message_ignored", outcome: "kind_not_allowed", peer: deviceID)
+            return
+        }
+        // PROD-57: a Disconnected phone's link is muted: only the control kinds pass.
+        guard ConnectionModeSync.linkAllows(kind: kind, mode: connectionModes.mode(of: deviceID)) else {
+            diagnostics.record(category: "transport", event: "ble_message_ignored", outcome: "disconnected", peer: deviceID)
+            return
+        }
+        if kind == "link.mode" {
+            if parseTurnedOff(plaintext) { phoneTurnedOff(deviceID); return } // TLN-0037, review D5/L-2
+            guard let state = parseConnectionMode(plaintext) else { return }
+            receiveConnectionMode(state, from: deviceID)
             return
         }
         if kind == "features.link" {
@@ -3460,6 +3688,9 @@ final class PairingCoordinator: ObservableObject {
         if up {
             bleLinkedDeviceIDs.insert(deviceID)
             hotspotLinkLostAt[deviceID] = nil
+            turnedOffDeviceIDs.remove(deviceID) // review D4: a link means Telun runs there
+            // Review D3: a change made while the phone was away reaches it over the link too (on a session it goes at auth).
+            if peers.connectedSession(for: deviceID) == nil { sendConnectionMode(connectionModes.state(of: deviceID), to: deviceID) }
             // BLE CONTROL PLANE: a phone reachable only over its link gets this Mac's battery.
             if peers.connectedSession(for: deviceID) == nil {
                 sendLinkFeatureState(to: deviceID) // PROD-36: what this Mac takes, before anything else
@@ -3534,6 +3765,7 @@ final class PairingCoordinator: ObservableObject {
                     if !gateways.isEmpty {
                         // Only a phone whose hotspot this Mac is now in (review F3: no backoff reset for one elsewhere).
                         for id in self.registry.trustedDeviceIDs where self.inHotspotSubnet(id) { self.retryNow(id) }
+                        self.connectivityChanged(reason: "network_changed")
                     }
                 }
                 guard signature != self.lastPathSignature else { return }
@@ -3554,7 +3786,10 @@ final class PairingCoordinator: ObservableObject {
         ]
         lifecycleObservers = power.map { name, event, outcome in
             workspace.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
-                MainActor.assumeIsolated { self?.diagnostics.record(category: "power", event: event, outcome: outcome) }
+                MainActor.assumeIsolated {
+                    self?.diagnostics.record(category: "power", event: event, outcome: outcome)
+                    if name == NSWorkspace.didWakeNotification { self?.connectivityChanged(reason: "wake") }
+                }
             }
         }
         lifecycleObservers.append(NotificationCenter.default.addObserver(
@@ -3562,9 +3797,16 @@ final class PairingCoordinator: ObservableObject {
         ) { [weak self] _ in
             MainActor.assumeIsolated {
                 guard let self else { return }
+                // Review N3: without Telun the Control Center toggles show off, not the last state.
+                self.controlCenter?.publish(.init(available: false, connected: false, bluetoothOnly: false, phoneName: nil, ringing: false))
                 self.recordPresence(self.presenceDebouncer.flushAll(nowMs: Self.presenceNowMs()))
                 // TLS-30: a Forget still waiting for its notice is not lost with the app.
                 for deviceID in Array(self.pendingForgets.waiting.keys) { self.finishPendingForget(deviceID, outcome: "app_quit") }
+                // Audit C-23: the phone learns at once that this Mac is gone (its sessions close, the advert is withdrawn, the
+                // Bluetooth links end) instead of retrying a Mac that quit as a transient failure.
+                self.tlsControl?.stop()
+                self.discovery?.stop()
+                self.bleCentral?.stop()
                 self.diagnostics.recordStop()
             }
         })
@@ -3603,7 +3845,16 @@ final class PairingCoordinator: ObservableObject {
             }
             // Transient: try again with the usual backoff. Permanent (no pin, revoked, pin changed): never a retry loop, except
             // from a hotspot address, which says nothing about the phone (with it dropped, the rotation goes on without it).
-            if verdict.retry, peers.connectedSession(for: expectedPeer) == nil { scheduleReconnect(expectedPeer) }
+            let willRetry = verdict.retry && peers.connectedSession(for: expectedPeer) == nil
+            // ENDPOINT REFRESH (audit C-01): a dial that never reached the phone re-resolves the service it dialled, so the retry
+            // below uses the phone's current host (Android picks a new mDNS hostname after a network change; the browser says nothing).
+            if let serviceName = serviceToRefresh(after: end, willRetry: willRetry, dialledHost: dialledHosts.removeValue(forKey: expectedPeer),
+                                                  endpoints: registry.endpoints(for: expectedPeer).map { (host: $0.host, serviceName: $0.serviceName) }),
+               let discovery {
+                diagnostics.record(category: "reconnect", event: "endpoint_refresh", outcome: String(describing: end.end), peer: expectedPeer)
+                discovery.refresh(serviceName: serviceName)
+            }
+            if willRetry { scheduleReconnect(expectedPeer) }
         }
         tlsControl = control
         tlsSessions = control.registry
@@ -3621,6 +3872,7 @@ final class PairingCoordinator: ObservableObject {
         // next dial's end (which would then pass as a hotspot one: not counted as forgotten there, retried though permanent).
         hotspotRefusals[id] = nil
         hotspotDialsInFlight.remove(id)
+        dialledHosts[id] = nil
         let current = Session(connection: adopted.connection, peerName: device.name, tls: tls)
         current.id = tls.connectionID.map { String(format: "%02x", $0) }.joined()
         current.initiatedLocally = adopted.initiatedLocally
@@ -3875,19 +4127,7 @@ final class PairingCoordinator: ObservableObject {
                 retryShadow.attemptFailed(target, reason: reason, identityMismatch: current.shadowIdentityMismatch, attempt: current.shadowAttempt)
             }
         }
-        // ENDPOINT REFRESH: our own dial ended before TCP connected (e.g. stuck resolving a hostname
-        // the peer no longer uses - Android picks a new mDNS hostname after a network change and the
-        // browser reports nothing). Discovery resolves that service again, so the next attempt the
-        // existing backoff makes uses the current host. Retry timing and selection are unchanged.
-        if shouldRefreshEndpoint(scheduleReconnect: scheduleReconnect, initiatedLocally: current.initiatedLocally,
-                                 transportReady: current.transportReady),
-           let target = identifiedDeviceID ?? current.expectedDeviceID,
-           let serviceName = registry.endpoints(for: target).first(where: { $0.host == current.remoteHost })?.serviceName,
-           let discovery {
-            diagnostics.record(category: "reconnect", event: "endpoint_refresh", outcome: endReason, peer: target,
-                               attempt: current.shadowAttempt, data: ["nwState": current.lastTransportState])
-            discovery.refresh(serviceName: serviceName)
-        }
+        // ENDPOINT REFRESH runs on the dial's own end (onAttemptEnded, audit C-01): a session here was always ready.
         // R3a attempt journal: an attempt that lost to another connected session of the same peer.
         if !wasConnected, let attempt = current.shadowAttempt, let target = identifiedDeviceID ?? current.expectedDeviceID,
            peers.connectedSession(for: target) != nil {
@@ -3898,6 +4138,7 @@ final class PairingCoordinator: ObservableObject {
         if let identifiedDeviceID { peerLifecycle.sessionEnded(deviceID: identifiedDeviceID, session: current) }
         if scheduleReconnect, let deviceID, registry.trustedDeviceIDs.contains(deviceID) {
             self.scheduleReconnect(deviceID)
+            bleCentral?.lookNow(reason: "session_lost") // C-13: the Bluetooth fallback matters most now
         }
     }
 
@@ -3928,6 +4169,8 @@ final class PairingCoordinator: ObservableObject {
             displaced.heartbeatWork?.cancel()
             displaced.timeoutWork?.cancel()
             displaced.close()
+            // Audit C-22: identify already took it out of the table, so no later end finds it: its per-device state ends here.
+            peerLifecycle.sessionEnded(deviceID: remoteID, session: displaced)
             retryShadow.attemptSuperseded(remoteID, attempt: displaced.shadowAttempt)
         }
         return true
@@ -4000,6 +4243,8 @@ final class PairingCoordinator: ObservableObject {
         "heartbeat.ping", "heartbeat.pong", "features.update",
         // TLS-30: the device forgot this Mac (sent just before its Forget closes the session).
         "trust.forgotten",
+        // PROD-57: the phone's connection mode (the later change wins on both devices), or "off" (TLN-0037).
+        "link.mode",
     ]
 
     /// MD-3: features that address devices explicitly; consumed from every connected session.
@@ -4199,6 +4444,13 @@ final class PairingCoordinator: ObservableObject {
             case "trust.forgotten":
                 guard message.sessionId == current.id, peers.phase(of: current) == .connected else { return }
                 peerForgotThisMac(current)
+            case "link.mode":
+                guard message.sessionId == current.id, peers.phase(of: current) == .connected,
+                      let id = peers.connectedDeviceID(of: current) else { return }
+                // TLN-0037: "off" = Telun is turning off on the phone: shown as such, no mode change (it connects when it is back).
+                if message.status == "off" { phoneTurnedOff(id); return }
+                guard let mode = ConnectionMode(rawValue: message.status ?? ""), let at = message.sequence, at >= 0 else { return }
+                receiveConnectionMode(ConnectionModeState(mode: mode, changedAt: at), from: id)
             case "features.update":
                 // A repeat, a stray or an unconnected one is ignored like any other kind.
                 guard peers.phase(of: current) == .connected,
@@ -4335,6 +4587,11 @@ final class PairingCoordinator: ObservableObject {
         retryShadow.attemptAuthenticated(id, attempt: current.shadowAttempt, session: sessionPseudonym(current.id))
         reconnectAttempts[id] = 0
         reconnectWork.removeValue(forKey: id)?.cancel()
+        turnedOffDeviceIDs.remove(id) // TLN-0037
+        // PROD-57: both devices tell their mode on every new session; the later change wins. A session that came although this
+        // device is not Automatic ends unless the phone's newer Automatic arrives first (its user pressed Connect).
+        sendConnectionMode(connectionModes.state(of: id), to: id)
+        if !connectionModes.mode(of: id).usesWiFi { applyConnectionMode(of: id) }
         // Per-device last endpoint from current discovery, whichever side initiated.
         if let endpoint = registry.endpoints(for: id).first {
             lastEndpoints[id] = (endpoint.host, endpoint.port, current.peerName)
@@ -4602,6 +4859,25 @@ final class PairingCoordinator: ObservableObject {
             return
         }
         recordReconnectDecisions(trigger: RetryTrigger.presence.rawValue)
+        // C-06: a phone at a new address replaces a pending retry aimed at its old one and is dialled there now (one dial per
+        // device still: TlsControlTransport skips a second one in flight). Review S-1: keyed by host (the Mac always dials the
+        // fixed port), at most once per `newEndpointBypassWindow` per device, and counted as an attempt, so adverts that come and
+        // go cannot replace the backoff or starve the rotation.
+        let endpointsNow = registry.presence.mapValues { Set($0.endpoints.map(\.host)) }
+        let fresh = newlyDiscoveredEndpoints(previous: discoveredEndpoints, current: endpointsNow)
+        discoveredEndpoints = endpointsNow
+        for (id, _) in fresh where reconnectWork[id] != nil && registry.trustedDeviceIDs.contains(id)
+            && peers.connectedSession(for: id) == nil && !peers.isBusy(id)
+            && newEndpointBypassAllowed(lastBypassAt: newEndpointBypassAt[id], now: Date()) {
+            guard let endpoint = registry.presence[id]?.endpoints.first(where: { fresh[id]?.contains($0.host) == true }) else { continue }
+            newEndpointBypassAt[id] = Date()
+            reconnectAttempts[id, default: 0] += 1
+            reconnectWork.removeValue(forKey: id)?.cancel()
+            diagnostics.record(category: "reconnect", event: "retry_now", outcome: "new_endpoint", peer: id,
+                               data: ["endpointKind": classifyEndpoint(endpoint.host)])
+            dial(host: endpoint.host, port: endpoint.port, peerName: registry.presence[id]?.name ?? "\(ProductName.display) device",
+                 expectedDeviceID: id, trigger: .presence)
+        }
         let targets = ReconnectPlanner.discoveryDialTargets(
             localDeviceID: deviceID,
             trustedDeviceIDs: registry.trustedDeviceIDs,
@@ -4693,6 +4969,15 @@ final class PairingCoordinator: ObservableObject {
     private func retryNow(_ deviceID: String) {
         guard peers.connectedSession(for: deviceID) == nil, !peers.isBusy(deviceID) else { return }
         reconnectWork.removeValue(forKey: deviceID)?.cancel()
+        // A dial still aimed at the old address (the phone's old hostname) would hold the slot for up to 15 s (hardware 2026-12-26).
+        // Only from inside the hotspot's subnet (elsewhere the dial in flight may be the right one), only a dial to another host
+        // than the one preferred now, and at most once per `abandonDialWindow` (review L-1: a flapping announcement or network
+        // must not drive the dial rate or end the hotspot dial itself).
+        if inHotspotSubnet(deviceID), let inFlight = dialledHosts[deviceID], inFlight != reconnectTargets(deviceID).first?.host,
+           abandonDialAllowed(lastAbandonAt: lastAbandonAt[deviceID], now: Date()),
+           tlsControl?.abandonDial(deviceID: deviceID) == true {
+            lastAbandonAt[deviceID] = Date()
+        }
         reconnectAttempts[deviceID] = 0
         diagnostics.record(category: "reconnect", event: "retry_now", outcome: "hotspot", peer: deviceID)
         scheduleReconnect(deviceID)
@@ -4752,8 +5037,53 @@ final class PairingCoordinator: ObservableObject {
             && !registry.endpoints(for: deviceID).contains { $0.host == host }
     }
 
-    /// Per-device reconnect backoff. One device's retries never affect another device.
-    private func scheduleReconnect(_ deviceID: String) {
+    /**
+     * Audit C-07: this Mac woke or joined another network. Each connected session is asked for a sign of life and ends if none
+     * comes within `sessionProbeTimeout` (it used to live on until the 30 s heartbeat, hardware 2026-12-26 after a switch to the
+     * phone's hotspot); each paired phone without a session is dialled now instead of after the rest of its backoff (the attempt
+     * count is kept, so the backoff still grows); the Bluetooth link is looked for now (C-13).
+     */
+    private func connectivityChanged(reason: String) {
+        // A wake comes with one or more network changes (Ethernet + Wi-Fi, gateways [] then [x]): they are handled once,
+        // a second later, so a burst gives one dial per device and one attempt, not one per event (QA RR1, review S-2).
+        let first = pendingConnectivityReasons.isEmpty
+        if !pendingConnectivityReasons.contains(reason) { pendingConnectivityReasons.append(reason) }
+        guard first else { return }
+        DispatchQueue.main.asyncAfter(deadline: .now() + connectivityChangeSettle) { [weak self] in
+            guard let self else { return }
+            let reasons = self.pendingConnectivityReasons.joined(separator: "+")
+            self.pendingConnectivityReasons = []
+            self.handleConnectivityChange(reason: reasons)
+        }
+    }
+
+    private func handleConnectivityChange(reason: String) {
+        diagnostics.record(category: "net", event: "connectivity_changed", outcome: reason)
+        bleCentral?.lookNow(reason: reason)
+        for current in peers.identifiedSessions where peers.phase(of: current) == .connected {
+            let askedAt = Date()
+            current.send(PairingMessage(kind: "heartbeat.ping", sessionId: current.id, messageId: UUID().uuidString.lowercased()))
+            DispatchQueue.main.asyncAfter(deadline: .now() + sessionProbeTimeout) { [weak self, weak current] in
+                guard let self, let current, self.peers.phase(of: current) == .connected,
+                      sessionProbeFailed(askedAt: askedAt, lastReceivedAt: current.lastReceivedAt) else { return }
+                NSLog("CONNECTION lost: no answer after %@ peer=%@", reason, String(current.remoteDeviceID.prefix(8)))
+                self.diagnostics.record(category: "heartbeat", event: "probe_failed", outcome: reason, peer: current.remoteDeviceID,
+                                        session: sessionPseudonym(current.id))
+                current.closeReason = .networkLost
+                current.close()
+            }
+        }
+        // A device with a dial in flight (e.g. the hotspot retryNow of the same network change) keeps it.
+        for id in registry.trustedDeviceIDs where peers.connectedSession(for: id) == nil && !peers.isBusy(id) && dialledHosts[id] == nil {
+            reconnectWork.removeValue(forKey: id)?.cancel()
+            scheduleReconnect(id, soon: true)
+        }
+    }
+
+    /// Per-device reconnect backoff. One device's retries never affect another device. `soon`: this attempt goes out now
+    /// (with the jitter only), the attempt count still grows (C-07).
+    private func scheduleReconnect(_ deviceID: String, soon: Bool = false) {
+        guard connectionModes.mode(of: deviceID).usesWiFi else { return } // PROD-57: Bluetooth only / Disconnected
         let attempt = reconnectAttempts[deviceID, default: 0]
         // Retries rotate through a device's endpoints, so a stale advert cannot pin every attempt (HOTSPOT: and its hotspot).
         let candidates = reconnectTargets(deviceID)
@@ -4764,13 +5094,17 @@ final class PairingCoordinator: ObservableObject {
                                data: ["reconnectAttempts": attempt])
             return
         }
-        let endpoint = candidates[attempt % candidates.count]
+        // A `soon` attempt (a new network, a wake) takes the preferred candidate, the hotspot from its own subnet first: the
+        // rotation would pick by the grown attempt count (hardware 2026-12-26: a second network-change burst replaced the
+        // hotspot retry and dialled the old hostname, which hangs 15 s on the hotspot).
+        let index = soon ? 0 : attempt
+        let endpoint = candidates[index % candidates.count]
         let viaHotspot = isHotspotTarget(deviceID, endpoint.host)
         reconnectWork[deviceID]?.cancel()
         // Jitter is added here (not inside reconnectDelay, which stays a pure, tested function)
         // so two devices racing to reconnect at the same moment don't stay in lockstep and keep
         // colliding on every subsequent retry.
-        let delay = reconnectDelay(attempt: attempt) + TimeInterval.random(in: 0..<1)
+        let delay = (soon ? 0 : reconnectDelay(attempt: attempt)) + TimeInterval.random(in: 0..<1)
         reconnectAttempts[deviceID] = attempt + 1
         let name = registry.device(deviceID)?.name ?? lastEndpoints[deviceID]?.name ?? "\(ProductName.display) device"
         NSLog("RECONNECT scheduling attempt to peer=%@ kind=%@ in %.1fs", String(deviceID.prefix(8)), classifyEndpoint(endpoint.host), delay)   // audit S-5: no address in the log
@@ -4787,7 +5121,7 @@ final class PairingCoordinator: ObservableObject {
             }
             // Picked again now: discovery or the announced hotspot may have changed while this waited.
             let current = self.reconnectTargets(deviceID)
-            let target = current.isEmpty ? endpoint : current[attempt % current.count]
+            let target = current.isEmpty ? endpoint : current[index % current.count]
             NSLog("RECONNECT attempting peer=%@ kind=%@", String(deviceID.prefix(8)), classifyEndpoint(target.host))   // audit S-5: no address in the log
             self.diagnostics.record(category: "reconnect", event: "attempt", peer: deviceID, attempts: attempt)
             self.dial(host: target.host, port: target.port, peerName: name, expectedDeviceID: deviceID, trigger: .backoff,

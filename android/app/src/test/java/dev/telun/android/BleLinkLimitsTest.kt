@@ -11,6 +11,24 @@ import org.junit.Test
 
 /** BLE transport (Phase B1): admission, one link per device, bounded queue, adapter lifecycle. */
 class BleLinkLimitsTest {
+    /** Audit 2026-12-26 C-14: a failed advertising start is retried, never given up, at most once a minute. */
+    @Test fun aFailedAdvertisingStartIsRetriedWithABackoffThatStopsAtAMinute() {
+        assertEquals(listOf(2_000L, 4_000L, 8_000L, 16_000L, 32_000L, 60_000L, 60_000L), (0..6).map(::bleAdvertiseRetryDelayMs))
+        assertEquals(2_000L, bleAdvertiseRetryDelayMs(-1))
+        assertEquals(60_000L, bleAdvertiseRetryDelayMs(Int.MAX_VALUE))
+        val source = AppSources.file("BlePeripheral.kt").readText()
+        assertTrue(source.contains("later(delayMs) { startAdvertising(server) }"))
+        assertFalse(source.contains("""?: return record("advertising", "failed""""))
+    }
+
+    /** Audit C-25: a busy stack is retried with a backoff up to 200 ms, one retry at a time, not every 5 ms. */
+    @Test fun aBusyNotificationIsRetriedWithABackoffOneAtATime() {
+        assertEquals(listOf(5L, 10L, 20L, 40L, 80L, 160L, 200L, 200L), (0..7).map(::bleBusyRetryDelayMs))
+        val source = AppSources.file("BlePeripheral.kt").readText()
+        assertTrue(source.contains("if (connection.busyRetryScheduled) null"))
+        assertFalse(source.contains("later(5) { pump(connection) }"))
+    }
+
     @Test fun admissionRefusesTheNewcomerWhenNoUnauthenticatedConnectionIsOldEnough() {
         val admission = BleAdmission(maxConnections = 2)
         val a = admission.onConnected("a", 1_000)!!

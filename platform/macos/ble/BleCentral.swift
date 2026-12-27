@@ -107,7 +107,15 @@ final class BleCentral: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate
 
     /// P5: hands one application message to the authenticated link of `deviceID` (async, on the BLE
     /// queue). False when that phone has no link now or the message is too large - never another phone.
+    /// PROD-57: devices whose link is muted (Disconnected): only the control kinds go over it. Any thread.
+    private let muteLock = NSLock()
+    private var mutedDeviceIDs: Set<String> = []
+
+    func setMuted(_ deviceIDs: Set<String>) { muteLock.lock(); mutedDeviceIDs = deviceIDs; muteLock.unlock() }
+
     func sendMessage(to deviceID: String, kind: String, plaintext: Data) -> Bool {
+        muteLock.lock(); let muted = mutedDeviceIDs.contains(deviceID); muteLock.unlock()
+        guard !muted || ConnectionModeSync.linkControlKinds.contains(kind) else { return false }
         guard statusSnapshot().links[deviceID] != nil, let message = BleWire.appMessage(kind: kind, plaintext: plaintext) else { return false }
         queue.async { [self] in
             guard let link = links[deviceID], link.readyAt != nil, let cipher = link.cipher else {
@@ -211,6 +219,11 @@ final class BleCentral: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate
             refused.removeAll() // trust changed: an identifier set aside may now be accepted
             acquisition.peersChanged()
         }
+    }
+
+    /// Audit C-13: a phone's TCP session ended or this Mac's network changed: a missing link is looked for now (BleLinkLifecycle.lookNow).
+    func lookNow(reason: String) {
+        queue.async { [self] in acquisition.lookNow(reason: reason) }
     }
 
     /// Trust changed (a phone paired): look for its link.

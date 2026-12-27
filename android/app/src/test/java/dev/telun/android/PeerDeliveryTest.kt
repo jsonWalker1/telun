@@ -124,7 +124,7 @@ class PeerDeliveryTest {
         assertEquals(
             setOf("clipboard.update", "clipboard.rich", "clipboard.ack", "clipboard.rejected", "battery.update",
                 "telemetry.update", "telemetry.subscribe", "telemetry.unsubscribe", "find.start", "find.stop", "find.started", "find.stopped",
-                "features.link"),
+                "features.link", "link.mode"),
             PeerDelivery.BLE_KINDS_MAC_TO_PHONE intersect PeerDelivery.BLE_KINDS_PHONE_TO_MAC,
         )
     }
@@ -137,7 +137,7 @@ class PeerDeliveryTest {
             "battery.update", "telemetry.update", "telemetry.subscribe", "telemetry.unsubscribe",
             "find.start", "find.stop", "find.started", "find.stopped",
             "attention.report", "attention.setting",
-            "phone.request", "sms.send", "calls.request", "features.link",
+            "phone.request", "sms.send", "calls.request", "features.link", "link.mode",
         ), PeerDelivery.BLE_KINDS_MAC_TO_PHONE)
         assertEquals(
             setOf("media.remote.state", "media.remote.action.ack", "notifications.post", "notifications.remove",
@@ -146,7 +146,7 @@ class PeerDeliveryTest {
                 "find.start", "find.stop", "find.started", "find.stopped",
                 "attention.state",
                 "phone.page", "phone.changed", "sms.sent",
-                "calls.started", "calls.confirmation_required", "calls.rejected", "features.link", "net.hotspot"),
+                "calls.started", "calls.confirmation_required", "calls.rejected", "features.link", "net.hotspot", "link.mode"),
             PeerDelivery.BLE_KINDS_PHONE_TO_MAC,
         )
         // BLE CONTROL PLANE: never sync; large data never (dismissals: D3, Mac -> phone only).

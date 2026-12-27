@@ -1,5 +1,6 @@
 package dev.telun.android
 
+import android.app.Notification
 import android.telephony.TelephonyManager
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -31,6 +32,14 @@ class CallsControllerTest {
         assertTrue(callStyleFallbackActions("unknown").isEmpty())
     }
 
+    @Test fun declineFallsBackToHangUpWhenTheNotificationHasNoDeclineIntent() {
+        // HW 2026-12-27: an answered Samsung call without the Phone permission resolves to "incoming" and has only a
+        // hang-up intent; the Mac showed the call with no button at all.
+        assertTrue(fallbackCallActionExtra(Notification.EXTRA_DECLINE_INTENT) == Notification.EXTRA_HANG_UP_INTENT)
+        assertTrue(fallbackCallActionExtra(Notification.EXTRA_ANSWER_INTENT) == null)
+        assertTrue(fallbackCallActionExtra(Notification.EXTRA_HANG_UP_INTENT) == null)
+    }
+
     @Test fun requiredCallIntentsOverrideAnIncorrectReportedCallType() {
         assertTrue(resolvedNotificationCallType("ongoing", hasAnswer = true, hasDecline = true, hasHangUp = false) == "incoming")
         assertTrue(resolvedNotificationCallType("incoming", hasAnswer = false, hasDecline = false, hasHangUp = true) == "ongoing")
@@ -51,10 +60,11 @@ class CallsControllerTest {
         assertFalse(isTelephonyCallSource("org.thoughtcrime.securesms", 10400, emptySet()))
     }
 
-    @Test fun onlyTelephonyCallsUseTelecomControlsTelephonyStateAndAudioRoutes() {
-        assertEquals(CallSourcePolicy(true, true, true), callSourcePolicy(isTelephonyCall = true, canControlSystemCalls = true, callType = "incoming"))
+    @Test fun onlyTelephonyCallsUseTelecomControlsAndTelephonyState() {
+        // Audio routes are never offered (HW 2026-12-27: Telecom drops another app's route when the call becomes active).
+        assertEquals(CallSourcePolicy(true, true, false), callSourcePolicy(isTelephonyCall = true, canControlSystemCalls = true, callType = "incoming"))
         assertEquals(CallSourcePolicy(true, true, false), callSourcePolicy(isTelephonyCall = true, canControlSystemCalls = true, callType = "ongoing"))
-        assertEquals(CallSourcePolicy(true, false, true), callSourcePolicy(isTelephonyCall = true, canControlSystemCalls = false, callType = "incoming"))
+        assertEquals(CallSourcePolicy(true, false, false), callSourcePolicy(isTelephonyCall = true, canControlSystemCalls = false, callType = "incoming"))
         // VoIP: never TelecomManager, never the phone's routes - even with call integration on.
         assertEquals(CallSourcePolicy(false, false, false), callSourcePolicy(isTelephonyCall = false, canControlSystemCalls = true, callType = "incoming"))
     }
@@ -79,6 +89,7 @@ class CallsControllerTest {
             ) == "ongoing",
         )
     }
+
 
     @Test fun telephonyStateOverridesAmbiguousSamsungNotificationSignals() {
         assertTrue(

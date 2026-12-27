@@ -9,6 +9,10 @@ extension PairingCoordinator {
         var core = CoreSnapshot()
         core.directory = directory
         core.keptWithoutSession = devicesKeptWithoutSession
+        core.connectionModes = connectionModes.states.mapValues(\.mode)
+        core.modesByPeer = modesSetByPeer
+        core.turnedOff = turnedOffDeviceIDs
+        core.hiddenQuickActions = Set(DeviceCommand.allCases.filter { settings.hiddenQuickActions.contains("\($0)") })
         core.bleLinked = bleLinkedDeviceIDs
         core.blocked = blockedDeviceIDs
         core.forgottenThere = forgottenThereDeviceIDs

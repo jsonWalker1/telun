@@ -17,7 +17,7 @@ tap), the Wi-Fi watch for the status line, and channel setup. Does **not** own s
 (Core), or the features behind the actions.
 
 ## Who starts it
-`MainActivity`, `BootCompletedReceiver` (after reboot, if enabled) and the Web Handoff accessibility
+`MainActivity`, `BootCompletedReceiver` (after a reboot and after an app update, `MY_PACKAGE_REPLACED`, if enabled) and the Web Handoff accessibility
 service (when Android rebinds it in a fresh process after an update). All must check
 `shouldStartConnectionService(isPrimaryUser, isTelunEnabled)` first.
 

@@ -524,6 +524,7 @@ class TelunNotificationListenerService : NotificationListenerService() {
         }, CALL_POST_SETTLE_DELAY_MS)
     }
 
+
     // Telephony state changes concern carrier calls only: a VoIP call's own notification decides
     // its lifecycle, and a carrier call ending must not remove a WhatsApp call card.
     private fun activeTelephonyCalls(): List<StatusBarNotification> =

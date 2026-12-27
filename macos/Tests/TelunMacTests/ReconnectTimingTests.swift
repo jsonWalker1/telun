@@ -2,6 +2,127 @@ import XCTest
 @testable import TelunMac
 
 final class ReconnectTimingTests: XCTestCase {
+    /// Audit C-10 (source pin; NWListener failure needs the network): a failed listener is replaced after the backoff while the
+    /// transport runs, and stop() ends that.
+    func testAFailedListenerIsReplacedWhileTheTransportRuns() throws {
+        let source = try String(contentsOf: XCTUnwrap(AppSources.file(named: "TlsControlTransport.swift")), encoding: .utf8)
+        XCTAssertTrue(source.contains("self.listenerFailed(String(describing: error))"))
+        XCTAssertTrue(source.contains("guard let self, self.running, self.listener == nil else { return }"))
+        XCTAssertTrue(source.contains("let delay = reconnectDelay(attempt: listenerRestarts)"))
+        XCTAssertFalse(source.contains(#"DispatchQueue.main.async { self?.record("listener_down""#))
+    }
+
+    /// Audit C-11 / C-12 (source pin; NetService needs mDNS): a late resolve of a removed or replaced service is dropped, a removed
+    /// service's resolve is stopped, and a failed browse, resolve or publish is tried again.
+    func testBonjourDropsLateResolvesAndRecoversFromFailures() throws {
+        let source = try String(contentsOf: XCTUnwrap(AppSources.file(named: "Discovery.swift")), encoding: .utf8)
+        XCTAssertTrue(source.contains("guard isRunning, services[service.name] === service, service.name != ownServiceName else { return }"))
+        XCTAssertTrue(source.contains("services.removeValue(forKey: service.name)?.stop()"))
+        XCTAssertTrue(source.contains("self.browser.searchForServices(ofType: Self.serviceType, inDomain: \"local.\")"))
+        XCTAssertTrue(source.contains("resolveRetried.insert(sender.name).inserted"))
+        XCTAssertTrue(source.contains("didNotPublish"))
+    }
+
+    /// Review S-1: a new endpoint replaces a pending retry at most once per 30 s per device; a burst of wake and network events is
+    /// handled once (QA RR1).
+    func testANewEndpointSkipsTheBackoffAtMostOncePerWindow() throws {
+        let t = Date(timeIntervalSince1970: 1_000)
+        XCTAssertTrue(newEndpointBypassAllowed(lastBypassAt: nil, now: t))
+        XCTAssertFalse(newEndpointBypassAllowed(lastBypassAt: t, now: t.addingTimeInterval(29.9)))
+        XCTAssertTrue(newEndpointBypassAllowed(lastBypassAt: t, now: t.addingTimeInterval(30)))
+        let source = try String(contentsOf: XCTUnwrap(AppSources.file(named: "Pairing.swift")), encoding: .utf8)
+        XCTAssertTrue(source.contains("registry.presence.mapValues { Set($0.endpoints.map(\\.host)) }"))
+        XCTAssertTrue(source.contains("guard first else { return }"))
+        XCTAssertTrue(source.contains("dialledHosts[id] == nil {"))
+    }
+
+    /// Hardware 2026-12-26 (C-17 follow-up, source pin; needs the network): joining the phone's hotspot ends a dial still aimed at
+    /// the old hostname instead of waiting out its 15 s deadline, and only an unauthenticated dial is ended.
+    func testJoiningTheHotspotEndsADialToTheOldAddress() throws {
+        let pairing = try String(contentsOf: XCTUnwrap(AppSources.file(named: "Pairing.swift")), encoding: .utf8)
+        XCTAssertTrue(pairing.contains("inFlight != reconnectTargets(deviceID).first?.host"))
+        // Review L-1: at most once per 5 s per device.
+        let t = Date(timeIntervalSince1970: 100)
+        XCTAssertTrue(abandonDialAllowed(lastAbandonAt: nil, now: t))
+        XCTAssertFalse(abandonDialAllowed(lastAbandonAt: t, now: t.addingTimeInterval(4.9)))
+        XCTAssertTrue(abandonDialAllowed(lastAbandonAt: t, now: t.addingTimeInterval(5)))
+        let transport = try String(contentsOf: XCTUnwrap(AppSources.file(named: "TlsControlTransport.swift")), encoding: .utf8)
+        XCTAssertTrue(transport.contains("state == .connecting || state == .authenticating else { return false }"))
+        XCTAssertTrue(transport.contains("registry.attemptFailed(id, .localClose)"))
+    }
+
+    /// Hardware 2026-12-26: a dial `soon` after a network change takes the preferred candidate (the hotspot from its subnet),
+    /// never the one the grown attempt count rotates to.
+    func testASoonDialTakesThePreferredCandidate() throws {
+        let pairing = try String(contentsOf: XCTUnwrap(AppSources.file(named: "Pairing.swift")), encoding: .utf8)
+        XCTAssertTrue(pairing.contains("let index = soon ? 0 : attempt"))
+        XCTAssertTrue(pairing.contains("current[index % current.count]"))
+        XCTAssertEqual(reconnectCandidates(discovered: [], last: (host: "phone-old.local", port: 42458), announced: ["10.211.63.10"],
+                                           localIPv4: ["10.211.63.131"], port: 42458).first?.host, "10.211.63.10")
+    }
+
+    /// Audit C-26: connection logs name the kind of address and an id prefix, never an address, a hostname or a device name
+    /// (NSLog is public in the unified log). C-23: quitting stops the listener, discovery and Bluetooth.
+    func testConnectionLogsCarryNoAddressOrNameAndQuitCleansUp() throws {
+        let pairing = try String(contentsOf: XCTUnwrap(AppSources.file(named: "Pairing.swift")), encoding: .utf8)
+        XCTAssertFalse(pairing.contains("%@:%d"))
+        XCTAssertFalse(pairing.contains("attempting %@ peer=%@\", host, peerName"))
+        XCTAssertFalse(pairing.contains("discovery match peer=%@\", name"))
+        XCTAssertTrue(pairing.contains("self.tlsControl?.stop()\n                self.discovery?.stop()\n                self.bleCentral?.stop()"))
+    }
+
+    /// Audit C-20 / C-21: a dial that started nothing is retried with the backoff; the dial slot is keyed by the canonical id.
+    func testADialThatStartedNothingIsRetriedAndSlotsAreCanonical() throws {
+        XCTAssertEqual(TlsControlTransport.slot("89AA4FFF-0000-4000-8000-000000000000"), "89aa4fff-0000-4000-8000-000000000000")
+        XCTAssertEqual(TlsControlTransport.slot("not-a-uuid"), "not-a-uuid")
+        let pairing = try String(contentsOf: XCTUnwrap(AppSources.file(named: "Pairing.swift")), encoding: .utf8)
+        XCTAssertTrue(pairing.contains("} else if !tlsControl.isDialing(expectedDeviceID) {"))
+        let transport = try String(contentsOf: XCTUnwrap(AppSources.file(named: "TlsControlTransport.swift")), encoding: .utf8)
+        XCTAssertFalse(transport.contains("dialing.insert(deviceID)"))
+        XCTAssertFalse(transport.contains("dialing.remove(expectedPeer)"))
+    }
+
+    /// PROD-57 (C-27): Disconnect is the Disconnected mode, kept and told to the phone; only Automatic dials; a new session swaps modes.
+    func testDisconnectIsAKeptModeThatStopsDiallingUntilConnect() throws {
+        let pairing = try String(contentsOf: XCTUnwrap(AppSources.file(named: "Pairing.swift")), encoding: .utf8)
+        XCTAssertTrue(pairing.contains("setConnectionMode(.disconnected, for: deviceID)"))
+        XCTAssertTrue(pairing.contains("guard connectionModes.mode(of: expectedDeviceID).usesWiFi else {"))
+        XCTAssertTrue(pairing.contains("guard connectionModes.mode(of: deviceID).usesWiFi else { return } // PROD-57"))
+        XCTAssertTrue(pairing.contains("sendConnectionMode(connectionModes.state(of: id), to: id)"))
+        XCTAssertTrue(pairing.contains("case \"link.mode\":"))
+        XCTAssertFalse(pairing.contains("link.pause"))
+    }
+
+    /// Audit C-06: only an address discovery did not report before counts as new; a lost one or the same one does not.
+    func testOnlyANewlyDiscoveredEndpointIsNew() {
+        let before = ["a": Set(["old.local:42458"]), "b": Set(["10.0.0.5:42458"])]
+        let now = ["a": Set(["old.local:42458", "new.local:42458"]), "b": Set(["10.0.0.5:42458"]), "c": Set(["10.0.0.9:42458"])]
+        XCTAssertEqual(newlyDiscoveredEndpoints(previous: before, current: now), ["a": ["new.local:42458"], "c": ["10.0.0.9:42458"]])
+        XCTAssertEqual(newlyDiscoveredEndpoints(previous: now, current: before), [:])
+        XCTAssertEqual(newlyDiscoveredEndpoints(previous: now, current: now), [:])
+    }
+
+    /// Audit C-07: a session that did not answer after a wake or a network change is redialled like a heartbeat timeout.
+    func testASessionThatDidNotAnswerAfterANetworkChangeIsRetried() {
+        XCTAssertTrue(shouldRetryEndedSession(end: .of(TlsEnd.localClose), closeReason: .networkLost))
+        XCTAssertFalse(shouldRetryEndedSession(end: .of(TlsEnd.localClose), closeReason: nil))
+        let asked = Date(timeIntervalSince1970: 100)
+        XCTAssertTrue(sessionProbeFailed(askedAt: asked, lastReceivedAt: Date(timeIntervalSince1970: 99)))
+        XCTAssertFalse(sessionProbeFailed(askedAt: asked, lastReceivedAt: Date(timeIntervalSince1970: 100.2)))
+        XCTAssertLessThan(sessionProbeTimeout, 30)
+    }
+
+    /// Audit 2026-12-26 C-03 (source pin; the limits themselves are LimiterTests): every accepted connection is admitted before TLS,
+    /// its ticket is released at the attempt's end or registration, and the deadline covers accepted connections as well as dials.
+    func testTheListenerAdmitsBeforeTlsAndEveryAttemptHasTheDeadline() throws {
+        let source = try String(contentsOf: XCTUnwrap(AppSources.file(named: "TlsControlTransport.swift")), encoding: .utf8)
+        XCTAssertTrue(source.contains("guard let ticket = admit(connection) else { return }"))
+        XCTAssertTrue(source.contains("admission.admit"))
+        XCTAssertEqual(source.components(separatedBy: "tickets.removeValue(forKey: ").count - 1, 3) // registered + attempt ended + handed to pairing
+        XCTAssertTrue(source.contains("asyncAfter(deadline: .now() + dialDeadline)"))
+        XCTAssertFalse(source.contains("if initiatedLocally {\n            // No dial holds"))
+    }
+
     func testTheBackoffDoublesAndStopsAtThirtySeconds() {
         XCTAssertEqual((0...6).map(reconnectDelay), [1, 2, 4, 8, 16, 30, 30])
         XCTAssertEqual(reconnectDelay(attempt: -3), 1)
@@ -59,19 +180,28 @@ final class ReconnectTimingTests: XCTestCase {
         XCTAssertFalse(sameIPv4Subnet24("010.211.63.10", "10.211.63.131"))
     }
 
-    func testHeartbeatsAreOnlyDueFromPeersThatAgreedToThem() {
+    /// Audit C-09: a peer that never answered a heartbeat expires after 90 s (as on Android), not never.
+    func testHeartbeatsAreDueAfterThirtySecondsOrNinetyWithoutAnAnsweredOne() {
         let now = Date(timeIntervalSince1970: 100)
-        XCTAssertFalse(heartbeatExpired(supported: false, lastReceivedAt: .distantPast, now: now))
+        XCTAssertTrue(heartbeatExpired(supported: false, lastReceivedAt: .distantPast, now: now))
+        XCTAssertFalse(heartbeatExpired(supported: false, lastReceivedAt: Date(timeIntervalSince1970: 10.001), now: now))
+        XCTAssertTrue(heartbeatExpired(supported: false, lastReceivedAt: Date(timeIntervalSince1970: 10), now: now))
         XCTAssertFalse(heartbeatExpired(supported: true, lastReceivedAt: Date(timeIntervalSince1970: 80), now: now))
         XCTAssertTrue(heartbeatExpired(supported: true, lastReceivedAt: Date(timeIntervalSince1970: 70), now: now))
         XCTAssertTrue(heartbeatExpired(supported: true, lastReceivedAt: Date(timeIntervalSince1970: 69), now: now))
     }
 
-    func testOnlyAFailedOwnDialThatWillBeRetriedRefreshesTheEndpoint() {
-        XCTAssertTrue(shouldRefreshEndpoint(scheduleReconnect: true, initiatedLocally: true, transportReady: false))
-        XCTAssertFalse(shouldRefreshEndpoint(scheduleReconnect: false, initiatedLocally: true, transportReady: false))
-        XCTAssertFalse(shouldRefreshEndpoint(scheduleReconnect: true, initiatedLocally: false, transportReady: false))
-        XCTAssertFalse(shouldRefreshEndpoint(scheduleReconnect: true, initiatedLocally: true, transportReady: true))
+    /// Audit 2026-12-26 C-01: the dial's own end decides (a failed dial never becomes a session since TLS step 5).
+    func testOnlyAFailedOwnDialThatWillBeRetriedRefreshesTheServiceItDialled() {
+        let endpoints = [(host: "phone-old.local", serviceName: "Telun A"), (host: "192.168.0.39", serviceName: "Telun B")]
+        XCTAssertEqual(serviceToRefresh(after: .of(TlsEnd.transportFailed), willRetry: true, dialledHost: "phone-old.local", endpoints: endpoints), "Telun A")
+        XCTAssertEqual(serviceToRefresh(after: .of(TlsEnd.peerClosed), willRetry: true, dialledHost: "192.168.0.39", endpoints: endpoints), "Telun B")
+        XCTAssertNil(serviceToRefresh(after: .of(TlsEnd.transportFailed), willRetry: false, dialledHost: "phone-old.local", endpoints: endpoints))
+        XCTAssertNil(serviceToRefresh(after: .of(TlsEnd.authenticationFailed), willRetry: true, dialledHost: "phone-old.local", endpoints: endpoints))
+        XCTAssertNil(serviceToRefresh(after: .of(TlsEnd.noPin), willRetry: true, dialledHost: "phone-old.local", endpoints: endpoints))
+        // The last endpoint or a hotspot address: no service advertises it, nothing to resolve.
+        XCTAssertNil(serviceToRefresh(after: .of(TlsEnd.transportFailed), willRetry: true, dialledHost: "192.168.43.1", endpoints: endpoints))
+        XCTAssertNil(serviceToRefresh(after: .of(TlsEnd.transportFailed), willRetry: true, dialledHost: nil, endpoints: endpoints))
     }
 
     func testTheFallbackGraceOutlastsTheNormalDialer() {

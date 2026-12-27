@@ -70,11 +70,5 @@ final class ReconnectDiagnosticsTests: XCTestCase {
         XCTAssertEqual(changes.first?.endpointsHash.count, 8)
         XCTAssertFalse("\(changes)".contains("NEW22222"))
     }
-
-    func testOnlyOurOwnDialThatNeverConnectedAndWillBeRetriedRefreshesTheEndpoint() {
-        XCTAssertTrue(shouldRefreshEndpoint(scheduleReconnect: true, initiatedLocally: true, transportReady: false))
-        XCTAssertFalse(shouldRefreshEndpoint(scheduleReconnect: true, initiatedLocally: true, transportReady: true)) // TCP worked: the endpoint is fine
-        XCTAssertFalse(shouldRefreshEndpoint(scheduleReconnect: true, initiatedLocally: false, transportReady: false)) // inbound
-        XCTAssertFalse(shouldRefreshEndpoint(scheduleReconnect: false, initiatedLocally: true, transportReady: false)) // cancelled / forgotten
-    }
+    // The endpoint refresh decision moved to the dial's own end: ReconnectTimingTests (audit 2026-12-26, C-01).
 }

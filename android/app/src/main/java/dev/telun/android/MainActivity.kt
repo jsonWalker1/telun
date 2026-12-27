@@ -90,6 +90,8 @@ import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.semantics.role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.core.content.FileProvider
@@ -193,7 +195,19 @@ class MainActivity : ComponentActivity() {
             setContent { TelunTheme { UnsupportedProfile() } }
             return
         }
-        telun.enableTelun()
+        // TLN-0037: opening the app (from the launcher, a tile or a share) never turns Telun back on; it shows that Telun is off.
+        if (!telun.isTelunEnabled) {
+            val sharing = intent.toSharedContent() != null
+            setContent {
+                TelunTheme {
+                    TelunOff(sharing = sharing) {
+                        telun.enableTelun()
+                        recreate() // the same intent: a share goes on
+                    }
+                }
+            }
+            return
+        }
         showOnboarding = !getSharedPreferences("telun_onboarding", MODE_PRIVATE)
             .getBoolean("completed", false)
         pairing = telun.pairing
@@ -292,6 +306,7 @@ class MainActivity : ComponentActivity() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
+        if (!(application as TelunApplication).isTelunEnabled) return recreate() // TLN-0037: the off screen, with this intent kept
         sharedContent = intent.toSharedContent()
         handleRemoteStartIfRequested(intent)
     }
@@ -350,6 +365,7 @@ class MainActivity : ComponentActivity() {
             SetupStep.BLUETOOTH -> { telunSettings.setBleTransportEnabled(true); requestNearbyDevices() }
             SetupStep.PAIR -> pairing.startQrScan()
             SetupStep.PHONE_APPS -> pairing.trustedDevices.value.singleOrNull()?.let { requestPhoneApps(it.id) }
+            SetupStep.CALLS -> if (again) openAppSettings() else { telunSettings.setGlobal(TelunFeature.CALLS, true); requestDirectCalls() }
             SetupStep.BACKGROUND -> BackgroundRunning.request(this)
             SetupStep.PHOTOS -> if (again) openAppSettings() else setupPhotosLauncher.launch(MEDIA_SYNC_PERMISSIONS)
             SetupStep.NOTIFICATION_FORWARDING -> startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS))
@@ -614,6 +630,19 @@ private fun UnsupportedProfile() = Surface(Modifier.fillMaxSize()) {
     }
 }
 
+/** TLN-0037: what the app shows while Telun is turned off; Turn on is the only way back (opening the app is not). */
+@Composable
+private fun TelunOff(sharing: Boolean, onTurnOn: () -> Unit) = Surface(Modifier.fillMaxSize()) {
+    Column(Modifier.padding(28.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        Text("${ProductName.DISPLAY} is off", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold,
+             modifier = Modifier.semantics { heading() })
+        Text("Your Macs can't reach this phone. Nothing is shared and ${ProductName.DISPLAY} isn't running in the background. Your pairings are kept.",
+             color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Button(onClick = onTurnOn, modifier = Modifier.fillMaxWidth()) { Text("Turn on ${ProductName.DISPLAY}") }
+        if (sharing) Text("Turn on ${ProductName.DISPLAY} to send this to your Mac.", color = MaterialTheme.colorScheme.onSurfaceVariant)
+    }
+}
+
 @Composable
 @OptIn(ExperimentalMaterial3Api::class)
 private fun TelunApp(
@@ -777,6 +806,10 @@ private fun TelunApp(
                             settings.setDirectCallsEnabled(false)
                             TelunNotificationListenerService.callPermissionsChanged()
                         }
+                        // HW 2026-12-27: Calls on without its call controls left the Mac with no Answer: ask for them at once.
+                        if (feature == TelunFeature.CALLS && enabled && !settings.state.value.directCallsEnabled) {
+                            permissionPrompt = PermissionPrompt.DirectCalls
+                        }
                     }
                 },
                 onDeviceFeatureChanged = { deviceId, feature, enabled ->
@@ -912,6 +945,7 @@ private fun TelunApp(
                 background = backgroundUnrestricted,
                 forwarding = notificationAccessEnabled,
                 phoneApps = settingsState.phoneAppsEnabled,
+                calls = settingsState.directCallsEnabled,
                 photos = mediaPermissionGranted,
                 cameraRingOffered = true,
                 cameraRing = settingsState.cameraRingEnabled && kvmAccessibilityEnabled,
@@ -1202,6 +1236,8 @@ private fun SettingsScreen(
         when {
             page == null -> {
                 val on = TelunFeature.entries.filterNot { it in LABS_FEATURES }
+                // TLN-0037: the main switch, first, with what turning off means (it used to be a bare button at the end of General).
+                item { UseTelunSwitch(onTurnOff) }
                 item { SettingsLink("General", "Name, notifications, background", onClick = { onNavigate(SettingsPage.GENERAL) }) }
                 item {
                     SettingsLink("Devices", when (pairedDevices.size) { 0 -> "No paired devices"; 1 -> "1 paired device"; else -> "${pairedDevices.size} paired devices" },
@@ -1287,12 +1323,7 @@ private fun SettingsScreen(
                     )
                 }
                 item { SettingsNote("Quick Settings", "Edit the tiles in your notification shade and add ‘${ProductName.DISPLAY} clipboard’ to send copied text.") }
-                item { HorizontalDivider(Modifier.padding(vertical = 12.dp)) }
-                item {
-                    OutlinedButton(onClick = onTurnOff, modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp)) {
-                        Text("Turn off ${ProductName.DISPLAY}")
-                    }
-                }
+                item { QuickActionsSettings(state.hiddenQuickActions) }
             }
 
             page == SettingsPage.DEVICES -> {
@@ -1637,6 +1668,50 @@ private fun SettingsAction(title: String, detail: String, action: String, onClic
     )
 }
 
+/**
+ * PROD-57: which tiles the Mac cards show (the same set on every card, kept on this phone). Disconnect is not here: it is fixed
+ * on the card so the way back is always there. Bluetooth only starts hidden.
+ */
+@Composable
+private fun QuickActionsSettings(hidden: Set<String>) {
+    val settings = (LocalContext.current.applicationContext as TelunApplication).settings
+    Column {
+        Text("Quick actions", style = MaterialTheme.typography.titleSmall, modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp))
+        Text("Choose which buttons appear on each Mac's card.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+             modifier = Modifier.padding(horizontal = 16.dp))
+        listOf(
+            DeviceCommand.CLIPBOARD to "Clipboard", DeviceCommand.SEND_FILE to "Send Files", DeviceCommand.PING to "Ping",
+            DeviceCommand.RING to "Ring", DeviceCommand.BLUETOOTH_ONLY to "Bluetooth only",
+        ).forEach { (command, title) ->
+            val shown = command.name !in hidden
+            ListItem(
+                headlineContent = { Text(title) },
+                trailingContent = { Switch(checked = shown, onCheckedChange = null) },
+                modifier = Modifier.toggleable(value = shown, role = Role.Switch) { settings.setQuickActionShown(command.name, it) },
+            )
+        }
+    }
+}
+
+/** TLN-0037: "Use Telun" (always on while the app shows its pages); turning it off asks first, because calls and notifications stop. */
+@Composable
+private fun UseTelunSwitch(onTurnOff: () -> Unit) {
+    var asking by remember { mutableStateOf(false) }
+    ListItem(
+        headlineContent = { Text("Use ${ProductName.DISPLAY}") },
+        supportingContent = { Text("Off: your Macs can't reach this phone") },
+        trailingContent = { Switch(checked = true, onCheckedChange = { if (!it) asking = true }) },
+        modifier = Modifier.toggleable(value = true, role = Role.Switch, onValueChange = { if (!it) asking = true }),
+    )
+    if (asking) AlertDialog(
+        onDismissRequest = { asking = false },
+        title = { Text("Turn off ${ProductName.DISPLAY}?") },
+        text = { Text("Your Macs won't be able to reach this phone. Notifications, calls and clipboard stop until you turn ${ProductName.DISPLAY} on again. Your Macs stay paired.") },
+        confirmButton = { TextButton(onClick = { asking = false; onTurnOff() }) { Text("Turn off") } },
+        dismissButton = { TextButton(onClick = { asking = false }) { Text("Cancel") } },
+    )
+}
+
 @Composable
 private fun SettingsNote(title: String?, detail: String) {
     Column(Modifier.padding(horizontal = 16.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -1744,6 +1819,8 @@ private fun DeviceScreen(
     val connectedItems = deviceItems.filter { it.isConnected }
     // Facts before guesses (ux 2026-12-13: the refused-connections hint comes last); stable within each group.
     val attentionItems = deviceItems.filter { !it.isConnected && it.needsAttention }.sortedBy { if (it.isHint) 1 else 0 }
+    // PROD-57: Macs the user (or the Mac) disconnected: listed with Connect, never as connected.
+    val disconnectedItems = deviceItems.filter { it.mode == ConnectionMode.DISCONNECTED && !it.needsAttention }
     // Files dragged in from another app (split screen, DeX) go to the selected Mac, else the routed one.
     val dropTarget = appState.fileTargets.firstOrNull { it.deviceId == selectedDeviceId }
         ?: appState.fileTargets.firstOrNull { it.deviceId == appState.routedDeviceId }
@@ -1795,6 +1872,15 @@ private fun DeviceScreen(
                 )
             }
         }
+        if (disconnectedItems.isNotEmpty()) {
+            items(disconnectedItems, key = { "disconnected-${it.deviceId}" }) { item ->
+                NoticeCard(
+                    title = item.name,
+                    detail = "${item.statusText}. Still paired. Tap Connect to use it again.",
+                    action = "Connect" to { actions.connect(item.deviceId) },
+                )
+            }
+        }
         // MD-7: links from every Mac, each naming its sender (also after it disconnected).
         if (receivedLinks.isNotEmpty()) item { ReceivedLinksCard(features.quickActions) }
         if (connectedItems.isNotEmpty()) {
@@ -1823,6 +1909,7 @@ private fun DeviceScreen(
                         },
                         onSilenceThisPhone = actions::stopLocalRinging,
                         onDisconnect = actions::disconnect,
+                        onSetMode = actions::setConnectionMode,
                     )
                 }
             }
@@ -2039,6 +2126,7 @@ private fun ConnectedDeviceCard(
     onCommand: (DeviceCommand) -> Unit,
     onSilenceThisPhone: () -> Unit,
     onDisconnect: (String) -> Unit,
+    onSetMode: (String, ConnectionMode) -> Unit,
 ) {
     var showingStorageDetails by remember { mutableStateOf(false) }
     val context = LocalContext.current
@@ -2085,13 +2173,18 @@ private fun ConnectedDeviceCard(
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         row.forEach { command ->
                             val (title, label) = DeviceBand.look(command, device.name)
-                            InkTile(title, label, Modifier.weight(1f)) { onCommand(command) }
+                            InkTile(title, label, Modifier.weight(1f),
+                                    selected = if (command == DeviceCommand.BLUETOOTH_ONLY) device.mode == ConnectionMode.BLUETOOTH_ONLY else null) { onCommand(command) }
                         }
                         repeat(4 - row.size) { Spacer(Modifier.weight(1f)) }
                     }
                 }
             }
-            if (phoneRinging) InkTile("Silence", "Silence this phone", Modifier.fillMaxWidth(), onSilenceThisPhone)
+            if (phoneRinging) InkTile("Silence", "Silence this phone", Modifier.fillMaxWidth(), action = onSilenceThisPhone)
+            // PROD-57: Disconnect is fixed on the card (never hidden: the way back must always be there), also over Bluetooth.
+            OutlinedButton(onClick = { onDisconnect(device.deviceId) }, modifier = Modifier.fillMaxWidth().semantics { contentDescription = "Disconnect ${device.name}" }) {
+                Text("Disconnect")
+            }
             if (deviceState?.quickActionsTurnedOff == true) {
                 Text("Quick actions are turned off in Settings on one of your devices.", style = MaterialTheme.typography.bodySmall, color = Ink.muted)
             }
@@ -2207,8 +2300,22 @@ private fun ConnectedDeviceCard(
                     }
                     Spacer(Modifier.height(20.dp))
                 }
-                if (!device.bluetoothOnly) {
-                    OutlinedButton(onClick = { showingStorageDetails = false; onDisconnect(device.deviceId) }) { Text("Disconnect") }
+                // PROD-57: the full mode picker (the card has the Disconnect button and the Bluetooth only tile).
+                Text("Connection", style = MaterialTheme.typography.titleSmall)
+                listOf(
+                    ConnectionMode.AUTOMATIC to ("Automatic" to "Wi‑Fi and Bluetooth. Everything works."),
+                    ConnectionMode.BLUETOOTH_ONLY to ("Bluetooth only" to "Notifications, calls, clipboard, battery and Ring. Files and media need Wi‑Fi."),
+                    ConnectionMode.DISCONNECTED to ("Disconnected" to "Nothing is shared. Connect on either device to resume."),
+                ).forEach { (mode, words) ->
+                    ListItem(
+                        headlineContent = { Text(words.first) },
+                        supportingContent = { Text(words.second) },
+                        leadingContent = { RadioButton(selected = device.mode == mode, onClick = null) },
+                        modifier = Modifier.selectable(selected = device.mode == mode, role = Role.RadioButton) {
+                            if (mode == ConnectionMode.DISCONNECTED) showingStorageDetails = false
+                            onSetMode(device.deviceId, mode)
+                        },
+                    )
                 }
             }
         }
@@ -2217,12 +2324,17 @@ private fun ConnectedDeviceCard(
 
 /** A command tile, the same as on the Mac: chip fill, the label, the accessible name naming the Mac. */
 @Composable
-private fun InkTile(title: String, label: String, modifier: Modifier, action: () -> Unit) {
+private fun InkTile(title: String, label: String, modifier: Modifier, selected: Boolean? = null, action: () -> Unit) {
     Surface(
         onClick = action,
-        modifier = modifier.heightIn(min = 52.dp).semantics { contentDescription = label },
+        // PROD-57: a toggle tile (Bluetooth only) says its state, never by colour alone.
+        modifier = modifier.heightIn(min = 52.dp).semantics {
+            contentDescription = label
+            if (selected != null) { stateDescription = if (selected) "On" else "Off"; role = Role.Switch }
+        },
         shape = RoundedCornerShape(12.dp),
-        color = Ink.chip,
+        color = if (selected == true) Ink.ink.copy(alpha = 0.16f) else Ink.chip,
+        border = if (selected == true) androidx.compose.foundation.BorderStroke(1.5.dp, Ink.ink) else null,
     ) {
         Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(vertical = 14.dp, horizontal = 6.dp)) {
             Text(title, style = MaterialTheme.typography.labelLarge, color = Ink.ink, maxLines = 1)

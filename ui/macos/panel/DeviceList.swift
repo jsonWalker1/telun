@@ -23,6 +23,11 @@ struct DeviceListItem: Equatable, Identifiable {
     var forgotThisMac: Bool = false
     /// It says it lost its own security key: listed (not connected); it shows its user what to do.
     var identityLostThere: Bool = false
+    /// PROD-57: the connection mode chosen on either device, and whether the phone chose it ("Disconnected on <phone>").
+    var mode: ConnectionMode = .automatic
+    var modeByPeer: Bool = false
+    /// TLN-0037: the phone said Telun is turning off on it.
+    var turnedOff: Bool = false
 
     var needsAttention: Bool { blocked || forgottenThere || identityLostThere }
 
@@ -32,7 +37,10 @@ struct DeviceListItem: Equatable, Identifiable {
         if forgotThisMac { return "Forgot this Mac" }
         if forgottenThere { return "May need to be paired again" }
         if identityLostThere { return "Waiting for \(name)" }
-        return bluetoothOnly ? "Bluetooth only" : isConnected ? "Connected" : "Offline"
+        if mode == .disconnected { return modeByPeer ? "Disconnected on \(name)" : "Disconnected" }
+        if !isConnected && turnedOff { return "\(ProductName.display) is off on \(name)" }
+        if bluetoothOnly { return mode == .bluetoothOnly ? "Bluetooth Only" : "Connected over Bluetooth" }
+        return isConnected ? "Connected" : "Offline"
     }
 
     /// TLS-30 (ux 2026-12-13): a guess from refused connections, shown quieter than a fact and never with Forget.
@@ -106,18 +114,26 @@ enum DeviceList {
     static func items(_ entries: [DeviceDirectoryEntry], connectedOnly: Bool = true,
                       bluetoothLinked: Set<String> = [], blocked: Set<String> = [],
                       forgottenThere: Set<String> = [], forgotThisMac: Set<String> = [],
-                      identityLostThere: Set<String> = []) -> [DeviceListItem] {
+                      identityLostThere: Set<String> = [], modes: [String: ConnectionMode] = [:], modesByPeer: Set<String> = [],
+                      turnedOff: Set<String> = []) -> [DeviceListItem] {
         let items = entries.map { entry -> DeviceListItem in
+            let mode = modes[entry.deviceID] ?? .automatic
             let tcp = entry.connection == .connected
             // TLS-30: a device that said it forgot this Mac is not "connected over Bluetooth" (its link is closed; it must show what to do).
             let ble = !tcp && bluetoothLinked.contains(entry.deviceID) && !forgotThisMac.contains(entry.deviceID)
-            return DeviceListItem(deviceID: entry.deviceID, name: entry.name, platform: entry.platform, kind: entry.kind,
-                                  isConnected: tcp || ble, bluetoothOnly: ble, blocked: !tcp && blocked.contains(entry.deviceID),
+            // PROD-57: a Disconnected phone is not connected, whatever its muted link does; it stays listed (Connect).
+            let connected = (tcp || ble) && mode != .disconnected
+            var item = DeviceListItem(deviceID: entry.deviceID, name: entry.name, platform: entry.platform, kind: entry.kind,
+                                  isConnected: connected, bluetoothOnly: ble && connected, blocked: !tcp && blocked.contains(entry.deviceID),
                                   forgottenThere: !tcp && (forgottenThere.contains(entry.deviceID) || forgotThisMac.contains(entry.deviceID)),
                                   forgotThisMac: !tcp && forgotThisMac.contains(entry.deviceID),
                                   identityLostThere: !tcp && identityLostThere.contains(entry.deviceID))
+            item.mode = mode
+            item.modeByPeer = modesByPeer.contains(entry.deviceID)
+            item.turnedOff = turnedOff.contains(entry.deviceID)
+            return item
         }
-        let filtered = connectedOnly ? items.filter { $0.isConnected || $0.needsAttention } : items
+        let filtered = connectedOnly ? items.filter { $0.isConnected || $0.needsAttention || $0.mode != .automatic || $0.turnedOff } : items
         return filtered.enumerated()
             .sorted { ($0.element.isConnected ? 0 : 1, $0.offset) < ($1.element.isConnected ? 0 : 1, $1.offset) }
             .map(\.element)

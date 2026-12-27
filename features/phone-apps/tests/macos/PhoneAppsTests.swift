@@ -517,6 +517,9 @@ final class CallerContactTests: XCTestCase {
 final class TelunAppLinkTests: XCTestCase {
     func testLaunchersAndLinksOpenOnlyKnownWindows() {
         XCTAssertEqual(TelunAppLink(URL(string: "telun://phone")!), .phone)
+        XCTAssertEqual(TelunAppLink(URL(string: "telun://mode?toggle=bluetooth_only")!), .toggleBluetoothOnly) // PROD-57
+        XCTAssertEqual(TelunAppLink(URL(string: "telun://mode?toggle=connection")!), .toggleConnection)
+        XCTAssertNil(TelunAppLink(URL(string: "telun://mode?toggle=forget")!))
         XCTAssertEqual(TelunAppLink(URL(string: "TELUN://Messages")!), .messages(to: nil))
         XCTAssertEqual(TelunAppLink(URL(string: "telun://messages?to=%2B420%20602%20118%20440")!), .messages(to: normalizedPhoneNumber("+420 602 118 440")))
         XCTAssertEqual(TelunAppLink(URL(string: "telun://messages?to=javascript:alert(1)")!), .messages(to: nil))

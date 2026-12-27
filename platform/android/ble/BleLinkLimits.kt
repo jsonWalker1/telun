@@ -273,3 +273,9 @@ internal class BleIgnoredCentrals(val ttlMs: Long = 30_000) {
 
     fun clear() = since.clear()
 }
+
+/** Audit C-14: the wait before advertising is started again after failure number [failures] (0-based): 2, 4, 8, 16, 32 s, then 60 s. */
+internal fun bleAdvertiseRetryDelayMs(failures: Int): Long = minOf(2_000L shl failures.coerceIn(0, 5), 60_000L)
+
+/** Audit C-25: the wait before a busy notification is tried again, after busy answer number [busyRetries] (0-based): 5, 10 … 200 ms. */
+internal fun bleBusyRetryDelayMs(busyRetries: Int): Long = minOf(5L shl busyRetries.coerceIn(0, 6), 200L)

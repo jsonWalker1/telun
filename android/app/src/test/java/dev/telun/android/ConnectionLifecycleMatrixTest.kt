@@ -109,11 +109,10 @@ class ConnectionLifecycleMatrixTest {
         assertSame(conn1AtMac, onMac.session(phone))
     }
 
-    /** CON-04 on the Mac side: without negotiated heartbeat support the Mac never expires a silent session. */
-    @Test fun heartbeatExpiryDiffersBetweenPlatformsWhenSupportWasNeverNegotiated() {
-        // Android: a 90 s ceiling (Reliability.kt). macOS heartbeatExpired returns false while
-        // unsupported (macos/Sources/TelunMac/Reliability.swift, asserted by
-        // ReliabilityTests.testHeartbeatTimeoutRequiresNegotiatedSupport).
+    /** CON-04: without negotiated heartbeat support a silent session expires after 90 s, on both platforms since audit C-09. */
+    @Test fun heartbeatExpiryWithoutNegotiatedSupportIsNinetySecondsOnBothPlatforms() {
+        // macOS: ReconnectTiming.swift heartbeatExpired(fallbackTimeout: 90), asserted by
+        // ReconnectTimingTests.testHeartbeatsAreDueAfterThirtySecondsOrNinetyWithoutAnAnsweredOne.
         assertTrue(heartbeatExpired(supported = false, lastReceivedAtMillis = 0, nowMillis = 90_000))
         assertEquals(false, heartbeatExpired(supported = false, lastReceivedAtMillis = 0, nowMillis = 89_999))
     }

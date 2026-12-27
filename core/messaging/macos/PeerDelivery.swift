@@ -61,6 +61,8 @@ enum PeerDelivery {
         "phone.request", "sms.send", "calls.request",
         // PROD-36: this Mac's feature state over the link (as features.update), so a link alone knows it.
         "features.link",
+        // PROD-57: the connection mode, both ways.
+        "link.mode",
     ]
     static let bleKindsPhoneToMac: Set<String> = [
         "media.remote.state", "media.remote.action.ack",
@@ -81,6 +83,8 @@ enum PeerDelivery {
         "features.link",
         // HOTSPOT: where the phone's own hotspot is (ReconnectTiming.swift reconnectCandidates), phone to Mac only.
         "net.hotspot",
+        // PROD-57: the connection mode (both ways; the only kind besides net.hotspot a Disconnected link carries).
+        "link.mode",
     ]
 
     /// What this Mac itself may send over a BLE link: only the phone-bound direction. `send(to:)` in

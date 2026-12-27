@@ -5,17 +5,57 @@ func reconnectDelay(attempt: Int) -> TimeInterval {
     min(pow(2.0, Double(min(max(attempt, 0), 30))), 30)
 }
 
-/// Whether a session has been silent for too long. Only a peer that agreed to heartbeats can be late with one.
-func heartbeatExpired(supported: Bool, lastReceivedAt: Date, now: Date = Date(), timeout: TimeInterval = 30) -> Bool {
-    supported && now.timeIntervalSince(lastReceivedAt) >= timeout
+/// Whether a session has been silent for too long. A peer that answered a heartbeat is late after `timeout`; one that never did
+/// gets `fallbackTimeout` (audit C-09, as on Android): a session that went dark before its first heartbeat round trip used to
+/// never expire on the Mac, and its CONNECTED slot refused every later connection until TCP itself gave up.
+func heartbeatExpired(supported: Bool, lastReceivedAt: Date, now: Date = Date(), timeout: TimeInterval = 30,
+                      fallbackTimeout: TimeInterval = 90) -> Bool {
+    now.timeIntervalSince(lastReceivedAt) >= (supported ? timeout : fallbackTimeout)
 }
 
 /// Whether an ended TLS session is retried by the per-device backoff. A heartbeat timeout is our own close of a session that went
 /// silent (hardware 2026-12-25: three of them, each left the phone on Bluetooth only for 3 to 10 minutes, because a local close is
-/// "neutral"), so it is retried like a lost connection.
+/// "neutral"), so it is retried like a lost connection. So is a session that did not answer after a wake or a network change
+/// (`networkLost`, audit C-07).
 func shouldRetryEndedSession(end: TlsAttemptEnd, closeReason: LinkReason?) -> Bool {
-    end.failureClass == .transient || closeReason == .heartbeat
+    end.failureClass == .transient || closeReason == .heartbeat || closeReason == .networkLost
 }
+
+/// Audit C-06: per device, the endpoints ("host:port") discovery reports now that it did not report before. A device that
+/// shows up at a new address is dialled there at once, not after the rest of a backoff aimed at its old one (up to ~31 s).
+func newlyDiscoveredEndpoints(previous: [String: Set<String>], current: [String: Set<String>]) -> [String: Set<String>] {
+    var result: [String: Set<String>] = [:]
+    for (id, endpoints) in current {
+        let fresh = endpoints.subtracting(previous[id] ?? [])
+        if !fresh.isEmpty { result[id] = fresh }
+    }
+    return result
+}
+
+/// Review S-1 of C-06: a newly discovered endpoint replaces a device's pending retry at most once in this window (an advert that
+/// comes and goes, or a spoofed one, would otherwise dial at once on every discovery pass).
+let newEndpointBypassWindow: TimeInterval = 30
+
+func newEndpointBypassAllowed(lastBypassAt: Date?, now: Date, window: TimeInterval = newEndpointBypassWindow) -> Bool {
+    lastBypassAt.map { now.timeIntervalSince($0) >= window } ?? true
+}
+
+/// Review L-1 of abandonDial: a dial to an old address is ended for a new one at most once in this window per device.
+let abandonDialWindow: TimeInterval = 5
+
+func abandonDialAllowed(lastAbandonAt: Date?, now: Date, window: TimeInterval = abandonDialWindow) -> Bool {
+    lastAbandonAt.map { now.timeIntervalSince($0) >= window } ?? true
+}
+
+/// C-07: wake and network events this close together are handled as one (QA RR1, review S-2).
+let connectivityChangeSettle: TimeInterval = 1
+
+/// Audit C-07: after a wake or a network change a connected session must show a sign of life (any message: the phone answers
+/// the ping at once) within this long, or it ends and is redialled. Short against the 30 s heartbeat, long against a slow link.
+let sessionProbeTimeout: TimeInterval = 5
+
+/// Nothing arrived since the probe was sent.
+func sessionProbeFailed(askedAt: Date, lastReceivedAt: Date) -> Bool { lastReceivedAt < askedAt }
 
 /// A dial that is not authenticated this long after it started is abandoned (TCP connectionTimeout covers only the connect, and a
 /// handshake or tls.auth that never ends would hold the per-device dial for good: seen on hardware, 9 minutes and 2 minutes).
@@ -96,10 +136,15 @@ let hotspotLinkGrace: TimeInterval = 600
 /// HOTSPOT (review S-4): permanent refusals at an announced address before it is dropped until the phone announces again.
 let hotspotRefusalLimit = 3
 
-/// ENDPOINT REFRESH: a dial of ours that ended before TCP connected, and will be retried, asks discovery to resolve the
-/// peer's service again (its advertised host may have changed).
-func shouldRefreshEndpoint(scheduleReconnect: Bool, initiatedLocally: Bool, transportReady: Bool) -> Bool {
-    scheduleReconnect && initiatedLocally && !transportReady
+/// ENDPOINT REFRESH: a dial of ours that never reached the peer (no route, timeout, refused, deadline) and will be retried asks
+/// discovery to resolve the service it dialled again (its advertised host may have changed). The service whose host was dialled;
+/// nil for any other end, an address no service advertises (the last endpoint, a hotspot) or no retry.
+/// Audit 2026-12-26 C-01: this was decided in `endSession` on a session that was never ready, but since TLS step 5 a failed dial
+/// never becomes a session, so the refresh never ran. It is now decided from the dial's own end.
+func serviceToRefresh(after end: TlsAttemptEnd, willRetry: Bool, dialledHost: String?,
+                      endpoints: [(host: String, serviceName: String)]) -> String? {
+    guard willRetry, end.end == .transportFailed || end.end == .peerClosed, let dialledHost else { return nil }
+    return endpoints.first { $0.host == dialledHost }?.serviceName
 }
 
 /// PEER_DIALS FALLBACK. Only the lower deviceId dials from discovery (`ReconnectPlanner`). When that peer cannot see us

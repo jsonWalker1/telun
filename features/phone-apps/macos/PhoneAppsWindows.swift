@@ -175,6 +175,8 @@ final class PhoneAppsPicker: NSObject, NSToolbarDelegate, NSMenuDelegate {
 enum TelunAppLink: Equatable {
     case phone
     case messages(to: String?)
+    /// PROD-57: Control Center (telun://mode?toggle=bluetooth_only|connection), for the routed phone.
+    case toggleBluetoothOnly, toggleConnection
 
     init?(_ url: URL) {
         guard url.scheme?.lowercased() == "telun" else { return nil }
@@ -183,6 +185,12 @@ enum TelunAppLink: Equatable {
         case "messages":
             let to = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems?.first { $0.name == "to" }?.value
             self = .messages(to: to.flatMap(normalizedPhoneNumber))
+        case "mode":
+            switch URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems?.first(where: { $0.name == "toggle" })?.value {
+            case "bluetooth_only": self = .toggleBluetoothOnly
+            case "connection": self = .toggleConnection
+            default: return nil
+            }
         default: return nil
         }
     }

@@ -324,13 +324,15 @@ class NsdDiscoveryService(
         resolveTimeout?.let(handler::removeCallbacks)
         resolveTimeout = null
         if (end is ResolveQueue.End.Retry) {
-            handler.postDelayed({ resolve(info) }, RESOLVE_RETRY_MS * end.attempt)
+            val gen = generation
+            handler.postDelayed({ if (running && gen == generation) resolve(info) }, RESOLVE_RETRY_MS * end.attempt) // C-19
         }
         pumpResolve()
     }
 
     @Suppress("DEPRECATION")
     private fun resolveNow(info: NsdServiceInfo, token: Long) {
+        val gen = generation
         val listener = object : NsdManager.ResolveListener {
             override fun onResolveFailed(serviceInfo: NsdServiceInfo, errorCode: Int) {
                 Log.w(TAG, "DISCOVERY resolve failed code=$errorCode service=${serviceInfo.serviceName}")
@@ -339,7 +341,7 @@ class NsdDiscoveryService(
             override fun onServiceResolved(serviceInfo: NsdServiceInfo) {
                 // A late success still carries a valid peer record; only the queue lifecycle is token-gated.
                 try {
-                    accept(serviceInfo)
+                    acceptIfCurrent(serviceInfo, gen)
                 } finally {
                     resolveDone(info, token, null)
                 }
@@ -351,6 +353,19 @@ class NsdDiscoveryService(
             Log.w(TAG, "DISCOVERY resolve not started: ${it.javaClass.simpleName}")
             resolveDone(info, token, -1)
         }
+    }
+
+    /**
+     * Audit C-19: a resolve that ends after its cycle was replaced (a network change restarted NSD and cleared `found`) or
+     * after stop() would bring back a peer with its old address, the pattern of TLN-0018; it is dropped.
+     */
+    @Synchronized
+    private fun acceptIfCurrent(info: NsdServiceInfo, gen: Int) {
+        if (!running || gen != generation) {
+            Log.i(TAG, "DISCOVERY late resolve of an old cycle ignored")
+            return
+        }
+        accept(info)
     }
 
     private fun accept(info: NsdServiceInfo) {
