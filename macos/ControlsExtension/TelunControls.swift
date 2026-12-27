@@ -4,7 +4,8 @@ import notify
 import SwiftUI
 import WidgetKit
 
-/// PROD-57: Telun in Control Center (macOS 26+): two on/off toggles for the phone Telun.app routes to. The state comes
+/// PROD-57: Telun in Control Center (macOS 26+): two on/off toggles and the notch quick actions as buttons, all for the
+/// phone Telun.app routes to. The toggles' state comes
 /// from `controls-state.json` in the app group container (written by Telun.app, ControlCenterBridge); switching a
 /// toggle writes `controls-request.json` and posts a Darwin notification, the app applies it (asking first when that
 /// would share again) and reloads the controls. Built with swiftc by build-app.sh, no Xcode project.
@@ -29,9 +30,10 @@ enum TelunShared {
         return state
     }
 
-    static func request(_ control: String, _ value: Bool) {
+    static func request(_ control: String, _ value: Bool, action: String? = nil) {
         guard let url = container?.appendingPathComponent("controls-request.json") else { return }
-        let request: [String: Any] = ["control": control, "value": value, "at": Date().timeIntervalSince1970]
+        var request: [String: Any] = ["control": control, "value": value, "at": Date().timeIntervalSince1970]
+        if let action { request["action"] = action }
         guard let data = try? JSONSerialization.data(withJSONObject: request) else { return }
         try? data.write(to: url, options: .atomic)
         notify_post("dev.telun.mac.controls.request")
@@ -90,10 +92,81 @@ struct BluetoothOnlyControl: ControlWidget {
     }
 }
 
+/// The notch quick actions as Control Center buttons; each acts on the phone Telun.app routes to. The raw values are
+/// ControlCenterBridge.actions in the app.
+enum TelunAction: String, AppEnum {
+    case clipboard, ring, link, call, files, screen, webcam
+
+    static let typeDisplayRepresentation: TypeDisplayRepresentation = "Telun Action"
+    static let caseDisplayRepresentations: [TelunAction: DisplayRepresentation] = [
+        .clipboard: "Send Clipboard", .ring: "Find Phone", .link: "Send Link", .call: "Call from Clipboard",
+        .files: "Send Files", .screen: "Screen Share", .webcam: "Phone Webcam",
+    ]
+
+    var title: String {
+        switch self {
+        case .clipboard: "Send Clipboard"
+        case .ring: "Find Phone"
+        case .link: "Send Link"
+        case .call: "Call from Clipboard"
+        case .files: "Send Files"
+        case .screen: "Screen Share"
+        case .webcam: "Phone Webcam"
+        }
+    }
+
+    var symbol: String {
+        switch self {
+        case .clipboard: "doc.on.clipboard"
+        case .ring: "bell.and.waves.left.and.right"
+        case .link: "link"
+        case .call: "phone.arrow.up.right"
+        case .files: "doc.badge.arrow.up"
+        case .screen: "rectangle.on.rectangle"
+        case .webcam: "web.camera"
+        }
+    }
+}
+
+struct RunTelunActionIntent: AppIntent {
+    static let title: LocalizedStringResource = "Telun Action"
+    @Parameter(title: "Action") var action: TelunAction
+    init() {}
+    init(_ action: TelunAction) { self.action = action }
+    func perform() async throws -> some IntentResult {
+        TelunShared.request("action", true, action: action.rawValue)
+        return .result()
+    }
+}
+
+private func actionControl(_ action: TelunAction) -> some ControlWidgetConfiguration {
+    StaticControlConfiguration(kind: "dev.telun.mac.controls.\(action.rawValue)") {
+        ControlWidgetButton(action: RunTelunActionIntent(action)) {
+            Label(action.title, systemImage: action.symbol)
+        }
+    }
+    .displayName(LocalizedStringResource(stringLiteral: "Telun \(action.title)"))
+}
+
+struct ClipboardControl: ControlWidget { var body: some ControlWidgetConfiguration { actionControl(.clipboard) } }
+struct FindPhoneControl: ControlWidget { var body: some ControlWidgetConfiguration { actionControl(.ring) } }
+struct LinkControl: ControlWidget { var body: some ControlWidgetConfiguration { actionControl(.link) } }
+struct CallControl: ControlWidget { var body: some ControlWidgetConfiguration { actionControl(.call) } }
+struct FilesControl: ControlWidget { var body: some ControlWidgetConfiguration { actionControl(.files) } }
+struct ScreenShareControl: ControlWidget { var body: some ControlWidgetConfiguration { actionControl(.screen) } }
+struct WebcamControl: ControlWidget { var body: some ControlWidgetConfiguration { actionControl(.webcam) } }
+
 @main
 struct TelunControlsBundle: WidgetBundle {
     var body: some Widget {
         ConnectionControl()
         BluetoothOnlyControl()
+        ClipboardControl()
+        FindPhoneControl()
+        LinkControl()
+        CallControl()
+        FilesControl()
+        ScreenShareControl()
+        WebcamControl()
     }
 }

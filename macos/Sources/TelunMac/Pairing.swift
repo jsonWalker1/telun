@@ -2620,7 +2620,15 @@ final class PairingCoordinator: ObservableObject {
         defer { publishControlCenterState(force: true) }
         guard let target = controlCenterTarget else { return }
         let current = connectionModes.mode(of: target)
-        if request.control == "connection" {
+        if request.control == "action" {
+            let commands: [String: DeviceCommand] = [
+                "clipboard": .clipboard, "ring": .ring, "link": .linkToPhone, "call": .callFromClipboard,
+                "files": .sendFiles, "screen": .screenShare, "webcam": .webcam,
+            ]
+            guard let action = request.action, let command = commands[action] else { return }
+            diagnostics.record(category: "reconnect", event: "control_center", outcome: "action_\(action)", peer: target)
+            PairingActions(pairing: self).perform(command, on: target)
+        } else if request.control == "connection" {
             applyControlCenterMode(request.value ? (current == .disconnected ? .automatic : current) : .disconnected, for: target, control: "connection")
         } else {
             applyControlCenterMode(request.value ? .bluetoothOnly : (current == .bluetoothOnly ? .automatic : current), for: target, control: "bluetooth_only")
