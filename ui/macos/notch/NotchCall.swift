@@ -201,6 +201,10 @@ struct NotchCallView: View {
     /// from the screen's top edge to the shape's bottom (the pointer stops at the top edge).
     static let hitWidth: CGFloat = 52
     static let circle: CGFloat = 28
+    /// The audio-output menu beside Accept, shown only when the phone reported outputs for this call.
+    static let routeWidth: CGFloat = 24
+
+    private var routes: [String] { call?.availableAudioRoutes ?? [] }
 
     private var ringing: some View {
         let parts = NotchCall.split(call?.actions ?? [])
@@ -223,8 +227,27 @@ struct NotchCallView: View {
             Text(ringingDetail).font(.system(size: 12)).foregroundStyle(Ink.muted).lineLimit(1)
                 .truncationMode(.head)
                 .minimumScaleFactor(0.85)
-                .frame(width: text, alignment: .trailing)
+                .frame(width: max(0, text - (routes.isEmpty ? 0 : Self.routeWidth)), alignment: .trailing)
                 .padding(.trailing, 6)
+            // HW 2026-12-27: answer on the earpiece, the speaker or Bluetooth, as the call overlay offers.
+            if let answer = parts.answer, !routes.isEmpty {
+                Menu {
+                    ForEach(routes, id: \.self) { route in
+                        Button("\(answer.title) · \(audioRouteLabel(route, bluetoothName: call?.bluetoothRouteName))") {
+                            guard !model.demo, NotchCall.acceptsClick(ringingSince: model.ringingSince, now: Date()) else { return }
+                            actions.callAction(answer, route: route)
+                        }
+                    }
+                } label: {
+                    Image(systemName: "speaker.wave.2.fill").font(.system(size: 11))
+                }
+                .menuStyle(.borderlessButton)
+                .menuIndicator(.hidden)
+                .fixedSize()
+                .frame(width: Self.routeWidth, height: notch.height)
+                .disabled(locked)
+                .accessibilityLabel("Answer on a chosen audio output")
+            }
             if let answer = parts.answer {
                 callButton(answer, symbol: "phone.fill", color: Color(nsColor: .systemGreen), locked: locked,
                            label: "Accept call from \(whoSpoken)\(onPhone)", edge: .trailing)
@@ -259,27 +282,37 @@ struct NotchCallView: View {
         .accessibilityLabel(label)
     }
 
-    // MARK: Active call: time; a click expands
+    // MARK: Active call: time, caller and Hang Up; a click elsewhere expands
 
     private var compact: some View {
-        Button(action: onExpand) {
-            HStack(spacing: 0) {
-                HStack(spacing: 6) {
-                    Image(systemName: "phone.fill").font(.system(size: 11))
-                    timer
+        // HW 2026-12-27: ending a call needed the expanded view; the compact one has its own Hang Up.
+        let end = NotchCall.split(call?.actions ?? []).decline
+        let nameWidth = max(0, wing(.call) - (end == nil ? 0 : Self.hitWidth))
+        return HStack(spacing: 0) {
+            Button(action: onExpand) {
+                HStack(spacing: 0) {
+                    HStack(spacing: 6) {
+                        Image(systemName: "phone.fill").font(.system(size: 11))
+                        timer
+                    }
+                    .frame(width: wing(.call), alignment: .leading)
+                    Color.clear.frame(width: notch.width + 28)
+                    Text(who).font(.system(size: 12)).foregroundStyle(Ink.muted).lineLimit(1)
+                        .truncationMode(caller?.titleIsNumber == true ? .head : .tail)
+                        .frame(width: nameWidth, alignment: .trailing)
                 }
-                .frame(width: wing(.call), alignment: .leading)
-                Color.clear.frame(width: notch.width + 28)
-                Text(who).font(.system(size: 12)).foregroundStyle(Ink.muted).lineLimit(1)
-                    .truncationMode(caller?.titleIsNumber == true ? .head : .tail)
-                    .frame(width: wing(.call), alignment: .trailing)
+                .frame(height: notch.height)
+                .contentShape(Rectangle())
             }
-            .frame(width: NotchState.call.spec.width * notch.width, height: notch.height)
-            .contentShape(Rectangle())
+            .buttonStyle(.plain)
+            .accessibilityLabel("On call with \(whoSpoken)")
+            .accessibilityHint("Shows the call controls and more")
+            if let end {
+                callButton(end, symbol: "phone.down.fill", color: Color(nsColor: .systemRed), locked: call?.actionSent == true,
+                           label: "End call with \(whoSpoken)", edge: .trailing)
+            }
         }
-        .buttonStyle(.plain)
-        .accessibilityLabel("On call with \(whoSpoken)")
-        .accessibilityHint("Shows the call controls and more")
+        .frame(width: NotchState.call.spec.width * notch.width, height: notch.height)
     }
 
     private var timer: some View {

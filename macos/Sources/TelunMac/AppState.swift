@@ -507,7 +507,8 @@ protocol AppActions {
     func panelShows(_ deviceID: String?)
     func refreshNotificationAuthorization()
     func enableNotifications()
-    func callAction(_ action: RemoteCallAction)
+    /// [route]: answer on this audio output (EARPIECE, SPEAKER, BLUETOOTH); nil keeps the phone's own.
+    func callAction(_ action: RemoteCallAction, route: String?)
     /// The caller's name from the phone's contacts on this Mac (Phone & Messages), when known.
     func callerName(_ call: RemoteCallStatus) -> String?
     func stopLocalRinging()
@@ -542,6 +543,10 @@ protocol AppActions {
     func exportDiagnostics()
     func revealDiagnostics()
     func testBleLinks()
+}
+
+extension AppActions {
+    func callAction(_ action: RemoteCallAction) { callAction(action, route: nil) }
 }
 
 /// AppActions over today's PairingCoordinator, 1:1. A command that needs the TCP session keeps the
@@ -591,7 +596,7 @@ struct PairingActions: AppActions {
     func panelShows(_ deviceID: String?) { pairing.showTelemetry(for: deviceID) }
     func refreshNotificationAuthorization() { pairing.refreshNotificationAuthorization() }
     func enableNotifications() { pairing.enableNotifications() }
-    func callAction(_ action: RemoteCallAction) { pairing.performRemoteCallAction(action) }
+    func callAction(_ action: RemoteCallAction, route: String?) { pairing.performRemoteCallAction(action, route: route) }
     func callerName(_ call: RemoteCallStatus) -> String? { pairing.callerName(call) }
     func stopLocalRinging() { pairing.stopLocalRinging() }
     func showFileTransfers() { pairing.showFileTransferWindow() }
