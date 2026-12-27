@@ -365,6 +365,7 @@ class MainActivity : ComponentActivity() {
             SetupStep.BLUETOOTH -> { telunSettings.setBleTransportEnabled(true); requestNearbyDevices() }
             SetupStep.PAIR -> pairing.startQrScan()
             SetupStep.PHONE_APPS -> pairing.trustedDevices.value.singleOrNull()?.let { requestPhoneApps(it.id) }
+            SetupStep.CALLS -> if (again) openAppSettings() else { telunSettings.setGlobal(TelunFeature.CALLS, true); requestDirectCalls() }
             SetupStep.BACKGROUND -> BackgroundRunning.request(this)
             SetupStep.PHOTOS -> if (again) openAppSettings() else setupPhotosLauncher.launch(MEDIA_SYNC_PERMISSIONS)
             SetupStep.NOTIFICATION_FORWARDING -> startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS))
@@ -805,6 +806,10 @@ private fun TelunApp(
                             settings.setDirectCallsEnabled(false)
                             TelunNotificationListenerService.callPermissionsChanged()
                         }
+                        // HW 2026-12-27: Calls on without its call controls left the Mac with no Answer: ask for them at once.
+                        if (feature == TelunFeature.CALLS && enabled && !settings.state.value.directCallsEnabled) {
+                            permissionPrompt = PermissionPrompt.DirectCalls
+                        }
                     }
                 },
                 onDeviceFeatureChanged = { deviceId, feature, enabled ->
@@ -940,6 +945,7 @@ private fun TelunApp(
                 background = backgroundUnrestricted,
                 forwarding = notificationAccessEnabled,
                 phoneApps = settingsState.phoneAppsEnabled,
+                calls = settingsState.directCallsEnabled,
                 photos = mediaPermissionGranted,
                 cameraRingOffered = true,
                 cameraRing = settingsState.cameraRingEnabled && kvmAccessibilityEnabled,

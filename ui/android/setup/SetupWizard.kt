@@ -70,7 +70,7 @@ internal fun SetupWizard(
                 },
             ) {
                 // After a refused system dialog the button would repeat a dialog Android no longer shows.
-                val again = acted && !satisfied && (step == SetupStep.NOTIFICATIONS || step == SetupStep.BLUETOOTH || step == SetupStep.PHOTOS)
+                val again = acted && !satisfied && (step == SetupStep.NOTIFICATIONS || step == SetupStep.BLUETOOTH || step == SetupStep.PHOTOS || step == SetupStep.CALLS)
                 Text(if (again) "Open Android settings" else copy.primary)
             }
             copy.secondary?.let { label ->

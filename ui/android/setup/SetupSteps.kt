@@ -4,7 +4,7 @@ package dev.telun.android
 // Pure logic and copy here (tested); the screen is SetupWizard.kt. Every step except pairing can be skipped
 // ("Not now"), a skipped step is never asked again by itself, and the wizard can be reopened from Settings.
 
-internal enum class SetupStep { WELCOME, NOTIFICATIONS, BLUETOOTH, BACKGROUND, PHOTOS, PAIR, PHONE_APPS, NOTIFICATION_FORWARDING, CAMERA_RING, DONE }
+internal enum class SetupStep { WELCOME, NOTIFICATIONS, BLUETOOTH, BACKGROUND, PHOTOS, PAIR, CALLS, PHONE_APPS, NOTIFICATION_FORWARDING, CAMERA_RING, DONE }
 
 /** What is true now, read live (never cached): a permission can be revoked at any time. */
 internal data class SetupStatus(
@@ -15,6 +15,9 @@ internal data class SetupStatus(
     val forwarding: Boolean,
     /** A Mac is allowed to use Phone & Messages on this phone. */
     val phoneApps: Boolean = false,
+    /** Call status and controls are on, with the Phone and call-control permissions they need (HW 2026-12-27: without them
+     *  the Mac had no Answer and its Decline did nothing). */
+    val calls: Boolean = false,
     /** Telun may read all photos and videos (dropping from a gallery, Photo sync). */
     val photos: Boolean = false,
     /** This build has the camera ring at all (a Labs feature: debug builds only after REL-29). */
@@ -39,6 +42,7 @@ internal object SetupSteps {
         SetupStep.BACKGROUND -> status.background
         SetupStep.NOTIFICATION_FORWARDING -> status.forwarding
         SetupStep.PHONE_APPS -> status.phoneApps
+        SetupStep.CALLS -> status.calls
         SetupStep.CAMERA_RING -> status.cameraRing
         SetupStep.PHOTOS -> status.photos
     }
@@ -50,7 +54,7 @@ internal object SetupSteps {
      */
     private fun applies(step: SetupStep, status: SetupStatus) = when (step) {
         SetupStep.CAMERA_RING -> status.paired && status.cameraRingOffered
-        SetupStep.PHONE_APPS, SetupStep.NOTIFICATION_FORWARDING -> status.paired
+        SetupStep.CALLS, SetupStep.PHONE_APPS, SetupStep.NOTIFICATION_FORWARDING -> status.paired
         else -> true
     }
 
@@ -108,6 +112,13 @@ internal object SetupSteps {
                 "Android will ask to use the camera, only for this scan. Pairing is what makes the two devices trust each other. " +
                 "If ${ProductName.DISPLAY} is not on your Mac yet, install it there first.",
             "Scan QR code", "Pair later",
+        )
+        SetupStep.CALLS -> SetupCopy(
+            "Calls on ${status.onlyMacName ?: "your Mac"}",
+            "See who is calling on your Mac, and answer, decline or end a call there. " +
+                "Android will ask to let ${ProductName.DISPLAY} see the call state and control calls. Without it the Mac shows a call but cannot answer or end it. " +
+                "You can turn it off any time in Settings \u2192 Calls.",
+            "Allow calls", "Not now",
         )
         SetupStep.PHONE_APPS -> if (status.pairedCount == 1) SetupCopy(
             "Phone & Messages on ${status.onlyMacName ?: "your Mac"}",
@@ -168,6 +179,7 @@ internal object SetupSteps {
         SetupStep.BLUETOOTH -> "Bluetooth"
         SetupStep.PAIR -> "pairing"
         SetupStep.PHONE_APPS -> "Phone & Messages"
+        SetupStep.CALLS -> "calls"
         SetupStep.BACKGROUND -> "background running"
         SetupStep.NOTIFICATION_FORWARDING -> "notification forwarding"
         SetupStep.CAMERA_RING -> "camera ring"

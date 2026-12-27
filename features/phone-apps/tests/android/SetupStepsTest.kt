@@ -25,18 +25,19 @@ class SetupStepsTest {
     }
 
     @Test
-    fun phoneAppsComesRightAfterPairingWhenAMacIsPairedAndIsSkippedOnceAllowed() {
+    fun callsThenPhoneAppsComeRightAfterPairingWhenAMacIsPairedAndAreSkippedOnceAllowed() {
         val paired = none.copy(paired = true, notifications = true, bluetooth = true, background = true, photos = true)
-        assertEquals(SetupStep.PHONE_APPS, SetupSteps.next(SetupStep.WELCOME, paired))
-        assertEquals(SetupStep.NOTIFICATION_FORWARDING, SetupSteps.next(SetupStep.WELCOME, paired.copy(phoneApps = true)))
+        assertEquals(SetupStep.CALLS, SetupSteps.next(SetupStep.WELCOME, paired))
+        assertEquals(SetupStep.PHONE_APPS, SetupSteps.next(SetupStep.WELCOME, paired.copy(calls = true)))
+        assertEquals(SetupStep.NOTIFICATION_FORWARDING, SetupSteps.next(SetupStep.WELCOME, paired.copy(calls = true, phoneApps = true)))
     }
 
     @Test
     fun afterPairingTheWalkIsLinearAndEndsBackAtTheMac() {
         val paired = none.copy(paired = true, pairedCount = 1, onlyMacName = "Tomas's MacBook")
         assertEquals(
-            listOf(SetupStep.WELCOME, SetupStep.NOTIFICATIONS, SetupStep.BLUETOOTH, SetupStep.BACKGROUND, SetupStep.PHOTOS, SetupStep.PHONE_APPS,
-                   SetupStep.NOTIFICATION_FORWARDING, SetupStep.DONE),
+            listOf(SetupStep.WELCOME, SetupStep.NOTIFICATIONS, SetupStep.BLUETOOTH, SetupStep.BACKGROUND, SetupStep.PHOTOS, SetupStep.CALLS,
+                   SetupStep.PHONE_APPS, SetupStep.NOTIFICATION_FORWARDING, SetupStep.DONE),
             walk(paired),
         )
         val done = SetupSteps.copy(SetupStep.DONE, paired)
@@ -58,12 +59,12 @@ class SetupStepsTest {
         assertEquals(SetupStep.BLUETOOTH, SetupSteps.next(SetupStep.WELCOME, s))
         assertEquals(SetupStep.BACKGROUND, SetupSteps.next(SetupStep.BLUETOOTH, s))
         assertEquals(SetupStep.PHOTOS, SetupSteps.next(SetupStep.BACKGROUND, s))
-        assertEquals(SetupStep.PHONE_APPS, SetupSteps.next(SetupStep.PHOTOS, s))
+        assertEquals(SetupStep.CALLS, SetupSteps.next(SetupStep.PHOTOS, s))
     }
 
     @Test
     fun everythingInPlaceGoesStraightToDone() {
-        val all = SetupStatus(true, true, true, true, true, phoneApps = true, photos = true)
+        val all = SetupStatus(true, true, true, true, true, phoneApps = true, photos = true, calls = true)
         assertEquals(SetupStep.DONE, SetupSteps.next(SetupStep.WELCOME, all))
         assertTrue(SetupSteps.open(all).isEmpty())
     }
@@ -72,8 +73,8 @@ class SetupStepsTest {
     fun positionCountsOnlyTheMiddleSteps() {
         assertNull(SetupSteps.position(SetupStep.WELCOME))
         assertNull(SetupSteps.position(SetupStep.DONE))
-        assertEquals(1 to 7, SetupSteps.position(SetupStep.NOTIFICATIONS))
-        assertEquals(7 to 7, SetupSteps.position(SetupStep.NOTIFICATION_FORWARDING))
+        assertEquals(1 to 8, SetupSteps.position(SetupStep.NOTIFICATIONS))
+        assertEquals(8 to 8, SetupSteps.position(SetupStep.NOTIFICATION_FORWARDING))
     }
 
     @Test
@@ -109,13 +110,13 @@ class SetupStepsTest {
 
     @Test
     fun theCameraRingStepComesLastAfterPairingOnlyWhereTheBuildHasIt() {
-        val paired = none.copy(paired = true, pairedCount = 1, phoneApps = true, forwarding = true, notifications = true, bluetooth = true, background = true, photos = true)
+        val paired = none.copy(paired = true, pairedCount = 1, phoneApps = true, forwarding = true, notifications = true, bluetooth = true, background = true, photos = true, calls = true)
         assertEquals(SetupStep.DONE, SetupSteps.next(SetupStep.WELCOME, paired))
         val offered = paired.copy(cameraRingOffered = true)
         assertEquals(SetupStep.CAMERA_RING, SetupSteps.next(SetupStep.WELCOME, offered))
         assertEquals(SetupStep.DONE, SetupSteps.next(SetupStep.WELCOME, offered.copy(cameraRing = true)))
-        assertEquals(7 to 8, SetupSteps.position(SetupStep.NOTIFICATION_FORWARDING, offered))
-        assertEquals(7 to 7, SetupSteps.position(SetupStep.NOTIFICATION_FORWARDING, paired))
+        assertEquals(8 to 9, SetupSteps.position(SetupStep.NOTIFICATION_FORWARDING, offered))
+        assertEquals(8 to 8, SetupSteps.position(SetupStep.NOTIFICATION_FORWARDING, paired))
         assertTrue(SetupSteps.copy(SetupStep.CAMERA_RING, offered).body.contains("does not read your screen"))
     }
 }
