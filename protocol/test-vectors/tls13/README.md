@@ -1,6 +1,6 @@
 # tls.auth test vectors
 
-Shared vectors for the signed context of `tls.auth` ([wire.md](../wire.md) draft 3, section 5; version 2 of the vectors added `version` to the context after the security review, version 3 the `purpose` byte). They are the contract between the Kotlin and
+Shared vectors for the signed context of `tls.auth` ([wire.md](../../../docs/architecture/security/tls13/wire.md) draft 3, section 5; version 2 of the vectors added `version` to the context after the security review, version 3 the `purpose` byte). They are the contract between the Kotlin and
 the Swift implementations: both must rebuild the same bytes and accept or reject the same signatures. **Test keys only**, published in the JSON.
 
 | File | Purpose |
@@ -8,7 +8,6 @@ the Swift implementations: both must rebuild the same bytes and accept or reject
 | `tls-auth-v3.json` | the vectors: inputs (ids, exporter, leaf and identity public keys), the frames (`hello`, `auth_*`, `ok`), 2 positive and 20 negative cases |
 | `generate.py` | creates the JSON (Python + the `openssl` CLI). Contexts are deterministic; ECDSA signatures are random, so the committed JSON is the reference and the script is only needed to make a new version |
 | `check.swift` | independent check with Swift/CryptoKit: `swiftc -O check.swift -o /tmp/vc && /tmp/vc` |
-| (Android) | `experiments/tls-exporter-spike/android`, `--es mode vectors`: runs the same cases on the device with the platform provider (Conscrypt) |
 
 ## What each case proves
 
