@@ -9,18 +9,16 @@ import java.io.IOException
 import java.net.ServerSocket
 
 class ReconnectTimingTest {
-    /** Audit C-27: the user's Disconnect pauses automatic dials on both sides until a new session or the user's own Connect. */
-    @Test fun `disconnect pauses automatic dials until the user connects`() {
+    /** PROD-57 (C-27): Disconnect is the Disconnected mode, kept and told to the Mac; only Automatic dials; a new session swaps modes. */
+    @Test fun `disconnect is a kept mode that stops dialling until connect`() {
         val source = AppSources.file("PairingCoordinator.kt").readText()
-        // Hardware 2026-12-27: sent on the main thread it crashed the app (NetworkOnMainThreadException); now one IO path.
-        assertEquals(1, Regex("""current\.send\(Message\(kind = "link\.pause", sessionId = current\.id\)\)""").findAll(source).count())
-        assertTrue(source.contains("private fun pauseThenEnd(current: Session) = scope.launch(Dispatchers.IO) {"))
-        assertEquals(2, Regex("""\n        pauseThenEnd\(current\)\n""").findAll(source).count())
-        assertTrue(source.contains("if (trigger == RetryTrigger.USER) pausedDeviceIds.remove(expectedDeviceId)"))
-        assertTrue(source.contains("|| id in pausedDeviceIds // C-27"))
-        assertTrue(source.contains("if (deviceId in pausedDeviceIds) return // C-27"))
-        assertTrue(source.contains("pausedDeviceIds.remove(id) // C-27: connected again"))
-        assertTrue(source.contains("\"link.pause\" -> {"))
+        assertTrue(source.contains("setConnectionMode(deviceId, ConnectionMode.DISCONNECTED) // PROD-57 (C-27)"))
+        assertTrue(source.contains("if (!connectionModes.mode(expectedDeviceId).usesWiFi) {"))
+        assertTrue(source.contains("|| !connectionModes.mode(id).usesWiFi // PROD-57"))
+        assertTrue(source.contains("if (!connectionModes.mode(deviceId).usesWiFi) return // PROD-57"))
+        assertTrue(source.contains("sendConnectionMode(id, connectionModes.state(id))"))
+        assertTrue(source.contains("\"link.mode\" -> {"))
+        assertFalse(source.contains("link.pause"))
     }
 
     /** Parity with C-10: the phone's TLS listener is opened again after a failure or an unexpected close, while running. */
@@ -129,7 +127,7 @@ class ReconnectTimingTest {
     @Test fun `the coordinator arms the fallback from its discovery pass`() {
         val source = AppSources.file("PairingCoordinator.kt").readText()
         assertTrue(source.contains("armPeerDialsFallback()\n        }\n    }"))
-        assertTrue(source.contains("""filter { peerSkipReason(it) == "peer_dials" && it !in pausedDeviceIds }"""))
+        assertTrue(source.contains("""filter { peerSkipReason(it) == "peer_dials" && connectionModes.mode(it).usesWiFi }"""))
         assertTrue(source.contains("""if (reason != "peer_dials" || presence == null || presence.endpoints.isEmpty())"""))
     }
 

@@ -1411,6 +1411,11 @@ class PairingCoordinator(
                 // The transport gate first: only a kind of the Mac-to-phone BLE table is ever dispatched.
                 if (!PeerDelivery.acceptsOverLink(kind)) {
                     diagnostics.record("transport", "ble_message_ignored", outcome = "kind_not_allowed", peer = deviceId)
+                } else if (!ConnectionModeSync.linkAllows(kind, connectionModes.mode(deviceId))) {
+                    // PROD-57: a Disconnected Mac's link is muted: only the control kinds pass.
+                    diagnostics.record("transport", "ble_message_ignored", outcome = "disconnected", peer = deviceId)
+                } else if (kind == "link.mode") {
+                    ConnectionModeState.parse(plaintext)?.let { receiveConnectionMode(deviceId, it) }
                 } else if (kind == "features.link") {
                     // Bound to the link that delivered it (security review 2026-11-29 F1/F2).
                     scope.launch(bleControlMessages) { receiveLinkFeatureState(deviceId, plaintext, linkSession) }
@@ -1428,6 +1433,7 @@ class PairingCoordinator(
                 }
             },
         ).also { blePeripheral = it }
+        peripheral.setMuted(connectionModes.all().filterValues { it.mode.linkMuted }.keys) // PROD-57
         peripheral.start()
     }
 
@@ -1505,6 +1511,8 @@ class PairingCoordinator(
             startQrScan()
             return
         }
+        // PROD-57: the user's Connect is Automatic on both devices (it ends Disconnected / Bluetooth only).
+        if (connectionModes.mode(deviceId) != ConnectionMode.AUTOMATIC) return setConnectionMode(deviceId, ConnectionMode.AUTOMATIC)
         if (peers.isBusy(deviceId)) {
             refreshState()
             return
@@ -1627,15 +1635,74 @@ class PairingCoordinator(
     // endregion
 
     /**
-     * C-27: Macs the user disconnected (here, or on the Mac, `link.pause`): never dialled automatically until a session with
-     * them authenticates again (the user's Connect here dials with RetryTrigger.USER) or the app restarts. In memory only.
+     * PROD-57 (C-27): each Mac's connection mode, chosen on either device and kept on both across restarts. Only Automatic dials
+     * or keeps Wi-Fi; Disconnected also mutes the Bluetooth link to the control kinds (link.mode, net.hotspot).
      */
-    private val pausedDeviceIds = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
+    internal val connectionModes = ConnectionModeStore(appContext.getSharedPreferences("telun_connection_modes", Context.MODE_PRIVATE))
+    private val mutableConnectionModesRevision = MutableStateFlow(0)
+    val connectionModesRevision: StateFlow<Int> = mutableConnectionModesRevision
 
-    private fun pauseDevice(deviceId: String, by: String) {
-        if (!pausedDeviceIds.add(deviceId)) return
-        reconnectJobs.remove(deviceId)?.cancel()
-        diagnostics.record("reconnect", "paused", by, peer = deviceId)
+    /** The user chose [mode] for [deviceId] (detail, settings, card, a tile): kept, told to the Mac, applied. */
+    internal fun setConnectionMode(deviceId: String, mode: ConnectionMode) {
+        if (deviceId !in registry.trustedDeviceIds()) return
+        val state = ConnectionModeState(mode, System.currentTimeMillis())
+        connectionModes.set(deviceId, state)
+        diagnostics.record("reconnect", "mode_set", mode.wire, peer = deviceId)
+        // Off the main thread (a session write there is NetworkOnMainThreadException), in order: sent, then applied.
+        scope.launch(Dispatchers.IO) {
+            sendConnectionMode(deviceId, state)
+            applyConnectionMode(deviceId)
+        }
+    }
+
+    /** `link.mode` over the session if there is one, else over the Bluetooth link (a muted link still carries it). Not on main. */
+    private fun sendConnectionMode(deviceId: String, state: ConnectionModeState, status: String? = null) {
+        val current = peers.connectedSession(deviceId)
+        if (current != null) {
+            runCatching { current.send(Message(kind = "link.mode", sessionId = current.id, status = status ?: state.mode.wire, sequence = state.changedAt)) }
+        } else {
+            synchronized(bleLock) { blePeripheral }?.sendMessage(deviceId, "link.mode", state.payload())
+        }
+    }
+
+    /** A Mac's `link.mode` (session or link): the later change wins on both devices. */
+    private fun receiveConnectionMode(deviceId: String, remote: ConnectionModeState) {
+        if (deviceId !in registry.trustedDeviceIds()) return
+        val local = connectionModes.state(deviceId)
+        when (ConnectionModeSync.resolve(local, remote)) {
+            ConnectionModeSync.Outcome.ADOPT -> {
+                connectionModes.set(deviceId, remote)
+                diagnostics.record("reconnect", "mode_adopted", remote.mode.wire, peer = deviceId)
+                scope.launch(Dispatchers.IO) { applyConnectionMode(deviceId) }
+            }
+            ConnectionModeSync.Outcome.REPLY -> scope.launch(Dispatchers.IO) { sendConnectionMode(deviceId, local) }
+            ConnectionModeSync.Outcome.KEEP -> Unit
+        }
+    }
+
+    /**
+     * What a mode means now (not on main): no Wi-Fi outside Automatic (its session ends after a moment for the mode to leave,
+     * nothing dials), Automatic dials at once (the phone may be the side that dials: the Mac may not see it), and a Disconnected
+     * link stays open but muted. The phone's hotspot is told again, so a Connect over the link alone finds it.
+     */
+    private fun applyConnectionMode(deviceId: String) {
+        mutableConnectionModesRevision.value++
+        synchronized(bleLock) { blePeripheral }?.setMuted(connectionModes.all().filterValues { it.mode.linkMuted }.keys)
+        val mode = connectionModes.mode(deviceId)
+        if (mode.usesWiFi) {
+            announceHotspot(deviceId, force = true)
+            if (peers.connectedSession(deviceId) == null && !peers.isBusy(deviceId)) {
+                reconnectAttempts.remove(deviceId)
+                reconnectJobs.remove(deviceId)?.cancel()
+                registry.presence()[deviceId]?.endpoints?.firstOrNull()?.let { dial(it.host, it.port, registry.presence()[deviceId]?.name ?: "Mac", deviceId, RetryTrigger.USER) }
+            }
+        } else {
+            reconnectJobs.remove(deviceId)?.cancel()
+            peers.connectedSession(deviceId)?.let { current ->
+                Thread.sleep(1_500)
+                if (peers.contains(current) && !connectionModes.mode(deviceId).usesWiFi) endSession(current, Reconnect.NONE)
+            }
+        }
         refreshState()
     }
 
@@ -1644,10 +1711,9 @@ class PairingCoordinator(
         if (identity == null) return
         // QR §8.2 item 2: only pinned Macs are dialled (reconnect).
         if (expectedDeviceId == null || registry.identityKey(expectedDeviceId) == null) return
-        // C-27: a Mac the user disconnected is dialled only by the user's own Connect, which ends the pause.
-        if (trigger == RetryTrigger.USER) pausedDeviceIds.remove(expectedDeviceId)
-        if (expectedDeviceId in pausedDeviceIds) {
-            diagnostics.record("connect", "skipped", "paused", peer = expectedDeviceId)
+        // PROD-57: only Automatic dials (Bluetooth only / Disconnected never do, the user's Connect sets Automatic first).
+        if (!connectionModes.mode(expectedDeviceId).usesWiFi) {
+            diagnostics.record("connect", "skipped", connectionModes.mode(expectedDeviceId).wire, peer = expectedDeviceId)
             return
         }
         // TLS-30: it said it forgot this phone; it connects again itself after a new pairing.
@@ -1674,33 +1740,20 @@ class PairingCoordinator(
         val id = activePeerId
         val current = activeSession
         if (id == null || current == null) return refreshState()
-        pauseDevice(id, by = "user")
-        reconnectJobs.remove(id)?.cancel()
-        reconnectAttempts.remove(id)
-        pauseThenEnd(current)
+        setConnectionMode(id, ConnectionMode.DISCONNECTED) // PROD-57 (C-27)
     }
 
     /**
-     * C-27: tells the Mac (`link.pause`) that the user disconnected it, so it does not dial back either, then ends the session.
-     * Off the main thread (a socket write there is NetworkOnMainThreadException: hardware 2026-12-27, the Disconnect button
-     * crashed the app), and in this order, so the message leaves before the session closes.
-     */
-    /**
-     * TLN-0037: each connected Mac is told that Telun is turning off (`link.pause`, status "off": it shows "Telun is off on <phone>"
+     * TLN-0037: each connected Mac is told that Telun is turning off (`link.mode`, status "off": it shows "Telun is off on <phone>"
      * instead of Offline, and does not pause), best effort and off the main thread, waiting at most 500 ms before the sessions end.
      */
     private fun announceOff() {
         val sessions = peers.identifiedSessions().filter { peers.phase(it) == PeerSessionPhase.CONNECTED }
         if (sessions.isEmpty()) return
-        val sender = Thread({ sessions.forEach { runCatching { it.send(Message(kind = "link.pause", sessionId = it.id, status = "off")) } } }, "telun-off")
+        val sender = Thread({ sessions.forEach { runCatching { it.send(Message(kind = "link.mode", sessionId = it.id, status = "off")) } } }, "telun-off")
         sender.isDaemon = true
         sender.start()
         runCatching { sender.join(500) }
-    }
-
-    private fun pauseThenEnd(current: Session) = scope.launch(Dispatchers.IO) {
-        runCatching { current.send(Message(kind = "link.pause", sessionId = current.id)) }
-        endSession(current, Reconnect.NONE)
     }
 
     /**
@@ -1708,13 +1761,12 @@ class PairingCoordinator(
      * routed device are untouched (unless this is the routed device). No reconnect is scheduled.
      */
     fun disconnect(deviceId: String) {
-        val current = peers.session(deviceId) ?: return
         failureMessage = null
-        pauseDevice(deviceId, by = "user")
-        reconnectJobs.remove(deviceId)?.cancel()
-        reconnectAttempts.remove(deviceId)
-        pauseThenEnd(current)
+        setConnectionMode(deviceId, ConnectionMode.DISCONNECTED) // PROD-57 (C-27): kept on both devices until Connect on either
     }
+
+    /** PROD-57: Connect, the counterpart of Disconnect (Automatic on both devices). */
+    fun connect(deviceId: String) = setConnectionMode(deviceId, ConnectionMode.AUTOMATIC)
 
     /**
      * Reset identity, offered only while this phone's own key is lost ([identityLost]). Creates a new key
@@ -1924,6 +1976,7 @@ class PairingCoordinator(
         settings.removeDevice(deviceId)
         reconnectJobs.remove(deviceId)?.cancel()
         reconnectAttempts.remove(deviceId)
+        connectionModes.forget(deviceId) // PROD-57
         // Files shared to it while it was away are never sent to whatever pairs with that id later.
         outbox.clear(deviceId)
         mutableQueuedFiles.value = outbox.counts()
@@ -3741,7 +3794,7 @@ class PairingCoordinator(
                 registry.presence(),
                 endpointIndex = { id -> reconnectAttempts[id] ?: 0 },
             ) { id ->
-                peers.isBusy(id) || reconnectJobs.containsKey(id) || id in pausedDeviceIds // C-27
+                peers.isBusy(id) || reconnectJobs.containsKey(id) || !connectionModes.mode(id).usesWiFi // PROD-57
             }.forEach { (id, endpoint) ->
                 val name = registry.presence()[id]?.name ?: "${ProductName.DISPLAY} device"
                 android.util.Log.i("Telun", "RECONNECT auto-pair match peer=${id.take(8)}")
@@ -3762,7 +3815,7 @@ class PairingCoordinator(
      * from the phone. Hardware 2026-12-26: the phone saw the Mac after an outage and waited, because only the lower id dials.
      */
     private fun armPeerDialsFallback() {
-        val waitFor = registry.trustedDeviceIds().filter { peerSkipReason(it) == "peer_dials" && it !in pausedDeviceIds }.toSet()
+        val waitFor = registry.trustedDeviceIds().filter { peerSkipReason(it) == "peer_dials" && connectionModes.mode(it).usesWiFi }.toSet()
         peerDialsFallback.arm(waitFor) { peer -> firePeerDialsFallback(peer) }.forEach { peer ->
             diagnostics.record("reconnect", "fallback_armed", "peer_dials", peer = peer, data = mapOf("graceMs" to PEER_DIALS_FALLBACK_GRACE_MILLIS))
         }
@@ -3771,7 +3824,7 @@ class PairingCoordinator(
     private fun firePeerDialsFallback(peer: String) = synchronized(coreLock) {
         val reason = when {
             !running || identity == null -> "not_listening"
-            peer in pausedDeviceIds -> "paused" // C-27: the user disconnected it
+            !connectionModes.mode(peer).usesWiFi -> connectionModes.mode(peer).wire // PROD-57
             else -> peerSkipReason(peer)
         }
         val presence = registry.presence()[peer]
@@ -3817,8 +3870,8 @@ class PairingCoordinator(
         "heartbeat.ping", "heartbeat.pong", "features.update",
         // TLS-30: the Mac forgot this phone (sent just before its Forget closes the session).
         "trust.forgotten",
-        // C-27: the user disconnected this phone on the Mac: no automatic dial until a new session.
-        "link.pause",
+        // PROD-57: the Mac's connection mode (the later change wins on both devices).
+        "link.mode",
     )
 
     /** MD-3: features that address devices explicitly; consumed from every connected session. */
@@ -3905,9 +3958,11 @@ class PairingCoordinator(
             "trust.forgotten" -> {
                 if (message.sessionId == current.id && peers.phase(current) == PeerSessionPhase.CONNECTED) peerForgotThisPhone(current)
             }
-            "link.pause" -> {
-                if (message.sessionId == current.id && peers.phase(current) == PeerSessionPhase.CONNECTED) {
-                    peers.connectedDeviceId(current)?.let { pauseDevice(it, by = "peer") }
+            "link.mode" -> {
+                val mode = ConnectionMode.fromWire(message.status)
+                val at = message.sequence
+                if (message.sessionId == current.id && peers.phase(current) == PeerSessionPhase.CONNECTED && mode != null && at != null && at >= 0) {
+                    peers.connectedDeviceId(current)?.let { receiveConnectionMode(it, ConnectionModeState(mode, at)) }
                 }
             }
             "clipboard.update" -> receiveClipboard(current, message, rich = false)
@@ -4564,7 +4619,12 @@ class PairingCoordinator(
         peers.markConnected(current)
         registry.recordConnection(id, current.peerName, System.currentTimeMillis())
         reconnectJobs.remove(id)?.cancel()
-        pausedDeviceIds.remove(id) // C-27: connected again (the user on either side)
+        // PROD-57: both devices tell their mode on every new session; the later change wins. A session that came although this
+        // device is not Automatic ends unless the Mac's newer Automatic arrives first (its user pressed Connect).
+        scope.launch(Dispatchers.IO) {
+            sendConnectionMode(id, connectionModes.state(id))
+            if (!connectionModes.mode(id).usesWiFi) applyConnectionMode(id)
+        }
         // C-16 (hardware 2026-12-26): the backoff is not reset here but when the session has lived SHORT_SESSION_MILLIS
         // (reconnectAfterLoss); reset at every connect, sessions closed right after they start never let it grow.
         failureMessage = null
@@ -5158,7 +5218,7 @@ class PairingCoordinator(
     var onDialFailed: (() -> Unit)? = null
 
     private fun scheduleReconnect(deviceId: String) {
-        if (deviceId in pausedDeviceIds) return // C-27: the user disconnected it
+        if (!connectionModes.mode(deviceId).usesWiFi) return // PROD-57: Bluetooth only / Disconnected
         val attempt = reconnectAttempts[deviceId] ?: 0
         reconnectAttempts[deviceId] = (attempt + 1).coerceAtMost(30)
         // Jitter is added here (not inside reconnectDelayMillis, which stays a pure, tested

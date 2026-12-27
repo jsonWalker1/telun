@@ -193,7 +193,13 @@ internal class BlePeripheral(
      * P5: one application message to [deviceId]'s authenticated link (async on the BLE thread). False
      * when that Mac has no link now or the message is too large - never another device.
      */
+    /** PROD-57: Macs whose link is muted (Disconnected): only the control kinds go over it. Any thread. */
+    @Volatile private var mutedDeviceIds: Set<String> = emptySet()
+
+    fun setMuted(deviceIds: Set<String>) { mutedDeviceIds = deviceIds }
+
     fun sendMessage(deviceId: String, kind: String, plaintext: ByteArray): Boolean {
+        if (deviceId in mutedDeviceIds && kind !in ConnectionModeSync.LINK_CONTROL_KINDS) return false
         if (links.get(deviceId) == null) return false
         val message = BleWire.appMessage(kind, plaintext) ?: return false
         post {

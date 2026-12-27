@@ -33,6 +33,6 @@ class TelunOffTest {
         assertTrue(manifest.contains("android:name=\".TelunPowerTileService\""))
         val coordinator = AppSources.file("PairingCoordinator.kt").readText()
         assertTrue(coordinator.contains("fun pause() {\n        announceOff()"))
-        assertTrue(coordinator.contains("Message(kind = \"link.pause\", sessionId = it.id, status = \"off\")"))
+        assertTrue(coordinator.contains("Message(kind = \"link.mode\", sessionId = it.id, status = \"off\")"))
     }
 }

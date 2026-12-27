@@ -116,7 +116,7 @@ final class PeerDeliveryTests: XCTestCase {
         XCTAssertEqual(PeerDelivery.bleKindsMacToPhone.intersection(PeerDelivery.bleKindsPhoneToMac),
                        ["clipboard.update", "clipboard.rich", "clipboard.ack", "clipboard.rejected", "battery.update",
                        "telemetry.update", "telemetry.subscribe", "telemetry.unsubscribe",
-                       "find.start", "find.stop", "find.started", "find.stopped", "features.link"])
+                       "find.start", "find.stop", "find.started", "find.stopped", "features.link", "link.mode"])
     }
 
     func testEnabledKindsAreExactlyBothBleDirections() {
@@ -124,13 +124,13 @@ final class PeerDeliveryTests: XCTestCase {
         XCTAssertEqual(PeerDelivery.bleKindsMacToPhone,
                        ["media.remote.action", "notifications.action", "notifications.dismiss", "notifications.dismissMany", "clipboard.update", "clipboard.rich", "clipboard.ack",
                         "clipboard.rejected", "battery.update", "telemetry.update", "telemetry.subscribe", "telemetry.unsubscribe",
-                        "find.start", "find.stop", "find.started", "find.stopped", "attention.report", "attention.setting", "phone.request", "sms.send", "calls.request", "features.link"])
+                        "find.start", "find.stop", "find.started", "find.stopped", "attention.report", "attention.setting", "phone.request", "sms.send", "calls.request", "features.link", "link.mode"])
         XCTAssertEqual(PeerDelivery.bleKindsPhoneToMac,
                        ["media.remote.state", "media.remote.action.ack", "notifications.post", "notifications.remove",
                        "clipboard.update", "clipboard.rich", "clipboard.ack", "clipboard.rejected", "battery.update",
                        "telemetry.update", "telemetry.subscribe", "telemetry.unsubscribe",
                        "find.start", "find.stop", "find.started", "find.stopped", "attention.state", "phone.page", "phone.changed", "sms.sent",
-                        "calls.started", "calls.confirmation_required", "calls.rejected", "features.link", "net.hotspot"])
+                        "calls.started", "calls.confirmation_required", "calls.rejected", "features.link", "net.hotspot", "link.mode"])
         // BLE CONTROL PLANE: never sync, large data or session control (dismissals: D3, Mac -> phone only).
         for kind in ["notifications.sync", "files.offer", "files.chunk",
                      "video.offer", "input.offer", "calls.action", "calls.state", "features.update", "ping.request"] {

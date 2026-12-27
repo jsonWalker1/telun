@@ -29,16 +29,21 @@ on its connected session, deletes nothing, ends the session and the Bluetooth
 link, stops dialling that device until it pairs again and tells the user. See
 wire.md §12.
 
-**`link.pause`** (audit C-27, 2026-12-27): no payload, only the session's
-`sessionId`. The user disconnected the peer on the sender; the sender sends it
-over the live session and then ends the session. The receiver accepts it only on
-its connected session and stops dialling the sender automatically (backoff,
-discovery, peer-dials fallback, network change, hotspot) until a new session
-with it authenticates (the user connected again on either side) or the app
-restarts. Nothing is deleted; trust is untouched; an older peer ignores the kind.
-`status: "off"` (TLN-0037, phone to Mac): Telun is being turned off on the
-sender; the receiver does not pause, it only shows that Telun is off there
-until a new session authenticates.
+**`link.mode`** (PROD-57, replaces the unreleased `link.pause`): the user's
+connection mode for the pair, kept on both devices across restarts:
+`automatic` (Wi-Fi and Bluetooth), `bluetooth_only` (no Wi-Fi dialling; the
+Bluetooth link carries the control plane) or `disconnected` (nothing is
+shared; the Bluetooth link stays open but carries only `link.mode` and
+`net.hotspot`). Over the session: `status` = the mode, `sequence` = when the
+user set it (ms since 1970, the setter's clock). Over the Bluetooth link (both
+ways): `{"mode":"…","changedAt":…}`. The later change wins on both devices;
+a receiver whose own change is newer answers with it. Both devices send their
+mode on every new session. Outside `automatic` nothing dials Wi-Fi and a
+session ends; a manual Connect on either device sets `automatic` on both.
+Trust is untouched; an older peer ignores the kind.
+`status: "off"` (TLN-0037, phone to Mac, session only): Telun is being turned
+off on the sender; the receiver changes no mode, it only shows that Telun is
+off there until a new session authenticates.
 
 BLE (below) is unchanged and keeps its own encryption.
 

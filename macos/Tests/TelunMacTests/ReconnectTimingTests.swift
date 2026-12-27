@@ -82,22 +82,15 @@ final class ReconnectTimingTests: XCTestCase {
         XCTAssertFalse(transport.contains("dialing.remove(expectedPeer)"))
     }
 
-    /// Audit C-27 (source pin; the session flow needs a peer): the user's Disconnect pauses automatic dials on both sides until a
-    /// new session or the user's own Connect; the peer is told with `link.pause`.
-    func testDisconnectPausesAutomaticDialsUntilTheUserConnects() throws {
+    /// PROD-57 (C-27): Disconnect is the Disconnected mode, kept and told to the phone; only Automatic dials; a new session swaps modes.
+    func testDisconnectIsAKeptModeThatStopsDiallingUntilConnect() throws {
         let pairing = try String(contentsOf: XCTUnwrap(AppSources.file(named: "Pairing.swift")), encoding: .utf8)
-        XCTAssertTrue(pairing.contains("current.send(PairingMessage(kind: \"link.pause\", sessionId: current.id))"))
-        XCTAssertTrue(pairing.contains("if trigger == .user { pausedDeviceIDs.remove(expectedDeviceID) }"))
-        XCTAssertTrue(pairing.contains("guard !pausedDeviceIDs.contains(deviceID) else { return } // C-27"))
-        XCTAssertTrue(pairing.contains("pausedDeviceIDs.remove(id) // C-27: connected again"))
-        XCTAssertTrue(pairing.contains("case \"link.pause\":"))
-    }
-
-    /// TLN-0037: a phone that turns Telun off says so (`link.pause` status "off"): shown, not paused, cleared by a new session.
-    func testAPhoneTurningTelunOffIsShownNotPaused() throws {
-        let pairing = try String(contentsOf: XCTUnwrap(AppSources.file(named: "Pairing.swift")), encoding: .utf8)
-        XCTAssertTrue(pairing.contains("if message.status == \"off\" { phoneTurnedOff(id) } else { pauseDevice(id, by: \"peer\") }"))
-        XCTAssertTrue(pairing.contains("turnedOffDeviceIDs.remove(id) // TLN-0037"))
+        XCTAssertTrue(pairing.contains("setConnectionMode(.disconnected, for: deviceID)"))
+        XCTAssertTrue(pairing.contains("guard connectionModes.mode(of: expectedDeviceID).usesWiFi else {"))
+        XCTAssertTrue(pairing.contains("guard connectionModes.mode(of: deviceID).usesWiFi else { return } // PROD-57"))
+        XCTAssertTrue(pairing.contains("sendConnectionMode(connectionModes.state(of: id), to: id)"))
+        XCTAssertTrue(pairing.contains("case \"link.mode\":"))
+        XCTAssertFalse(pairing.contains("link.pause"))
     }
 
     /// Audit C-06: only an address discovery did not report before counts as new; a lost one or the same one does not.

@@ -937,6 +937,8 @@ final class PairingCoordinator: ObservableObject {
         failureMessage = nil
         guard let peerID, registry.trustedDeviceIDs.contains(peerID) else { return showQrPairingWindow() }
         settings.setPreferredDevice(peerID)
+        // PROD-57: the user's Connect is Automatic on both devices (it ends Disconnected / Bluetooth only).
+        if connectionModes.mode(of: peerID) != .automatic { return setConnectionMode(.automatic, for: peerID) }
         if peers.isBusy(peerID) {
             refreshState()
             return
@@ -945,25 +947,85 @@ final class PairingCoordinator: ObservableObject {
     }
 
     /**
-     * C-27: devices the user disconnected (here, or on the device, `link.pause`): never dialled automatically until a session
-     * with them authenticates again (the user's Connect here dials with trigger `.user`) or the app restarts. In memory only.
+     * PROD-57 (C-27): each phone's connection mode, chosen on either device and kept on both across restarts. Only Automatic dials
+     * or keeps Wi-Fi; Disconnected also mutes the Bluetooth link to the control kinds (link.mode, net.hotspot).
      */
-    private var pausedDeviceIDs: Set<String> = []
+    let connectionModes = ConnectionModeStore()
+    /// Bumped on every mode change, for the UI.
+    @Published private(set) var connectionModesRevision = 0
 
-    /// TLN-0037: phones that said Telun is turning off on them (`link.pause` status "off"); shown as "Telun is off on <phone>".
+    /// The user chose `mode` for `deviceID` (panel, settings, Control Center): kept, told to the phone, applied.
+    func setConnectionMode(_ mode: ConnectionMode, for deviceID: String) {
+        guard registry.trustedDeviceIDs.contains(deviceID) else { return }
+        let state = ConnectionModeState(mode: mode, changedAt: Int64(Date().timeIntervalSince1970 * 1000))
+        connectionModes.set(state, for: deviceID)
+        diagnostics.record(category: "reconnect", event: "mode_set", outcome: mode.rawValue, peer: deviceID)
+        sendConnectionMode(state, to: deviceID)
+        applyConnectionMode(of: deviceID)
+    }
+
+    /// `link.mode` over the session if there is one, else over the Bluetooth link (a muted link still carries it).
+    private func sendConnectionMode(_ state: ConnectionModeState, to deviceID: String, status: String? = nil) {
+        if let current = peers.connectedSession(for: deviceID) {
+            current.send(PairingMessage(kind: "link.mode", sessionId: current.id, sequence: state.changedAt, status: status ?? state.mode.rawValue))
+        } else {
+            _ = bleCentral?.sendMessage(to: deviceID, kind: "link.mode", plaintext: connectionModePayload(state))
+        }
+    }
+
+    /// A phone's `link.mode` (session or link): the later change wins on both devices.
+    private func receiveConnectionMode(_ remote: ConnectionModeState, from deviceID: String) {
+        guard registry.trustedDeviceIDs.contains(deviceID) else { return }
+        let local = connectionModes.state(of: deviceID)
+        switch ConnectionModeSync.resolve(local: local, remote: remote) {
+        case .adopt:
+            connectionModes.set(remote, for: deviceID)
+            diagnostics.record(category: "reconnect", event: "mode_adopted", outcome: remote.mode.rawValue, peer: deviceID)
+            applyConnectionMode(of: deviceID)
+        case .reply:
+            sendConnectionMode(local, to: deviceID)
+        case .keep:
+            break
+        }
+    }
+
+    /// What a mode means now: no Wi-Fi outside Automatic (its session ends, nothing dials), Automatic dials at once; the
+    /// Bluetooth link is looked for in every mode (Disconnected keeps it muted).
+    /// PROD-57: the phones whose Bluetooth link is muted now (Disconnected).
+    private func mutedLinkDeviceIDs() -> Set<String> { Set(connectionModes.states.filter { $0.value.mode.linkMuted }.keys) }
+
+    private func applyConnectionMode(of deviceID: String) {
+        connectionModesRevision += 1
+        bleCentral?.setMuted(mutedLinkDeviceIDs())
+        let mode = connectionModes.mode(of: deviceID)
+        if mode.usesWiFi {
+            if peers.connectedSession(for: deviceID) == nil, !peers.isBusy(deviceID) {
+                reconnectAttempts[deviceID] = 0
+                reconnectWork.removeValue(forKey: deviceID)?.cancel()
+                scheduleReconnect(deviceID, soon: true)
+            }
+        } else {
+            reconnectWork.removeValue(forKey: deviceID)?.cancel()
+            if let current = peers.connectedSession(for: deviceID) {
+                releaseMediaPlayer(of: deviceID)
+                // After the mode left (sent above, or the phone's own): a moment for it to leave before the session closes.
+                DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { [weak self, weak current] in
+                    guard let self, let current, self.peers.contains(current), !self.connectionModes.mode(of: deviceID).usesWiFi else { return }
+                    self.endSession(current, scheduleReconnect: false)
+                }
+            }
+        }
+        bleCentral?.lookNow(reason: "mode")
+        refreshState()
+    }
+
+    /// TLN-0037: phones that said Telun is turning off on them (`link.mode` status "off"); shown as "Telun is off on <phone>".
     /// Cleared when a session with the phone authenticates again. In memory only.
     @Published private(set) var turnedOffDeviceIDs: Set<String> = []
 
     private func phoneTurnedOff(_ deviceID: String) {
         guard turnedOffDeviceIDs.insert(deviceID).inserted else { return }
         diagnostics.record(category: "reconnect", event: "peer_turned_off", peer: deviceID)
-        refreshState()
-    }
-
-    private func pauseDevice(_ deviceID: String, by who: String) {
-        guard pausedDeviceIDs.insert(deviceID).inserted else { return }
-        reconnectWork.removeValue(forKey: deviceID)?.cancel()
-        diagnostics.record(category: "reconnect", event: "paused", outcome: who, peer: deviceID)
         refreshState()
     }
 
@@ -980,9 +1042,8 @@ final class PairingCoordinator: ObservableObject {
             return
         }
         // C-27: a device the user disconnected is dialled only by the user's own Connect, which ends the pause.
-        if trigger == .user { pausedDeviceIDs.remove(expectedDeviceID) }
-        guard !pausedDeviceIDs.contains(expectedDeviceID) else {
-            diagnostics.record(category: "connect", event: "skipped", outcome: "paused", peer: expectedDeviceID)
+        guard connectionModes.mode(of: expectedDeviceID).usesWiFi else { // PROD-57: Bluetooth only / Disconnected
+            diagnostics.record(category: "connect", event: "skipped", outcome: connectionModes.mode(of: expectedDeviceID).rawValue, peer: expectedDeviceID)
             return
         }
         // TLS-30: it said it forgot this Mac; it connects again itself after a new pairing.
@@ -1031,18 +1092,13 @@ final class PairingCoordinator: ObservableObject {
     /// MD-4b: ends exactly this device's session, like `dismiss()` but addressed. Other peers and
     /// the routed device are untouched (unless this is the routed device). No reconnect is scheduled.
     func disconnect(deviceID: String) {
-        guard let current = peers.session(for: deviceID) else { return }
         failureMessage = nil
-        // C-27: the user's Disconnect holds until they connect again (or a new session from the phone, or a restart); the phone
-        // is told so it does not dial this Mac either.
-        current.send(PairingMessage(kind: "link.pause", sessionId: current.id))
-        pauseDevice(deviceID, by: "user")
-        reconnectWork.removeValue(forKey: deviceID)?.cancel()
-        reconnectAttempts[deviceID] = 0
-        // P5: the user ended it - the player is not kept over BLE.
-        releaseMediaPlayer(of: deviceID)
-        endSession(current, scheduleReconnect: false)
+        // PROD-57 (C-27): Disconnect is the Disconnected mode, kept on both devices until Connect on either one.
+        setConnectionMode(.disconnected, for: deviceID)
     }
+
+    /// PROD-57: Connect, the counterpart of Disconnect (Automatic on both devices).
+    func connect(deviceID: String) { setConnectionMode(.automatic, for: deviceID) }
 
     /// P5: drops this phone's player and everything that let it continue over BLE, now (not on a
     /// later link-down event, which may then no longer find it held).
@@ -1137,7 +1193,7 @@ final class PairingCoordinator: ObservableObject {
         reconnectAttempts[deviceID] = nil
         lastEndpoints[deviceID] = nil
         dialledHosts[deviceID] = nil
-        pausedDeviceIDs.remove(deviceID) // C-27
+        connectionModes.forget(deviceID) // PROD-57
         hotspotAddresses[deviceID] = nil
         hotspotDialsInFlight.remove(deviceID)
         hotspotRefusals[deviceID] = nil
@@ -3293,6 +3349,7 @@ final class PairingCoordinator: ObservableObject {
             }
         ))
         bleCentral = central
+        central.setMuted(mutedLinkDeviceIDs()) // PROD-57
         central.start()
     }
 
@@ -3319,6 +3376,17 @@ final class PairingCoordinator: ObservableObject {
     private func receiveBleMessage(deviceID: String, kind: String, plaintext: Data, linkSession: String) {
         guard PeerDelivery.acceptsOverLink(kind: kind) else {
             diagnostics.record(category: "transport", event: "ble_message_ignored", outcome: "kind_not_allowed", peer: deviceID)
+            return
+        }
+        // PROD-57: a Disconnected phone's link is muted: only the control kinds pass.
+        guard ConnectionModeSync.linkAllows(kind: kind, mode: connectionModes.mode(of: deviceID)) else {
+            diagnostics.record(category: "transport", event: "ble_message_ignored", outcome: "disconnected", peer: deviceID)
+            return
+        }
+        if kind == "link.mode" {
+            if String(decoding: plaintext, as: UTF8.self).contains("\"off\"") { phoneTurnedOff(deviceID); return } // TLN-0037
+            guard let state = parseConnectionMode(plaintext) else { return }
+            receiveConnectionMode(state, from: deviceID)
             return
         }
         if kind == "features.link" {
@@ -4060,8 +4128,8 @@ final class PairingCoordinator: ObservableObject {
         "heartbeat.ping", "heartbeat.pong", "features.update",
         // TLS-30: the device forgot this Mac (sent just before its Forget closes the session).
         "trust.forgotten",
-        // C-27: the user disconnected this Mac on the phone: no automatic dial until a new session.
-        "link.pause",
+        // PROD-57: the phone's connection mode (the later change wins on both devices), or "off" (TLN-0037).
+        "link.mode",
     ]
 
     /// MD-3: features that address devices explicitly; consumed from every connected session.
@@ -4261,11 +4329,13 @@ final class PairingCoordinator: ObservableObject {
             case "trust.forgotten":
                 guard message.sessionId == current.id, peers.phase(of: current) == .connected else { return }
                 peerForgotThisMac(current)
-            case "link.pause":
+            case "link.mode":
                 guard message.sessionId == current.id, peers.phase(of: current) == .connected,
                       let id = peers.connectedDeviceID(of: current) else { return }
-                // TLN-0037: "off" = Telun is turning off on the phone: shown as such, no pause (it dials again when it is back).
-                if message.status == "off" { phoneTurnedOff(id) } else { pauseDevice(id, by: "peer") }
+                // TLN-0037: "off" = Telun is turning off on the phone: shown as such, no mode change (it connects when it is back).
+                if message.status == "off" { phoneTurnedOff(id); return }
+                guard let mode = ConnectionMode(rawValue: message.status ?? ""), let at = message.sequence, at >= 0 else { return }
+                receiveConnectionMode(ConnectionModeState(mode: mode, changedAt: at), from: id)
             case "features.update":
                 // A repeat, a stray or an unconnected one is ignored like any other kind.
                 guard peers.phase(of: current) == .connected,
@@ -4402,8 +4472,11 @@ final class PairingCoordinator: ObservableObject {
         retryShadow.attemptAuthenticated(id, attempt: current.shadowAttempt, session: sessionPseudonym(current.id))
         reconnectAttempts[id] = 0
         reconnectWork.removeValue(forKey: id)?.cancel()
-        pausedDeviceIDs.remove(id) // C-27: connected again (the user on either side)
         turnedOffDeviceIDs.remove(id) // TLN-0037
+        // PROD-57: both devices tell their mode on every new session; the later change wins. A session that came although this
+        // device is not Automatic ends unless the phone's newer Automatic arrives first (its user pressed Connect).
+        sendConnectionMode(connectionModes.state(of: id), to: id)
+        if !connectionModes.mode(of: id).usesWiFi { applyConnectionMode(of: id) }
         // Per-device last endpoint from current discovery, whichever side initiated.
         if let endpoint = registry.endpoints(for: id).first {
             lastEndpoints[id] = (endpoint.host, endpoint.port, current.peerName)
@@ -4895,7 +4968,7 @@ final class PairingCoordinator: ObservableObject {
     /// Per-device reconnect backoff. One device's retries never affect another device. `soon`: this attempt goes out now
     /// (with the jitter only), the attempt count still grows (C-07).
     private func scheduleReconnect(_ deviceID: String, soon: Bool = false) {
-        guard !pausedDeviceIDs.contains(deviceID) else { return } // C-27: the user disconnected it
+        guard connectionModes.mode(of: deviceID).usesWiFi else { return } // PROD-57: Bluetooth only / Disconnected
         let attempt = reconnectAttempts[deviceID, default: 0]
         // Retries rotate through a device's endpoints, so a stale advert cannot pin every attempt (HOTSPOT: and its hotspot).
         let candidates = reconnectTargets(deviceID)

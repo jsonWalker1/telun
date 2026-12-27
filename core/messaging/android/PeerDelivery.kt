@@ -61,6 +61,8 @@ internal object PeerDelivery {
         // PROD-36: the Mac's feature state over its link, so a link alone (no session yet, or settings
         // changed while only the link is up) knows what the Mac takes. Same payload as features.update.
         "features.link",
+        // PROD-57: the connection mode, both ways.
+        "link.mode",
     )
     val BLE_KINDS_PHONE_TO_MAC: Set<String> = setOf(
         "media.remote.state", "media.remote.action.ack",
@@ -81,6 +83,8 @@ internal object PeerDelivery {
         "features.link",
         // HOTSPOT: where this phone's own hotspot is (HotspotAnnounce.kt), phone to Mac only.
         "net.hotspot",
+        // PROD-57: the connection mode, both ways.
+        "link.mode",
     )
 
     /**
