@@ -116,6 +116,8 @@ internal object SetupSteps {
         SetupStep.CALLS -> SetupCopy(
             "Calls on ${status.onlyMacName ?: "your Mac"}",
             "See who is calling on your Mac, and answer, decline or end a call there. " +
+                "The call itself stays on this phone: the Mac cannot carry its sound, so you talk through the phone. " +
+                "With a headset connected to the phone it just works; with the phone on a stand next to your Mac, answer on the speaker (you can choose it on the Mac when you answer). " +
                 "Android will ask to let ${ProductName.DISPLAY} see the call state and control calls. Without it the Mac shows a call but cannot answer or end it. " +
                 "You can turn it off any time in Settings \u2192 Calls.",
             "Allow calls", "Not now",

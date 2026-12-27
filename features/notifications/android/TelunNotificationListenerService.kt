@@ -39,9 +39,18 @@ class TelunNotificationListenerService : NotificationListenerService() {
         isCallIntegrationEnabled = { (application as TelunApplication).settings.state.value.directCallsEnabled },
     )
     private val callStateListener = object : CallsController.CallActivityListener {
-        override fun onRingingOrActive() = refreshActiveCallNotifications()
-        override fun onIdle() = removeActiveForwardedCalls()
+        override fun onRingingOrActive() {
+            refreshActiveCallNotifications()
+            applyPendingAnswerRoute()
+        }
+        override fun onIdle() {
+            pendingAnswerRoute = null
+            removeActiveForwardedCalls()
+        }
     }
+
+    /** The output chosen with Answer on the Mac, applied again once the call is really active (see applyAudioRouteWithSettleRetry). */
+    private var pendingAnswerRoute: String? = null
 
     override fun onDestroy() {
         callsController.unregisterTelephonyCallback()
@@ -519,10 +528,24 @@ class TelunNotificationListenerService : NotificationListenerService() {
         // Diagnostics only (no content): whether each attempt was accepted by AudioManager.
         val applied = callsController.applyAudioRoute(route)
         android.util.Log.i("Telun", "PLUGIN audio route requested route=$route applied=$applied")
+        // HW 2026-12-27: both attempts landed while the call still rang (accepted, applied=true) and the phone went
+        // back to the earpiece when the call became active; the route is applied again then (applyPendingAnswerRoute).
+        pendingAnswerRoute = route
         mainHandler.postDelayed({
             val retried = callsController.applyAudioRoute(route)
             android.util.Log.i("Telun", "PLUGIN audio route retried route=$route applied=$retried")
         }, CALL_POST_SETTLE_DELAY_MS)
+    }
+
+    /** The call became active after Answer from the Mac: its chosen output now, and once more after the phone settles. */
+    private fun applyPendingAnswerRoute() {
+        val route = pendingAnswerRoute ?: return
+        if (callsController.currentTelephonyCallType() != "ongoing") return
+        pendingAnswerRoute = null
+        android.util.Log.i("Telun", "PLUGIN audio route on active route=$route applied=${callsController.applyAudioRoute(route)}")
+        mainHandler.postDelayed({
+            android.util.Log.i("Telun", "PLUGIN audio route settled route=$route applied=${callsController.applyAudioRoute(route)}")
+        }, ACTIVE_ROUTE_SETTLE_DELAY_MS)
     }
 
     // Telephony state changes concern carrier calls only: a VoIP call's own notification decides
@@ -621,6 +644,7 @@ class TelunNotificationListenerService : NotificationListenerService() {
         private const val MAX_CACHED_ICONS = 128
         private const val MAX_TRACKED_FORWARDED_NOTIFICATIONS = 512
         private const val CALL_POST_SETTLE_DELAY_MS = 450L
+        private const val ACTIVE_ROUTE_SETTLE_DELAY_MS = 1_000L
         private const val CANCEL_ALL_SYNC_DEBOUNCE_MS = 500L
         private val ICON_SIZES = listOf(64, 48, 32)
     }
