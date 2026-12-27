@@ -38,6 +38,12 @@ internal data class NotificationActionCandidate(
     val systemCallAction: SystemCallAction? = null,
     /** The notification's own tap (contentIntent): the one action that may open an app from the background. */
     val opensApp: Boolean = false,
+    /**
+     * One of the call notification's own CallStyle intents (answer, decline, hang up). Samsung's in-call UI makes them
+     * activity starts, which Android 14+ blocks from the background unless the sender opts in (HW 2026-12-27: Hang Up
+     * from the Mac did nothing), so these may borrow it too.
+     */
+    val controlsCall: Boolean = false,
 )
 
 internal data class CallStyleFallbackAction(val title: String, val extraKey: String)
@@ -178,12 +184,16 @@ internal fun notificationActionCandidates(
     if (callType != null && canControlSystemCalls) {
         return systemCallActionCandidates(callType)
     }
+    val callIntents = if (callType == null) emptySet() else listOf(
+        Notification.EXTRA_ANSWER_INTENT, Notification.EXTRA_DECLINE_INTENT, Notification.EXTRA_HANG_UP_INTENT,
+    ).mapNotNull { notification.extras.callActionPendingIntent(it) }.toSet()
     val candidates = notification.actions.orEmpty().mapNotNull { action ->
         val pendingIntent = action.actionIntent ?: return@mapNotNull null
         NotificationActionCandidate(
             title = action.title?.toString().orEmpty(),
             pendingIntent = pendingIntent,
             remoteInputs = action.remoteInputs.orEmpty().toList(),
+            controlsCall = pendingIntent in callIntents,
         )
     }.toMutableList()
     if (callType != null) {
@@ -192,7 +202,7 @@ internal fun notificationActionCandidates(
                 ?: fallbackCallActionExtra(action.extraKey)?.let { notification.extras.callActionPendingIntent(it) }
                 ?: return@forEach
             if (candidates.none { it.pendingIntent == pendingIntent }) {
-                candidates += NotificationActionCandidate(action.title, pendingIntent)
+                candidates += NotificationActionCandidate(action.title, pendingIntent, controlsCall = true)
             }
         }
         return candidates

@@ -408,7 +408,7 @@ class TelunNotificationListenerService : NotificationListenerService() {
             if (title.isEmpty()) return@mapIndexedNotNull null
             val remoteInputs = action.remoteInputs.filter(RemoteInput::getAllowFreeFormInput).toTypedArray()
             val token = notificationActionToken(notificationId, index, title)
-            kept += token to StoredNotificationAction(action.pendingIntent, remoteInputs, action.systemCallAction, action.opensApp)
+            kept += token to StoredNotificationAction(action.pendingIntent, remoteInputs, action.systemCallAction, action.opensApp, action.controlsCall)
             ForwardedNotificationAction(token = token, title = title, allowsReply = remoteInputs.isNotEmpty())
         }
         forwardedActions.replace(notificationId, kept)
@@ -456,10 +456,11 @@ class TelunNotificationListenerService : NotificationListenerService() {
      * HW 2026-11-24 ("Open on Phone" did nothing): since Android 14 an activity a notification's
      * PendingIntent starts is blocked unless the sender opts in. Telun may (it holds "display over
      * other apps"), so Open does open it. Review 2026-11-24 (P4): only Open, only an activity; replies
-     * and other apps' buttons never borrow Telun's background start.
+     * and other apps' buttons never borrow Telun's background start. HW 2026-12-27: also a call notification's own
+     * answer / decline / hang-up intent - Samsung's "Zavěsit" is an activity start and Hang Up from the Mac did nothing.
      */
     private fun backgroundStartOptions(action: StoredNotificationAction): Bundle? =
-        if (android.os.Build.VERSION.SDK_INT >= 34 && action.opensApp && action.pendingIntent?.isActivity == true) {
+        if (android.os.Build.VERSION.SDK_INT >= 34 && (action.opensApp || action.controlsCall) && action.pendingIntent?.isActivity == true) {
             android.app.ActivityOptions.makeBasic()
                 .setPendingIntentBackgroundActivityStartMode(android.app.ActivityOptions.MODE_BACKGROUND_ACTIVITY_START_ALLOWED)
                 .toBundle()
@@ -636,6 +637,8 @@ private data class StoredNotificationAction(
     val remoteInputs: Array<RemoteInput>,
     val systemCallAction: SystemCallAction?,
     val opensApp: Boolean = false,
+    /** A call notification's own answer / decline / hang-up intent (NotificationActionCandidate.controlsCall). */
+    val controlsCall: Boolean = false,
 )
 
 /**
