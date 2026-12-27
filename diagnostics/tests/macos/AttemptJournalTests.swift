@@ -140,11 +140,11 @@ final class AttemptJournalTests: XCTestCase {
 
     func testExportContainsNoAddressesOrFullIDs() throws {
         let s = shadow()
-        let n = s.attemptStarted(phone, trigger: .backoff, endpointKind: classifyEndpoint("Android_UYTJKWCN.local."))
+        let n = s.attemptStarted(phone, trigger: .backoff, endpointKind: classifyEndpoint("Android_TEST1234.local."))
         s.attemptRoute(phone, attempt: n, route: AttemptRoute(type: "wifi", evidence: "attempt_path", resolvedEndpoint: classifyEndpoint("192.168.0.39")))
         s.attemptFailed(phone, reason: .connectTimeout, identityMismatch: false, attempt: n)
         let json = String(data: try JSONSerialization.data(withJSONObject: s.report()), encoding: .utf8) ?? ""
-        for value in ["192.168.0.39", "Android_UYTJKWCN", phone] { XCTAssertFalse(json.contains(value), value) }
+        for value in ["192.168.0.39", "Android_TEST1234", phone] { XCTAssertFalse(json.contains(value), value) }
         XCTAssertEqual(last(s)["endpoint"].flatMap { ($0 as? [String: Any])?["kind"] as? String }, "hostname")
     }
 
@@ -198,7 +198,7 @@ final class AttemptJournalTests: XCTestCase {
         XCTAssertEqual(classifyEndpoint("fe80::1%en0"), "ipv6_link_local")
         XCTAssertEqual(classifyEndpoint("fd12::5"), "ipv6_ula")
         XCTAssertEqual(classifyEndpoint("2a02:8308::1"), "ipv6_other")
-        XCTAssertEqual(classifyEndpoint("Android_UYTJKWCN.local."), "hostname")
+        XCTAssertEqual(classifyEndpoint("Android_TEST1234.local."), "hostname")
         XCTAssertEqual(classifyEndpoint("999.1.1.1"), "hostname")
         XCTAssertEqual(classifyEndpoint(nil), "unknown")
     }
