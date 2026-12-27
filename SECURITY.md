@@ -51,7 +51,8 @@ against an active network attacker.
 - Generate a long-term P-256 signing/authentication key per installation using
   Android Keystore or macOS Keychain/Secure Enclave where available. Private
   keys are non-exportable when the platform supports it.
-- Pair by scanning a QR code shown on one device with the other
+- Pair by scanning a one-time QR code shown on the Mac with the phone, then compare the
+  6-digit check code both devices show and Accept on the Mac
   ([QR_PAIRING_V1.md](docs/QR_PAIRING_V1.md),
   [pairing-tls.md](docs/architecture/security/tls13/pairing-tls.md)). Use platform
   cryptographic APIs and constant-time comparisons; never implement primitives locally.
@@ -67,8 +68,9 @@ against an active network attacker.
   logs contain only redacted IDs and state transitions; no payload bodies,
   derived keys, pairing secrets, tokens, or full fingerprints.
 
-First pairing is only as strong as the physical step of scanning the QR code
-of the intended device. The UI must not offer an automatic confirmation path.
+First pairing protects against an active attacker on the network only when the
+user scans the QR code of the intended Mac and compares the check codes on both
+screens. The UI must not offer an automatic confirmation path.
 
 ## Revocation and rotation
 
