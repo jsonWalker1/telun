@@ -1674,10 +1674,19 @@ class PairingCoordinator(
         val id = activePeerId
         val current = activeSession
         if (id == null || current == null) return refreshState()
-        current.send(Message(kind = "link.pause", sessionId = current.id)) // C-27: the Mac does not dial back either
         pauseDevice(id, by = "user")
         reconnectJobs.remove(id)?.cancel()
         reconnectAttempts.remove(id)
+        pauseThenEnd(current)
+    }
+
+    /**
+     * C-27: tells the Mac (`link.pause`) that the user disconnected it, so it does not dial back either, then ends the session.
+     * Off the main thread (a socket write there is NetworkOnMainThreadException: hardware 2026-12-27, the Disconnect button
+     * crashed the app), and in this order, so the message leaves before the session closes.
+     */
+    private fun pauseThenEnd(current: Session) = scope.launch(Dispatchers.IO) {
+        runCatching { current.send(Message(kind = "link.pause", sessionId = current.id)) }
         endSession(current, Reconnect.NONE)
     }
 
@@ -1688,11 +1697,10 @@ class PairingCoordinator(
     fun disconnect(deviceId: String) {
         val current = peers.session(deviceId) ?: return
         failureMessage = null
-        current.send(Message(kind = "link.pause", sessionId = current.id)) // C-27: the Mac does not dial back either
         pauseDevice(deviceId, by = "user")
         reconnectJobs.remove(deviceId)?.cancel()
         reconnectAttempts.remove(deviceId)
-        endSession(current, Reconnect.NONE)
+        pauseThenEnd(current)
     }
 
     /**

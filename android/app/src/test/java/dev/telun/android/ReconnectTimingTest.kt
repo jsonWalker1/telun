@@ -12,7 +12,10 @@ class ReconnectTimingTest {
     /** Audit C-27: the user's Disconnect pauses automatic dials on both sides until a new session or the user's own Connect. */
     @Test fun `disconnect pauses automatic dials until the user connects`() {
         val source = AppSources.file("PairingCoordinator.kt").readText()
-        assertEquals(2, Regex("""current\.send\(Message\(kind = "link\.pause", sessionId = current\.id\)\)""").findAll(source).count())
+        // Hardware 2026-12-27: sent on the main thread it crashed the app (NetworkOnMainThreadException); now one IO path.
+        assertEquals(1, Regex("""current\.send\(Message\(kind = "link\.pause", sessionId = current\.id\)\)""").findAll(source).count())
+        assertTrue(source.contains("private fun pauseThenEnd(current: Session) = scope.launch(Dispatchers.IO) {"))
+        assertEquals(2, Regex("""\n        pauseThenEnd\(current\)\n""").findAll(source).count())
         assertTrue(source.contains("if (trigger == RetryTrigger.USER) pausedDeviceIds.remove(expectedDeviceId)"))
         assertTrue(source.contains("|| id in pausedDeviceIds // C-27"))
         assertTrue(source.contains("if (deviceId in pausedDeviceIds) return // C-27"))
