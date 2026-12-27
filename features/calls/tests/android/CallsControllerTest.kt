@@ -60,10 +60,11 @@ class CallsControllerTest {
         assertFalse(isTelephonyCallSource("org.thoughtcrime.securesms", 10400, emptySet()))
     }
 
-    @Test fun onlyTelephonyCallsUseTelecomControlsTelephonyStateAndAudioRoutes() {
-        assertEquals(CallSourcePolicy(true, true, true), callSourcePolicy(isTelephonyCall = true, canControlSystemCalls = true, callType = "incoming"))
+    @Test fun onlyTelephonyCallsUseTelecomControlsAndTelephonyState() {
+        // Audio routes are never offered (HW 2026-12-27: Telecom drops another app's route when the call becomes active).
+        assertEquals(CallSourcePolicy(true, true, false), callSourcePolicy(isTelephonyCall = true, canControlSystemCalls = true, callType = "incoming"))
         assertEquals(CallSourcePolicy(true, true, false), callSourcePolicy(isTelephonyCall = true, canControlSystemCalls = true, callType = "ongoing"))
-        assertEquals(CallSourcePolicy(true, false, true), callSourcePolicy(isTelephonyCall = true, canControlSystemCalls = false, callType = "incoming"))
+        assertEquals(CallSourcePolicy(true, false, false), callSourcePolicy(isTelephonyCall = true, canControlSystemCalls = false, callType = "incoming"))
         // VoIP: never TelecomManager, never the phone's routes - even with call integration on.
         assertEquals(CallSourcePolicy(false, false, false), callSourcePolicy(isTelephonyCall = false, canControlSystemCalls = true, callType = "incoming"))
     }
@@ -89,25 +90,6 @@ class CallsControllerTest {
         )
     }
 
-    @Test fun answeredSamsungCallWithoutPhonePermissionIsOngoingByItsChronometer() {
-        // HW 2026-12-27: the answered call kept the full-screen intent and ended on the Mac as missed after 20 min.
-        assertEquals(
-            "ongoing",
-            resolvedNotificationCallType("ongoing", hasAnswer = false, hasDecline = false, hasHangUp = true,
-                hasFullScreenIntent = true, showsChronometer = true),
-        )
-        // Ringing (no chronometer) stays incoming; the phone state still wins over the chronometer.
-        assertEquals(
-            "incoming",
-            resolvedNotificationCallType("ongoing", hasAnswer = false, hasDecline = false, hasHangUp = true,
-                hasFullScreenIntent = true, showsChronometer = false),
-        )
-        assertEquals(
-            "incoming",
-            resolvedNotificationCallType("ongoing", hasAnswer = false, hasDecline = false, hasHangUp = true,
-                hasFullScreenIntent = true, telephonyCallType = "incoming", showsChronometer = true),
-        )
-    }
 
     @Test fun telephonyStateOverridesAmbiguousSamsungNotificationSignals() {
         assertTrue(

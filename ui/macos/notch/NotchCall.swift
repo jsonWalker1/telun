@@ -201,10 +201,7 @@ struct NotchCallView: View {
     /// from the screen's top edge to the shape's bottom (the pointer stops at the top edge).
     static let hitWidth: CGFloat = 52
     static let circle: CGFloat = 28
-    /// The audio-output menu beside Accept, shown only when the phone reported outputs for this call.
-    static let routeWidth: CGFloat = 24
 
-    private var routes: [String] { call?.availableAudioRoutes ?? [] }
 
     private var ringing: some View {
         let parts = NotchCall.split(call?.actions ?? [])
@@ -227,27 +224,8 @@ struct NotchCallView: View {
             Text(ringingDetail).font(.system(size: 12)).foregroundStyle(Ink.muted).lineLimit(1)
                 .truncationMode(.head)
                 .minimumScaleFactor(0.85)
-                .frame(width: max(0, text - (routes.isEmpty ? 0 : Self.routeWidth)), alignment: .trailing)
+                .frame(width: text, alignment: .trailing)
                 .padding(.trailing, 6)
-            // HW 2026-12-27: answer on the earpiece, the speaker or Bluetooth, as the call overlay offers.
-            if let answer = parts.answer, !routes.isEmpty {
-                Menu {
-                    ForEach(routes, id: \.self) { route in
-                        Button("\(answer.title) · \(audioRouteLabel(route, bluetoothName: call?.bluetoothRouteName))") {
-                            guard !model.demo, NotchCall.acceptsClick(ringingSince: model.ringingSince, now: Date()) else { return }
-                            actions.callAction(answer, route: route)
-                        }
-                    }
-                } label: {
-                    Image(systemName: "speaker.wave.2.fill").font(.system(size: 11))
-                }
-                .menuStyle(.borderlessButton)
-                .menuIndicator(.hidden)
-                .fixedSize()
-                .frame(width: Self.routeWidth, height: notch.height)
-                .disabled(locked)
-                .accessibilityLabel("Answer on a chosen audio output")
-            }
             if let answer = parts.answer {
                 callButton(answer, symbol: "phone.fill", color: Color(nsColor: .systemGreen), locked: locked,
                            label: "Accept call from \(whoSpoken)\(onPhone)", edge: .trailing)

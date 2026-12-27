@@ -38,12 +38,6 @@ internal data class NotificationActionCandidate(
     val systemCallAction: SystemCallAction? = null,
     /** The notification's own tap (contentIntent): the one action that may open an app from the background. */
     val opensApp: Boolean = false,
-    /**
-     * One of the call notification's own CallStyle intents (answer, decline, hang up). Samsung's in-call UI makes them
-     * activity starts, which Android 14+ blocks from the background unless the sender opts in (HW 2026-12-27: Hang Up
-     * from the Mac did nothing), so these may borrow it too.
-     */
-    val controlsCall: Boolean = false,
 )
 
 internal data class CallStyleFallbackAction(val title: String, val extraKey: String)
@@ -69,13 +63,9 @@ internal fun resolvedNotificationCallType(
     hasHangUp: Boolean,
     hasFullScreenIntent: Boolean = false,
     telephonyCallType: String? = null,
-    showsChronometer: Boolean = false,
 ): String = when {
     telephonyCallType == "incoming" -> "incoming"
     telephonyCallType == "ongoing" -> "ongoing"
-    // Without the Phone permission (HW 2026-12-27): an answered call counts its duration, a ringing one does not; the
-    // answered Samsung call otherwise looks like a ringing one below and ended on the Mac as missed after 20 minutes.
-    showsChronometer && !hasAnswer && !hasDecline -> "ongoing"
     // Samsung's dialer reports CALL_TYPE_ONGOING while the phone is still ringing.
     // Its full-screen intent is the stable, language-independent incoming-call signal.
     hasFullScreenIntent -> "incoming"
@@ -91,7 +81,6 @@ internal fun resolvedNotificationCallType(notification: Notification, telephonyC
     val hasDecline = notification.extras.callActionPendingIntent(Notification.EXTRA_DECLINE_INTENT) != null
     val hasHangUp = notification.extras.callActionPendingIntent(Notification.EXTRA_HANG_UP_INTENT) != null
     val hasFullScreenIntent = notification.fullScreenIntent != null
-    val showsChronometer = notification.extras.getBoolean(Notification.EXTRA_SHOW_CHRONOMETER, false)
     val resolvedType = resolvedNotificationCallType(
         reportedType = reportedType,
         hasAnswer = hasAnswer,
@@ -99,13 +88,12 @@ internal fun resolvedNotificationCallType(notification: Notification, telephonyC
         hasHangUp = hasHangUp,
         hasFullScreenIntent = hasFullScreenIntent,
         telephonyCallType = telephonyCallType,
-        showsChronometer = showsChronometer,
     )
     android.util.Log.d(
         "${ProductName.DISPLAY}",
         "PLUGIN call state reported=$reportedType resolved=$resolvedType " +
             "phoneState=${telephonyCallType ?: "unavailable"} fullScreen=$hasFullScreenIntent " +
-            "answer=$hasAnswer decline=$hasDecline hangUp=$hasHangUp chronometer=$showsChronometer",
+            "answer=$hasAnswer decline=$hasDecline hangUp=$hasHangUp",
     )
     return resolvedType
 }
@@ -179,7 +167,9 @@ internal fun callSourcePolicy(isTelephonyCall: Boolean, canControlSystemCalls: B
     CallSourcePolicy(
         usesTelephonyState = isTelephonyCall,
         usesSystemCallControls = isTelephonyCall && canControlSystemCalls,
-        offersAudioRoutes = isTelephonyCall && callType == "incoming",
+        // HW 2026-12-27 (Android 17, One UI 9): Telecom owns a carrier call's audio route and drops another app's choice
+        // when the call becomes active, so a route chosen on the Mac never held. Not offered; a headset still takes the call.
+        offersAudioRoutes = false,
     )
 
 internal fun notificationActionCandidates(
@@ -203,7 +193,6 @@ internal fun notificationActionCandidates(
             title = callIntents[pendingIntent] ?: action.title?.toString().orEmpty(),
             pendingIntent = pendingIntent,
             remoteInputs = action.remoteInputs.orEmpty().toList(),
-            controlsCall = pendingIntent in callIntents,
         )
     }.toMutableList()
     if (callType != null) {
@@ -212,7 +201,7 @@ internal fun notificationActionCandidates(
                 ?: fallbackCallActionExtra(action.extraKey)?.let { notification.extras.callActionPendingIntent(it) }
                 ?: return@forEach
             if (candidates.none { it.pendingIntent == pendingIntent }) {
-                candidates += NotificationActionCandidate(action.title, pendingIntent, controlsCall = true)
+                candidates += NotificationActionCandidate(action.title, pendingIntent)
             }
         }
         return candidates
