@@ -31,6 +31,16 @@ final class NotchCallTests: XCTestCase {
         XCTAssertEqual(czech.answer?.title, "Přijmout")
         XCTAssertTrue(NotchCall.split(call("incoming", actions: ["Ztlumit"]).actions).answer == nil,
                       "one unknown action is not guessed into a button")
+        XCTAssertTrue(NotchCall.split(call("incoming", actions: ["Ztlumit"]).actions).decline == nil)
+    }
+
+    func testHangUpStandsInForAMissingDecline() {
+        // HW 2026-12-27: a Samsung call the phone could not tell from ringing had only Hang Up; no button showed.
+        let parts = NotchCall.split(call("incoming", actions: ["Hang Up"]).actions)
+        XCTAssertEqual(parts.decline?.title, "Hang Up")
+        XCTAssertNil(parts.answer)
+        XCTAssertTrue(parts.others.isEmpty)
+        XCTAssertNil(NotchCall.split(call("incoming", actions: ["Send message"]).actions).decline, "only Hang Up stands in")
     }
 
     func testANewRingingCallGetsItsOwnGuardAndAnnouncement() {

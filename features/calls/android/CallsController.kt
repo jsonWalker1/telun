@@ -190,13 +190,17 @@ internal fun notificationActionCandidates(
     if (callType != null && canControlSystemCalls) {
         return systemCallActionCandidates(callType)
     }
-    val callIntents = if (callType == null) emptySet() else listOf(
-        Notification.EXTRA_ANSWER_INTENT, Notification.EXTRA_DECLINE_INTENT, Notification.EXTRA_HANG_UP_INTENT,
-    ).mapNotNull { notification.extras.callActionPendingIntent(it) }.toSet()
+    // A call notification's own CallStyle intents, with the title the Mac matches by meaning: Samsung labels its
+    // hang-up "Zavěsit" in the phone's language, which the notch could not place (HW 2026-12-27).
+    val callIntents: Map<PendingIntent, String> = if (callType == null) emptyMap() else listOf(
+        Notification.EXTRA_ANSWER_INTENT to "Answer",
+        Notification.EXTRA_DECLINE_INTENT to "Decline",
+        Notification.EXTRA_HANG_UP_INTENT to "Hang Up",
+    ).mapNotNull { (key, title) -> notification.extras.callActionPendingIntent(key)?.let { it to title } }.toMap()
     val candidates = notification.actions.orEmpty().mapNotNull { action ->
         val pendingIntent = action.actionIntent ?: return@mapNotNull null
         NotificationActionCandidate(
-            title = action.title?.toString().orEmpty(),
+            title = callIntents[pendingIntent] ?: action.title?.toString().orEmpty(),
             pendingIntent = pendingIntent,
             remoteInputs = action.remoteInputs.orEmpty().toList(),
             controlsCall = pendingIntent in callIntents,

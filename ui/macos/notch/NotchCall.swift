@@ -16,9 +16,11 @@ enum NotchCall {
     /// The phone's actions sorted into the two ringing buttons and the rest (titles come from the
     /// phone, so they are matched by meaning, not by position).
     /// Titles the phone sends in its own language ("Odmítnout", "Přijmout") match nothing: then
-    /// the order decides, as in Android's call style (decline first, answer last).
+    /// the order decides, as in Android's call style (decline first, answer last). Without a Decline, an action that
+    /// ends the call (Hang Up) takes its place: a Samsung call the phone cannot tell from ringing has only that
+    /// (HW 2026-12-27, the notch showed no button for 20 minutes).
     static func split(_ actions: [RemoteCallAction]) -> (decline: RemoteCallAction?, answer: RemoteCallAction?, others: [RemoteCallAction]) {
-        var decline = actions.first { isDecline($0.title) }
+        var decline = actions.first { isDecline($0.title) } ?? actions.first { $0.title.localizedCaseInsensitiveContains("hang up") }
         var answer = actions.first { isAnswer($0.title) }
         if decline == nil, answer == nil, actions.count >= 2 {
             decline = actions.first
