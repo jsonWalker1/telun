@@ -1,7 +1,6 @@
 # Releasing Telun
 
-The official Telun release policy. The code, package and repository are still called Telun; the
-product and its version history are Telun's. Every release is cut with `./release.sh`
+The official Telun release policy. Every release is cut with `./release.sh`
 (`tools/release.py`); the Release workflow builds a signed Android APK and a macOS DMG from the tag.
 
 ## Source of truth
@@ -129,7 +128,7 @@ repository's main worktree. Nothing is overwritten or deleted. Release artifacts
 
 ## Hardware validation
 
-Before an rc becomes stable, test on the test devices ([project-handbook.md](project-handbook.md#testování); at least the S23 Ultra and the
+Before an rc becomes stable, test on the test devices ([CONTRIBUTING.md](../CONTRIBUTING.md); at least the S23 Ultra and the
 MacBook; Android < 14 phones for discovery or BLE changes): pairing, reconnect after sleep and network
 change, and the features the release touches. Record the
 build (`versionName` incl. `+g<sha>` for debug builds) with each result.

@@ -26,7 +26,7 @@ Media (Android) uses this feature's listener component as its MediaSession permi
 | still elsewhere | `NotificationPresenter` and the `notifications.*` handlers in `Pairing.swift`; `sendNotification*` in `PairingCoordinator.kt` |
 
 Payloads: `notifications.*` in [docs/protocol.md](../../docs/protocol.md).
-History and measurements: [TELUN_NOTIFICATIONS_STATE.md](../../TELUN_NOTIFICATIONS_STATE.md).
+History and measurements: TELUN_NOTIFICATIONS_STATE.md.
 
 ## Rules
 - MD-9: a phone mirrors to exactly one Mac - the attention Mac (Multi-Mac attention, Phase 1:

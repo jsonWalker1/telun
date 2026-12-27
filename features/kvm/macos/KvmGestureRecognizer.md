@@ -26,5 +26,5 @@ direction.
 `KvmGestureRecognizerTests.swift`.
 
 ## Related
-Android [KvmInputInjector](../../../android/app/src/main/java/dev/telun/android/KvmInputInjector.md) ·
-[TELUN_KVM_STATE.md](../../../TELUN_KVM_STATE.md) · [KVM_TOUCHPAD_GESTURES_STATUS.md](../../../KVM_TOUCHPAD_GESTURES_STATUS.md)
+Android [KvmInputInjector](../../../features/kvm/android/KvmInputInjector.md) ·
+TELUN_KVM_STATE.md · KVM_TOUCHPAD_GESTURES_STATUS.md

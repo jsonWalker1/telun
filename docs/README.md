@@ -5,7 +5,8 @@ Cross-cutting documentation only. Domain knowledge lives next to the code
 
 | | |
 |---|---|
-| [project-handbook.md](project-handbook.md) | **start here**: the project, workflow, Git, releases, testing (Czech) |
+| [../CONTRIBUTING.md](../CONTRIBUTING.md) | **start here**: build, test, contribute |
+| [removed-material.md](removed-material.md) | working material that is no longer in the tree and how to read it from history |
 | [status/](status/) | test reports and current state (e.g. [HW1 multi-device](status/hw1-multi-device-2026-10-04.md)) |
 | [protocol.md](protocol.md) | current wire specification (see [protocol](../protocol/README.md)) |
 | [connectivity-lifecycle.md](connectivity-lifecycle.md) | discovery, dial, admission, heartbeat, reconnect and Bluetooth fallback as implemented, with timings and reliability changes |
@@ -15,5 +16,3 @@ Cross-cutting documentation only. Domain knowledge lives next to the code
 | [architecture.md](architecture.md) | historical: the original target design and feature behaviour notes — superseded by ARCHITECTURE.md |
 | [testing-0.6.md](testing-0.6.md) | historical: 0.6 acceptance checklist |
 
-Planned: root `TELUN_*_STATE.md` → `status/`, `KVM_*.md` reports → `reports/kvm/`, historical
-documents → `archive/`.

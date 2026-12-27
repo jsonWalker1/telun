@@ -38,4 +38,4 @@ KVM-gaming channel would be a new channel type here.
 `TcpInputTransportTest.kt`, `TcpVideoTransportTest.kt`.
 
 ## Related
-`ChannelSecurity.kt` · `ChannelLifecycle.kt` · [core/connection](../../../../../../../../core/connection/README.md)
+`ChannelSecurity.kt` · `ChannelLifecycle.kt` · [core/connection](../../../core/connection/README.md)

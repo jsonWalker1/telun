@@ -26,11 +26,11 @@ this is noted, not a blocker for implementation work.
 | [wire.md](wire.md) | **Normative draft 1** of `tls.auth`: handshake order, signed context, acceptor protection, signing budget, key lifecycle, failure classes (2026-12-10) |
 | [phase-c-plan.md](phase-c-plan.md) | **Superseded by the clean cut.** Phase C plan for a migrating control connection; kept as history. Sections 15 to 17 record the C1 and C2 hardening evidence |
 | [AUDIT_2026-12-10.md](AUDIT_2026-12-10.md) | Internal audit of the whole design with the spike evidence: 14 findings, none blocking (not an independent audit) |
-| [vectors/](vectors/README.md) | Shared `tls.auth` test vectors (JSON), generator and independent checkers |
+| [protocol/test-vectors/tls13/](../../../../protocol/test-vectors/tls13/README.md) | Shared `tls.auth` test vectors (JSON), generator and independent checkers |
 | [interfaces.md](interfaces.md) | Design of the production types and contracts for `tls.auth`: sans-I/O core, ports, state machines, budget and admission, `SecureChannel`, adapters, test plan, phasing (draft 2) |
 | [P9_MEASUREMENTS.md](P9_MEASUREMENTS.md) | Round 1 measurements: signing and leaf cost, listener flood, reserved-slice test, idle connections, proposed limits |
 | [HISTORY.md](HISTORY.md) | How the design got here: timeline, decisions with reasons, wrong turns and corrections |
-| `experiments/tls-exporter-spike/` (repository root) | The throwaway spikes (Mac Swift, Android Kotlin), `RESULTS.md` with every observation, `README.md` how to reproduce |
+| `experiments/tls-exporter-spike/` | The throwaway spikes and their `RESULTS.md` observations are no longer in the tree: see [docs/removed-material.md](../../../removed-material.md) |
 
 ## Conventions
 

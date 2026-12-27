@@ -1,0 +1,37 @@
+name: Bug report
+description: Something does not work as expected
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        **Logs can contain device names and network addresses.** Read them and redact before pasting.
+        Do not include notification or clipboard content. For security problems use
+        [private reporting](../security/advisories/new) instead of this form.
+  - type: input
+    id: version
+    attributes:
+      label: Telun version (both devices)
+    validations:
+      required: true
+  - type: input
+    id: devices
+    attributes:
+      label: Phone model and Android version, Mac model and macOS version
+    validations:
+      required: true
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened, and what did you expect?
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+  - type: textarea
+    id: logs
+    attributes:
+      label: Relevant log lines (redacted)
+      render: text

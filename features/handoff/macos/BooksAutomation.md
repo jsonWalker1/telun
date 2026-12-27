@@ -45,4 +45,4 @@ so it searches the chapter heading.
 the hardware runs.
 
 ## Related
-`QuickActions.swift` · Android `BooksHandoff.kt` · [TELUN_WEB_HANDOFF_STATE.md](../../../TELUN_WEB_HANDOFF_STATE.md)
+`QuickActions.swift` · Android `BooksHandoff.kt` · TELUN_WEB_HANDOFF_STATE.md

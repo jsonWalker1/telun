@@ -43,7 +43,7 @@ Telemetry is device state, kept per peer in both directions (`DeviceTelemetry.sw
 | Android battery | read from `TelunApplication` (system battery broadcast), sent per peer by the coordinator |
 
 Payloads: [docs/protocol.md](../../docs/protocol.md) (`battery.send.v1`, `telemetry.update`).
-History and measurements: [TELUN_TELEMETRY_STATE.md](../../TELUN_TELEMETRY_STATE.md).
+History and measurements: TELUN_TELEMETRY_STATE.md.
 
 ## Tests
 `tests/macos/Mac*Tests.swift`, `tests/android/Android*Test.kt`,

@@ -7,8 +7,8 @@ media, clipboard, files, photos, calls and more — without accounts, a cloud
 service, or telemetry. Every installation is an equal peer: one phone can work
 with several Macs, and each Mac with several phones.
 
-> **Start here:** [docs/project-handbook.md](docs/project-handbook.md) — what Telun is, how the project
-> works, Git, releases and testing.
+> **Start here:** [CONTRIBUTING.md](CONTRIBUTING.md) — how to build, test and contribute;
+> [docs/](docs/README.md) — documentation.
 
 > **Status:** under active development. `main` holds the stable line;
 > new work lands on feature branches first and is tested on real hardware
@@ -62,7 +62,6 @@ More detail: [ARCHITECTURE.md](ARCHITECTURE.md) · [wire protocol](docs/protocol
 | [platform/](platform/README.md) · [app/](app/README.md) · [ui/](ui/README.md) | OS adapters, composition and lifecycle, shell UI |
 | [protocol/](protocol/README.md) | wire contract and test vectors |
 | [docs/](docs/README.md) | cross-cutting docs, status and test reports |
-| [experiments/](experiments/README.md) | research code, never shipped |
 
 Source is moving from the platform folders (`android/`, `macos/`) into this domain
 layout; each domain README says where its code lives today.

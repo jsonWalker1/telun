@@ -36,4 +36,4 @@ coordinate math (`KvmCoordinateMapper`), keyboard switching or calibration (Mac 
 
 ## Related
 [KvmCoordinateMapper](KvmCoordinateMapper.md) · `TelunAccessibilityService.kt` ·
-[TELUN_KVM_STATE.md](../../../../../../../../TELUN_KVM_STATE.md)
+TELUN_KVM_STATE.md

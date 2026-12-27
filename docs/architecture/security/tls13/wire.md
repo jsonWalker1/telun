@@ -217,7 +217,7 @@ reports or diagnostic exports. Identifiers may be logged as short hashes.
 
 ## 14. Test vectors and open items
 
-- Shared vectors: [vectors/](vectors/README.md), **version 3** (the `version` field is part of the context since draft 2, the `purpose` byte since draft 3). Still missing: negative **frame** vectors (oversize, truncated, out of order, pipelined bytes).
+- Shared vectors: [vectors/](../../../../protocol/test-vectors/tls13/README.md), **version 3** (the `version` field is part of the context since draft 2, the `purpose` byte since draft 3). Still missing: negative **frame** vectors (oversize, truncated, out of order, pipelined bytes).
 - Open: [Pn] limits, delay and timeouts; pre-auth frame cap; the id length cap and character set; strict DER and low-S;
   the minimum supported version; behaviour when the dialer's pin store is empty.
 - **DEFERRED (accepted risk):** (a) pair-secret proof in `hello` (§6, §16 F2/F3; backlog TLS-13).

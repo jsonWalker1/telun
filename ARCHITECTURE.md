@@ -173,7 +173,6 @@ State exists.
 - [ui](ui/README.md) — shell UI. UI is never a second networking layer.
 - [protocol](protocol/README.md) — wire definitions, compatibility, test vectors. No runtime code.
 - [diagnostics](diagnostics/README.md) — exportable diagnostics without private content.
-- [experiments](experiments/README.md) — never part of a production build.
 
 ## Transports
 

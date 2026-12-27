@@ -26,5 +26,5 @@ channel to the session.
 direction and session, token/ack proofs, seal/open round trip.
 
 ## Related
-`VideoChannelController.swift` · Android [VideoChannelManager](../../../android/app/src/main/java/dev/telun/android/VideoChannelManager.md) ·
+`VideoChannelController.swift` · Android [VideoChannelManager](../../../features/screen-share/android/VideoChannelManager.md) ·
 [core/connection](../../../core/connection/README.md)

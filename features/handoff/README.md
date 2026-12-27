@@ -46,7 +46,7 @@ authenticated session).
 ## Rules
 Only the continuation URL or the book reference leaves the phone — never passwords, tokens, cookies
 or session data. The Mac never opens a link or drives Books on its own: the user clicks
-"Open in browser" / "Find in Books". History: [TELUN_WEB_HANDOFF_STATE.md](../../TELUN_WEB_HANDOFF_STATE.md).
+"Open in browser" / "Find in Books". History: TELUN_WEB_HANDOFF_STATE.md.
 
 ## Tests
 `tests/android/WebHandoffAlphaTest.kt`, `WebHandoffPocTest.kt`, `BooksHandoffAlphaTest.kt`.

@@ -2,15 +2,21 @@
 
 ## Supported versions
 
-Telun is pre-release software. Security fixes are applied to the latest main
+Telun is pre-release software. Security fixes are applied to the latest `main`
 branch only. Do not use it yet for sensitive production workflows.
 
 ## Reporting a vulnerability
 
-Until a private project security address is published, use GitHub's private
-security advisory feature rather than a public issue. Include affected commit,
-reproduction steps, impact, and any suggested mitigation. Do not include real
-clipboard or notification content.
+Please report it **privately**, not in a public issue:
+
+1. Use GitHub's private vulnerability reporting: the **Security** tab of this
+   repository, then **Report a vulnerability**.
+2. E-mail: `security@telun.app` (DOPLNIT: not active yet; until it is, use option 1).
+
+Include the affected commit or version, reproduction steps, impact and any
+suggested mitigation. Do not include real clipboard or notification content or
+real device logs; redact addresses and identifiers. This is a one-person project:
+expect an acknowledgement within a few working days, not a service-level agreement.
 
 ## Threat model
 
@@ -24,33 +30,35 @@ Security goals are mutual peer authentication, confidentiality and integrity in
 transit, visible first-pairing consent, replay-resistant side effects, least
 plugin privilege, and complete revocation of local trust.
 
-## Current transport and planned hardening
+## Current transport
 
-The native 0.5/0.6 clients use bounded newline-delimited JSON over TCP and
-application-layer AES-GCM for feature payloads. They do **not** currently use
-TLS or WebSockets. Ephemeral P-256 ECDH/HKDF establishes a session key; HMAC
-confirmation and signed transcripts bind the stored long-term peer identity.
-Routing headers and some acknowledgement/heartbeat messages are not encrypted.
-Replay caches are bounded and session-local. This is not a claim of independent
-cryptographic audit or a complete active-network-attacker defense.
+The control connection and QR pairing run over **TLS 1.3 only**; the earlier
+application-layer record layer, its handshake and the migration path were removed, and
+there is no fallback to them (status 2026-12-25, see
+[docs/architecture/security/tls13/README.md](docs/architecture/security/tls13/README.md)).
+Each side authenticates with its long-term P-256 identity and the peer's pinned
+identity, not with mDNS names or the public Web PKI; the specification is
+[wire.md](docs/architecture/security/tls13/wire.md) and
+[pairing-tls.md](docs/architecture/security/tls13/pairing-tls.md), the attacker model is
+[threat-model.md](docs/architecture/security/tls13/threat-model.md). The Bluetooth LE link keeps its
+own link encryption and is outside the TLS design.
 
-The following items describe the target security design; in particular TLS,
-persistent replay handling, authenticated key rotation, and comprehensive
-resource/rate limits are not all implemented. See the current-wire section of
-`docs/protocol.md` and automated coverage in `docs/security-testing.md`.
+**This has not been independently audited.** The control channel as a whole and the QR
+pairing composition still need an independent cryptographic review; the internal audits
+are in the same directory. Do not read this document as a claim of complete defense
+against an active network attacker.
 
-## Target design
+## Design goals
 
 - Generate a long-term P-256 signing/authentication key per installation using
   Android Keystore or macOS Keychain/Secure Enclave where available. Private
   keys are non-exportable when the platform supports it.
-- Pair with ephemeral P-256 ECDH, HKDF-SHA-256, transcript binding, and a
-  six-digit code confirmed on both screens. Use platform cryptographic APIs and
-  constant-time comparisons; never implement primitives locally.
-- After pairing, use TLS 1.3 where available and pin the peer's long-term public
-  key (SPKI SHA-256), rather than trusting mDNS names or the public Web PKI.
-- Authenticate the full pairing transcript before persisting trust. TLS session
-  resumption must remain bound to the same pinned identity.
+- Pair by scanning a QR code shown on one device with the other
+  ([QR_PAIRING_V1.md](docs/QR_PAIRING_V1.md),
+  [pairing-tls.md](docs/architecture/security/tls13/pairing-tls.md)). Use platform
+  cryptographic APIs and constant-time comparisons; never implement primitives locally.
+- Pin the peer's long-term public key, rather than trusting mDNS names or the public
+  Web PKI. Authenticate the full pairing transcript before persisting trust.
 - Generate unpredictable message IDs. Keep a bounded replay cache per peer and
   make state-changing handlers idempotent. Reject expired pairing messages and
   impossible protocol transitions.
@@ -59,11 +67,10 @@ resource/rate limits are not all implemented. See the current-wire section of
   SHA-256 before completion.
 - Treat clipboard, filenames, and notification data as sensitive. Production
   logs contain only redacted IDs and state transitions; no payload bodies,
-  derived keys, verification codes, tokens, or full fingerprints.
+  derived keys, pairing secrets, tokens, or full fingerprints.
 
-The verification code protects first pairing from an active MITM only when the
-user actually compares both displays. The UI must not offer a one-sided or
-automatic confirmation path.
+First pairing is only as strong as the physical step of scanning the QR code
+of the intended device. The UI must not offer an automatic confirmation path.
 
 ## Revocation and rotation
 

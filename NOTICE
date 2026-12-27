@@ -1,0 +1,14 @@
+Telun
+Copyright (c) 2026 Telun contributors
+
+Telun began as a fork of Bridgey by Semyon Mikhailov, an early MIT-licensed prototype of a
+local bridge between Android and macOS (https://github.com/singeol/bridgey, MIT License,
+"Copyright (c) 2026 Bridgey contributors"). The commits of the original author are part of
+this repository's history and are kept unchanged; the first one is fd97fd1 (2026-08-13), the
+last one before the projects diverged is 33a398c (2026-09-08).
+
+The MIT License text and the original copyright notice are in the LICENSE file.
+
+Telun does not include BTstack or HFPilot. Earlier experiments that referred to them were
+removed from the tree (see docs/removed-material.md); neither project's source is in this
+repository.
