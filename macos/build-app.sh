@@ -68,7 +68,8 @@ xcrun swiftc $SWIFT_OPTIMIZE -sdk "$SDK_PATH" -target "$(uname -m)-apple-macos15
 
 # PROD-57: Control Center controls (macos/ControlsExtension), a WidgetKit .appex for macOS 26+ (older
 # macOS ignores it). swiftc emits the const values the App Intents metadata processor needs; Xcode would
-# do both. Skipped with a warning on an SDK without ControlWidget.
+# do both. Like Xcode, the entry point is _NSExtensionMain: with the bundle's own main the extension
+# traps in ExtensionFoundation at launch. Skipped with a warning on an SDK without ControlWidget.
 CONTROLS_PATH="$APP_PATH/Contents/PlugIns/TelunControls.appex"
 rm -rf "$CONTROLS_PATH"
 SDK_MAJOR="$(xcrun --sdk macosx --show-sdk-version | cut -d. -f1)"
@@ -82,6 +83,7 @@ build_controls() {
     "$CONTROLS_PATH/Contents/Info.plist"
   xcrun swiftc -wmo $SWIFT_OPTIMIZE -sdk "$SDK_PATH" -target "$(uname -m)-apple-macos26.0" \
     -module-name TelunControls -application-extension -parse-as-library \
+    -Xlinker -e -Xlinker _NSExtensionMain \
     -module-cache-path "$CACHE_ROOT/swift" \
     -emit-const-values-path "$CONTROLS_BUILD/TelunControls.swiftconstvalues" \
     -Xfrontend -const-gather-protocols-file -Xfrontend ControlsExtension/const-extract-protocols.json \
