@@ -34,6 +34,7 @@ Moved features live in `features/<name>/`; the others are still in the platform 
 | [ping](ping/README.md) | `ping/android/` | `ping/macos/` | per-device requests; first multi-device migration (MD-3), handlers still in the coordinators |
 | [screen-share](screen-share/README.md) | `screen-share/android/` (`VideoFrameFraming.kt` pending) | `screen-share/macos/` (`ScreenShareWindow.swift`, `VideoFrameFraming.swift` pending) | partly moved |
 | [kvm](kvm/README.md) | `kvm/android/` | `kvm/macos/` | moved 2026-12-19 (files only; handlers still in the coordinators) |
+| [phone-apps](phone-apps/README.md) | `phone-apps/android/` | `phone-apps/macos/` | Phone & Messages on the Mac: contacts, recent calls, SMS/MMS; off by default, per Mac |
 | [handoff](handoff/README.md) | `handoff/android/` (web + books) | `handoff/macos/` (`BooksAutomation`) | moved; not yet split into web/books |
 | [quick actions](quick-actions/README.md) (links, book cards, media requests) | `quick-actions/android/` | `quick-actions/macos/` | moved 2026-12-19; shared quick-action transport, ownership undecided |
 | sharing | — | — | nearby/ephemeral sharing, designed, not implemented |
