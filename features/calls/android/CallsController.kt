@@ -69,9 +69,13 @@ internal fun resolvedNotificationCallType(
     hasHangUp: Boolean,
     hasFullScreenIntent: Boolean = false,
     telephonyCallType: String? = null,
+    showsChronometer: Boolean = false,
 ): String = when {
     telephonyCallType == "incoming" -> "incoming"
     telephonyCallType == "ongoing" -> "ongoing"
+    // Without the Phone permission (HW 2026-12-27): an answered call counts its duration, a ringing one does not; the
+    // answered Samsung call otherwise looks like a ringing one below and ended on the Mac as missed after 20 minutes.
+    showsChronometer && !hasAnswer && !hasDecline -> "ongoing"
     // Samsung's dialer reports CALL_TYPE_ONGOING while the phone is still ringing.
     // Its full-screen intent is the stable, language-independent incoming-call signal.
     hasFullScreenIntent -> "incoming"
@@ -87,6 +91,7 @@ internal fun resolvedNotificationCallType(notification: Notification, telephonyC
     val hasDecline = notification.extras.callActionPendingIntent(Notification.EXTRA_DECLINE_INTENT) != null
     val hasHangUp = notification.extras.callActionPendingIntent(Notification.EXTRA_HANG_UP_INTENT) != null
     val hasFullScreenIntent = notification.fullScreenIntent != null
+    val showsChronometer = notification.extras.getBoolean(Notification.EXTRA_SHOW_CHRONOMETER, false)
     val resolvedType = resolvedNotificationCallType(
         reportedType = reportedType,
         hasAnswer = hasAnswer,
@@ -94,12 +99,13 @@ internal fun resolvedNotificationCallType(notification: Notification, telephonyC
         hasHangUp = hasHangUp,
         hasFullScreenIntent = hasFullScreenIntent,
         telephonyCallType = telephonyCallType,
+        showsChronometer = showsChronometer,
     )
     android.util.Log.d(
         "${ProductName.DISPLAY}",
         "PLUGIN call state reported=$reportedType resolved=$resolvedType " +
             "phoneState=${telephonyCallType ?: "unavailable"} fullScreen=$hasFullScreenIntent " +
-            "answer=$hasAnswer decline=$hasDecline hangUp=$hasHangUp",
+            "answer=$hasAnswer decline=$hasDecline hangUp=$hasHangUp chronometer=$showsChronometer",
     )
     return resolvedType
 }

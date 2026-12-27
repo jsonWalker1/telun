@@ -89,6 +89,26 @@ class CallsControllerTest {
         )
     }
 
+    @Test fun answeredSamsungCallWithoutPhonePermissionIsOngoingByItsChronometer() {
+        // HW 2026-12-27: the answered call kept the full-screen intent and ended on the Mac as missed after 20 min.
+        assertEquals(
+            "ongoing",
+            resolvedNotificationCallType("ongoing", hasAnswer = false, hasDecline = false, hasHangUp = true,
+                hasFullScreenIntent = true, showsChronometer = true),
+        )
+        // Ringing (no chronometer) stays incoming; the phone state still wins over the chronometer.
+        assertEquals(
+            "incoming",
+            resolvedNotificationCallType("ongoing", hasAnswer = false, hasDecline = false, hasHangUp = true,
+                hasFullScreenIntent = true, showsChronometer = false),
+        )
+        assertEquals(
+            "incoming",
+            resolvedNotificationCallType("ongoing", hasAnswer = false, hasDecline = false, hasHangUp = true,
+                hasFullScreenIntent = true, telephonyCallType = "incoming", showsChronometer = true),
+        )
+    }
+
     @Test fun telephonyStateOverridesAmbiguousSamsungNotificationSignals() {
         assertTrue(
             resolvedNotificationCallType(
