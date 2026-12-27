@@ -15,8 +15,8 @@ several phones per Mac. The control connection and QR pairing use TLS 1.3 only. 
 
 - Remote input (the phone as a Mac touchpad and keyboard) and screen sharing are Labs features and
   only in debug builds.
-- The Bluetooth link is off until you turn it on in the setup guide or in Settings. It carries small
-  control messages only, not file transfers.
+- The Bluetooth fallback (a backup path when there is no shared Wi-Fi) is off until you turn it on in the
+  setup guide or in Settings. Features keep working over it except file transfers.
 
 ## Requirements
 

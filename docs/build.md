@@ -30,7 +30,7 @@ adb install -r app/build/outputs/apk/debug/app-debug.apk
 Never commit an Android keystore.
 
 
-### Bluetooth link
+### Bluetooth fallback
 
 Off until you turn it on, on both devices: in the setup guide or in Settings (Mac: **Setup → Bluetooth link**;
 Android: the Bluetooth step). It keeps the phone connected to the Mac when there is no shared Wi-Fi.
@@ -38,5 +38,5 @@ The apps say what it means before you enable it: it is one more way for a device
 to try to reach Telun, it uses the same pairing as Wi-Fi, and only devices you have already paired
 can connect. The link is authenticated separately.
 
-Over Bluetooth only small control messages travel (notifications, clipboard, calls, media and
-similar); **file transfers need the network connection**.
+Over Bluetooth the features keep working except **file transfers**, which need the network connection
+(photo sync uses them too).

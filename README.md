@@ -26,8 +26,7 @@ Every feature can be switched off per device. A permission is asked only when yo
 |---|---|---|
 | **Notifications** | Phone notifications on the Mac, synchronized as *state*: what you dismiss on the phone disappears on the Mac, also after Clear All, a reconnect or a restart. Replies and actions where Android allows them, a per-app switch and click action, and a short note of what you missed after a reconnect | stable |
 | **Notch** | Notifications and calls appear in the Mac's notch island | beta |
-| **Calls** | See ringing, active, ended and missed calls on the Mac; Answer, Decline and Hang Up there. Call audio stays on the phone | stable |
-| **Call from the Mac** | Start a call from selected text, the clipboard, a `tel:` link or the Services menu; the phone asks for confirmation by default | stable |
+| **Calls** | See ringing, active, ended and missed calls on the Mac, and Answer, Decline or Hang Up there. The call itself and its sound stay on the phone. You can also ask the phone to place a call from selected text, the clipboard, a `tel:` link or the Services menu; it asks for confirmation by default | stable |
 | **Phone & Messages** | The phone's contacts, recent calls and text conversations on the Mac, including sending and receiving texts and attachments. Off by default; each Mac is allowed separately on the phone | stable, opt-in |
 
 ### Media, clipboard and files
@@ -50,7 +49,7 @@ Every feature can be switched off per device. A permission is asked only when yo
 | **Find and Ping** | Make a device ring until you stop it, or send a short ping | stable |
 | **Connection modes** | Automatic, Bluetooth only, or Disconnected, per device; quick actions as Control Center buttons on macOS 26+ | stable |
 | **Hotspot** | The phone announces its hotspot, so the Mac reconnects when it joins it | stable |
-| **Bluetooth link** | A separate, authenticated link to the same device; small control messages (not file transfers) keep working without shared Wi-Fi. Off until you turn it on | beta, opt-in |
+| **Bluetooth fallback** | A backup path for connectivity over Bluetooth LE: when there is no shared Wi-Fi, or it drops, paired devices stay connected on a separate, authenticated link, and the features keep working except file transfers (and photo sync, which uses them). Off until you turn it on | beta, opt-in |
 | **Honest status** | The menu-bar card shows the local network, Bluetooth and the player separately and never presents a stale state as live | stable |
 | **Setup guide** | A guided first run on both devices | stable |
 
@@ -90,7 +89,7 @@ feature.
 
 **Android:** notifications; notification access (forward notifications and their actions, media); phone
 (call state and controls); contacts, call log and SMS (Phone & Messages only); photos and videos (photo
-sync, files); camera (QR pairing and Webcam); Bluetooth (the Bluetooth link); an accessibility service
+sync, files); camera (QR pairing and Webcam); Bluetooth (the Bluetooth fallback); an accessibility service
 (camera ring); and an exemption from battery optimization so the connection stays alive.
 
 **macOS:** Local Network (discovery and direct connections); Notifications (show phone notifications);
@@ -101,7 +100,7 @@ Telun instead of also opening Music); Automation (control Music or Spotify from 
 
 | | |
 |---|---|
-| [docs/build.md](docs/build.md) | build and run, the Bluetooth link |
+| [docs/build.md](docs/build.md) | build and run, the Bluetooth fallback |
 | [CONTRIBUTING.md](CONTRIBUTING.md) | build, test, conventions |
 | [ARCHITECTURE.md](ARCHITECTURE.md) | layers, Core boundaries, where new code belongs |
 | [features/](features/README.md) · [core/](core/README.md) | every feature and the Core, with where their code lives |
