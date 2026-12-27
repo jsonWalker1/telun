@@ -95,17 +95,16 @@ adb install -r app/build/outputs/apk/debug/app-debug.apk
 
 Never commit an Android keystore.
 
-### Experimental Bluetooth fallback
+### Bluetooth link
 
-Off by default and available only in debug builds. On the Mac:
+Off until you turn it on, on both devices: in the setup guide or in Settings (Mac: **Setup → Bluetooth link**;
+Android: the Bluetooth step). It keeps the phone connected to the Mac when there is no shared Wi-Fi.
+The apps say what it means before you enable it: it is one more way for a device within radio range
+to try to reach Telun, it uses the same pairing as Wi-Fi, and only devices you have already paired
+can connect. The link is authenticated separately.
 
-```bash
-defaults write dev.telun.mac settings.transport.ble.enabled -bool true
-```
-
-On Android it is enabled through the debug-only test path
-(`transport.ble.enabled`). The BLE link is authenticated separately and only
-media messages may use it; it is not yet intended for general use.
+Over Bluetooth only small control messages travel (notifications, clipboard, calls, media and
+similar); **file transfers need the network connection**.
 
 ## Permissions and privacy
 
