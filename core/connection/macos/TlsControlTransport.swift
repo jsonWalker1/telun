@@ -32,6 +32,10 @@ final class TlsControlTransport {
     private let limits = TlsAuthLimits()
     private let known: KnownSources
     private let budget: SigningBudget
+    /// Audit S-2: the rate and the number of connections per source are decided on the TCP connection, before any TLS work (wire.md §6, §7).
+    private let admission: ListenerAdmission
+    /// The admission ticket of every incoming connection that has not resolved yet; released when it authenticates, is handed to pairing or ends.
+    private var tickets: [TlsAttemptID: AdmissionTicket] = [:]
     private var leaf: TlsLeafIdentity?
     private var listener: NWListener?
     /// The TLS connection of every attempt still running or registered, by attempt.
@@ -56,6 +60,7 @@ final class TlsControlTransport {
         self.macIdentity = macIdentity
         known = KnownSources(limits: limits, clock: clock)
         budget = SigningBudget(limits: limits, clock: clock, known: known)
+        admission = ListenerAdmission(limits: limits, clock: clock, known: known)
         registry = TlsConnectionRegistry(environment: .init(
             localDeviceID: localDeviceID, pins: TlsPinDirectory(trust: trust), revocations: TlsRevocationView(trust: trust),
             identity: identity, trustGeneration: { [trust] in trust.trustGeneration(of: $0) }))
@@ -106,13 +111,23 @@ final class TlsControlTransport {
 
     private func accept(_ connection: NWConnection) {
         guard let leaf = currentLeaf() else { connection.cancel(); return }
-        run(connection, leaf: leaf, initiatedLocally: false, expectedPeer: nil)
+        var ticket: AdmissionTicket?
+        if let remote = NetworkTlsFacts.remoteEndpoint(of: connection) {
+            switch admission.admit(remote.address) {
+            case let .admit(admitted): ticket = admitted
+            case let .refuseBeforeTLS(refusal):
+                record("admission_refused", "\(refusal)", nil)
+                connection.cancel()
+                return
+            }
+        }   // no address to account (not an IP endpoint): the overall deadline below still bounds it
+        if !run(connection, leaf: leaf, initiatedLocally: false, expectedPeer: nil, admissionTicket: ticket) { ticket?.release() }
     }
 
     // MARK: one connection: TLS, ALPN check, tls.auth, registration
 
     @discardableResult
-    private func run(_ connection: NWConnection, leaf: TlsLeafIdentity, initiatedLocally: Bool, expectedPeer: String?) -> Bool {
+    private func run(_ connection: NWConnection, leaf: TlsLeafIdentity, initiatedLocally: Bool, expectedPeer: String?, admissionTicket: AdmissionTicket? = nil) -> Bool {
         guard let environment = authEnvironment(), let signer = TlsIdentitySigner(lifecycle: identity, identity: macIdentity) else {
             connection.cancel()
             record("attempt_refused", "identity_not_active", expectedPeer)
@@ -138,6 +153,7 @@ final class TlsControlTransport {
         }
         attempt = id
         connections[id] = (connection, initiatedLocally)
+        if let admissionTicket { tickets[id] = admissionTicket }
         connection.stateUpdateHandler = { [weak self] state in
             DispatchQueue.main.async {
                 guard let self else { return }
@@ -146,6 +162,7 @@ final class TlsControlTransport {
                     // TLS STEP 4: pairing on the same port, only incoming and only while an offer exists; never through tls.auth.
                     if !initiatedLocally, NetworkTlsFacts.negotiatedProtocol(of: connection) == PairTls.alpn {
                         handedOverToPairing = true
+                        self.tickets.removeValue(forKey: id)?.release()
                         self.connections[id] = nil
                         self.registry.attemptFailed(id, .localClose)
                         self.handOverPairing(connection, leaf: leaf)
@@ -187,15 +204,14 @@ final class TlsControlTransport {
             }
         }
         connection.start(queue: queue)
-        if initiatedLocally {
-            // No dial holds the per-device slot forever: not authenticated after the deadline (still connecting, or in tls.auth, which
-            // hung 2026-12-25 right after a reinstall), fail it so the owner retries.
-            DispatchQueue.main.asyncAfter(deadline: .now() + dialDeadline) { [weak self] in
-                guard let self, let state = self.registry.state(of: id), state == .connecting || state == .authenticating else { return }
-                self.record("dial_deadline", state == .connecting ? "connecting" : "authenticating", expectedPeer)
-                self.registry.attemptFailed(id, .transportFailed)
-                connection.cancel()
-            }
+        // No attempt holds its slot (a per-device dial, or an admission ticket of an incoming connection) forever: not authenticated after the deadline
+        // (still connecting, or in tls.auth, which hung 2026-12-25 right after a reinstall), fail it so the owner retries. Audit S-2: an incoming
+        // connection has the same deadline from its accept, whatever it sends or does not send.
+        DispatchQueue.main.asyncAfter(deadline: .now() + dialDeadline) { [weak self] in
+            guard let self, let state = self.registry.state(of: id), state == .connecting || state == .authenticating else { return }
+            self.record(initiatedLocally ? "dial_deadline" : "accept_deadline", state == .connecting ? "connecting" : "authenticating", expectedPeer)
+            self.registry.attemptFailed(id, .transportFailed)
+            connection.cancel()
         }
         return true
     }
@@ -239,6 +255,7 @@ final class TlsControlTransport {
 
     fileprivate func registered(_ session: TlsSession) {
         dialing.remove(session.peerDeviceID)
+        tickets.removeValue(forKey: session.id)?.release()
         guard let entry = connections[session.id] else { session.close(); return }
         handles[session.id] = nil
         onAdopted(Adopted(session: session, connection: entry.connection, initiatedLocally: entry.initiatedLocally))
@@ -254,6 +271,7 @@ final class TlsControlTransport {
         connections[id]?.connection.cancel()
         connections[id] = nil
         handles[id] = nil
+        tickets.removeValue(forKey: id)?.release()
         if let expectedPeer { dialing.remove(expectedPeer) }
         onAttemptEnded(expectedPeer, end)
     }

@@ -357,7 +357,7 @@ class PairingCoordinator(
 
         // REL-29: KVM is Labs only; a release build does not register the route, so the kind is unknown to it.
         if (LabsBuild.ENABLED) features.register("kvm.switchKeyboard", maxBytes = 4_096) { inbound ->
-            android.util.Log.i("Telun", "KVM switchKeyboard request received from trusted peer=${inbound.current.peerName}")
+            android.util.Log.i("Telun", "KVM switchKeyboard request received from trusted peer=${inbound.current.deviceIdForLog()}")
             KvmKeyboardSwitcher.toggle(appContext)
         }
     }
@@ -1603,7 +1603,7 @@ class PairingCoordinator(
         expectedDeviceId?.let { reconnectJobs.remove(it)?.cancel() }
         val control = tlsControl ?: return
         diagnostics.record("connect", "attempt_started", trigger.token, peer = expectedDeviceId, data = mapOf("endpointKind" to classifyEndpoint(host), "n" to (reconnectAttempts[expectedDeviceId] ?: 0)) + networkProbe.wifiContext())
-        android.util.Log.i("Telun", "CONNECT tls attempting $host peer=$peerName")
+        android.util.Log.i("Telun", "CONNECT tls attempting peer=${expectedDeviceId.take(8)} kind=${classifyEndpoint(host)}")
         control.dial(host, expectedDeviceId)
     }
 
@@ -2212,7 +2212,7 @@ class PairingCoordinator(
             sendFeatureState()
             return
         }
-        android.util.Log.i("Telun", "REMOTE_START request received from trusted peer=${current.peerName}")
+        android.util.Log.i("Telun", "REMOTE_START request received from trusted peer=${current.deviceIdForLog()}")
         if (screenCapture.isActive.value) {
             android.util.Log.i("Telun", "REMOTE_START: MediaProjection session already alive - resuming with no user interaction")
             current.send(Message(kind = "screenshare.remoteStartResult", sessionId = current.id, messageId = messageId, status = "already_active"))
@@ -2232,7 +2232,7 @@ class PairingCoordinator(
     private fun receiveRemoteScreenShareStop(@Suppress("UNUSED_PARAMETER") inbound: FeatureRouter.Inbound) {
         val current = activeSession ?: return
         if (!featureEnabled(TelunFeature.REMOTE_SCREEN_SHARE, current)) return
-        android.util.Log.i("Telun", "REMOTE_STOP request received from trusted peer=${current.peerName}, active=${screenCapture.isActive.value}")
+        android.util.Log.i("Telun", "REMOTE_STOP request received from trusted peer=${current.deviceIdForLog()}, active=${screenCapture.isActive.value}")
         if (screenCapture.isActive.value) screenCapture.stop()
         clearRemoteScreenShareRequest()
     }
@@ -3181,7 +3181,7 @@ class PairingCoordinator(
         override fun delivered(name: String) {
             outgoingFileSources.remove(key)
             diagnostics.record("transfer", "send_completed")
-            android.util.Log.i("Telun", "PLUGIN file sent name=$name to=${key.deviceId.take(8)}")
+            android.util.Log.i("Telun", "PLUGIN file sent to=${key.deviceId.take(8)}")
         }
     }
 
@@ -3644,7 +3644,7 @@ class PairingCoordinator(
                 peers.isBusy(id) || reconnectJobs.containsKey(id)
             }.forEach { (id, endpoint) ->
                 val name = registry.presence()[id]?.name ?: "${ProductName.DISPLAY} device"
-                android.util.Log.i("Telun", "RECONNECT auto-pair match peer=$name")
+                android.util.Log.i("Telun", "RECONNECT auto-pair match peer=${id.take(8)}")
                 dial(endpoint.host, endpoint.port, name, id, trigger)
             }
         }

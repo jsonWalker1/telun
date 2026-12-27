@@ -960,7 +960,7 @@ final class PairingCoordinator: ObservableObject {
         if !fromHotspot { lastEndpoints[expectedDeviceID] = (host, port, peerName) }
         diagnostics.record(category: "connect", event: "attempt_started", outcome: trigger.rawValue, peer: expectedDeviceID,
                            data: ["endpointKind": classifyEndpoint(host), "n": reconnectAttempts[expectedDeviceID] ?? 0])
-        NSLog("CONNECT tls attempting %@ peer=%@", host, peerName)
+        NSLog("CONNECT tls attempting peer=%@ kind=%@", String(expectedDeviceID.prefix(8)), classifyEndpoint(host))   // audit S-5: no address, no name in the log
         // Review S-2: marked only for a dial that started, so the next attempt end is this dial's (one in flight per device).
         if tlsControl.dial(host: host, deviceID: expectedDeviceID), fromHotspot { hotspotDialsInFlight.insert(expectedDeviceID) }
     }
@@ -4346,7 +4346,7 @@ final class PairingCoordinator: ObservableObject {
         sessionNoLongerSuspect(id) // a new session: it reaches the phone again
         if mediaUnreachable == id { mediaReachableAgain() }
         peerLifecycle.sessionStarted(deviceID: id, session: current) { [peers] in peers.connectedSession(for: id) === current }
-        NSLog("PAIRING verified peer=%@ transport=%@", current.peerName, "tls")
+        NSLog("PAIRING verified peer=%@ transport=%@", String(id.prefix(8)), "tls")
     }
 
     // MARK: MD-1 routing foundation (see core/messaging/README.md)
@@ -4611,7 +4611,7 @@ final class PairingCoordinator: ObservableObject {
         )
         for target in targets {
             let name = registry.presence[target.deviceID]?.name ?? "\(ProductName.display) device"
-            NSLog("RECONNECT discovery match peer=%@", name)
+            NSLog("RECONNECT discovery match peer=%@", String(target.deviceID.prefix(8)))
             dial(host: target.endpoint.host, port: target.endpoint.port, peerName: name, expectedDeviceID: target.deviceID, trigger: .presence)
         }
         armPeerDialsFallback()
@@ -4773,7 +4773,7 @@ final class PairingCoordinator: ObservableObject {
         let delay = reconnectDelay(attempt: attempt) + TimeInterval.random(in: 0..<1)
         reconnectAttempts[deviceID] = attempt + 1
         let name = registry.device(deviceID)?.name ?? lastEndpoints[deviceID]?.name ?? "\(ProductName.display) device"
-        NSLog("RECONNECT scheduling attempt to peer=%@ %@:%d in %.1fs", String(deviceID.prefix(8)), endpoint.host, endpoint.port, delay)
+        NSLog("RECONNECT scheduling attempt to peer=%@ kind=%@ in %.1fs", String(deviceID.prefix(8)), classifyEndpoint(endpoint.host), delay)   // audit S-5: no address in the log
         diagnostics.record(category: "reconnect", event: "scheduled", peer: deviceID, attempts: attempt,
                            data: ["delayMs": Int64(delay * 1000), "endpointKind": classifyEndpoint(endpoint.host), "hotspot": viaHotspot])
         let work = DispatchWorkItem { [weak self] in
@@ -4788,7 +4788,7 @@ final class PairingCoordinator: ObservableObject {
             // Picked again now: discovery or the announced hotspot may have changed while this waited.
             let current = self.reconnectTargets(deviceID)
             let target = current.isEmpty ? endpoint : current[attempt % current.count]
-            NSLog("RECONNECT attempting peer=%@ %@:%d", String(deviceID.prefix(8)), target.host, target.port)
+            NSLog("RECONNECT attempting peer=%@ kind=%@", String(deviceID.prefix(8)), classifyEndpoint(target.host))   // audit S-5: no address in the log
             self.diagnostics.record(category: "reconnect", event: "attempt", peer: deviceID, attempts: attempt)
             self.dial(host: target.host, port: target.port, peerName: name, expectedDeviceID: deviceID, trigger: .backoff,
                       fromHotspot: self.isHotspotTarget(deviceID, target.host))

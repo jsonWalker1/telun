@@ -10,9 +10,7 @@ enum LegacyPreferences {
         if let deviceID = legacy.string(forKey: "deviceID"), UUID(uuidString: deviceID) != nil {
             current.set(deviceID, forKey: "deviceID")
         }
-        if !(legacy.stringArray(forKey: "trustedDeviceIDs") ?? []).isEmpty {
-            _ = MacTrustRegistry(migrating: [legacy])
-        }
+        _ = MacTrustRegistry(migrating: [legacy]) // only deletes the old pin copies of that suite; pins are never imported (audit S-1)
         current.set(true, forKey: doneKey)
     }
 }

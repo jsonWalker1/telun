@@ -53,7 +53,7 @@ public enum NetworkTlsFacts {
         return .success(TlsFacts(exporter: exporter, ownLeafPublicKey: ownLeafPublicKey, peerLeafPublicKey: peerKey, remote: remote))
     }
 
-    static func remoteEndpoint(of connection: NWConnection) -> Endpoint? {
+    public static func remoteEndpoint(of connection: NWConnection) -> Endpoint? {
         let endpoint = connection.currentPath?.remoteEndpoint ?? connection.endpoint
         guard case let .hostPort(host, port) = endpoint else { return nil }
         let address: RemoteAddress?

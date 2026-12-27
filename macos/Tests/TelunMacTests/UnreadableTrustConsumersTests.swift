@@ -149,7 +149,7 @@ final class UnreadableTrustConsumersTests: XCTestCase {
         XCTAssertEqual(Set(stored.keys), [b])
     }
 
-    func testALegacyCopyOfAPendingDeviceIsNotImportedEvenIfALaterReadWouldFail() throws {
+    func testALegacyCopyOfAPendingDeviceIsNeverImportedAndIsDeleted() throws {
         let (defaults, cleanup) = try suite(); defer { cleanup() }
         defaults.set([a], forKey: "trustedDeviceIDs")
         defaults.set("A", forKey: "trusted.\(a).name")
@@ -159,6 +159,7 @@ final class UnreadableTrustConsumersTests: XCTestCase {
         XCTAssertEqual(revocations.reads, 1)
         XCTAssertNil(r.identityKey(for: a))
         XCTAssertTrue(r.deviceIDs.isEmpty)
+        XCTAssertNil(defaults.string(forKey: "trusted.\(a).identityKey"))
     }
 
     func testAnInitiallyUnreadableSnapshotFailsClosedWithOneReadAndNoWrite() throws {

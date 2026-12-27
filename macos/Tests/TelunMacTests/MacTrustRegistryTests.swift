@@ -3,7 +3,7 @@ import XCTest
 @testable import TelunMac
 
 final class MacTrustRegistryTests: XCTestCase {
-    func testMigratesTrustRecordsFromUserDefaultsToKeychain() throws {
+    func testPinsInUserDefaultsAreDeletedNeverImported() throws {
         let namespace = UUID().uuidString
         let suiteName = "dev.telun.tests.\(namespace)"
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
@@ -18,15 +18,15 @@ final class MacTrustRegistryTests: XCTestCase {
         let registry = MacTrustRegistry(service: service, migrating: [defaults])
         defer { registry.deleteStorageForTesting() }
 
-        XCTAssertEqual(registry.deviceIDs, [deviceID])
-        XCTAssertEqual(registry.identityKey(for: deviceID), identityKey)
-        XCTAssertEqual(registry.devices.first?.name, "Test phone")
+        // Audit S-1: another process of the user can write these keys, so they never become a trusted pin.
+        XCTAssertTrue(registry.deviceIDs.isEmpty)
+        XCTAssertNil(registry.identityKey(for: deviceID))
         XCTAssertNil(defaults.array(forKey: "trustedDeviceIDs"))
         XCTAssertNil(defaults.string(forKey: "trusted.\(deviceID).identityKey"))
+        XCTAssertNil(defaults.string(forKey: "trusted.\(deviceID).name"))
 
         let reloaded = MacTrustRegistry(service: service, migrating: [])
-        XCTAssertEqual(reloaded.deviceIDs, [deviceID])
-        XCTAssertEqual(reloaded.identityKey(for: deviceID), identityKey)
+        XCTAssertTrue(reloaded.deviceIDs.isEmpty)
     }
 
     // MARK: - QR Pairing v1 replacePin (§6.4, E5)
