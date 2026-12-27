@@ -1,6 +1,6 @@
 # `tls.auth` wire specification (M1, draft 3)
 
-Status: **PROPOSAL**, draft 3 (2026-12-13) = draft 2 plus the purpose byte in the signed context (owner decision "Účel spojení: podepsaný kontext", A′); draft 2 (2026-12-10) = draft 1 plus the security-reviewer findings F1–F10 (section 16, verdict: approve with conditions). Items marked **DEFERRED** are risks the owner accepted for now, each with a revisit trigger; **OWNER** would mark an open decision (none remain). Draft for the human cryptographic review (M12). Nothing here is
+Status: **draft 3**, implemented and normative for this directory (2026-12-13) = draft 2 plus the purpose byte in the signed context (owner decision "Účel spojení: podepsaný kontext", A′); draft 2 (2026-12-10) = draft 1 plus the security-reviewer findings F1–F10 (section 16, verdict: approve with conditions). Items marked **DEFERRED** are risks the owner accepted for now, each with a revisit trigger; **OWNER** would mark an open decision (none remain). Draft for the human cryptographic review (M12). Nothing here is
 implemented. Requirement keywords MUST / MUST NOT / MAY are used normatively. Tags: **[OBS]** shown by a spike
 (`experiments/tls-exporter-spike/RESULTS.md`), **[P]** proposed, **[U]** unknown, **[Pn]** a number to be taken from
 the performance test P9 (not estimated here). Origin of the rules: owner decisions of 2026-12-10 and findings A1–A3,

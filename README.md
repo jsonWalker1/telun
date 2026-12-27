@@ -90,7 +90,7 @@ ourselves and it took a lot of work, and we say plainly below what has not been 
   is refused. Resumption and early data are switched off (on Android as far as the platform allows). The old
   application-level encryption layer and its handshake are removed, so there is no fallback to a weaker mode.
 - **Certificates carry no authority.** On each connection both sides present a throw-away self-signed
-  certificate, created when the app starts and kept only in memory. The platform accepts any certificate;
+  certificate that is kept only in memory. The platform accepts any certificate;
   trust is decided by a separate step.
 - **Identity is checked separately (`tls.auth`).** Both sides sign a value bound to the TLS session (its
   exporter and the certificates of that connection) with their long-term P-256 identity key (ECDSA/SHA-256),
@@ -100,12 +100,13 @@ ourselves and it took a lot of work, and we say plainly below what has not been 
   oversized or out-of-order frame closes the connection without an error message, and before authentication
   only small frames are accepted.
 - **Hardened listener.** Incoming connections are limited before TLS starts, must finish within 15 seconds,
-  and signing work has a budget.
-- **Where the key lives.** On a Mac with a Secure Enclave the identity key is created there and cannot be
-  exported; otherwise it is in the Keychain. On Android it is in the Android Keystore, in secure hardware
+  and signing work has a budget (the limits are starting values from measurements and are still being tuned).
+- **Where the key lives.** On a Mac with a Secure Enclave a newly created identity key lives there and cannot be
+  exported; older keys and Macs without the chip keep it in the Keychain. On Android it is in the Android Keystore, in secure hardware
   where the phone has it.
 - **Tested on both platforms.** The Swift and Kotlin implementations check the same shared test vectors,
-  including negative cases ([vectors](protocol/test-vectors/tls13/README.md)).
+  including negative cases ([vectors](protocol/test-vectors/tls13/README.md); frame-level negative vectors
+  are still to be added).
 
 ### Pairing
 
@@ -115,12 +116,14 @@ ourselves and it took a lot of work, and we say plainly below what has not been 
 3. If the codes match, you press Accept on the Mac. Only then are keys stored.
 
 Pairing itself runs over TLS 1.3 (ALPN `telun-pair/1`); the certificate proves nothing there either, the
-protocol on top does the authentication. Forgetting a device is permanent.
+protocol on top does the authentication. Forgetting a device is durable: it completes even after a crash, and the device must be paired again.
 
 ### Bluetooth fallback
 
 Bluetooth is a fallback path. It is off until you turn it on, and only a device you already paired can
-connect; the phone rejects an unknown device ID before it does any key work. It has its own encrypted channel
+complete a connection; the phone rejects an unknown device ID before it does any key work. Someone in radio
+range who knows the ID of a paired device can still start a handshake and receive the phone's public identity
+key. It has its own encrypted channel
 (not TLS): an ephemeral P-256 key exchange, a confirmation proof, and identity-key signatures over the
 handshake transcript. The presented identity key must equal the pinned one, and trust is checked again at
 confirmation. Each direction has its own keys and every message is AES-GCM encrypted with a sequence number: a
@@ -134,6 +137,11 @@ exhaustion is partly mitigated, not solved.
 - **No independent human cryptographic review yet.** The protocol and our use of cryptography have not been
   reviewed by an outside cryptographer. We have done internal audits; they are in
   [docs/architecture/security/tls13/](docs/architecture/security/tls13/README.md).
+- **The Bluetooth channel is our own design** (not TLS, not Noise). It has not had the review the TLS part
+  has had, and it carries notification, clipboard and call data when you turn it on.
+- **Known and accepted limits:** a device that knows a paired device's ID can start a handshake with it
+  (TLS and Bluetooth); a photo of the QR code can beat your phone during the short pairing window; there is no
+  remote revocation; code running inside Telun's own process can ask for signatures.
 - Encryption does not hide that Telun traffic exists, which devices talk to each other, or roughly how much
   data moves. It does not protect a device that is already compromised.
 - Bluetooth is one more way for a device within radio range to try to reach Telun.
