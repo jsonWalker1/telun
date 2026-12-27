@@ -3,7 +3,7 @@ import ApplicationServices
 
 /// BOOKS HANDOFF ALPHA - "Find in Books": opens Apple Books, searches the quote received from
 /// Android and lands on it. Ported from the Apple Books automation POC
-/// (experiments/books-automation-poc, see its README for the measured scenarios).
+/// (removed from the tree, see docs/removed-material.md).
 ///
 /// A state machine: every step has an expected state verified through the Accessibility API and
 /// anything unexpected stops the run. It never clicks coordinates and never "tries something else".

@@ -60,7 +60,7 @@ data class TelunSettingsState(
     val openDocumentsInGoogleApps: Boolean = false,
     /** Which app "Show in Files" opens (user 2026-11-22): see [FilesApp]. */
     val filesApp: String = FilesApp.AUTO,
-    /** Labs: the camera ring + island (reskin §5.4); needs the accessibility service. Off by default. */
+    /** Labs: the camera ring + island; needs the accessibility service. Off by default. */
     val cameraRingEnabled: Boolean = false,
     /** PROD-57: the quick-action tiles the user hid from the Mac cards (DeviceCommand names); Bluetooth only is hidden until added. */
     val hiddenQuickActions: Set<String> = TelunSettings.DEFAULT_HIDDEN_QUICK_ACTIONS,

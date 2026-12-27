@@ -32,4 +32,4 @@ the phone; the phone only supplies the conversation id, which is URL-encoded.
 `NotificationActionRoutingTests.swift`.
 
 ## Related
-[NotificationIdentity](NotificationIdentity.md) · `TELUN_NOTIFICATIONS_STATE.md`
+[NotificationIdentity](NotificationIdentity.md)

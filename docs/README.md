@@ -7,12 +7,9 @@ Cross-cutting documentation only. Domain knowledge lives next to the code
 |---|---|
 | [../CONTRIBUTING.md](../CONTRIBUTING.md) | **start here**: build, test, contribute |
 | [removed-material.md](removed-material.md) | working material that is no longer in the tree and how to read it from history |
-| [status/](status/) | test reports and current state (e.g. [HW1 multi-device](status/hw1-multi-device-2026-10-04.md)) |
 | [protocol.md](protocol.md) | current wire specification (see [protocol](../protocol/README.md)) |
 | [connectivity-lifecycle.md](connectivity-lifecycle.md) | discovery, dial, admission, heartbeat, reconnect and Bluetooth fallback as implemented, with timings and reliability changes |
 | [releasing.md](releasing.md) | release process |
 | [security-testing.md](security-testing.md) | security testing |
 | [sms-call-policy.md](sms-call-policy.md) | SMS / call permission policy |
-| [architecture.md](architecture.md) | historical: the original target design and feature behaviour notes — superseded by ARCHITECTURE.md |
-| [testing-0.6.md](testing-0.6.md) | historical: 0.6 acceptance checklist |
 

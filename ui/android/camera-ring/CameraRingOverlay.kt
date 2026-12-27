@@ -82,7 +82,7 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.launch
 
 /**
- * The camera ring's window (reskin §5.4): a `TYPE_ACCESSIBILITY_OVERLAY` owned by the existing
+ * The camera ring's window: a `TYPE_ACCESSIBILITY_OVERLAY` owned by the existing
  * accessibility service, so it sits over the status bar and takes the tap (no new permission). It
  * is a small square around the punch hole; touches outside it pass through. A tap opens the island
  * (the window grows into a card under the camera); a tap outside or on the band closes it.
@@ -760,7 +760,7 @@ private fun PillThumbnail(uri: String?, size: androidx.compose.ui.unit.Dp) {
     } else PillGlyph(PillKind.RECEIVING, outgoing = false)
 }
 
-/** The island's tiles (reskin §5.4): Clipboard · Send files · Link to Mac · Ring Mac. */
+/** The island's tiles: Clipboard · Send files · Link to Mac · Ring Mac. */
 internal enum class IslandTile(val title: String) {
     CLIPBOARD("Clipboard"), SEND_FILES("Send files"), LINK("Link to Mac"), RING("Ring Mac"), STOP_RING("Stop ringing");
 

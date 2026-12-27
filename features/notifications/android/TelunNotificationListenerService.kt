@@ -596,8 +596,8 @@ class TelunNotificationListenerService : NotificationListenerService() {
          * Executes a Mac-requested answer/decline/hangup (the `calls.action` v2 message) via the
          * same TelecomManager-backed control path already used for the notification-driven
          * Answer/Decline/Hang Up actions. There is no per-call tracking here (that would need
-         * InCallService, which cannot bind for a non-privileged app — see CONTROL_INCALL_EXPERIENCE
-         * in docs/architecture.md), so this always acts on whatever call is currently ringing or
+         * InCallService, which cannot bind for a non-privileged app — see CONTROL_INCALL_EXPERIENCE),
+         * so this always acts on whatever call is currently ringing or
          * active rather than a specific call ID.
          */
         fun performCallAction(action: String, route: String? = null): Boolean {

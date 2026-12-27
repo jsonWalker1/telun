@@ -94,8 +94,9 @@ Bonjour service name, hostname, IP address, port, platform and device type are n
   `deviceId`; on a simultaneous dial both sides keep the connection initiated by the lower id.
 - Each session owns its transport, heartbeat and **outbox**: a blocked peer can only block its
   own queue.
-- Wire protocol: newline-delimited JSON, ephemeral ECDH per session, application-layer AES-GCM,
-  P-256 identity signatures over the session transcript. See [protocol](protocol/README.md).
+- Wire protocol: newline-delimited JSON over TLS 1.3 only, both ends authenticated with their pinned
+  P-256 identity keys over the TLS exporter (`tls.auth`). See [protocol](protocol/README.md) and
+  [docs/architecture/security/tls13](docs/architecture/security/tls13/README.md).
 - Capabilities and grants travel in `features.update`: the presence of a key means "my software
   knows this feature" (capability), the value means "I grant it to you" (authorization).
 
@@ -144,7 +145,7 @@ Hidden · Known devices · Contacts · Everyone nearby · temporary Everyone.
 | Sent to peers | never raw | no |
 
 External automation (Tasker, Shortcuts) may set a Mode through one entry point. There is no
-rule engine. See [context](context/README.md) and [modes](modes/README.md).
+rule engine. See [context](context/README.md).
 
 **Routing seam (CONNECTED ≠ ACTIVE):** today's features are single-peer, so the app selects one
 connected device (`activePeer`: preferred if connected, else the earliest connected) and features
@@ -189,7 +190,7 @@ transport framework.
 | change handshake, encryption, heartbeat, reconnect | `core/connection` (+ `core/presence` for planning) |
 | add a user-facing feature | `features/<feature>/` (README + `android/` + `macos/` + `tests/android/` + `tests/macos/`; payloads are still documented in `docs/protocol.md`) |
 | add an OS permission or environment signal | `context/` |
-| add a user preference about behaviour | `modes/` (or the owning feature for feature preferences) |
+| add a user preference about behaviour | the owning feature (device routing: `DeviceRouting`, `TelunSettings.*`) |
 | add an Android/macOS adapter used by Core | `platform/android`, `platform/macos` |
 | add a feature's Android/macOS integration | that feature's `android/` / `macos/` folder |
 | change the wire format | `protocol/` first, then Core/feature — requires an approved protocol change |
@@ -202,7 +203,7 @@ domain's code has moved, its README lists where the code lives today.
 
 | Step | State |
 |---|---|
-| Multi-device Core (sessions per device, routing seam) | done — [HW1 report](docs/status/hw1-multi-device-2026-10-04.md) |
+| Multi-device Core (sessions per device, routing seam) | done |
 | P0 #1 per-session outbox (Android), R1 identity on Keychain errors (Mac) | done |
 | MD-1 routing foundation (addressed send, receive identity, per-device lifecycle, device directory, applicability) | done — no feature migrated yet, see [messaging](core/messaging/README.md) |
 | MD-2 device profiles and directional applicability per product feature | done — not used by features yet |

@@ -1,7 +1,7 @@
 import Foundation
 
 /// Reskin: what the panel's device card and the notch overview's top band both say about a device,
-/// so they use the same words, symbols and order (docs/reskin.md §4.1, §4.2).
+/// so they use the same words, symbols and order.
 enum DeviceBand {
     /// One status line: "Wi‑Fi · secure · 78 %" / "Bluetooth · 78 %" (PROD-57: "Bluetooth Only" when chosen) / the attention text.
     static func statusLine(_ device: DeviceState) -> String {

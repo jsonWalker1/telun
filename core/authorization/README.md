@@ -25,4 +25,4 @@ feature); inbound enforcement in one place; "pending consent" for operations tha
 - A newly paired device gets the global defaults (most features on; screen share and KVM opt-in).
 - Enforcement is spread across ~20 handlers.
 
-Related: [lifecycle](../lifecycle/README.md) · [modes](../../modes/README.md) · [ARCHITECTURE](../../ARCHITECTURE.md)
+Related: [lifecycle](../lifecycle/README.md) · [ARCHITECTURE](../../ARCHITECTURE.md)

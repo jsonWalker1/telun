@@ -15,7 +15,7 @@ import org.junit.Test
 
 /**
  * M2.3c: the real pin transactions of the phone's coordinator (QR pin write, Forget)
- * called without a coordinator: docs/qr-pairing-v2/M2_3B_COORDINATOR_TEST_SEAM_DESIGN.md §5.1.
+ * called without a coordinator.
  */
 class TrustTransactionsTest {
     private val keyA = Base64.getEncoder().encodeToString(ByteArray(65) { 1 })

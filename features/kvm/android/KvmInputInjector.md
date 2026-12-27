@@ -1,7 +1,7 @@
 # KvmInputInjector
 
 **Feature:** kvm (Android) · **Status:** production, **frozen** (do not change behaviour without
-explicit approval; see `TELUN_KVM_STATE.md`).
+explicit approval).
 
 ## Purpose
 The single hand-off point between the input channel (already decrypted and sequence-checked
@@ -35,5 +35,4 @@ coordinate math (`KvmCoordinateMapper`), keyboard switching or calibration (Mac 
 `KvmCursorOverlayTest.kt`.
 
 ## Related
-[KvmCoordinateMapper](KvmCoordinateMapper.md) · `TelunAccessibilityService.kt` ·
-TELUN_KVM_STATE.md
+[KvmCoordinateMapper](KvmCoordinateMapper.md) · `TelunAccessibilityService.kt`

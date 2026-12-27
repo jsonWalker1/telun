@@ -385,7 +385,7 @@ private struct TelunPanel: View {
         }
     }
 
-    /// A warning keeps the orange triangle; the words stay Ink (reskin decision 9).
+    /// A warning keeps the orange triangle; the words stay Ink.
     private func statusLine(_ line: DeviceConnectionStatus.Line) -> some View {
         HStack(alignment: .firstTextBaseline, spacing: 4) {
             if line.tone == .warning {
@@ -501,7 +501,7 @@ private struct TelunPanel: View {
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
             }
-            // One notice line, the newest kind first (reskin §4.2).
+            // One notice line, the newest kind first.
             if let notice = cardNotice(legacy: legacy, deviceID: device.deviceID) {
                 Label(notice.text, systemImage: notice.icon)
                     .font(.caption)
@@ -580,7 +580,7 @@ private struct TelunPanel: View {
         PanelSeparator()
         VStack(alignment: .leading, spacing: 12) {
 
-            // Moved here from the card (reskin §4.2): the full transport detail and the battery.
+            // Moved here from the card: the full transport detail and the battery.
             VStack(alignment: .leading, spacing: 4) {
                 Text("Connection").font(.subheadline.weight(.semibold))
                 if !device.detail.isEmpty {

@@ -96,7 +96,7 @@ enum NotchModal {
     }
 }
 
-/// Notch island, step N0 (docs/reskin.md §4.1): one borderless, non-activating panel at the top of
+/// Notch island, step N0: one borderless, non-activating panel at the top of
 /// the screen with a notch. It draws one black shape continuous with the hardware notch and animates
 /// it with springs; at rest nothing runs. On by default (General › Notch island (beta)); other
 /// screens keep the menu bar panel only.

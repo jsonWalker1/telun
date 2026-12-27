@@ -28,17 +28,18 @@ with several Macs, and each Mac with several phones.
 | **Calls** | Call state and Answer / Decline / Hang Up on the Mac; start a call from selected text, the clipboard or a `tel:` link | stable |
 | **Device status** | Battery, storage, memory, CPU and temperature of the other device (sampled only while you look at it) | stable |
 | **Find & Ping** | Ring a device, or send a lightweight ping | stable |
-| **Handoff** | Send web links and Apple Books passages between devices | alpha |
-| **Bluetooth fallback** | A separate, authenticated BLE link to the same device; media commands and state keep working when Wi-Fi drops | experimental (debug builds, off by default) |
-| **Remote input / screen share** | Phone as a Mac touchpad and keyboard; view-only screen sharing | experimental |
+| **Handoff** | Send web links and Apple Books passages between devices | alpha; the Books and accessibility parts are Labs (debug builds only) |
+| **Bluetooth link** | A separate, authenticated BLE link to the same device; small control messages (not file transfers) keep working when Wi-Fi drops | opt-in, off by default |
+| **Remote input / screen share** | Phone as a Mac touchpad and keyboard; view-only screen sharing | Labs: debug builds only, not in releases |
 
 ## How it works
 
 - **Local first.** Devices find each other with Bonjour/mDNS and talk directly over
   TCP. Nothing leaves your network.
-- **Explicit trust.** Pairing uses a shared verification code and pins each
-  device's signing identity; sessions are encrypted (AES-GCM). Data learned from
-  discovery is never trusted before authentication.
+- **Explicit trust.** Pairing is done by scanning a QR code and pins each
+  device's signing identity; the connection is TLS 1.3 only, with both sides
+  authenticated by those pinned identities. Data learned from discovery is never
+  trusted before authentication.
 - **Small Core, many features.** A feature-blind Core owns identity, trust,
   presence, connections, messaging and authorization. Everything you see is a
   feature built on top and owns its own state and messages.
@@ -68,7 +69,7 @@ layout; each domain README says where its code lives today.
 
 ## Build and run
 
-### macOS (13+)
+### macOS (15+)
 
 ```bash
 swift test                 # from the repository root

@@ -11,7 +11,7 @@ ROOT = Path(__file__).resolve().parent.parent
 BASELINE = Path(__file__).resolve().parent / "security-baseline.json"
 MANIFEST = "android/app/src/main/AndroidManifest.xml"
 SOURCE_DIRS = ("android", "app", "core", "features", "macos", "platform", "protocol", "ui", "Sources")
-SKIPPED = {"build", ".build", ".gradle", "test", "androidTest", "Tests", "experiments"}
+SKIPPED = {"build", ".build", ".gradle", "test", "androidTest", "Tests"}
 # The single place where the platform accepts any certificate: tls.auth proves the identity afterwards (wire.md section 2).
 ACCEPT_ANY_FILES = {
     "platform/android/tls-transport/src/main/kotlin/dev/telun/core/tlstransport/TlsContextFactory.kt",

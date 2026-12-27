@@ -1,7 +1,7 @@
 import AppKit
 import SwiftUI
 
-/// Notch island N2 (docs/reskin.md §4.1): the short moments. `NotchEvents` turns two successive
+/// Notch island N2: the short moments. `NotchEvents` turns two successive
 /// AppStates into what the island should say; `NotchCompactView` draws it in the two wings beside
 /// the camera, at notch height.
 

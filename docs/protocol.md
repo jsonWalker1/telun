@@ -178,7 +178,7 @@ a six-digit code (`pairing.offer`/`pairing.answer`/`pairing.confirm`) is removed
 
 ### Quick actions (native 0.6)
 
-`quick.request`, `quick.result` and `media.state` are AES-GCM-encrypted payloads
+`quick.request`, `quick.result` and `media.state` are payloads
 accepted only in the current connected session. Requests/results are limited
 to 8 KiB plaintext; media state to 32 KiB. The normal 65,536-byte frame bound
 still applies. Unknown versions, malformed values and stale sessions are ignored.
@@ -375,8 +375,7 @@ The current JSON transport streams encrypted 24 KiB chunks rather than a raw
 binary substream. An encrypted `files.offer` contains `transferId`, `name`,
 `mimeType`, `size`, and the base64-encoded SHA-256. After `files.accept`, each
 `files.chunk` carries the transfer ID, a monotonically increasing sequence
-number, and an independently AES-GCM-encrypted chunk. An encrypted
-`files.complete` repeats the transfer ID and hash; the receiver replies with
+number, and a chunk. `files.complete` repeats the transfer ID and hash; the receiver replies with
 `files.complete.ack` only after byte count and hash verification and the atomic
 rename of the partial file. The macOS v1 receiver saves collision-safe names in
 a user-selected directory (default `~/Downloads/Telun`) and removes partial
@@ -462,8 +461,7 @@ construction and are intentionally local settings rather than protocol state.
 The optional macOS notification history is also local-only, off by default,
 bounded to 200 items and seven days, and never synchronized to a peer.
 
-In the current JSON transport, the notification payload is AES-GCM encrypted
-and contains `packageName`, `applicationName`, `notificationId`, `title`, `text`,
+In the current JSON transport, the notification payload contains `packageName`, `applicationName`, `notificationId`, `title`, `text`,
 and the Android post time in Unix milliseconds. Android excludes Telun's own
 foreground notification, ongoing items, group summaries, secret notifications,
 and empty content before encryption. A `CATEGORY_CALL` notification may include
@@ -498,7 +496,7 @@ with exactly the same filters and identity as `notifications.post`).
 {"version":1,"syncId":"<uuid>","part":1,"parts":1,"notificationIds":["<64 lowercase hex>"]}
 ```
 
-- AES-GCM encrypted and replay-protected like every other notification message.
+- Protected by the TLS session and replay-protected like every other notification message.
 - `syncId` is a UUID string (at most 64 characters). `part` is 1-based,
   `1 ≤ part ≤ parts ≤ 32`. Each part carries at most 256 IDs, so one frame stays
   well under the 65,536-byte frame limit. Every ID is 64 lowercase hex
@@ -729,7 +727,7 @@ disconnect.
 ### Calls from Mac (`calls.v1`)
 
 macOS sends `calls.request` only when both peers advertise the `calls` feature.
-Its AES-GCM encrypted JSON payload contains a single `number` string. The
+Its JSON payload contains a single `number` string. The
 receiver accepts only 3–15 decimal digits with an optional leading `+`; spaces,
 parentheses, dots, and hyphens may be present for display formatting and are
 removed before use. Letters, extensions, USSD strings, and other dial commands
@@ -764,8 +762,8 @@ per call (state, `DisconnectCause`, caller info) independent of notification
 parsing. A real-device test showed Telecom will not bind a non-UI
 `InCallService` for an app that lacks the `signature|privileged` permission
 `android.permission.CONTROL_INCALL_EXPERIENCE`, which a normal
-sideloaded/Play-distributed app cannot hold. See `docs/architecture.md` for
-the confirming `dumpsys telecom` evidence. That approach was removed rather
+sideloaded/Play-distributed app cannot hold (confirmed on a device with
+`dumpsys telecom`). That approach was removed rather
 than kept as more dead code; only the message shapes below remain, in case a
 future call-state source (becoming the default dialer, an OEM allowlist,
 etc.) can populate them without a protocol change.
@@ -808,8 +806,8 @@ ignores an ack that does not match the call it currently displays.
 
 **Off since TLS step 5:** these channels were keyed by the removed pairing key; `channelKeyProvider` returns nil, so no channel opens until a key from the TLS session (exporter) exists. The section below describes the former design.
 
-M1 of the Telun Video Transport + Digital KVM design (see `docs/architecture.md`
-for the full audit/proposal). Establishes two independent, dedicated TCP
+M1 of the Telun Video Transport + Digital KVM design (the audit and
+proposal are in the git history). Establishes two independent, dedicated TCP
 sockets — one for video frames, one for input events — alongside the existing
 control-channel session, because both carry payloads (encoded video frames;
 a continuous stream of pointer/key events) far too large or too frequent for

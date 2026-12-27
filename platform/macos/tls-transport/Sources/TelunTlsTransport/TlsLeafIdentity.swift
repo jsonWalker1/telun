@@ -100,7 +100,7 @@ public enum TlsLeafIdentityFactory {
 }
 
 /// PKCS#12 with a MAC (HMAC-SHA256) and a shrouded key bag (PBES2: PBKDF2-HMAC-SHA256 + AES-256-CBC). Apple's importer needs both: without a MAC it fails,
-/// and a key in a plain bag is imported without an identity (observed, experiments/tls-exporter-spike/RESULTS.md S4d).
+/// and a key in a plain bag is imported without an identity (observed on macOS in the TLS exporter spike).
 enum PKCS12Builder {
     private static let iterations = 2048
 

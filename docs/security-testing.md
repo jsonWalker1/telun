@@ -47,7 +47,7 @@ Green CodeQL is not a full protocol audit. In particular, application-layer
 encryption is not the proposed TLS transport, and not all legacy envelope
 headers/acknowledgements are authenticated. A transport-wide authenticated
 envelope/sequence design and independent security review remain hardening work.
-Device/OEM acceptance is recorded separately in `testing-0.6.md`.
+Device/OEM acceptance is tested on real devices before each release.
 
 Future device-level dynamic coverage should extend the interoperability harness
 to run both UI applications, mutate authenticated protocol frames, and interrupt

@@ -1,6 +1,6 @@
 import AppKit
 
-/// The Thread mark (design/telun-brand-study/v2-seam/assets/seam.js `mark`): two points joined by a
+/// The Thread mark: two points joined by a
 /// line that dips through a notch. Drawn in code so the menu bar gets a crisp template image.
 enum TelunMark {
     enum Mode { case connected, off }

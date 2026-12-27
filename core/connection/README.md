@@ -3,9 +3,8 @@
 **Answers:** do I currently have an authenticated, encrypted session with this device?
 
 **Owns:** one session per peer device and everything inside it — transport ownership, framing
-(newline JSON, 64 KiB frame limit), the pairing/auth handshake (ephemeral ECDH, SAS code,
-confirmation proof, identity signature over the transcript), the session key and AES-GCM envelope,
-replay protection, heartbeat, handshake timeouts, the per-session **outbox**, auxiliary secure
+(newline JSON, 64 KiB frame limit), the TLS 1.3 session and its `tls.auth` handshake (identity
+signature over the TLS exporter, pinned peer key), replay protection, heartbeat, handshake timeouts, the per-session **outbox**, auxiliary secure
 channels (video/input), and the peer's capability facts.
 **Does not own:** the trust decision (asks [trust](../trust/README.md)), signing keys (asks
 [identity](../identity/README.md)), which device to dial ([presence](../presence/README.md)),

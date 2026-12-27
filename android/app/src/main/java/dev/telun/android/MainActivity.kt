@@ -1134,7 +1134,7 @@ private fun TelunApp(
     }
 }
 
-/** The Settings screens (reskin §4.3a): the same sections, names and order as on the Mac. */
+/** The Settings screens: the same sections, names and order as on the Mac. */
 internal object SettingsPage {
     const val GENERAL = "general"
     const val DEVICES = "devices"
@@ -1995,7 +1995,7 @@ private fun DeviceScreen(
         }
 
         // Only what is missing stays on the home screen; the "Manage" states, Forget and Turn off
-        // live in Settings (reskin §5.2).
+        // live in Settings.
         val notificationForwardingMissing = enabledFeatures[TelunFeature.NOTIFICATIONS] != false && !notificationAccessEnabled
         if (!appNotificationsEnabled || nearbyDevicesMissing || !backgroundUnrestricted || notificationForwardingMissing) {
             item { SectionTitle("Needs your OK") }

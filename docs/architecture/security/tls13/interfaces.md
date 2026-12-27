@@ -141,7 +141,7 @@ What the tests prove, per label: **real hardware (this Mac)** rows are automated
 ### 4.1 Frames and context
 
 `TlsAuthCodec` decodes and encodes the four frames of wire.md §3 strictly (cap `preAuthFrameCap`), returns surplus bytes instead of swallowing them (F6), and `TlsAuthContext.bytes(...)` builds the signed context of wire.md §5 with
-the `version` field; both are checked against `vectors/tls-auth-v3.json` (copied at build time, not forked).
+the `version` field; both are checked against `protocol/test-vectors/tls13/tls-auth-v3.json` (copied at build time, not forked).
 
 ### 4.2 TLS facts
 
@@ -256,7 +256,7 @@ decision point, so a forget between two checks cannot produce a signature or an 
 
 | Area | Tests (Phase A) |
 |---|---|
-| Context and codec | every case of `vectors/tls-auth-v3.json`; oversize, truncated, unknown type, surplus bytes returned, fuzz without crash or unbounded allocation |
+| Context and codec | every case of `protocol/test-vectors/tls13/tls-auth-v3.json`; oversize, truncated, unknown type, surplus bytes returned, fuzz without crash or unbounded allocation |
 | Machines | every transition of §4.3; wrong order; application bytes before `ok`; pipelined bytes; half-close before `ok`; forged, replayed, wrong-id signatures; the dialer never requests a signature after a failed verification; acceptor refusals identical in output |
 | Revocation / Forget | pending revocation at `hello`, between check and signature (TOCTOU), before `ok`; `revocationChanged` during the handshake |
 | Signer outcomes | `userInteractionRequired`, `temporarilyUnavailable`, `permanentFailure` on both sides; exactly one `sign` call per handshake; no second request |

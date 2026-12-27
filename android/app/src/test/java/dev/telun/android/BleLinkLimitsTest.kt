@@ -239,7 +239,7 @@ class BleLinkLimitsTest {
         assertTrue(admission.isActive("mac", mac.token))
     }
 
-    /** Known residual of SV2-F8 (docs/SECURITY_STATUS.md): address-keyed admission cannot stop an active attacker; the fix needs P3. */
+    /** Known residual of SV2-F8: address-keyed admission cannot stop an active attacker; the fix needs P3. */
     @Test fun residualAnAttackerCyclingFasterThanTheMinAgeStillBlocksTheMac() {
         val admission = BleAdmission(maxConnections = 4, minEvictAgeMs = 3_000)
         val attackerConnections = mutableListOf<Pair<String, Long>>() // key to token

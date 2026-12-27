@@ -1,5 +1,5 @@
 <resources>
-    <!-- Reskin: Ink, always dark (docs/reskin.md §3). -->
+    <!-- Reskin: Ink, always dark. -->
     <style name="Theme.Telun" parent="android:style/Theme.Material.NoActionBar">
         <item name="android:fontFamily">sans</item>
         <item name="android:windowLightStatusBar">false</item>

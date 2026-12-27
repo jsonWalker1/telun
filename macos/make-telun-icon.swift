@@ -1,4 +1,4 @@
-// Draws the Telun app icon (the Thread mark, design/telun-brand-study/v2-seam/assets/seam.js `icon`)
+// Draws the Telun app icon (the Thread mark)
 // into macos/Resources/AppIcon.iconset at every size the app bundle uses.
 // Usage (from macos/): swift make-telun-icon.swift
 import AppKit

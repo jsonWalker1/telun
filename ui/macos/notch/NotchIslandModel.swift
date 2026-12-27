@@ -1,7 +1,7 @@
 import CoreGraphics
 import Foundation
 
-/// Notch island (docs/reskin.md §4.1): the pure parts — geometry, state priority, sizes, springs and
+/// Notch island: the pure parts — geometry, state priority, sizes, springs and
 /// the outline. The window lives in NotchIsland.swift.
 
 /// The hardware notch of one screen, measured at runtime (never per model).

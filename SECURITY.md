@@ -7,11 +7,9 @@ branch only. Do not use it yet for sensitive production workflows.
 
 ## Reporting a vulnerability
 
-Please report it **privately**, not in a public issue:
-
-1. Use GitHub's private vulnerability reporting: the **Security** tab of this
-   repository, then **Report a vulnerability**.
-2. E-mail: `security@telun.app` (DOPLNIT: not active yet; until it is, use option 1).
+Please report it **privately**, not in a public issue. Use GitHub's private
+vulnerability reporting: the **Security** tab of this repository, then
+**Report a vulnerability**.
 
 Include the affected commit or version, reproduction steps, impact and any
 suggested mitigation. Do not include real clipboard or notification content or

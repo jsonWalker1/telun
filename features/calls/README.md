@@ -49,8 +49,7 @@ Known limits:
   answer a video call as video (the camera is on the phone). Not planned now.
 - A decline on the phone itself reads as "Missed call" (it cannot be told from the caller hanging up).
 - Action tokens are deterministic (`H(notificationId, index)`) and one call id serves every call of an
-  app, so a replayed old Answer could reach a later call (security finding CALL-1 in
-  docs/SECURITY_STATUS.md). The fix - `callInstance` + `requestId` + `generation` - is a prerequisite
+  app, so a replayed old Answer could reach a later call (security finding CALL-1). The fix - `callInstance` + `requestId` + `generation` - is a prerequisite
   for BLE Call Signalling v1 and protects TCP and BLE the same way.
 - Calls go only over the TCP session; BLE call signalling is designed (v1) but not implemented.
 

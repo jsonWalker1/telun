@@ -3,7 +3,7 @@ import QuickLookThumbnailing
 import SwiftUI
 import UniformTypeIdentifiers
 
-/// Notch island N1 (docs/reskin.md §4.1): the overview opened by a click. Top band at notch level
+/// Notch island N1: the overview opened by a click. Top band at notch level
 /// (device left of the camera, state right of it), the device selector, the selected device's
 /// commands as tiles, and a footer. Reads only AppState; acts only through AppActions.
 @MainActor
@@ -793,7 +793,7 @@ private struct SuggestionChip: View {
         case .sent:
             Image(systemName: "checkmark.circle.fill").foregroundStyle(Ink.filament)
         case .failed:
-            // The warning triangle is orange (reskin decision).
+            // The warning triangle is orange.
             Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(Color(nsColor: .systemOrange))
         case .idle:
             Image(nsImage: NSWorkspace.shared.icon(forFile: file.url.path)).resizable()

@@ -7,7 +7,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /**
- * Production builds the initiator with its secure defaults (AGENTS.md, "Standing review requirement: QR pairing call sites"):
+ * Production builds the initiator with its secure defaults:
  * a fresh pair.bind nonce per scan and no injected randomness. The QR v1 handshake replay went with that handshake
  * (TLS step 5); pair-v1 bytes are pinned by PairTlsTest against protocol/test-vectors/tls13/pair-v1.json.
  */

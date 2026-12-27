@@ -2,7 +2,7 @@
 
 Status: PROPOSAL, for the TLS 1.3 / Noise target architecture. It is an input to the security-reviewer
 and to human cryptographic review, not an audit. Finding ids (F1…F17, SV2-F7/F8) are those of
-`docs/SECURITY_STATUS.md` and `docs/record-layer-v2-analysis.md`. Evidence labels: [V] verified,
+the security status and record-layer analyses that are now in the git history (see docs/removed-material.md). Evidence labels: [V] verified,
 [D] documented, [U] unknown.
 
 ## 1. Assets

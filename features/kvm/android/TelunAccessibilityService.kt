@@ -69,7 +69,7 @@ class TelunAccessibilityService : AccessibilityService() {
     private var scrollCurrentX = 0f
     private var scrollCurrentY = 0f
 
-    /** Labs: the camera ring + island (reskin §5.4) lives in this service's overlay window. */
+    /** Labs: the camera ring + island lives in this service's overlay window. */
     private var cameraRing: CameraRingOverlay? = null
 
     override fun onServiceConnected() {

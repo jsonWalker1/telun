@@ -6,7 +6,7 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
-/** Camera ring: where it sits and what it says (reskin §5.4). */
+/** Camera ring: where it sits and what it says. */
 class CameraRingTest {
     @Test fun aPunchHoleGivesARingAroundItWithAFingerSizedHitArea() {
         // S23-like: a 32 px hole centred at x = 540 near the top of a 1080 px wide screen.

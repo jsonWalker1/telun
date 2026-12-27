@@ -1,7 +1,7 @@
 # KvmGestureRecognizer
 
 **Feature:** kvm (macOS) · **Status:** production, **frozen**; 2/3/4-finger hardware confirmation
-still open (see `TELUN_KVM_STATE.md`).
+still open.
 
 ## Purpose
 Turns Mac trackpad touches (`NSTouch`) into discrete phone gestures: 2-finger horizontal swipe =
@@ -26,5 +26,4 @@ direction.
 `KvmGestureRecognizerTests.swift`.
 
 ## Related
-Android [KvmInputInjector](../../../features/kvm/android/KvmInputInjector.md) ·
-TELUN_KVM_STATE.md · KVM_TOUCHPAD_GESTURES_STATUS.md
+Android [KvmInputInjector](../../../features/kvm/android/KvmInputInjector.md)

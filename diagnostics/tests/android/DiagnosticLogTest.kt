@@ -229,13 +229,13 @@ class DiagnosticLogTest {
         val log = DiagnosticLog(directory())
         val diagnostics = TelunDiagnostics(log = log)
         diagnostics.record("connect", "tcp_failed", "failed to connect to /192.168.0.221 (port 42458)", data = mapOf(
-            "host" to "Android_AYYHWO9Q.local.",
+            "host" to "Android_TEST5678.local.",
             "v6" to "fe80::e475:6dff:fe82:25c6",
             "object" to listOf("private"),
         ))
         assertTrue(log.flush())
         val raw = directory().listFiles().orEmpty().joinToString("\n") { it.readText() }
-        listOf("192.168", "AYYHWO9Q", "fe80", "e475", "private").forEach { assertFalse(it, raw.contains(it, ignoreCase = true)) }
+        listOf("192.168", "TEST5678", "fe80", "e475", "private").forEach { assertFalse(it, raw.contains(it, ignoreCase = true)) }
         val line = log.read().events.single()
         assertEquals("redacted", line.getString("out"))
         assertEquals("redacted", line.getJSONObject("data").getString("host"))

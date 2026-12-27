@@ -60,8 +60,8 @@ func mediaKeyRoute(isMediaKey: Bool, remoteTarget: Bool, remoteAllowed: Bool, pr
 ///
 /// This does require the user to grant Input Monitoring (Privacy & Security > Input Monitoring) -
 /// a real, new permission, not a private API or workaround. There is no lighter-weight standard
-/// mechanism that actually satisfies "works with zero Mac-native media app present"; this project's
-/// own `docs/architecture.md` should note the trade-off. `MPNowPlayingInfoCenter.nowPlayingInfo` is
+/// mechanism that actually satisfies "works with zero Mac-native media app present"; this is a
+/// trade-off of the project. `MPNowPlayingInfoCenter.nowPlayingInfo` is
 /// still published (see `updateNowPlayingInfo`) purely so Control Center's Now Playing widget shows
 /// something - no commands are registered against it, so it cannot double-dispatch alongside the
 /// event tap below.

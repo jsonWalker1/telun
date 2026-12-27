@@ -14,7 +14,7 @@ large.
 
 ## Build and test
 
-macOS 13+ (the Telun app needs 15) with Xcode command line tools; Android Studio's JDK 21 and Android SDK 36.
+macOS 15+ with Xcode command line tools; Android Studio's JDK 21 and Android SDK 36.
 
 ```bash
 swift test                              # macOS and shared Swift code, from the repository root

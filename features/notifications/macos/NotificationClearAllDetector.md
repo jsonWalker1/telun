@@ -1,7 +1,6 @@
 # NotificationClearAllDetector
 
-**Feature:** notifications (macOS) · **Status:** production, hardware-validated (see
-`TELUN_NOTIFICATIONS_STATE.md`).
+**Feature:** notifications (macOS) · **Status:** production, hardware-validated.
 
 ## Purpose
 Turns "the user cleared the whole Telun stack in macOS Notification Center" into

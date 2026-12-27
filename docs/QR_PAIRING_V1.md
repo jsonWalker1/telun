@@ -23,7 +23,7 @@ addressed in §15).
 An automated review does not approve this protocol. **A human cryptographer must review §4–§6
 before Telun with QR pairing is given to anyone other than its developer.**
 
-Related: Security v2 research and review (Claude Docs, private), `SECURITY.md`,
+Related: Security v2 research and review, `SECURITY.md`,
 `docs/protocol.md` (both still describe the six-digit code as the target design and must be
 updated with the implementation, §14), `docs/security-testing.md`.
 
@@ -840,7 +840,7 @@ log decoded text (OQ-11).
 - Denied: "Camera access is off" with "Open settings"; nothing else is blocked; no weaker fallback
   (D5).
 - Frames are analysed in memory only, never saved; decoded text is never logged.
-- New OS permission and dependency ⇒ security-reviewer review (project rule).
+- New OS permission and dependency ⇒ security review (project rule).
 
 ### 10.3 Flows and copy (normative strings; Mac buttons Title Case, Android sentence case)
 
@@ -925,7 +925,7 @@ Vectors exist and pass on both platforms **before** any network integration.
 
 Test-only injection: the state machines accept fixed ephemeral keys, nonces and handshake ids so that the tests can
 replay this vector. Production call sites must keep the secure defaults and never use that injection; the standing
-review requirement is in `AGENTS.md` ("Standing review requirement: QR pairing call sites").
+review requirement is: QR pairing call sites get a security review before they change.
 
 ### 11.2 Negative tests (fail closed, nothing pinned, offer as stated)
 
@@ -1147,7 +1147,7 @@ for M5 and M6, separated by role and state (§7.1).
 | R3-1 | Medium | Recovery replaced whichever pinned deviceId the peer claimed (misbinding); generic "Pair new phone" could take over a pairing; prompt used the peer's name; replacement kept per-device state | §6.0 modes and R1–R7, §6.4 reset, §9.15, §10.3 |
 | R3-2 | Medium | Pin writes through `DeviceRegistry.remember` cannot replace; a direct write would skip checks | §6.4 `replacePin` compare-and-set |
 | R3-3 | Low | The phone's replace confirmation was placed before the check code exists | §6.4 write points, §6.5 CONFIRM_REPLACE, OQ-5 |
-| R3-4 | Medium | Interim "Pair Again" from an unauthenticated hint (implemented code) | §8.2 item 6, §13; `SECURITY_STATUS` PAIRAGAIN-1 |
+| R3-4 | Medium | Interim "Pair Again" from an unauthenticated hint (implemented code) | §8.2 item 6, §13 |
 | R3-5 | Low | N1–N12 only listed | §15.1 mapping above; normative text in §4, §6, §7, §10 |
 | R3-6 | Low | Identity state, marks and legacy fields not tied to QR | §6.0 R6, §6.1, §6.4 "Own identity", "Hints never authorize", §4.1 |
 | R3-7 | Low | A held legacy session could complete after a QR replacement; `saveTrust` ignores its result | §7.2 one-step write, legacy fail-closed |
@@ -1182,7 +1182,6 @@ Verdict of review 5: APPROVE WITH CONDITIONS; B-1 confirmed correct.
 | Q-3 | Low | Phase of the QR session after identification; FINISHING message order | §7.2 steps 3 and 5 |
 | Q-4 | Info | Refresh "marks unchanged" contradicted completion behaviour | R5 |
 | Q-5 | Info | `expected` as a disjunction; Mac refresh row in mode `new` | §6.4 write points, §10.3 |
-| Q-6 | Info | `SECURITY_STATUS.md` out of date | open (documentation) |
 
 ## 16. Sources analysed
 

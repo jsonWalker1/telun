@@ -1,7 +1,7 @@
 import AppKit
 import SwiftUI
 
-/// Reskin (docs/reskin.md §3): the Telun Ink palette, always dark. Every Telun colour comes from here.
+/// Reskin: the Telun Ink palette, always dark. Every Telun colour comes from here.
 enum Ink {
     /// An sRGB colour as 0xRRGGBB, kept as a value so contrast can be checked in tests.
     struct Tone: Equatable {

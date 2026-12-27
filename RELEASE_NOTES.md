@@ -1,75 +1,39 @@
-# Telun v0.6.0-rc.2 — macOS panel sizing
+# Telun beta
 
-One complete 0.6 feature candidate for end-to-end testing. This is a prerelease;
-stable 0.5.0 remains the default download until device acceptance is complete.
+The first public beta of Telun, a local bridge between an Android phone and a Mac: notifications, media,
+clipboard, files, photos, calls and more over your own network, without an account, a cloud service or
+telemetry. The beta is free. It is software in active development: please report what breaks.
 
-## Changes since rc.1
+## What is in it
 
-- Constrain the macOS menu-bar panel to its content's ideal height when the
-  connection state changes, instead of accepting a stale taller window size.
-- Give the File transfers summary button an explicit horizontal layout.
-- Add three layout tests for oversized height proposals, repeated grow/shrink
-  transitions, and showing/hiding transfer history.
-- Keep Android functionality unchanged; bump both clients to build 25.
+Notifications synchronized as state, media continuity, clipboard, file transfers, photo sync, calls
+(Answer / Decline / Hang Up on the Mac), device status, Find and Ping, and several Macs per phone and
+several phones per Mac. The control connection and QR pairing use TLS 1.3 only. See the
+[README](README.md) for what each feature does.
 
-The original system-menu glitch has not been reproduced in the isolated layout
-test. Please confirm this fix on the affected Mac: quit the old Telun process,
-install rc.2, and reopen the menu repeatedly while disconnecting/reconnecting
-the phone, with transfer history present. There should be no tall empty area
-above the panel. See the full acceptance checklist below.
+## What is not in it
 
-## Included 0.6 features
+- Remote input (the phone as a Mac touchpad and keyboard) and screen sharing are Labs features and
+  only in debug builds.
+- The Bluetooth link is off until you turn it on in the setup guide or in Settings. It carries small
+  control messages only, not file transfers.
 
-- Control Music or Spotify on your Mac from Android: play/pause, previous/next,
-  seek and player volume, with bounded now-playing metadata and optional Music
-  artwork. Enable Media controls and choose the player in Mac Settings first.
-- Optional pause of that player when a forwarded phone call rings or becomes
-  active. Media stays paused after the call; no unexpected automatic resume.
-- Send copied HTTP(S) links in both directions and URLs from Android Share.
-  Open/Dismiss on the receiving device gives explicit control over navigation.
-- Ping either device without starting the Find Device ring.
-- See MacBook battery percentage and charging state on Android.
-- Add Telun clipboard to Android Quick Settings.
-- Configure Mac clipboard, call, link and Ping shortcuts, with conflict checks
-  and an optional Shift modifier.
+## Requirements
 
-## Safety and quality
+- Android 12 or newer, macOS 15 or newer, both on a reachable local network.
+- Pair by scanning the QR code shown on the Mac with the phone.
 
-- Fix the High CodeQL finding in Android call-confirmation PendingIntent by
-  targeting a private explicit activity.
-- New commands have feature gates, correlated acknowledgements, bounded
-  timeouts and disconnect cleanup; encrypted request sequences reject replay.
-- Add URL, media-command, artwork, sequence and component-permission tests.
-- Merge reviewed dependency updates: setup-java v6 and AGP 9.4.0.
-- Correct security documentation: current native clients use TCP with
-  application-layer AES-GCM, not the originally planned TLS/WebSocket transport.
+## Files
 
-## Install and test
+- `Telun-Android.apk`: the Android app.
+- `Telun-macOS.dmg` / `Telun-macOS.zip`: the macOS app.
+- `SHA256SUMS-*`: checksums of the downloads.
 
-Install both clients from this release over the existing versions, quitting the
-old Mac process first. Trust and settings should remain intact. Use the
-[complete acceptance checklist](https://github.com/singeol/bridgey/blob/main/docs/testing-0.6.md)
-for setup, new features, feature-off/reconnect cases, and the 0.5 regressions.
+## Known limitations
 
-- `Telun-Android.apk`: signed Android 8.0+ application.
-- `Telun-macOS.dmg` / `Telun-macOS.zip`: macOS 13+ application.
-- `SHA256SUMS-*`: download checksums.
+- This beta has not been independently security-audited ([SECURITY.md](SECURITY.md)).
+- Call and notification behaviour differs between phone makers; it is tested mainly on Samsung.
+- Anything not listed above may not work yet. Open an issue with the version of both apps and
+  redacted logs.
 
-## Limitations
-
-- Both devices must be on a reachable local network. No cloud account or relay.
-- Media automation is off by default and needs macOS consent for the selected
-  running player. This is not universal Safari/Chrome or system media control.
-  Metadata normally refreshes within ten seconds. Music artwork depends on what
-  the player exposes; Spotify artwork is not fetched.
-- Quick Settings uses a short foreground clipboard-capture activity to respect
-  Android's privacy rules; it does not bypass background clipboard restrictions.
-- Call pause depends on forwarded call state and granted optional Phone access.
-  Multi-OEM call/notification validation remains pending; passing unit tests does
-  not certify every phone. Call audio, SMS history and contacts are not accessed.
-- macOS remains ad-hoc signed and not notarized; Gatekeeper may warn on first
-  launch. No paid Apple Developer credentials have been added.
-- Pre-1.0 software: this candidate has not yet completed physical-device acceptance
-  or an independent protocol security audit.
-
-Built with the assistance of [OpenAI Codex](https://openai.com/codex/).
+Built with AI coding agents and tested on real devices.

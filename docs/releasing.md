@@ -58,7 +58,7 @@ repository (`backup/…`, `photo-sync-…`) are not Telun releases and are ignor
 
 KVM (control of the phone from the Mac) and screen share (and Remote Start) are not part of the official
 release (owner decision 2026-12-20). They stay in the code and in test (debug) builds; the release does not
-contain or offer them. BT call is only a spike (`docs/hfp-handsfree-spike.md`, no BTstack in any build) and SMB is deleted.
+contain or offer them. BT call is only a spike (no BTstack in any build) and SMB is deleted.
 
 - **Android:** `BuildConfig.LABS` is `true` in debug and `false` in release (`LabsBuild.kt`). The services
   `TelunInputMethodService` and `ScreenCaptureService` and the permissions
@@ -189,5 +189,4 @@ with Gatekeeper.
 
 ## Release notes
 
-`RELEASE_NOTES.md` is the body of the GitHub Release. Release notes should retain the acknowledgement:
-“Built with the assistance of OpenAI Codex.”
+`RELEASE_NOTES.md` is the body of the GitHub Release. Release notes say how the project is built (with AI coding agents, tested on real devices).

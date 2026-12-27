@@ -140,7 +140,7 @@ attacker can deny BLE call signalling (fail-safe: the phone still rings) and a p
   stored grant).
 - Mac: `Calls.swift` v2 consumer (generation, instance), card hold on TCP loss with an authenticated link,
   actions with `requestId`; `Pairing.swift` receive over the BLE gate; `PeerDelivery.swift` tables.
-- Docs: `docs/protocol.md` (calls v2, BLE kinds), `docs/SECURITY_STATUS.md` (CALL-1, BLE allowlist).
+- Docs: `docs/protocol.md` (calls v2, BLE kinds).
 
 ## 12. Tests and HW plan
 

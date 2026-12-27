@@ -9,7 +9,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /**
- * O-1 (docs/qr-pairing-v2/M2_3E_TRUST_REGISTRY_FAILURE_ANALYSIS.md): a QR pin write whose commit() fails must
+ * O-1: a QR pin write whose commit() fails must
  * leave the trust state, and what is published from it, exactly as it was. FlakyPreferences changes the
  * in-memory values first and then reports the failed write, like the real SharedPreferences.
  */

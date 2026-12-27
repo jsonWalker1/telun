@@ -253,13 +253,13 @@ final class DiagnosticLogTests: XCTestCase {
         let log = DiagnosticLog(directory: directory)
         let diagnostics = TelunDiagnostics(log: log)
         diagnostics.record(category: "connect", event: "tcp_failed", outcome: "failed to connect to /192.168.0.39 (port 42458)", data: [
-            "host": "Android_AYYHWO9Q.local.",
+            "host": "Android_TEST5678.local.",
             "v6": "fe80::e475:6dff:fe82:25c6",
             "object": ["private"],
         ])
         XCTAssertTrue(log.flush())
         let raw = try files().map { try String(contentsOf: $0, encoding: .utf8) }.joined()
-        for secret in ["192.168", "AYYHWO9Q", "fe80", "e475", "private"] {
+        for secret in ["192.168", "TEST5678", "fe80", "e475", "private"] {
             XCTAssertFalse(raw.localizedCaseInsensitiveContains(secret), secret)
         }
         let line = try XCTUnwrap(log.read().events.first)

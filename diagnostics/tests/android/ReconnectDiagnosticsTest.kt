@@ -60,8 +60,8 @@ class ReconnectDiagnosticsTest {
         assertTrue(tracker.update(setOf(high), mapOf(high to presence(high, "192.168.0.221", "fe80::1"))).isEmpty())
         assertEquals(listOf(PresenceChange(high, "peer_endpoints_changed", "ipv4_private", 1)), tracker.update(setOf(high), mapOf(high to presence(high, "192.168.0.221"))))
         assertEquals(listOf(PresenceChange(high, "peer_lost", "none", 0)), tracker.update(setOf(high), emptyMap()))
-        val all = (first + tracker.update(setOf(high), mapOf(high to presence(high, "Android_AYYHWO9Q.local.")))).toString()
-        assertFalse(all.contains("192.168") || all.contains("fe80") || all.contains("AYYHWO9Q") || all.contains(stranger))
+        val all = (first + tracker.update(setOf(high), mapOf(high to presence(high, "Android_TEST5678.local.")))).toString()
+        assertFalse(all.contains("192.168") || all.contains("fe80") || all.contains("TEST5678") || all.contains(stranger))
     }
 
     @Test fun reconnectDecisionsAndDiscoveryGoToTheIncidentChannel() {

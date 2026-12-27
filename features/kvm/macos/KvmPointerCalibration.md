@@ -7,7 +7,7 @@ An empirical offset that makes a Mac click inside the phone-screen window land o
 on Android.
 
 ## Why it exists / non-obvious decisions
-- The residual error was measured (63-sample statistical fit in `KVM_CALIBRATION_MODEL_ANALYSIS.md`,
+- The residual error was measured (63-sample statistical fit,
   later superseded by live on-device re-tuning) and is constant in **Mac window-point space**
   (cursor hot-spot / click precision), not in Android pixels.
 - Therefore the offset is applied to the raw window point **before** normalisation
@@ -20,5 +20,4 @@ on Android.
 `KvmPointerCalibrationTests.swift`, `VideoContentGeometryTests.swift`.
 
 ## Related
-`VideoContentGeometry.swift` · Android [KvmCoordinateMapper](../../../features/kvm/android/KvmCoordinateMapper.md) ·
-KVM_CALIBRATION_REPORT.md
+`VideoContentGeometry.swift` · Android [KvmCoordinateMapper](../../../features/kvm/android/KvmCoordinateMapper.md)

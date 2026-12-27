@@ -1,7 +1,7 @@
 import AppKit
 import SwiftUI
 
-/// Notch island N3 (docs/reskin.md §4.1): calls. Ringing shows Decline on the outer edge of the left
+/// Notch island N3: calls. Ringing shows Decline on the outer edge of the left
 /// wing and Accept on the outer edge of the right one (the camera between them); an active call is
 /// compact (time), a click expands it with the call's own actions.
 enum NotchCall {

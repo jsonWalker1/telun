@@ -10,7 +10,7 @@ BLE keeps its own link encryption and is outside this cut (see [architecture.md]
 independently reviewed as a whole and the new pairing composition still needs the human cryptographic review (decisions.md, M12);
 this is noted, not a blocker for implementation work.
 
-`docs/record-layer-v2-analysis.md` describes the removed application-layer record layer and is kept only as history.
+The analysis of the removed application-layer record layer is only in the git history (see [docs/removed-material.md](../../../removed-material.md)).
 
 ## Documents
 

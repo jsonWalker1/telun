@@ -2968,7 +2968,7 @@ class PairingCoordinator(
      * sendNotification, driven by TelunNotificationListenerService/CallsController. A prior
      * attempt to source this from a dedicated InCallService was reverted because Telecom will
      * not bind a non-UI InCallService for an app that lacks the privileged
-     * `CONTROL_INCALL_EXPERIENCE` permission (see docs/architecture.md). This method and the
+     * `CONTROL_INCALL_EXPERIENCE` permission. This method and the
      * matching Mac-side handling are kept as a ready protocol for a future call-state source.
      */
     fun sendCallState(callId: String, state: String, callerName: String, callerNumber: String) {

@@ -1,7 +1,7 @@
 import Foundation
 
 // BLE TRANSPORT (Phase B1) - pure lifecycle state of the Mac's BLE side, ported from the
-// hardware-tested POC (experiments/ble-transport-poc: BleReconnectController, BleConnectionBook;
+// hardware-tested POC (BleReconnectController, BleConnectionBook;
 // Phase A1, sleep/wake fix, test 6). No CoreBluetooth here (unit tests); BleCentral owns the radio.
 
 /// Finds and links every trusted phone in range, one attempt (scan + connect + subscribe + handshake)

@@ -21,4 +21,4 @@ in that feature. No global event bus — consumers observe the values they need.
 | Network lost / Wi-Fi available (Android) | `NetworkCallback` in `PairingCoordinator.kt`, Wi-Fi watch in `TelunConnectionService.kt` |
 | Panel open (telemetry on demand) | `request/stopRequestingRemoteTelemetryUpdates` in the coordinators |
 
-Related: [modes](../modes/README.md) · [ARCHITECTURE](../ARCHITECTURE.md)
+Related: [ARCHITECTURE](../ARCHITECTURE.md)

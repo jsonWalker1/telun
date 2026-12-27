@@ -13,6 +13,8 @@ documents and code comments still mention these paths.
 | `KVM_*.md`, `TELUN_*_STATE.md` | per-feature status and measurement notes (KVM, notifications, telemetry, web handoff) |
 | `design/`, `design-study/`, `branding/` | brand and UX studies, app icon master and concept images |
 | `docs/project-handbook.md`, `REPO_INDEX.md` | an internal handbook and a generated file index |
+| `docs/SECURITY_STATUS.md`, `docs/record-layer-v2-analysis.md`, `protocol/record-layer-v2.md`, `protocol/test-vectors/record-v2.properties`, `docs/ble-p3-admission-ticket.md` | security status and analyses of the removed application-layer (V1) transport and an unimplemented BLE admission proposal |
+| `docs/status/`, `docs/testing-0.6.md`, `docs/hfp-handsfree-spike.md`, `docs/architecture.md`, `docs/reskin.md`, `docs/rollbacks/`, `modes/` | old hardware test reports, the 0.6 checklist, a parked spike, the superseded architecture notes, the reskin plan and a concept-only README |
 
 Read a removed file from history (the removal is commit `4c34a34`):
 

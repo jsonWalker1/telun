@@ -91,8 +91,8 @@ final class ScreenShareWindowController: NSWindowController, NSWindowDelegate {
         // dramatically more than the portrait case ever did. Switching to a landscape-shaped default
         // as soon as the video's orientation is known keeps everyday resizes closer to the tuned
         // reference size instead of starting from the worst-case mismatch. This does not fully solve
-        // resize sensitivity (no single constant can); see KVM_CALIBRATION_MODEL_ANALYSIS.md follow-up
-        // for a proper multi-size measurement pass if tighter behavior is needed later.
+        // resize sensitivity (no single constant can); a proper multi-size measurement pass
+        // is the follow-up if tighter behavior is needed later.
         //
         // ONLY while windowed, though (the `!window.styleMask.contains(.fullScreen)` guard): this is
         // the actual root cause of the "fullscreen but video stays tiny" bug. `sourceSize` only becomes

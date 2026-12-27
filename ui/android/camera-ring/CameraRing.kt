@@ -1,7 +1,7 @@
 package dev.telun.android
 
 /**
- * Camera ring (reskin §5.4, Labs, off by default): Telun's notch on the phone. A thin ring around
+ * Camera ring: Telun's notch on the phone. A thin ring around
  * the punch-hole camera tells what happened; a tap opens the island. This file is the pure part:
  * where the ring sits and which signal an app-state change makes.
  */

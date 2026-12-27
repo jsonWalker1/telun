@@ -37,5 +37,5 @@ complete snapshot → `NotificationDomain` (`.snapshot`) → its projections (No
 `NotificationIdentityTests.swift`, `NotificationSyncTests.swift`.
 
 ## Related
-[NotificationClearAllDetector](NotificationClearAllDetector.md) · `TELUN_NOTIFICATIONS_STATE.md` ·
+[NotificationClearAllDetector](NotificationClearAllDetector.md) ·
 `notifications.sync` in [docs/protocol.md](../../../docs/protocol.md)

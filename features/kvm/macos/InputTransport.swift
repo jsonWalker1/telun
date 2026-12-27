@@ -27,8 +27,8 @@ enum KeyModifier {
 /// rather than the gesture being silently swallowed on the Mac side.
 enum GestureAction: Int { case back = 0, forward = 1, home = 2, notifications = 3, recents = 4 }
 
-/// KVM Mouse V2, phase 1 (protocol extension only - see TELUN_KVM_STATE.md / the Mouse V2 design
-/// doc for why this frozen-since-M1 file is being extended rather than left alone). No mouse-button
+/// KVM Mouse V2, phase 1 (protocol extension only; see the Mouse V2 design
+/// for why this frozen-since-M1 file is being extended rather than left alone). No mouse-button
 /// semantic existed anywhere in Mouse v1 - dispatchGesture is touch-only, and left-click was the only
 /// button Mouse v1 ever captured or sent, so there was nothing to distinguish it from.
 enum PointerButton: Int { case left = 0, right = 1, middle = 2 }

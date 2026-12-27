@@ -1,7 +1,7 @@
 package dev.telun.android
 
 // BLE TRANSPORT (Phase B1) - pure state of the phone's BLE side, ported from the hardware-tested POC
-// (experiments/ble-transport-poc, Phase A1 + test 6): connection admission, the authenticated link of
+// (Phase A1 + test 6): connection admission, the authenticated link of
 // each trusted device, the bounded notification queue and the adapter on/off reaction. No Android
 // APIs (JVM unit tests); BlePeripheral owns the timers and the Bluetooth calls.
 
