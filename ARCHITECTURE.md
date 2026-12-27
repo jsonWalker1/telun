@@ -108,8 +108,8 @@ not a domain:
 
 ```
 Presence (unknown device advertises)
- → Connection bootstrap (same handshake, no wire change; key proven; SAS compared or not)
- → explicit Consent (App UI; the peer is shown as unverified unless a SAS was compared)
+ → Connection bootstrap (same handshake, no wire change; key proven; check code compared or not)
+ → explicit Consent (App UI; the peer is shown as unverified unless the check code was compared)
  → ephemeral Relationship (memory only)
  → scoped Authorization (e.g. share.receive, one transfer, until T)
  → feature operation (Files stream)
@@ -219,7 +219,7 @@ domain's code has moved, its README lists where the code lives today.
 | Feature moves into `features/` | in progress |
 | Core extraction: identity/trust/presence → connection → messaging + authorization → lifecycle | planned |
 | `Pairing.swift` / `PairingCoordinator.kt` reduced to a thin runtime | planned |
-| `DeviceCore`, `Reliability`, `TelunSettings` split by ownership | planned |
+| `DeviceCore`, `TelunSettings` split by ownership | planned |
 
 Rules for the migration: file moves use `git mv` in commits without content changes; moves,
 behaviour changes and refactors are never mixed; the wire protocol does not change; KVM files

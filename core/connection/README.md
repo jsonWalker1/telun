@@ -17,7 +17,7 @@ payload meaning (features), routing (app).
 | Session bookkeeping | `PeerSessionManager` in `DeviceCore.*` (pending sockets, one session per `deviceId`, lower-id tie-break) |
 | Outbox (Android) | `SessionWriter` in `DeviceCore.kt` |
 | Crypto | `ProtocolCrypto.swift`, `Crypto` object in `PairingCoordinator.kt` |
-| Framing helpers | `decodeProtocolMessage` / `readProtocolLine` in `Reliability.*` |
+| Framing helpers | `decodeProtocolMessage` in `ProtocolFrame.swift`, `readProtocolLine` in `ProtocolLineReader.kt` |
 | Auxiliary channels | `ChannelSecurity.*`, `ChannelLifecycle.*`, `TCPChannelSupport.swift` (`platform/macos/transport`), `TCP*Transport.*`, `VideoTransport.*`, `VideoChannelController.swift`, `VideoChannelManager.kt` |
 
 ## Invariants
@@ -48,8 +48,7 @@ payload meaning (features), routing (app).
 
 ## Tests
 `ProtocolCryptoIntegrationTests.swift` / `ProtocolCryptoIntegrationTest.kt`, `ChannelSecurity*`,
-`ChannelLifecycle*`, `TCPInputTransport*`, `TCPVideoTransport*`, `ReliabilityTests.swift` /
-`ReliabilityTest.kt`, `MultiDeviceCore*` (sessions, duplicates, tie-break, isolation),
+`ChannelLifecycle*`, `TCPInputTransport*`, `TCPVideoTransport*`, `MultiDeviceCore*` (sessions, duplicates, tie-break, isolation),
 `SessionWriterIsolationTest.kt` (blocked peer vs healthy peer over real sockets).
 
 Related: [messaging](../messaging/README.md) · [lifecycle](../lifecycle/README.md) · [protocol](../../protocol/README.md)

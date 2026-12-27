@@ -17,7 +17,7 @@ in that feature. No global event bus — consumers observe the values they need.
 |---|---|
 | Battery-optimisation exemption (Android) | [`android/BackgroundRunning.kt`](android/BackgroundRunning.md) (fact + the one-time system dialog) |
 | Notification permission (macOS) | `refreshNotificationAuthorization` in `Pairing.swift` |
-| Local Network denied (macOS) | `localNetworkPermissionDenied` in `Reliability.swift` |
+| Local Network denied (macOS) | `localNetworkPermissionDenied` in `core/connection/macos/TransportDiagnostics.swift` |
 | Network lost / Wi-Fi available (Android) | `NetworkCallback` in `PairingCoordinator.kt`, Wi-Fi watch in `TelunConnectionService.kt` |
 | Panel open (telemetry on demand) | `request/stopRequestingRemoteTelemetryUpdates` in the coordinators |
 

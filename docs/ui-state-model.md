@@ -115,7 +115,7 @@ actions) are handed to their views directly as their own objects, not through `p
 ## Not in the model
 
 - **Keys and identity:** keys, fingerprints, pins, identity objects, trust registry records.
-- **Session and transport:** session objects, `ChannelSecurity`, handshake, `HandshakeGate`, nonces,
+- **Session and transport:** session objects, `ChannelSecurity`, handshake, nonces,
   message ids, replay caches.
 - **QR:** secrets and payloads. Only the phase and the code shown to the user are in the model.
 - **BLE internals:** raw `PeerReachability`, `LinkCapabilities` maps, GATT state, admission,

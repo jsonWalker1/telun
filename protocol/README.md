@@ -7,7 +7,7 @@ in [core/connection](../core/connection/README.md), payload semantics in each fe
 ## Contents today
 | | |
 |---|---|
-| Wire specification | [docs/protocol.md](../docs/protocol.md) — current authoritative spec (wire + all feature payloads); feature sections will move to `features/*/PROTOCOL.md` |
+| Wire specification | [docs/protocol.md](../docs/protocol.md) — current authoritative spec (wire + all feature payloads); feature sections may move to `features/*/PROTOCOL.md` |
 | `test-vectors/crypto-v1.properties` | cross-platform crypto vectors used by `ProtocolCryptoIntegrationTests` on both platforms |
 | `schema/envelope-v1.schema.json` | **stale**: describes an earlier WebSocket envelope that was never implemented; to be archived |
 

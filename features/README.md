@@ -6,14 +6,14 @@ never on sockets, session keys, framing or reconnect — and on other features o
 explicit, documented API. Core never knows a feature exists. All features are compiled in and
 composed at startup (no plugin loader, no DI framework).
 
-Layout per feature: `README.md`, `PROTOCOL.md` (payloads), `android/` and `macos/` (sources),
+Layout per feature: `README.md`, `android/` and `macos/` (sources),
 `tests/android/` and `tests/macos/` (unit tests). The builds pick these folders up automatically:
 the root `Package.swift` adds every `features/*/macos` and `features/*/tests/macos`, and
 `android/app/build.gradle.kts` adds every `features/*/android` and `features/*/tests/android`.
 Kotlin files keep the package `dev.telun.android` while they move, so the move changes no visibility.
 
 ## Adding a feature
-1. Define its message kinds and payloads (`PROTOCOL.md`); register a permission key.
+1. Define its message kinds and payloads (in [docs/protocol.md](../docs/protocol.md)); register a permission key.
 2. Use Core messaging (`deviceId`-addressed), never a session object.
 3. Keep remote state keyed by `deviceId`; drop it on Lifecycle events.
 4. Put Android/macOS integrations in the feature's own folders.

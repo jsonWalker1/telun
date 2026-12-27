@@ -32,6 +32,8 @@ The analysis of the removed application-layer record layer is only in the git hi
 | [HISTORY.md](HISTORY.md) | How the design got here: timeline, decisions with reasons, wrong turns and corrections |
 | `experiments/tls-exporter-spike/` | The throwaway spikes and their `RESULTS.md` observations are no longer in the tree: see [docs/removed-material.md](../../../removed-material.md) |
 
+File names in these documents that are not in the tree (`experiments/`, `docs/qr-pairing-v2/`, `KEY_USE_LIMITATION_DESIGN.md`, the knowledge base, planning notes) belong to material that is kept in the git history only; see [docs/removed-material.md](../../../removed-material.md). The documents that record the design process are history: where one says it is superseded, believe that.
+
 ## Conventions
 
 Decision status: **APPROVED** (owner decided), **PROPOSED** (this document recommends, owner has not
@@ -59,6 +61,6 @@ project rule is that it is noted, not a blocker for implementation work.
 
 ## Out of scope
 
-Implementation and tests; the Gaming UDP proof of concept (`GamingUdpFraming.swift/.kt`; outside the
+Implementation and tests; the Gaming UDP proof of concept (not in this repository; outside the
 production scope, D31); QUIC; Rust FFI (not chosen, D08); cloud or relay transports (the project is
 local-first and has no server component).

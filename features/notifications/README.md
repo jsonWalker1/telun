@@ -22,7 +22,7 @@ Media (Android) uses this feature's listener component as its MediaSession permi
 | | |
 |---|---|
 | `android/` | `TelunNotificationListenerService` (listener, `ForwardedNotificationRegistry`, eligibility, sync parts, action tokens); `NotificationRouting` (MD-9 target Mac) |
-| `macos/` | `NotificationDomain` (the RemoteNotification domain: replicas, `DismissIntent`s, transitions; spec `plan/specs/remote-notification-model.md`, owner's notes), `DismissIntentStore` (intents across restarts), `NotificationStack` (the notch projection), [NotificationIdentity](macos/NotificationIdentity.md) (ids, sync assembly), [NotificationClearAllDetector](macos/NotificationClearAllDetector.md), [NotificationActionRouting](macos/NotificationActionRouting.md), `NotificationHistory` |
+| `macos/` | `NotificationDomain` (the RemoteNotification domain: replicas, `DismissIntent`s, transitions), `DismissIntentStore` (intents across restarts), `NotificationStack` (the notch projection), [NotificationIdentity](macos/NotificationIdentity.md) (ids, sync assembly), [NotificationClearAllDetector](macos/NotificationClearAllDetector.md), [NotificationActionRouting](macos/NotificationActionRouting.md), `NotificationHistory` |
 | still elsewhere | `NotificationPresenter` and the `notifications.*` handlers in `Pairing.swift`; `sendNotification*` in `PairingCoordinator.kt` |
 
 Payloads: `notifications.*` in [docs/protocol.md](../../docs/protocol.md).

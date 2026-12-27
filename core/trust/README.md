@@ -14,7 +14,7 @@ contacts (an application-level policy input), presence or sessions.
 | macOS | `MacTrustRegistry.swift` (Keychain `dev.telun.mac.trust` / `trusted-devices-v1`, JSON), `DeviceRegistry` in `DeviceCore.swift` |
 | Android | `AndroidTrustRegistry` and `DeviceRegistry` in `DeviceCore.kt` (SharedPreferences `telun.trust`: `peer.<id>.name`, `peer.<id>.identityKey`, optional metadata keys) |
 
-Trust is created only after both users confirmed the same SAS code during pairing; reconnects of a
+Trust is created only after both users confirmed the same 6-digit check code during pairing; reconnects of a
 trusted device are confirmed automatically by verifying the pinned key.
 
 ## Invariants

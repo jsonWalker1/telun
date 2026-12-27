@@ -14,9 +14,10 @@ The project therefore uses layered checks:
   Gradle, SwiftPM, and GitHub Actions;
 - negative tests for untrusted discovery fields, settings policy, manifest
   permissions, and protocol boundary behavior;
-- shared deterministic Android/macOS cryptographic vectors covering P-256 ECDH,
-  HKDF session keys, verification codes, confirmation proofs, and AES-GCM
-  authentication. Both native implementations must match the same fixture;
+- shared deterministic Android/macOS vectors: the Bluetooth link crypto (P-256 ECDH,
+  HKDF keys, check codes, confirmation proofs, AES-GCM), the `tls.auth` signed context
+  and `pair-v1`, with negative cases. Both native implementations must match the
+  same fixture;
 - bounded-frame and malformed-message tests, deterministic reconnect-backoff
   tests, and interrupted-transfer recovery tests on both clients;
 - diagnostics tests that ensure exported reports contain aggregate state but
@@ -43,10 +44,9 @@ The project therefore uses layered checks:
 - Dependency PRs #12, #13 and #14 were reviewed with green Build, CodeQL and
   Dependency Review checks: setup-java v6 and matching AGP 9.4.0 plugins.
 
-Green CodeQL is not a full protocol audit. In particular, application-layer
-encryption is not the proposed TLS transport, and not all legacy envelope
-headers/acknowledgements are authenticated. A transport-wide authenticated
-envelope/sequence design and independent security review remain hardening work.
+Green CodeQL is not a full protocol audit. The control connection is TLS 1.3 with
+its own authentication step; the Bluetooth link is a separate custom channel.
+Neither has had an independent cryptographic review (see SECURITY.md).
 Device/OEM acceptance is tested on real devices before each release.
 
 Future device-level dynamic coverage should extend the interoperability harness
