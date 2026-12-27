@@ -44,7 +44,7 @@ Every feature can be switched off per device. A permission is asked only when yo
 
 | Feature | What you get | Status |
 |---|---|---|
-| **Several devices** | Several Macs per phone and several phones per Mac, with independent sessions and per-device feature switches. Notifications, calls and media go to one chosen Mac | stable |
+| **Several devices at once** | Several Macs per phone and several phones per Mac, each with its own independent encrypted session, per-device feature switches and per-device connection mode. See [below](#several-macs-and-phones-at-once) | stable |
 | **Device status** | Battery, storage, memory, CPU and temperature of the other device, sampled only while you look at it | stable |
 | **Find and Ping** | Make a device ring until you stop it, or send a short ping | stable |
 | **Connection modes** | Automatic, Bluetooth only, or Disconnected, per device; quick actions as Control Center buttons on macOS 26+ | stable |
@@ -52,6 +52,26 @@ Every feature can be switched off per device. A permission is asked only when yo
 | **Bluetooth fallback** | A backup path for connectivity over Bluetooth LE: when there is no shared Wi-Fi, or it drops, paired devices stay connected on a separate, authenticated link, and the features keep working except file transfers (and photo sync, which uses them). Off until you turn it on | beta, opt-in |
 | **Honest status** | The menu-bar card shows the local network, Bluetooth and the player separately and never presents a stale state as live | stable |
 | **Setup guide** | A guided first run on both devices | stable |
+
+### Several Macs and phones at once
+
+Every installation is an equal peer. Pair as many devices as you like; none of them is the "main" one.
+
+- **One independent session per device.** Each paired device gets its own authenticated session, outbox and
+  state. A device that is slow or blocked can only block its own queue, and what one device knows about
+  another never mixes with a third.
+- **A device list, per-device cards.** The Mac panel and the phone list every paired device with its own state;
+  Ping, Find, device status and clipboard go to the device you select.
+- **Per-device switches.** Every feature can be turned on or off globally and per device, and each device has
+  its own connection mode (Automatic, Bluetooth only, Disconnected).
+- **Alerts go to one Mac, the one that matters.** With several Macs, the phone decides which one receives its
+  notifications, calls and now-playing, the *attention Mac*. Each Mac reports its own state and the phone picks
+  one automatically; the other Macs keep no copies, and only the target Mac can dismiss or act. Going the
+  other way, a Mac shows notifications from every eligible phone and answers each one to the phone it came from.
+- **You choose the destination for the rest.** Files, web links and Books handoff go to an explicit device (one
+  device: direct; several: you choose); photo sync goes to the Mac you picked and never falls back to another
+  one; Phone & Messages is allowed per Mac on the phone, and its Mac windows are bound to a phone you chose.
+  Mac-to-Mac file transfer exists and is off by default.
 
 ### On the phone
 
