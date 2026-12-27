@@ -3,7 +3,7 @@
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 
 **Telun connects your Android phone and your Mac over your own network: notifications, calls, music,
-clipboard, files, photos and more, with no account, no cloud service and no analytics SDK.**
+clipboard, files, photos (even straight into your iCloud Photos) and more, with no account, no cloud service and no analytics SDK.**
 
 - **Your phone, on your Mac.** Notifications, calls, what is playing, even your texts and contacts show up
   on the Mac, and you can act on them there.
@@ -37,7 +37,7 @@ Every feature can be switched off per device. A permission is asked only when yo
 | **Media on the Mac** | Control Music or Spotify on the Mac from the phone; optionally pause it during calls | stable |
 | **Clipboard** | Text and rich text, sent to the device you choose; an Android Quick Settings tile | stable |
 | **Files** | Streaming transfers with progress, cancel, retry and SHA-256 verification; received files go to `Downloads/Telun`. On the Mac: Services ▸ Send to Telun…, Send Files… and a Share extension. On Android: each paired Mac in the Share sheet and a Send to Mac action. Mac-to-Mac transfer is off by default | stable |
-| **Photo sync** | New photos and videos you take on the phone are sent to the Mac automatically. You choose where they go: a folder you pick, the Photos library, or both. With iCloud Photos on, the Photos library carries them to your other devices. Only new photos by default; you can also send your existing library. Opt-in | stable |
+| **Photos to iCloud** | New photos and videos you take on the phone go straight into Photos on your Mac, and with iCloud Photos on they land in your iCloud library and on your other devices. Or send them to a folder you pick, or both: it is your choice. Only new photos by default; you can also send your existing library. Opt-in | stable |
 | **Web links** | Send copied links, or a page from the Share sheet, to the other device | alpha |
 
 ### Devices and connection
