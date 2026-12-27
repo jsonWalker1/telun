@@ -5,10 +5,10 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
-/** The shared vectors (docs/architecture/security/tls13/vectors/tls-auth-v3.json) are read from the repository, never copied. */
+/** The shared vectors (protocol/test-vectors/tls13/tls-auth-v3.json) are read from the repository, never copied. */
 class ContextVectorTest {
     @Suppress("UNCHECKED_CAST")
-    private fun document() = Json.parse(repositoryFile("docs/architecture/security/tls13/vectors/tls-auth-v3.json").readText()) as Map<String, Any?>
+    private fun document() = Json.parse(repositoryFile("protocol/test-vectors/tls13/tls-auth-v3.json").readText()) as Map<String, Any?>
 
     @Suppress("UNCHECKED_CAST")
     @Test fun everyVectorRebuildsTheExactContextAndVerifiesAsExpected() {

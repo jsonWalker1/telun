@@ -81,7 +81,7 @@ internal object TlsAuthCodec {
     }
 }
 
-/** wire.md section 5. The bytes are identical to docs/architecture/security/tls13/vectors/tls-auth-v3.json. */
+/** wire.md section 5. The bytes are identical to protocol/test-vectors/tls13/tls-auth-v3.json. */
 internal object TlsAuthContext {
     private fun l(d: ByteArray) = byteArrayOf((d.size shr 24).toByte(), (d.size shr 16).toByte(), (d.size shr 8).toByte(), d.size.toByte()) + d
     private fun h(d: ByteArray) = MessageDigest.getInstance("SHA-256").digest(d)

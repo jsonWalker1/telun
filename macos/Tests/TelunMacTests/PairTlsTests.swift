@@ -2,7 +2,7 @@ import CryptoKit
 import XCTest
 @testable import TelunMac
 
-/// TLS step 4: the pure part of QR pairing over TLS against the shared vectors (docs/architecture/security/tls13/vectors/pair-v1.json,
+/// TLS step 4: the pure part of QR pairing over TLS against the shared vectors (protocol/test-vectors/tls13/pair-v1.json,
 /// generated with Python and verified with OpenSSL). The file is read from the repository, never copied.
 final class PairTlsTests: XCTestCase {
     private func hex(_ s: String) -> Data {
@@ -13,7 +13,7 @@ final class PairTlsTests: XCTestCase {
 
     private func document() throws -> [String: Any] {
         let url = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
-            .deletingLastPathComponent().appendingPathComponent("docs/architecture/security/tls13/vectors/pair-v1.json")
+            .deletingLastPathComponent().appendingPathComponent("protocol/test-vectors/tls13/pair-v1.json")
         return try JSONSerialization.jsonObject(with: Data(contentsOf: url)) as! [String: Any]
     }
 

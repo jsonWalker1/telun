@@ -4,7 +4,7 @@ import XCTest
 /// The offer the real responder makes from the fixed randomness of protocol/test-vectors/qr-pairing-v1.json (an independent Python
 /// reference) is the reference's URI, and production builds the responder with its secure defaults (AGENTS.md, "Standing review
 /// requirement: QR pairing call sites"). The QR v1 handshake replay went with that handshake (TLS step 5); pair-v1 bytes are pinned
-/// by PairTlsTests against vectors/pair-v1.json.
+/// by PairTlsTests against protocol/test-vectors/tls13/pair-v1.json.
 final class QrPairingVectorReplayTests: XCTestCase {
     private lazy var vector: (inputs: [String: String], expected: [String: Any]) = {
         let url = URL(fileURLWithPath: #filePath).deletingLastPathComponent()

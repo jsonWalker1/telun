@@ -3,7 +3,7 @@ import Foundation
 
 /// TLS STEP 4: QR pairing over TLS 1.3 (`pair-v1`, docs/architecture/security/tls13/pairing-tls.md). The pure part: keys, binder,
 /// transcript, signed contexts, check code and the accept/done MACs, plus the message codec. No network, no trust store: the
-/// offerer (PairTlsOfferer) and the coordinator use these. The vectors in docs/.../vectors/pair-v1.json pin every byte.
+/// offerer (PairTlsOfferer) and the coordinator use these. The vectors in protocol/test-vectors/tls13/pair-v1.json pin every byte.
 enum PairTls {
     static let alpn = "telun-pair/1"
     static let exporterLabel = "EXPORTER-telun-pair-v1"

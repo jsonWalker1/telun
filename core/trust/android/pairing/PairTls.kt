@@ -9,7 +9,7 @@ import org.json.JSONObject
 /**
  * TLS STEP 4: QR pairing over TLS 1.3 (`pair-v1`, docs/architecture/security/tls13/pairing-tls.md), the same pure part as the Mac's
  * PairTls.swift: keys, binder, transcript, signed contexts, check code, the accept/done MACs and the message codec. No network, no trust
- * store. docs/.../vectors/pair-v1.json pins every byte.
+ * store. protocol/test-vectors/tls13/pair-v1.json pins every byte.
  */
 internal object PairTls {
     const val ALPN = "telun-pair/1"

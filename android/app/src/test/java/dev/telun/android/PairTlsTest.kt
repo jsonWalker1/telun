@@ -10,11 +10,11 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /**
- * TLS step 4: the pure part of QR pairing over TLS against the shared vectors (docs/architecture/security/tls13/vectors/pair-v1.json,
+ * TLS step 4: the pure part of QR pairing over TLS against the shared vectors (protocol/test-vectors/tls13/pair-v1.json,
  * generated with Python and verified with OpenSSL), the same file the Mac's PairTlsTests reads.
  */
 class PairTlsTest {
-    private val doc = JSONObject(File(System.getProperty("telun.repoRoot"), "docs/architecture/security/tls13/vectors/pair-v1.json").readText())
+    private val doc = JSONObject(File(System.getProperty("telun.repoRoot"), "protocol/test-vectors/tls13/pair-v1.json").readText())
     private val i = doc.getJSONObject("inputs")
     private val e = doc.getJSONObject("expected")
 

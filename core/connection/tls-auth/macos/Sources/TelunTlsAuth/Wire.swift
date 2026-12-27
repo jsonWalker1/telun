@@ -90,7 +90,7 @@ enum TlsAuthCodec {
     }
 }
 
-/// wire.md section 5. The bytes are identical to docs/architecture/security/tls13/vectors/tls-auth-v3.json.
+/// wire.md section 5. The bytes are identical to protocol/test-vectors/tls13/tls-auth-v3.json.
 enum TlsAuthContext {
     private static func L(_ d: Data) -> Data {
         let n = UInt32(d.count)

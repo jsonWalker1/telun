@@ -2,7 +2,7 @@ import CryptoKit
 import XCTest
 @testable import TelunTlsAuth
 
-/// The shared vectors (docs/architecture/security/tls13/vectors/tls-auth-v3.json) are read from the repository, never copied.
+/// The shared vectors (protocol/test-vectors/tls13/tls-auth-v3.json) are read from the repository, never copied.
 final class ContextVectorTests: XCTestCase {
     private func hex(_ s: String) -> Data {
         var d = Data(); var i = s.startIndex
@@ -11,7 +11,7 @@ final class ContextVectorTests: XCTestCase {
     }
 
     private func document() throws -> [String: Any] {
-        let url = repositoryFile("docs/architecture/security/tls13/vectors/tls-auth-v3.json")
+        let url = repositoryFile("protocol/test-vectors/tls13/tls-auth-v3.json")
         return try JSONSerialization.jsonObject(with: Data(contentsOf: url)) as! [String: Any]
     }
 

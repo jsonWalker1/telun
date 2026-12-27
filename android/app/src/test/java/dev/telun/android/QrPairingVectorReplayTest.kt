@@ -9,7 +9,7 @@ import org.junit.Test
 /**
  * Production builds the initiator with its secure defaults (AGENTS.md, "Standing review requirement: QR pairing call sites"):
  * a fresh pair.bind nonce per scan and no injected randomness. The QR v1 handshake replay went with that handshake
- * (TLS step 5); pair-v1 bytes are pinned by PairTlsTest against vectors/pair-v1.json.
+ * (TLS step 5); pair-v1 bytes are pinned by PairTlsTest against protocol/test-vectors/tls13/pair-v1.json.
  */
 class QrPairingVectorReplayTest {
     private val payload = QrPairingV1.Payload(ByteArray(16) { 1 }, ByteArray(32) { 2 }, QrPairingV1.uuidBytes("ff185f1a-3937-46c7-af02-a48265daecbf")!!,
