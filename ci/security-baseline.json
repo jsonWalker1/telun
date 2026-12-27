@@ -29,6 +29,7 @@
     "activity:.MainActivity",
     "activity:.SendTextToMacActivity",
     "activity:.WebHandoffShareActivity",
-    "service:.ClipboardTileService"
+    "service:.ClipboardTileService",
+    "service:.TelunPowerTileService"
   ]
 }
