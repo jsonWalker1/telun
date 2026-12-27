@@ -70,17 +70,76 @@ Every feature can be switched off per device. A permission is asked only when yo
 
 - **Local first.** Devices find each other with Bonjour/mDNS and talk directly over TCP. In the code there
   is no account, no cloud service and no analytics or crash-reporting SDK.
-- **Explicit trust.** Pairing is done by scanning a QR code and pins each device's signing identity. The
-  connection is TLS 1.3 only, with both sides authenticated by those pinned identities. Data learned from
-  discovery is never trusted before authentication.
 - **Diagnostics without content.** An exportable, bounded event log helps explain connection problems;
   it never contains clipboard text, notification content, file names or network addresses.
-- **Not independently audited.** The custom protocol and its use of cryptography have not had an
-  independent human cryptographic review yet; see [SECURITY.md](SECURITY.md).
+- **Security** is its own section below.
 
 More: [ARCHITECTURE.md](ARCHITECTURE.md) · [wire protocol](docs/protocol.md) ·
-[TLS design and threat model](docs/architecture/security/tls13/README.md) ·
 [security testing](docs/security-testing.md).
+
+## Security
+
+Telun does not just "use TLS". TLS protects the pipe; it does not tell you who is on the other end. Telun adds
+its own step on top: every connection must prove, with a long-term key created at pairing, that the other side
+is the exact device you paired, and that proof is tied to that very TLS session. We designed this protocol
+ourselves and it took a lot of work, and we say plainly below what has not been reviewed yet.
+
+### How the connection is secured (TLS 1.3)
+
+- **TLS 1.3 only.** The control connection runs on TLS 1.3 and nothing else; a connection that is not TLS 1.3
+  is refused. Resumption and early data are switched off (on Android as far as the platform allows). The old
+  application-level encryption layer and its handshake are removed, so there is no fallback to a weaker mode.
+- **Certificates carry no authority.** On each connection both sides present a throw-away self-signed
+  certificate, created when the app starts and kept only in memory. The platform accepts any certificate;
+  trust is decided by a separate step.
+- **Identity is checked separately (`tls.auth`).** Both sides sign a value bound to the TLS session (its
+  exporter and the certificates of that connection) with their long-term P-256 identity key (ECDSA/SHA-256),
+  including their role. Both signatures must be valid, and the peer's public key must match the key pinned when
+  you paired. The key itself is never sent in the frames, only the signature.
+- **Unknown devices get silence.** An unpaired or invalid device is disconnected without a reply. A malformed,
+  oversized or out-of-order frame closes the connection without an error message, and before authentication
+  only small frames are accepted.
+- **Hardened listener.** Incoming connections are limited before TLS starts, must finish within 15 seconds,
+  and signing work has a budget.
+- **Where the key lives.** On a Mac with a Secure Enclave the identity key is created there and cannot be
+  exported; otherwise it is in the Keychain. On Android it is in the Android Keystore, in secure hardware
+  where the phone has it.
+- **Tested on both platforms.** The Swift and Kotlin implementations check the same shared test vectors,
+  including negative cases ([vectors](protocol/test-vectors/tls13/README.md)).
+
+### Pairing
+
+1. The Mac shows a QR code with a one-time secret. The secret exists only in memory, is valid for 120 seconds,
+   and sleep or a locked screen cancels it.
+2. The phone scans it. Both devices show a 6-digit check code.
+3. If the codes match, you press Accept on the Mac. Only then are keys stored.
+
+Pairing itself runs over TLS 1.3 (ALPN `telun-pair/1`); the certificate proves nothing there either, the
+protocol on top does the authentication. Forgetting a device is permanent.
+
+### Bluetooth fallback
+
+Bluetooth is a fallback path. It is off until you turn it on, and only a device you already paired can
+connect; the phone rejects an unknown device ID before it does any key work. It has its own encrypted channel
+(not TLS): an ephemeral P-256 key exchange, a confirmation proof, and identity-key signatures over the
+handshake transcript. The presented identity key must equal the pinned one, and trust is checked again at
+confirmation. Each direction has its own keys and every message is AES-GCM encrypted with a sequence number: a
+replayed, reordered, missing or modified message closes the connection. The phone accepts at most 4 Bluetooth
+connections, closes unauthenticated ones within 10 seconds, keeps one authenticated connection per device,
+bounds its queues, and closes a link that is silent for 15 seconds. Protection against rotating-address slot
+exhaustion is partly mitigated, not solved.
+
+### What we do not claim
+
+- **No independent human cryptographic review yet.** The protocol and our use of cryptography have not been
+  reviewed by an outside cryptographer. We have done internal audits; they are in
+  [docs/architecture/security/tls13/](docs/architecture/security/tls13/README.md).
+- Encryption does not hide that Telun traffic exists, which devices talk to each other, or roughly how much
+  data moves. It does not protect a device that is already compromised.
+- Bluetooth is one more way for a device within radio range to try to reach Telun.
+
+Details for experts: [docs/protocol.md](docs/protocol.md) ·
+[docs/architecture/security/tls13/](docs/architecture/security/tls13/README.md) · [SECURITY.md](SECURITY.md).
 
 ## Permissions
 
