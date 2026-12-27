@@ -27,3 +27,6 @@ core/**/build/
 
 # Security knowledge base: downloaded documents stay local (see security-knowledge/index.md)
 security-knowledge/_cache/
+
+# Local tooling
+.serena/

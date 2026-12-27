@@ -33,10 +33,14 @@ Available specialist agents (project-local, `.claude/agents/`):
   under `website/docs/` and `docs/user/`
 - **perf-battery-analyst** — energy and performance (wakelocks, BLE scans,
   timers, reconnect loops, Samsung background limits, macOS wakeups)
+- **audit-engineer** — complete audit of one area of existing code on both
+  platforms (lifecycle, concurrency, timeouts, data model, mock/debug
+  leftovers, responsibility and placement, Swift/Kotlin parity, tests);
+  separates confirmed defects from risks and unverified claims
 
 All others are read-only: they analyze and advise, they do not implement or
 modify files. code-reviewer, qa-engineer, security-reviewer,
-release-engineer, support-triage and perf-battery-analyst also have a
+release-engineer, support-triage, perf-battery-analyst and audit-engineer also have a
 read-only Bash (git log/show/diff/blame/grep, rg, find, sed -n …), enforced by
 `.claude/hooks/readonly-bash.py`; marketing-specialist and store-compliance
 also have WebSearch/WebFetch. Shared rules: `agent-knowledge/shared/AGENT_NETWORK.md`.
@@ -111,7 +115,8 @@ and input-capture surface; marketing-specialist on 2026-11-22, at the
 user's request, for Telun's launch and promotion; brand-designer on
 2026-12-13, at the user's request, for brand and landing pages;
 release-engineer, store-compliance, support-triage, tech-writer and
-perf-battery-analyst on 2026-12-13, at the user's request, ahead of the beta.)
+perf-battery-analyst on 2026-12-13, at the user's request, ahead of the beta; audit-engineer on 2026-12-27, at the user's request, for
+complete audits of one area, e.g. the network connectivity lifecycle.)
 
 ## Engineering procedure (every task)
 

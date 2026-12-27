@@ -38,6 +38,7 @@ one line and waits. A DELEGATE line is a recommendation, never an action.
 | qa → security | auth bypass, data leak, privilege escalation, unsafe IPC/network behaviour, crypto |
 | qa → code | suspicious implementation, likely architecture change |
 | qa → ux / product | unclear acceptance criteria, user-interaction problem |
+| audit → security / qa / code | a cryptographic or trust-boundary question → security; a hardware reproduction or regression matrix → qa; a deep review of a specific fix → code |
 | security → qa | needs a repro, a device matrix or a regression test |
 | security → code | needs deeper code-level review |
 | ux → product | missing product decision |
