@@ -461,6 +461,9 @@ final class PairingCoordinator: ObservableObject {
     private weak var discovery: BonjourDiscovery?
     private var settingsCancellable: AnyCancellable?
     private var routingCancellable: AnyCancellable?
+    /// PROD-57: state and requests of the Control Center toggles; nil without an app group (tests, ad-hoc builds).
+    private var controlCenter: ControlCenterBridge?
+    private var controlCenterCancellable: AnyCancellable?
     private var notificationIntentTimer: Timer?
     private var reconnectWork: [String: DispatchWorkItem] = [:]
     /// The TLS control connection: the only transport to a phone (TLS step 5).
@@ -834,6 +837,12 @@ final class PairingCoordinator: ObservableObject {
             .sink { [weak self] _ in
                 DispatchQueue.main.async { self?.recomputeActivePeer() }
             }
+        controlCenter = ControlCenterBridge { [weak self] in self?.applyControlRequest($0) }
+        if controlCenter != nil {
+            controlCenterCancellable = $connectionModesRevision.combineLatest($deviceDirectoryRevision)
+                .debounce(for: .milliseconds(300), scheduler: RunLoop.main)
+                .sink { [weak self] _ in self?.publishControlCenterState() }
+        }
         adoptDeliveredNotifications()
         // Transition 16: an intent past its TTL ends even while nothing else happens.
         notificationIntentTimer = Timer.scheduledTimer(withTimeInterval: 60 * 60, repeats: true) { [weak self] _ in
@@ -2585,18 +2594,56 @@ final class PairingCoordinator: ObservableObject {
         }
     }
 
-    /// PROD-57: a Control Center control. It acts on the routed phone, else on the one that is not Automatic, else on
-    /// the only paired phone; with several and none of those it does nothing (it never guesses among phones).
-    private func toggleFromControlCenter(_ link: TelunAppLink) {
+    /// PROD-57: the phone a Control Center toggle acts on: the routed phone, else the one that is not Automatic, else the
+    /// only paired phone; with several and none of those there is none (it never guesses among phones).
+    private var controlCenterTarget: String? {
         let paired = trustedDevices.map(\.id)
-        let target = deviceDirectory.first(where: \.isRouted)?.deviceID
+        return deviceDirectory.first(where: \.isRouted)?.deviceID
             ?? paired.first { connectionModes.mode(of: $0) != .automatic }
             ?? (paired.count == 1 ? paired.first : nil)
-        guard let target else { return }
+    }
+
+    /// A telun://mode link: flips the mode the way the toggle would.
+    private func toggleFromControlCenter(_ link: TelunAppLink) {
+        guard let target = controlCenterTarget else { return }
         let current = connectionModes.mode(of: target)
-        diagnostics.record(category: "reconnect", event: "control_center", outcome: link == .toggleConnection ? "connection" : "bluetooth_only", peer: target)
-        // Security review M-1: any app can open this link. Leaving Disconnected shares again, so the user confirms it here;
-        // the other way (less sharing) needs no confirmation.
+        switch link {
+        case .toggleConnection: applyControlCenterMode(current == .disconnected ? .automatic : .disconnected, for: target, control: "connection")
+        case .toggleBluetoothOnly: applyControlCenterMode(current == .bluetoothOnly ? .automatic : .bluetoothOnly, for: target, control: "bluetooth_only")
+        case .phone, .messages: break
+        }
+    }
+
+    /// A toggle in Control Center was switched. The controls are reloaded afterwards in any case, so a refused or
+    /// cancelled request shows the real state again.
+    private func applyControlRequest(_ request: ControlCenterBridge.Request) {
+        defer { publishControlCenterState(force: true) }
+        guard let target = controlCenterTarget else { return }
+        let current = connectionModes.mode(of: target)
+        if request.control == "connection" {
+            applyControlCenterMode(request.value ? (current == .disconnected ? .automatic : current) : .disconnected, for: target, control: "connection")
+        } else {
+            applyControlCenterMode(request.value ? .bluetoothOnly : (current == .bluetoothOnly ? .automatic : current), for: target, control: "bluetooth_only")
+        }
+    }
+
+    private func publishControlCenterState(force: Bool = false) {
+        guard let controlCenter else { return }
+        guard let target = controlCenterTarget else {
+            controlCenter.publish(.init(available: false, connected: false, bluetoothOnly: false, phoneName: nil), force: force)
+            return
+        }
+        let mode = connectionModes.mode(of: target)
+        controlCenter.publish(.init(available: true, connected: mode != .disconnected, bluetoothOnly: mode == .bluetoothOnly,
+                                    phoneName: trustedDevices.first { $0.id == target }?.name), force: force)
+    }
+
+    private func applyControlCenterMode(_ mode: ConnectionMode, for target: String, control: String) {
+        let current = connectionModes.mode(of: target)
+        guard mode != current else { return }
+        diagnostics.record(category: "reconnect", event: "control_center", outcome: control, peer: target)
+        // Security review M-1: any app can open the link or write a request. Leaving Disconnected shares again, so the
+        // user confirms it here; the other way (less sharing) needs no confirmation.
         if current == .disconnected {
             let name = trustedDevices.first { $0.id == target }?.name ?? "your phone"
             NSApp.activate(ignoringOtherApps: true)
@@ -2607,11 +2654,7 @@ final class PairingCoordinator: ObservableObject {
             alert.addButton(withTitle: "Cancel")
             guard NotchModal.runAlert(alert) == .alertFirstButtonReturn else { return }
         }
-        switch link {
-        case .toggleConnection: current == .disconnected ? connect(deviceID: target) : setConnectionMode(.disconnected, for: target)
-        case .toggleBluetoothOnly: setConnectionMode(current == .bluetoothOnly ? .automatic : .bluetoothOnly, for: target)
-        case .phone, .messages: break
-        }
+        setConnectionMode(mode, for: target)
     }
 
     /// Turned off here: the windows close and nothing of the phone's stays in memory.

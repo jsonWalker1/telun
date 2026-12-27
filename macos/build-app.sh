@@ -152,6 +152,34 @@ if [ -z "${MACOS_SIGNING_IDENTITY:-}" ] && [ -z "${TELUN_ADHOC_SIGNING:-}" ]; th
   DEVELOPMENT_IDENTITY="$(security find-identity -v -p codesigning 2>/dev/null \
     | sed -n 's/.*"\(Apple Development: [^"]*\)".*/\1/p' | head -n 1)"
 fi
+# PROD-57: Telun.app and the Control Center toggles share two files in the app group "<team>.dev.telun"; a
+# team-prefixed group needs no provisioning profile on macOS. Without a signing team (ad-hoc) there is no group
+# and the toggles show Telun as unavailable.
+APP_ENTITLEMENTS=Resources/Telun.entitlements
+CONTROLS_ENTITLEMENTS=ControlsExtension/ControlsExtension.entitlements
+SIGNING_NAME="${MACOS_SIGNING_IDENTITY:-$DEVELOPMENT_IDENTITY}"
+TEAM_ID=""
+if [ -n "$SIGNING_NAME" ]; then
+  TEAM_ID="$(security find-certificate -c "$SIGNING_NAME" -p 2>/dev/null \
+    | openssl x509 -noout -subject -nameopt multiline 2>/dev/null \
+    | sed -n 's/^ *organizationalUnitName *= *//p' | head -n 1)"
+fi
+if [ -n "$TEAM_ID" ] && [ -d "$CONTROLS_PATH" ]; then
+  APP_GROUP="$TEAM_ID.dev.telun"
+  mkdir -p "$CACHE_ROOT/entitlements"
+  APP_ENTITLEMENTS="$CACHE_ROOT/entitlements/app.plist"
+  CONTROLS_ENTITLEMENTS="$CACHE_ROOT/entitlements/controls.plist"
+  cp Resources/Telun.entitlements "$APP_ENTITLEMENTS"
+  cp ControlsExtension/ControlsExtension.entitlements "$CONTROLS_ENTITLEMENTS"
+  for plist in "$APP_ENTITLEMENTS" "$CONTROLS_ENTITLEMENTS"; do
+    /usr/libexec/PlistBuddy -c "Add :com.apple.security.application-groups array" \
+      -c "Add :com.apple.security.application-groups:0 string $APP_GROUP" "$plist"
+  done
+  for plist in "$APP_PATH/Contents/Info.plist" "$CONTROLS_PATH/Contents/Info.plist"; do
+    /usr/libexec/PlistBuddy -c "Delete :TelunAppGroup" "$plist" 2>/dev/null || true
+    /usr/libexec/PlistBuddy -c "Add :TelunAppGroup string $APP_GROUP" "$plist"
+  done
+fi
 # The extension is signed first with its own (sandbox) entitlements; the app is then signed without
 # --deep, which would give the extension the app's entitlements instead.
 # The launchers are signed first too (no entitlements: they only open a URL).
@@ -159,18 +187,18 @@ for bundle in "$LAUNCHERS_PATH"/*.app; do
   codesign --force --options runtime --timestamp=none --sign "${MACOS_SIGNING_IDENTITY:-${DEVELOPMENT_IDENTITY:--}}" "$bundle"
 done
 if [ -d "$CONTROLS_PATH" ]; then
-  codesign --force --options runtime --timestamp=none --entitlements ControlsExtension/ControlsExtension.entitlements \
+  codesign --force --options runtime --timestamp=none --entitlements "$CONTROLS_ENTITLEMENTS" \
     --sign "${MACOS_SIGNING_IDENTITY:-${DEVELOPMENT_IDENTITY:--}}" "$CONTROLS_PATH"
 fi
 if [ -n "${MACOS_SIGNING_IDENTITY:-}" ]; then
   codesign --force --options runtime --timestamp --entitlements ShareExtension/ShareExtension.entitlements --sign "$MACOS_SIGNING_IDENTITY" "$APPEX_PATH"
-  codesign --force --options runtime --timestamp --entitlements Resources/Telun.entitlements --sign "$MACOS_SIGNING_IDENTITY" "$APP_PATH"
+  codesign --force --options runtime --timestamp --entitlements "$APP_ENTITLEMENTS" --sign "$MACOS_SIGNING_IDENTITY" "$APP_PATH"
 elif [ -n "$DEVELOPMENT_IDENTITY" ]; then
   echo "Signing with $DEVELOPMENT_IDENTITY" >&2
   codesign --force --options runtime --timestamp=none \
     --entitlements ShareExtension/ShareExtension.entitlements --sign "$DEVELOPMENT_IDENTITY" "$APPEX_PATH"
   codesign --force --options runtime --timestamp=none \
-    --entitlements Resources/Telun.entitlements --sign "$DEVELOPMENT_IDENTITY" "$APP_PATH"
+    --entitlements "$APP_ENTITLEMENTS" --sign "$DEVELOPMENT_IDENTITY" "$APP_PATH"
 else
   codesign --force --sign - --entitlements ShareExtension/ShareExtension.entitlements \
     --requirements '=designated => identifier "dev.telun.mac.share"' "$APPEX_PATH"
@@ -178,7 +206,7 @@ else
   # services such as Notification Center and Local Network privacy otherwise
   # see only a changing code hash after each update and can lose bundle metadata.
   codesign --force --sign - \
-    --entitlements Resources/Telun.entitlements \
+    --entitlements "$APP_ENTITLEMENTS" \
     --requirements '=designated => identifier "dev.telun.mac"' \
     "$APP_PATH"
 fi
