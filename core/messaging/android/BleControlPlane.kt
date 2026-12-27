@@ -97,7 +97,7 @@ internal val LINK_FEATURES = mapOf(
  */
 internal fun bluetoothOnlyNote(peerName: String, capabilitiesKnown: Boolean): String =
     if (capabilitiesKnown) {
-        "Connected over Bluetooth. Notifications, calls, clipboard, battery and Ring work; connect this phone to the same Wi-Fi network as $peerName for everything else."
+        "Connected over Bluetooth. Notifications, calls, clipboard, battery and Ring work; files and media need Wi‑Fi."
     } else {
         "Connected over Bluetooth. Connect this phone to the same Wi-Fi network as $peerName once to turn on notifications, calls, clipboard, battery and Ring over Bluetooth."
     }

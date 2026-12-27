@@ -39,5 +39,6 @@ internal object DeviceBand {
         DeviceCommand.RING -> "Ring" to "Ring $deviceName"
         DeviceCommand.STOP_RING -> "Stop" to "Stop ringing $deviceName"
         DeviceCommand.PING -> "Ping" to "Play a short alert on $deviceName"
+        DeviceCommand.BLUETOOTH_ONLY -> "Bluetooth only" to "Use only Bluetooth with $deviceName" // PROD-57: a toggle tile
     }
 }

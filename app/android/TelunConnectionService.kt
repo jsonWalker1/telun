@@ -78,6 +78,12 @@ class TelunConnectionService : Service() {
             }
         }
         serviceScope.launch {
+            telun.pairing.connectionModesRevision.collect { // PROD-57: "Disconnected from <Mac>" and its Connect action
+                lastStatus = currentStatus()
+                notificationManager.notify(NOTIFICATION_ID, buildNotification(lastStatus))
+            }
+        }
+        serviceScope.launch {
             telun.pairing.bluetoothLinkedDeviceIds.collect {
                 lastStatus = currentStatus()
                 notificationManager.notify(NOTIFICATION_ID, buildNotification(lastStatus))
@@ -323,8 +329,16 @@ class TelunConnectionService : Service() {
         PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
     )
 
+    /** PROD-57: the Mac the user (or the Mac) disconnected, when nothing is connected: the notification names it and offers Connect. */
+    private fun disconnectedMac(): Pair<String, String>? {
+        val pairing = (application as TelunApplication).pairing
+        if (pairing.state.value is PairingState.Connected) return null
+        return pairing.trustedDevices.value.firstOrNull { pairing.connectionModes.mode(it.id) == ConnectionMode.DISCONNECTED }?.let { it.id to it.name }
+    }
+
     private fun currentStatus(): String {
         val pairing = (application as TelunApplication).pairing
+        disconnectedMac()?.let { (_, name) -> return "Disconnected from $name" }
         val bluetoothMac = pairing.bluetoothLinkedDeviceIds.value.firstNotNullOfOrNull { id ->
             pairing.deviceDirectory().firstOrNull { it.deviceId == id && it.connection != PeerConnectionState.CONNECTED }?.name
         }
@@ -428,6 +442,13 @@ class TelunConnectionService : Service() {
                 PendingIntent.getActivity(this, 5, wifiSettings, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE),
             )
         }
+        disconnectedMac()?.let { (id, _) ->
+            notification.addAction(android.R.drawable.ic_menu_rotate, "Connect", PendingIntent.getService(
+                this, 6,
+                Intent().setComponent(ComponentName(this, TelunConnectionService::class.java)).setAction(ACTION_CONNECT).putExtra(EXTRA_DEVICE_ID, id),
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+            ))
+        }
         // TLN-0037: Turn off is always there, also while a Mac is connected (it used to vanish exactly then).
         notification.addAction(android.R.drawable.ic_menu_close_clear_cancel, "Turn off", turnOff)
         return notification.build()
@@ -464,6 +485,10 @@ class TelunConnectionService : Service() {
                 android.os.Process.killProcess(android.os.Process.myPid())
             }, 250)
             return START_NOT_STICKY
+        }
+        if (intent?.action == ACTION_CONNECT) {
+            intent.getStringExtra(EXTRA_DEVICE_ID)?.let((application as TelunApplication).pairing::connect) // PROD-57
+            return START_STICKY
         }
         if (intent?.action == ACTION_CLEAR_QUEUED) {
             intent.getStringExtra(EXTRA_DEVICE_ID)?.let((application as TelunApplication).pairing::clearQueuedFiles)
@@ -516,6 +541,7 @@ class TelunConnectionService : Service() {
         private const val ACTION_STOP_FINDING = "dev.telun.android.STOP_FINDING"
         private const val ACTION_RETRY_TRANSFER = "dev.telun.android.RETRY_TRANSFER"
         private const val ACTION_CLEAR_QUEUED = "dev.telun.android.CLEAR_QUEUED"
+        private const val ACTION_CONNECT = "dev.telun.android.CONNECT"
         private const val EXTRA_DEVICE_ID = "dev.telun.android.extra.DEVICE_ID"
         private const val EXTRA_TRANSFER_IDS = "dev.telun.android.extra.TRANSFER_IDS"
     }

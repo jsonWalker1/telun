@@ -1641,12 +1641,18 @@ class PairingCoordinator(
     internal val connectionModes = ConnectionModeStore(appContext.getSharedPreferences("telun_connection_modes", Context.MODE_PRIVATE))
     private val mutableConnectionModesRevision = MutableStateFlow(0)
     val connectionModesRevision: StateFlow<Int> = mutableConnectionModesRevision
+    /** The Macs whose current mode the Mac chose ("Disconnected on <Mac>"); in memory, the UI only. */
+    private val modesSetByPeer = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
+    internal fun modesByPeer(): Set<String> = HashSet(modesSetByPeer)
+    internal fun settingsState(): TelunSettingsState = settings.state.value
+    internal fun settingsSetQuickActionShown(name: String, shown: Boolean) = settings.setQuickActionShown(name, shown)
 
     /** The user chose [mode] for [deviceId] (detail, settings, card, a tile): kept, told to the Mac, applied. */
     internal fun setConnectionMode(deviceId: String, mode: ConnectionMode) {
         if (deviceId !in registry.trustedDeviceIds()) return
         val state = ConnectionModeState(mode, System.currentTimeMillis())
         connectionModes.set(deviceId, state)
+        modesSetByPeer.remove(deviceId)
         diagnostics.record("reconnect", "mode_set", mode.wire, peer = deviceId)
         // Off the main thread (a session write there is NetworkOnMainThreadException), in order: sent, then applied.
         scope.launch(Dispatchers.IO) {
@@ -1672,6 +1678,7 @@ class PairingCoordinator(
         when (ConnectionModeSync.resolve(local, remote)) {
             ConnectionModeSync.Outcome.ADOPT -> {
                 connectionModes.set(deviceId, remote)
+                modesSetByPeer.add(deviceId)
                 diagnostics.record("reconnect", "mode_adopted", remote.mode.wire, peer = deviceId)
                 scope.launch(Dispatchers.IO) { applyConnectionMode(deviceId) }
             }

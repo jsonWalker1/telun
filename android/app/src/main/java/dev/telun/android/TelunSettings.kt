@@ -62,6 +62,8 @@ data class TelunSettingsState(
     val filesApp: String = FilesApp.AUTO,
     /** Labs: the camera ring + island (reskin §5.4); needs the accessibility service. Off by default. */
     val cameraRingEnabled: Boolean = false,
+    /** PROD-57: the quick-action tiles the user hid from the Mac cards (DeviceCommand names); Bluetooth only is hidden until added. */
+    val hiddenQuickActions: Set<String> = TelunSettings.DEFAULT_HIDDEN_QUICK_ACTIONS,
     /** Labs (2026-11-23): the phone as the Mac's webcam; off, the Mac's requests are ignored. */
     val webcamEnabled: Boolean = false,
     /** Review 2026-11-24 (P1): the Macs Phone & Messages serves; a Mac paired later has no access. */
@@ -208,6 +210,13 @@ class TelunSettings internal constructor(private val preferences: SharedPreferen
         val value = gb.takeIf { it in FOLDER_LIMIT_CHOICES_GB } ?: DEFAULT_FOLDER_LIMIT_GB
         preferences.edit().putInt(KEY_FOLDER_LIMIT_GB, value).apply()
         mutableState.value = mutableState.value.copy(folderLimitGb = value)
+    }
+
+    /** PROD-57: show or hide one quick-action tile on the Mac cards. */
+    fun setQuickActionShown(name: String, shown: Boolean) {
+        val hidden = if (shown) mutableState.value.hiddenQuickActions - name else mutableState.value.hiddenQuickActions + name
+        preferences.edit().putStringSet(KEY_HIDDEN_QUICK_ACTIONS, hidden).apply()
+        mutableState.value = mutableState.value.copy(hiddenQuickActions = hidden)
     }
 
     fun setCameraRingEnabled(enabled: Boolean) {
@@ -423,6 +432,7 @@ class TelunSettings internal constructor(private val preferences: SharedPreferen
             openDocumentsInGoogleApps = preferences.getBoolean(KEY_GOOGLE_DOCUMENT_APPS, false),
             filesApp = preferences.getString(KEY_FILES_APP, FilesApp.AUTO) ?: FilesApp.AUTO,
             cameraRingEnabled = preferences.getBoolean(KEY_CAMERA_RING_ENABLED, false),
+            hiddenQuickActions = preferences.getStringSet(KEY_HIDDEN_QUICK_ACTIONS, DEFAULT_HIDDEN_QUICK_ACTIONS).orEmpty().toSet(),
             webcamEnabled = preferences.getBoolean(KEY_WEBCAM_ENABLED, false),
             // One-switch model (2026-12-25): "on" is "a Mac is allowed". The old global switch, if the user had it
             // off, still means nobody is served.
@@ -453,6 +463,8 @@ class TelunSettings internal constructor(private val preferences: SharedPreferen
         private const val KEY_FILES_APP = "files.files_app"
         private const val KEY_GOOGLE_APPS_OFFERED = "files.google_apps_offered"
         private const val KEY_CAMERA_RING_ENABLED = "camera_ring.enabled"
+        private const val KEY_HIDDEN_QUICK_ACTIONS = "quick_actions.hidden"
+        val DEFAULT_HIDDEN_QUICK_ACTIONS: Set<String> = setOf("BLUETOOTH_ONLY")
         private const val KEY_WEBCAM_ENABLED = "labs.webcam.enabled"
         private const val KEY_PHONE_APPS_ENABLED = "labs.phoneApps.enabled"
         private const val KEY_PHONE_APPS_MACS = "labs.phoneApps.macs"
