@@ -11,14 +11,17 @@ clipboard, files, photos (even straight into your iCloud Photos) and more, with 
 - **Stays on your network.** Devices talk directly, paired by QR code, over TLS 1.3. One phone can work
   with several Macs and each Mac with several phones.
 
-> **Status: free beta.** It is tested on real hardware (a Samsung Galaxy S23 Ultra and a MacBook Air), but
-> expect rough edges. There are no packaged releases yet, so for now you build from source:
+> **Status: free beta, all of it.** Telun does a lot, and every part of it is still beta: it is tested on real
+> hardware (a Samsung Galaxy S23 Ultra and a MacBook Air) and works in daily use, but it is waiting for a big round
+> of polish. Expect rough edges, and tell us about them. There are no packaged releases yet, so for now you build from source:
 > [docs/build.md](docs/build.md). Questions and bugs: [Issues](../../issues). New here? Read
 > [CONTRIBUTING.md](CONTRIBUTING.md).
 
 ## What it does
 
 Every feature can be switched off per device. A permission is asked only when you turn its feature on.
+Everything is beta; in the tables, **stable** means it works in daily use on our devices and is feature-complete
+for now, **beta** means it is newer or has known rough edges, and **alpha** means early.
 
 ### Notifications and calls
 

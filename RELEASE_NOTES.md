@@ -2,7 +2,8 @@
 
 The first public beta of Telun, a local bridge between an Android phone and a Mac: notifications, media,
 clipboard, files, photos, calls and more over your own network, without an account, a cloud service or
-telemetry. The beta is free. It is software in active development: please report what breaks.
+telemetry. The beta is free. It is software in active development, all of it beta and still waiting for a big round of polish: please report what
+breaks.
 
 ## What is in it
 
