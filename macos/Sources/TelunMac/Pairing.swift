@@ -953,12 +953,15 @@ final class PairingCoordinator: ObservableObject {
     let connectionModes = ConnectionModeStore()
     /// Bumped on every mode change, for the UI.
     @Published private(set) var connectionModesRevision = 0
+    /// The phones whose current mode the phone chose ("Disconnected on <phone>"); in memory, the UI only.
+    private(set) var modesSetByPeer: Set<String> = []
 
     /// The user chose `mode` for `deviceID` (panel, settings, Control Center): kept, told to the phone, applied.
     func setConnectionMode(_ mode: ConnectionMode, for deviceID: String) {
         guard registry.trustedDeviceIDs.contains(deviceID) else { return }
         let state = ConnectionModeState(mode: mode, changedAt: Int64(Date().timeIntervalSince1970 * 1000))
         connectionModes.set(state, for: deviceID)
+        modesSetByPeer.remove(deviceID)
         diagnostics.record(category: "reconnect", event: "mode_set", outcome: mode.rawValue, peer: deviceID)
         sendConnectionMode(state, to: deviceID)
         applyConnectionMode(of: deviceID)
@@ -980,6 +983,7 @@ final class PairingCoordinator: ObservableObject {
         switch ConnectionModeSync.resolve(local: local, remote: remote) {
         case .adopt:
             connectionModes.set(remote, for: deviceID)
+            modesSetByPeer.insert(deviceID)
             diagnostics.record(category: "reconnect", event: "mode_adopted", outcome: remote.mode.rawValue, peer: deviceID)
             applyConnectionMode(of: deviceID)
         case .reply:

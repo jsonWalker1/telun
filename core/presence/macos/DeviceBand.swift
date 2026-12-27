@@ -65,6 +65,7 @@ extension DeviceCommand {
         case .stopWebcam: ("Stop", "stop.circle", "Stop the webcam on \(deviceName)")
         case .phoneApp: ("Phone", "phone", "Open the Phone app of \(deviceName)")
         case .messagesApp: ("Messages", "message", "Open the messages of \(deviceName)")
+        case .bluetoothOnly: ("Bluetooth Only", "dot.radiowaves.left.and.right", "Use only Bluetooth with \(deviceName)")
         }
     }
 }

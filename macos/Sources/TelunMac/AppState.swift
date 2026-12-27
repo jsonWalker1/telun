@@ -16,6 +16,8 @@ enum DeviceCommand: Equatable, CaseIterable {
     case clipboard, sendFiles, ring, stopRing, ping, callFromClipboard, linkToPhone, screenShare, webcam, stopWebcam
     /// Labs: the routed phone's Phone and Messages apps.
     case phoneApp, messagesApp
+    /// PROD-57: a toggle, Bluetooth Only on/off for this phone (shown only if added in Settings ▸ Quick Actions).
+    case bluetoothOnly
 }
 
 /// A telemetry value as the panel shows it: not offered, offered but not received yet, or received.
@@ -218,6 +220,11 @@ struct AppState: Equatable {
 struct CoreSnapshot {
     var directory: [DeviceDirectoryEntry] = []
     var keptWithoutSession: Set<String> = []
+    /// PROD-57: each phone's mode, the phones whose mode the phone chose, phones that turned Telun off, hidden quick actions.
+    var connectionModes: [String: ConnectionMode] = [:]
+    var modesByPeer: Set<String> = []
+    var turnedOff: Set<String> = []
+    var hiddenQuickActions: Set<DeviceCommand> = [.bluetoothOnly]
     var bleLinked: Set<String> = []
     var blocked: Set<String> = []
     var forgottenThere: Set<String> = []
@@ -280,7 +287,8 @@ enum AppStateProjector {
     static func project(_ core: CoreSnapshot) -> AppState {
         let items = DeviceList.items(core.directory, bluetoothLinked: core.keptWithoutSession, blocked: core.blocked,
                                      forgottenThere: core.forgottenThere, forgotThisMac: core.forgotThisMac,
-                                     identityLostThere: core.identityLostThere)
+                                     identityLostThere: core.identityLostThere, modes: core.connectionModes,
+                                     modesByPeer: core.modesByPeer, turnedOff: core.turnedOff)
         let routed = core.directory.first(where: \.isRouted)?.deviceID
         let devices = items.map { item in
             device(item, core: core, isRouted: item.deviceID == routed)
@@ -363,14 +371,18 @@ enum AppStateProjector {
         }
         // F5 (ux 2026-11-24): every connected phone's card, opening that phone.
         if item.isConnected && item.platform == .android && core.phoneAppsEnabled { commands += [.phoneApp, .messagesApp] }
+        if item.isConnected { commands.append(.bluetoothOnly) } // PROD-57
+        commands.removeAll { core.hiddenQuickActions.contains($0) }
+        if item.mode == .disconnected { commands = [] } // nothing goes over a muted link
         let offered: [FeatureApplicability.Feature] = [.clipboard, .files, .findDevice, .ping, .linkToPhone]
         return DeviceState(
             item: item,
             canRepair: core.repairable.contains(item.deviceID),
             isRouted: isRouted,
             transport: core.bleTransportRunning ? core.transport[item.deviceID] : nil,
-            bluetoothNote: item.bluetoothOnly
-                ? bluetoothOnlyNote(capabilitiesKnown: core.linkCapabilitiesKnown.contains(item.deviceID)) : nil,
+            bluetoothNote: item.mode == .bluetoothOnly
+                ? "Bluetooth Only. Notifications, calls, clipboard, battery and Ring work; files and media need Wi‑Fi."
+                : item.bluetoothOnly ? bluetoothOnlyNote(capabilitiesKnown: core.linkCapabilitiesKnown.contains(item.deviceID)) : nil,
             battery: metric(.battery, values?.battery),
             storage: metric(.storage, values?.storage),
             memory: metric(.memory, values?.memory),
@@ -488,6 +500,9 @@ protocol AppActions {
     /// Files dropped on a Telun drop target (corner drop, notch): sent to this device as they are.
     func sendFiles(_ urls: [URL], to deviceID: String)
     func disconnect(_ deviceID: String)
+    /// PROD-57: Connect (Automatic on both devices) and any connection mode.
+    func connect(_ deviceID: String)
+    func setConnectionMode(_ mode: ConnectionMode, for deviceID: String)
     /// Telemetry is sampled only for the device the open panel shows (nil: none).
     func panelShows(_ deviceID: String?)
     func refreshNotificationAuthorization()
@@ -553,8 +568,13 @@ struct PairingActions: AppActions {
         case .stopWebcam: pairing.stopWebcam()
         case .phoneApp: pairing.showPhoneApp(on: deviceID)
         case .messagesApp: pairing.showMessagesApp(on: deviceID)
+        case .bluetoothOnly: // PROD-57: toggles Bluetooth Only ↔ Automatic
+            pairing.setConnectionMode(pairing.connectionModes.mode(of: deviceID) == .bluetoothOnly ? .automatic : .bluetoothOnly, for: deviceID)
         }
     }
+
+    func connect(_ deviceID: String) { pairing.connect(deviceID: deviceID) }
+    func setConnectionMode(_ mode: ConnectionMode, for deviceID: String) { pairing.setConnectionMode(mode, for: deviceID) }
 
     func sendFiles(_ urls: [URL], to deviceID: String) {
         guard pairing.requireNetwork(deviceID) else { return }

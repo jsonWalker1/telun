@@ -40,4 +40,20 @@ final class ConnectionModeTests: XCTestCase {
         store.forget("phone")
         XCTAssertEqual(ConnectionModeStore(defaults: defaults).mode(of: "phone"), .automatic)
     }
+
+    private func entry(connected: Bool) -> DeviceDirectoryEntry {
+        DeviceDirectoryEntry(deviceID: "p", name: "Pixel", isTrusted: true, connection: connected ? .connected : .offline,
+                             capabilities: nil, platform: .android, kind: .phone, isRouted: false)
+    }
+
+    /// ux 2026-12-27: how each mode reads in the panel; a Disconnected phone is listed with Connect, never as connected.
+    func testEachModeReadsAsTheUXSaysInThePanel() {
+        let mine = DeviceList.items([entry(connected: false)], bluetoothLinked: ["p"], modes: ["p": .disconnected])
+        XCTAssertEqual(mine.map(\.statusText), ["Disconnected"])
+        XCTAssertEqual(mine.first?.isConnected, false)
+        XCTAssertEqual(DeviceList.items([entry(connected: false)], modes: ["p": .disconnected], modesByPeer: ["p"]).first?.statusText, "Disconnected on Pixel")
+        XCTAssertEqual(DeviceList.items([entry(connected: false)], bluetoothLinked: ["p"], modes: ["p": .bluetoothOnly]).first?.statusText, "Bluetooth Only")
+        XCTAssertEqual(DeviceList.items([entry(connected: false)], bluetoothLinked: ["p"]).first?.statusText, "Connected over Bluetooth")
+        XCTAssertEqual(DeviceList.items([entry(connected: false)], turnedOff: ["p"]).first?.statusText, "\(ProductName.display) is off on Pixel")
+    }
 }

@@ -130,6 +130,8 @@ final class TelunSettings: ObservableObject {
     @Published private(set) var macToMacFilesEnabled: Bool
     /// Reskin N0: the notch island on a screen with a notch. On by default (an explicit "off" is kept).
     @Published private(set) var notchIslandEnabled: Bool
+    /// PROD-57: the quick actions hidden from the panel and the notch (DeviceCommand names); Bluetooth Only until added.
+    @Published private(set) var hiddenQuickActions: Set<String>
     /// The island also on displays without a notch, as a small drop at the top centre. On by default
     /// (only matters while the island is on).
     @Published private(set) var notchIslandOnAllDisplays: Bool
@@ -192,6 +194,7 @@ final class TelunSettings: ObservableObject {
         preferredDeviceID = storedDefaults.string(forKey: "settings.routing.preferredDeviceID")
         macToMacFilesEnabled = storedDefaults.bool(forKey: "settings.files.macToMac.enabled")
         notchIslandEnabled = Self.notchIslandEnabled(in: storedDefaults)
+        hiddenQuickActions = Set(storedDefaults.stringArray(forKey: "settings.quickActions.hidden") ?? ["bluetoothOnly"])
         notchIslandOnAllDisplays = storedDefaults.object(forKey: "settings.notch.allDisplays") as? Bool ?? true
         notchShowsMusic = storedDefaults.object(forKey: "settings.notch.music") as? Bool ?? true
         groupReceivedFiles = storedDefaults.object(forKey: "settings.files.groupReceived") as? Bool ?? true
@@ -277,6 +280,11 @@ final class TelunSettings: ObservableObject {
     func setMacToMacFilesEnabled(_ enabled: Bool) {
         defaults.set(enabled, forKey: "settings.files.macToMac.enabled")
         macToMacFilesEnabled = enabled
+    }
+
+    func setQuickActionShown(_ name: String, _ shown: Bool) {
+        if shown { hiddenQuickActions.remove(name) } else { hiddenQuickActions.insert(name) }
+        defaults.set(Array(hiddenQuickActions).sorted(), forKey: "settings.quickActions.hidden")
     }
 
     func setNotchIslandEnabled(_ enabled: Bool) {
