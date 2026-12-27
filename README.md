@@ -27,7 +27,7 @@ Every feature can be switched off per device. A permission is asked only when yo
 | **Notifications** | Phone notifications on the Mac, synchronized as *state*: what you dismiss on the phone disappears on the Mac, also after Clear All, a reconnect or a restart. Replies and actions where Android allows them, a per-app switch and click action, and a short note of what you missed after a reconnect | stable |
 | **Notch** | Notifications and calls appear in the Mac's notch island | beta |
 | **Calls** | See ringing, active, ended and missed calls on the Mac, and Answer, Decline or Hang Up there. The call itself and its sound stay on the phone. You can also ask the phone to place a call from selected text, the clipboard, a `tel:` link or the Services menu; it asks for confirmation by default | stable |
-| **Phone & Messages** | The phone's contacts, recent calls and text conversations on the Mac, including sending and receiving texts and attachments. Off by default; each Mac is allowed separately on the phone | stable, opt-in |
+| **Telun Phone and Telun Messages** | Two Mac apps for your phone's calls and texts. Telun Phone has the keypad, contacts and recent calls; Telun Messages has your SMS and MMS conversations with attachments, and you send and receive texts there. Install them from Telun's Settings and they get their own icons in the Dock, Launchpad and Spotlight, like the Phone and Messages apps you know. Off by default; each Mac is allowed separately on the phone | stable, opt-in |
 
 ### Media, clipboard and files
 
