@@ -261,8 +261,9 @@ private struct TelunPanel: View {
                 if !connectedItems.isEmpty { deviceShell }
                 if !pausedItems.isEmpty { pausedDevices }
                 if !state.recentFiles.isEmpty { recentFilesSection }
-                // Nearby never disappears: always while nothing is connected, else when it lists anyone.
-                if connectedItems.isEmpty || !nearbyPeers.isEmpty { nearbyDevices }
+                // Nearby with "Looking for phones…" only until a phone is paired; after that it shows when it lists
+                // anyone (discovery always runs, it also finds the paired phones). A new phone: Pair New Phone….
+                if state.trustedDeviceIDs.isEmpty || !nearbyPeers.isEmpty { nearbyDevices }
                 // MD-7: handoff cards from every peer, each naming its sender - also after the
                 // sender disconnected (opening a link or a book needs no connection).
                 QuickActionsPanel(actions: features.quickActions)
