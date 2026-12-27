@@ -128,4 +128,8 @@ Third round (P2, branch `fix/connectivity-p2`):
   can no longer leave the device marked as "connecting" for good.
 - **Discovery on the phone no longer brings back a Mac's old address** after a network change.
 - **Less work on a busy Bluetooth stack**: a busy send is retried with a short backoff instead of 200 times a second.
+- **Disconnect means disconnect.** A device you disconnect (on the Mac or the phone) stays disconnected until you connect it
+  again or restart Telun; before, it was back within seconds.
+- **The phone's listener and the admission limits recover and stay fair**: a failed listener on the phone is reopened, and a
+  flood of unknown devices can no longer take the last connection slots a paired device needs.
 
