@@ -119,7 +119,7 @@ final class MacTrustRegistry {
     init(
         service: String = "dev.telun.mac.trust",
         account: String = "trusted-devices-v1",
-        migrating defaultsStores: [UserDefaults] = [.standard],
+        migrating defaultsStores: [UserDefaults] = [.standard], // stores whose old pin copies are deleted, never imported (S-1)
         persist: ((Data) -> Bool)? = nil,
         revocations: RevocationStoring? = nil,
         keychain: KeychainItemAccess = SystemKeychainItem(),
@@ -257,7 +257,7 @@ final class MacTrustRegistry {
         }
         let revoked = snapshot.pendingIDs
         finishPendingRemovals(revoked)
-        legacyStores.forEach { migrateDefaults($0, revoked: revoked) }
+        purgeLegacyCopies()
     }
 
     var deviceIDs: Set<String> { Set(devicesByID.keys) }
@@ -283,6 +283,7 @@ final class MacTrustRegistry {
                     verifiedPlatform: String, at date: Date) -> PinWriteResult {
         guard UUID(uuidString: deviceID) != nil, Data(base64Encoded: identityKey) != nil else { return .failed }
         guard lock == nil, !isRevocationPending(deviceID) else { return .failed } // finish the Forget first (N4)
+        guard !keyPinnedUnderOtherDevice(identityKey, than: deviceID) else { return .failed } // S-3: one key, one device
         let existing = device(matchingUUIDOf: deviceID)
         switch (expected, existing) {
         case (.absent, nil): break
@@ -320,6 +321,7 @@ final class MacTrustRegistry {
     func remember(deviceID: String, name: String, identityKey: String) -> Bool {
         guard !name.isEmpty, Self.isStorable(id: deviceID, identityKey: identityKey) else { return false }
         guard lock == nil, !isRevocationPending(deviceID) else { return false } // finish the Forget first (N4)
+        guard !keyPinnedUnderOtherDevice(identityKey, than: deviceID) else { return false } // S-3: one key, one device
         let previous = devicesByID[deviceID]
         if var existing = previous, existing.identityKey == identityKey {
             existing.name = name
@@ -416,6 +418,11 @@ final class MacTrustRegistry {
         }
     }
 
+    /// Audit S-3 (wire.md §5: the pin store is injective): the same identity key under another device id would survive that device's Forget.
+    private func keyPinnedUnderOtherDevice(_ identityKey: String, than deviceID: String) -> Bool {
+        devicesByID.values.contains { $0.identityKey == identityKey && !Self.sameDevice($0.id, deviceID) }
+    }
+
     /// The same device, exact or by UUID value.
     static func sameDevice(_ a: String, _ b: String) -> Bool {
         if a == b { return true }
@@ -423,22 +430,11 @@ final class MacTrustRegistry {
         return x == y
     }
 
-    /// Moves the pins a release before the Keychain left in UserDefaults into the registry, then deletes those copies. A device
-    /// whose Forget is pending, a record that is not a pin and an unreadable trust state import nothing.
-    private func migrateDefaults(_ defaults: UserDefaults, revoked: Set<String>) {
-        guard lock == nil else { return }
-        var imported: [String] = []
-        for id in defaults.stringArray(forKey: Self.legacyIDList) ?? [] where !revoked.contains(where: { Self.sameDevice($0, id) }) {
-            let keyField = Self.legacyField(id, "identityKey"), nameField = Self.legacyField(id, "name")
-            guard let identityKey = defaults.string(forKey: keyField), Self.isStorable(id: id, identityKey: identityKey) else { continue }
-            let name = defaults.string(forKey: nameField)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-            devicesByID[id] = MacTrustedDevice(id: id, name: name.isEmpty ? "Unknown device" : name, identityKey: identityKey)
-            noteTrustChange(id)
-            imported += [keyField, nameField]
-        }
-        guard !imported.isEmpty, save() else { return }
-        imported.forEach(defaults.removeObject(forKey:))
-        defaults.removeObject(forKey: Self.legacyIDList)
+    /// Deletes the pins an early build left in UserDefaults. They are NEVER imported (audit S-1): the app is not sandboxed, so another process of the
+    /// same user could write `trusted.<uuid>.*` and have it become a trusted pin without a QR, an Accept or a Keychain ACL. A phone that was paired
+    /// that way is paired again.
+    private func purgeLegacyCopies() {
+        _ = removeAllLegacyCopies()
     }
 
     private func save() -> Bool {

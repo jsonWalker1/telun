@@ -224,7 +224,7 @@ reports or diagnostic exports. Identifiers may be logged as short hashes.
 - **DECIDED (owner, 2026-12-10):** (b) legacy-path policy (§16 F4): once a peer has completed `tls.auth`, any legacy handshake for that peer is refused (implemented with the ratchet, milestone M5; backlog TLS-14).
 - For the human reviewer, first: a formal model (ProVerif or Tamarin) of the acceptor-first pinned-key handshake
   including the unsigned `hello` fields; exporter semantics on Network.framework and Conscrypt and whether the exporter alone is a sufficient channel
-  binding when leaf keys are attacker-chosen (the leaf hashes may be redundant); every other use of the identity key
+  binding when leaf keys are attacker-chosen (the leaf hashes are NOT redundant: in RFC 9846 §7.1 the `exporter_secret` is derived from ClientHello..server Finished, without the client's Certificate/CertificateVerify, so `H(leaf_dialer)` in the context is required — security audit 2026-12-27, S-7); every other use of the identity key
   (domain separation from `telun-tls-auth-v1`); the deviceId-to-key binding; the key-use policy; DER and low-S across CryptoKit, the Secure Enclave and Conscrypt.
 
 ## 15. Evidence from the spike (2026-12-10, one run per case, [OBS])

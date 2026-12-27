@@ -683,7 +683,8 @@ final class PairingCoordinator: ObservableObject {
         refreshNotificationAuthorization()
         diagnostics.recordStart(
             appVersion: Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "development",
-            platformVersion: "macos_\(ProcessInfo.processInfo.operatingSystemVersion.majorVersion)_\(ProcessInfo.processInfo.operatingSystemVersion.minorVersion)"
+            platformVersion: "macos_\(ProcessInfo.processInfo.operatingSystemVersion.majorVersion)_\(ProcessInfo.processInfo.operatingSystemVersion.minorVersion)",
+            extra: AppStateSnapshot.device().merging(AppStateSnapshot.facts()) { a, _ in a }
         )
         startDiagnosticObservers()
         rollbackPinUnconfirmedBeforeRestart()
@@ -1073,8 +1074,8 @@ final class PairingCoordinator: ObservableObject {
         // cannot push the real address out of the rotation.
         if !fromHotspot { lastEndpoints[expectedDeviceID] = (host, port, peerName) }
         diagnostics.record(category: "connect", event: "attempt_started", outcome: trigger.rawValue, peer: expectedDeviceID,
-                           data: ["endpointKind": classifyEndpoint(host)])
-        NSLog("CONNECT tls attempting %@ peer=%@", classifyEndpoint(host), String(expectedDeviceID.prefix(8))) // C-26: no address, no name
+                           data: ["endpointKind": classifyEndpoint(host), "n": reconnectAttempts[expectedDeviceID] ?? 0])
+        NSLog("CONNECT tls attempting peer=%@ kind=%@", String(expectedDeviceID.prefix(8)), classifyEndpoint(host))   // audit S-5: no address, no name in the log
         // Review S-2: marked only for a dial that started, so the next attempt end is this dial's (one in flight per device).
         if tlsControl.dial(host: host, deviceID: expectedDeviceID) {
             dialledHosts[expectedDeviceID] = host
@@ -3440,7 +3441,7 @@ final class PairingCoordinator: ObservableObject {
                                              durationMs: durationMs, session: session, data: data)
                 }
             },
-            acceptedMessageKinds: BleWire.macAcceptedMessageKinds, // P5: media only
+            acceptedMessageKinds: BleWire.macAcceptedMessageKinds, // the phone-to-Mac BLE table (PeerDelivery)
             onMessage: { [weak self] deviceID, kind, plaintext, session in
                 DispatchQueue.main.async { self?.receiveBleMessage(deviceID: deviceID, kind: kind, plaintext: plaintext, linkSession: session) }
             },
@@ -3474,6 +3475,7 @@ final class PairingCoordinator: ObservableObject {
     /// The transport gate comes first: only a kind of the phone-to-Mac BLE table is ever dispatched
     /// (BleWire already drops the rest; this keeps the dispatcher itself table-driven).
     private func receiveBleMessage(deviceID: String, kind: String, plaintext: Data, linkSession: String) {
+        guard registry.trustedDeviceIDs.contains(deviceID) else { return } // forgotten while this message was queued
         guard PeerDelivery.acceptsOverLink(kind: kind) else {
             diagnostics.record(category: "transport", event: "ble_message_ignored", outcome: "kind_not_allowed", peer: deviceID)
             return
@@ -4094,7 +4096,7 @@ final class PairingCoordinator: ObservableObject {
                 "direction": current.initiatedLocally ? "outgoing" : "incoming",
                 "sinceLastReceivedMs": Int64(Date().timeIntervalSince(current.lastReceivedAt) * 1000),
                 "reconnect": scheduleReconnect ? "backoff" : "none",
-            ]
+            ].merging(AppStateSnapshot.facts()) { a, _ in a }
         )
         // CONNECTIVITY DIAGNOSTICS V1: only ends that reconnect are outages (pause/forget are not).
         if scheduleReconnect {
@@ -4591,7 +4593,7 @@ final class PairingCoordinator: ObservableObject {
         sessionNoLongerSuspect(id) // a new session: it reaches the phone again
         if mediaUnreachable == id { mediaReachableAgain() }
         peerLifecycle.sessionStarted(deviceID: id, session: current) { [peers] in peers.connectedSession(for: id) === current }
-        NSLog("PAIRING verified peer=%@ transport=%@", current.peerName, "tls")
+        NSLog("PAIRING verified peer=%@ transport=%@", String(id.prefix(8)), "tls")
     }
 
     // MARK: MD-1 routing foundation (see core/messaging/README.md)
@@ -5095,7 +5097,7 @@ final class PairingCoordinator: ObservableObject {
         let delay = (soon ? 0 : reconnectDelay(attempt: attempt)) + TimeInterval.random(in: 0..<1)
         reconnectAttempts[deviceID] = attempt + 1
         let name = registry.device(deviceID)?.name ?? lastEndpoints[deviceID]?.name ?? "\(ProductName.display) device"
-        NSLog("RECONNECT scheduling attempt to peer=%@ %@ in %.1fs", String(deviceID.prefix(8)), classifyEndpoint(endpoint.host), delay)
+        NSLog("RECONNECT scheduling attempt to peer=%@ kind=%@ in %.1fs", String(deviceID.prefix(8)), classifyEndpoint(endpoint.host), delay)   // audit S-5: no address in the log
         diagnostics.record(category: "reconnect", event: "scheduled", peer: deviceID, attempts: attempt,
                            data: ["delayMs": Int64(delay * 1000), "endpointKind": classifyEndpoint(endpoint.host), "hotspot": viaHotspot])
         let work = DispatchWorkItem { [weak self] in
@@ -5110,7 +5112,7 @@ final class PairingCoordinator: ObservableObject {
             // Picked again now: discovery or the announced hotspot may have changed while this waited.
             let current = self.reconnectTargets(deviceID)
             let target = current.isEmpty ? endpoint : current[index % current.count]
-            NSLog("RECONNECT attempting peer=%@ %@", String(deviceID.prefix(8)), classifyEndpoint(target.host))
+            NSLog("RECONNECT attempting peer=%@ kind=%@", String(deviceID.prefix(8)), classifyEndpoint(target.host))   // audit S-5: no address in the log
             self.diagnostics.record(category: "reconnect", event: "attempt", peer: deviceID, attempts: attempt)
             self.dial(host: target.host, port: target.port, peerName: name, expectedDeviceID: deviceID, trigger: .backoff,
                       fromHotspot: self.isHotspotTarget(deviceID, target.host))
@@ -5392,7 +5394,7 @@ final class PairingCoordinator: ObservableObject {
                                         session: sessionPseudonym(current.id), data: [
                                             "sinceLastReceivedMs": Int64(sinceLastReceived * 1000),
                                             "heartbeatSupported": current.heartbeatSupported,
-                                        ])
+                                        ].merging(AppStateSnapshot.facts()) { a, _ in a })
                 current.closeReason = .heartbeat
                 current.close()
                 return

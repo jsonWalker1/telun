@@ -13,7 +13,7 @@ struct BleCentralContext {
     let trustedAndroidIDs: () -> Set<String>
     /// Diagnostics, category "ble" (delivered to the main thread in order by the caller).
     let record: (_ event: String, _ outcome: String, _ peer: String?, _ session: String?, _ durationMs: Int64?, _ data: [String: Any?]) -> Void
-    /// P5: kinds this Mac accepts from a phone over a link (media only).
+    /// P5: kinds this Mac accepts from a phone over a link (the BLE table of PeerDelivery).
     var acceptedMessageKinds: Set<String> = []
     /// P5: an accepted application message from an authenticated phone (called on the BLE queue).
     var onMessage: (_ deviceID: String, _ kind: String, _ plaintext: Data, _ session: String) -> Void = { _, _, _, _ in }

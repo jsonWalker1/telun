@@ -118,7 +118,7 @@ final class ReconnectTimingTests: XCTestCase {
         let source = try String(contentsOf: XCTUnwrap(AppSources.file(named: "TlsControlTransport.swift")), encoding: .utf8)
         XCTAssertTrue(source.contains("guard let ticket = admit(connection) else { return }"))
         XCTAssertTrue(source.contains("admission.admit"))
-        XCTAssertEqual(source.components(separatedBy: "tickets.removeValue(forKey: ").count - 1, 2) // registered + attempt ended
+        XCTAssertEqual(source.components(separatedBy: "tickets.removeValue(forKey: ").count - 1, 3) // registered + attempt ended + handed to pairing
         XCTAssertTrue(source.contains("asyncAfter(deadline: .now() + dialDeadline)"))
         XCTAssertFalse(source.contains("if initiatedLocally {\n            // No dial holds"))
     }

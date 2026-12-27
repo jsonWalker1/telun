@@ -1303,6 +1303,7 @@ class PairingCoordinator(
         diagnostics.recordStart(
             appVersion = runCatching { appContext.packageManager.getPackageInfo(appContext.packageName, 0).versionName }.getOrNull() ?: "unknown",
             platformVersion = "android_api_${Build.VERSION.SDK_INT}",
+            extra = AppStateSnapshot.device() + AppStateSnapshot.facts(appContext) + ("previousExit" to AppStateSnapshot.previousExit(appContext)),
         )
         // MD-3: device-addressed features drop a device's state only when that device's session ends.
         peerLifecycle.addObserver(object : PeerLifecycleObserver {
@@ -1406,7 +1407,7 @@ class PairingCoordinator(
             ),
             trustedKey = { deviceId -> registry.identityKey(deviceId)?.takeIf { deviceId in registry.trustedDeviceIds() } },
             diagnostics = diagnostics,
-            acceptedMessageKinds = BleWire.PHONE_ACCEPTED_MESSAGE_KINDS, // P5: media only
+            acceptedMessageKinds = BleWire.PHONE_ACCEPTED_MESSAGE_KINDS, // the Mac-to-phone BLE table (PeerDelivery)
             onMessage = { deviceId, kind, plaintext, linkSession ->
                 // The transport gate first: only a kind of the Mac-to-phone BLE table is ever dispatched.
                 if (!PeerDelivery.acceptsOverLink(kind)) {
@@ -1464,6 +1465,7 @@ class PairingCoordinator(
     /** Discovery snapshot: presence is keyed by the advertised deviceId, never by service name/host. */
     fun onDiscovery(discovered: List<dev.telun.core.discovery.DiscoveredPeer>) {
         registry.updatePresence(DevicePresence.group(discovered, localDeviceId))
+        recordCandidates(discovered)
         // RECONNECT DIAGNOSTICS: trusted peers appearing / disappearing in discovery (kinds only).
         // Flapping is merged by the debouncer before it reaches the log (diagnostics only).
         runCatching { presenceTracker.update(registry.trustedDeviceIds(), registry.presence()) }.getOrNull()?.let {
@@ -1472,6 +1474,26 @@ class PairingCoordinator(
         runCatching { registry.presence().mapValues { (_, p) -> p.endpoints.map { "${it.host}:${it.port}" } } }
             .onSuccess(retryShadow::presence)
         connectTrustedPeersIfNeeded(RetryTrigger.PRESENCE)
+    }
+
+    private var lastCandidateSummary: Pair<Int, Int>? = null
+    private var lastCandidateAtMillis = 0L
+
+    /**
+     * Diagnostics: how many adverts are on the network and how many of them share one address and port (old registrations
+     * of a reset device; the Nearby list shows one of them). Written only when the numbers change; no addresses.
+     */
+    private fun recordCandidates(discovered: List<dev.telun.core.discovery.DiscoveredPeer>) {
+        val located = discovered.filter { it.host != null && it.port != null }.groupBy { it.host to it.port }
+        val shared = located.values.filter { it.size > 1 }.sumOf { it.size }
+        val summary = discovered.size to shared
+        if (summary == lastCandidateSummary) return
+        // mDNS flaps for a second or two on a busy network: one line per 5 s is enough to see the numbers.
+        val now = SystemClock.elapsedRealtime()
+        if (now - lastCandidateAtMillis < CANDIDATE_LOG_INTERVAL_MILLIS) return
+        lastCandidateAtMillis = now
+        lastCandidateSummary = summary
+        diagnostics.record("discovery", "candidates", data = mapOf("adverts" to discovered.size, "sharingEndpoint" to shared, "endpoints" to located.size))
     }
 
     /** Writes debounced presence entries and arms one timer for the next held entry. */
@@ -1528,12 +1550,12 @@ class PairingCoordinator(
     private fun startTlsControl() {
         tlsControl?.let { it.start(); return } // after a pause (C-24): the same transport listens again
         val control = TlsControlTransport(localDeviceId, trustStore, revocations, tlsIdentity, { identity }, trust)
-        control.record = { event, outcome, peer -> diagnostics.record("tls", event, outcome, peer = peer) }
+        control.record = { event, outcome, peer, data -> diagnostics.record("tls", event, outcome, peer = peer, data = data) }
         control.onAdopted = { adopted -> adoptTlsSession(adopted) }
         control.onEnded = { session, reason -> tlsSessionEnded(session, reason) }
         control.onAttemptEnded = { expectedPeer, end ->
             if (expectedPeer != null) {
-                diagnostics.record("tls", "attempt_ended", end.end.name, peer = expectedPeer)
+                diagnostics.record("tls", "attempt_ended", end.end.name, peer = expectedPeer, data = networkProbe.wifiContext())
                 if (end.end == TlsEnd.AUTHENTICATION_FAILED) dialRefused(expectedPeer)
                 // TLN-0018: a dial that never reached the peer may have used an old address (the Mac rejoined Wi-Fi): resolve it again.
                 if (end.end == TlsEnd.TRANSPORT_FAILED && expectedPeer in registry.trustedDeviceIds()) onDialFailed?.invoke()
@@ -1735,8 +1757,8 @@ class PairingCoordinator(
         }
         expectedDeviceId?.let { reconnectJobs.remove(it)?.cancel() }
         val control = tlsControl ?: return
-        diagnostics.record("connect", "attempt_started", trigger.token, peer = expectedDeviceId, data = mapOf("endpointKind" to classifyEndpoint(host)))
-        android.util.Log.i("Telun", "CONNECT tls attempting ${classifyEndpoint(host)} peer=${expectedDeviceId.take(8)}") // C-26: no address, no name
+        diagnostics.record("connect", "attempt_started", trigger.token, peer = expectedDeviceId, data = mapOf("endpointKind" to classifyEndpoint(host), "n" to (reconnectAttempts[expectedDeviceId] ?: 0)) + networkProbe.wifiContext())
+        android.util.Log.i("Telun", "CONNECT tls attempting peer=${expectedDeviceId.take(8)} kind=${classifyEndpoint(host)}")
         control.dial(host, expectedDeviceId)
     }
 
@@ -3339,7 +3361,7 @@ class PairingCoordinator(
         override fun delivered(name: String) {
             outgoingFileSources.remove(key)
             diagnostics.record("transfer", "send_completed")
-            android.util.Log.i("Telun", "PLUGIN file sent name=$name to=${key.deviceId.take(8)}")
+            android.util.Log.i("Telun", "PLUGIN file sent to=${key.deviceId.take(8)}")
         }
     }
 
@@ -3538,7 +3560,11 @@ class PairingCoordinator(
             diagnostics.record(
                 "heartbeat", "timeout", peer = peers.deviceId(current), attempt = current.shadowAttempt,
                 session = sessionPseudonym(current.id),
-                data = mapOf("sinceLastReceivedMs" to sinceLastReceivedMs, "heartbeatSupported" to current.heartbeatSupported),
+                data = mapOf(
+                    "sinceLastReceivedMs" to sinceLastReceivedMs, "heartbeatSupported" to current.heartbeatSupported,
+                    "sinceLastSentMs" to SystemClock.elapsedRealtime() - current.lastSentAtMillis,
+                    "processUptimeMs" to SystemClock.elapsedRealtime() - android.os.Process.getStartElapsedRealtime(),
+                ) + AppStateSnapshot.facts(appContext) + networkProbe.wifiContext(),
             )
             if (current.closeReason == null) current.closeReason = LinkReason.HEARTBEAT // a cause already known stays (QA R3)
             diagnostics.record("transport", "disconnected", "reconnecting")
@@ -3648,8 +3674,10 @@ class PairingCoordinator(
             data = mapOf(
                 "direction" to if (current.initiatedLocally) "outgoing" else "incoming",
                 "sinceLastReceivedMs" to now - current.lastReceivedAtMillis,
+                "sinceLastSentMs" to now - current.lastSentAtMillis,
+                "processUptimeMs" to now - android.os.Process.getStartElapsedRealtime(),
                 "reconnect" to reconnect.name,
-            ),
+            ) + AppStateSnapshot.facts(appContext) + networkProbe.wifiContext(),
         )
         // CONNECTIVITY DIAGNOSTICS V1: only ends that reconnect are outages (pause/forget are not).
         if (reconnect != Reconnect.NONE) {
@@ -4097,6 +4125,7 @@ class PairingCoordinator(
      * the ack goes back over that link. An invalid message is ignored (there is no session to fail).
      */
     private fun receiveBleMediaAction(sender: String, plaintext: ByteArray) {
+        if (sender !in registry.trustedDeviceIds()) return // forgotten while this message was queued
         peerReachedOverLink(sender)
         if (!acceptsMediaRemoteAction(sender, mediaTargets.target)) {
             diagnostics.record("media", "ble_message_ignored", outcome = "not_target", peer = sender)
@@ -4220,6 +4249,7 @@ class PairingCoordinator(
     // the link's AEAD sequence already refuses replay and reordering). Same checks as over TCP.
 
     private fun receiveBleControlMessage(sender: String, kind: String, plaintext: ByteArray) {
+        if (sender !in registry.trustedDeviceIds()) return // forgotten while this message was queued
         peerReachedOverLink(sender)
         when (kind) {
             "notifications.action" -> receiveLinkCallAction(sender, plaintext)
@@ -5089,6 +5119,7 @@ class PairingCoordinator(
 
     /** PROD-36: a Mac's feature state over its link; the session's features.update decides while there is one. */
     private fun receiveLinkFeatureState(sender: String, plaintext: ByteArray, linkSession: String) {
+        if (sender !in registry.trustedDeviceIds()) return // forgotten while this message was queued
         peerReachedOverLink(sender)
         if (peers.connectedSession(sender) != null || sender !in registry.trustedDeviceIds()) return
         val capabilities = parseLinkFeatureState(plaintext) { featureEnabledByLegacyPeer(it) } ?: run {
@@ -5302,6 +5333,8 @@ class PairingCoordinator(
         const val TETHER_STATE_CHANGED = "android.net.conn.TETHER_STATE_CHANGED"
         /** C-17: how often the hotspot is looked at while a linked Mac has no session. */
         const val HOTSPOT_RECHECK_MILLIS = 15_000L
+        /** Diagnostics: at most one discovery/candidates line per this long. */
+        const val CANDIDATE_LOG_INTERVAL_MILLIS = 5_000L
         /** A call lock never outlives this, whatever ended the call (a ringing one, an ongoing one). */
         const val CALL_LOCK_RINGING_MAX_MS = 2 * 60_000L
         const val CALL_LOCK_ONGOING_MAX_MS = 3 * 60 * 60_000L
@@ -5358,6 +5391,8 @@ class PairingCoordinator(
         /** Closed on purpose for a reason the UI shows elsewhere (blocked, not paired there, no identity). */
         @Volatile var closedWithExplanation = false
         @Volatile var lastReceivedAtMillis = SystemClock.elapsedRealtime()
+        /** Diagnostics: when this side last wrote a line; with [lastReceivedAtMillis] it says who went quiet first. */
+        @Volatile var lastSentAtMillis = SystemClock.elapsedRealtime()
         @Volatile var heartbeatSupported = false
         /** CONNECTIVITY DIAGNOSTICS V1: why this session ended, set where the cause is known. */
         @Volatile var closeReason: LinkReason? = null
@@ -5380,7 +5415,8 @@ class PairingCoordinator(
 
         fun send(message: Message): Boolean = (!revoking || message.kind == "trust.forgotten") && sendLine(message)
 
-        @Synchronized private fun sendLine(message: Message): Boolean = tls.send((message.encode() + "\n").toByteArray(Charsets.UTF_8))
+        @Synchronized private fun sendLine(message: Message): Boolean =
+            tls.send((message.encode() + "\n").toByteArray(Charsets.UTF_8)).also { if (it) lastSentAtMillis = SystemClock.elapsedRealtime() }
 
         fun close() {
             tls.close()

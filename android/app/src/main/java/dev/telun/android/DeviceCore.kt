@@ -204,6 +204,8 @@ internal class AndroidTrustRegistry(
     @Synchronized
     fun replacePin(deviceId: String, expectedKey: String?, identityKey: String, name: String, lastSeenMillis: Long): PinWriteResult {
         if (isRevocationPending(deviceId)) return PinWriteResult.Failed // finish the Forget first (N4)
+        // Audit S-3 (wire.md §5: the pin store is injective): the same key under another device id would survive that device's Forget.
+        if (loadIds().any { !sameDevice(it, deviceId) && preferences.getString("peer.$it.identityKey", null) == identityKey }) return PinWriteResult.Failed
         val existing = storedIdMatchingUuid(deviceId)
         val current = existing?.let(::identityKey)
         if (current != expectedKey || (existing == null && name.isBlank())) return PinWriteResult.Failed

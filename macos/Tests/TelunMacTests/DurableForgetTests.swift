@@ -127,7 +127,7 @@ final class DurableForgetTests: XCTestCase {
         XCTAssertEqual(MacTrustRegistry(service: service, migrating: [], revocations: MemoryRevocations()).identityKey(for: id), keyA)
     }
 
-    func testTheLegacyDefaultsCopyCannotBringAForgottenDeviceBack() throws {
+    func testTheLegacyDefaultsCopyIsNeverImportedAndCannotBringAForgottenDeviceBack() throws {
         let suite = "dev.telun.tests.forget.defaults.\(UUID().uuidString)"
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
         defer { defaults.removePersistentDomain(forName: suite) }
@@ -143,13 +143,16 @@ final class DurableForgetTests: XCTestCase {
         plantLegacy()
         let registry = MacTrustRegistry(service: service, migrating: [defaults], revocations: revocations)
         defer { registry.deleteStorageForTesting() }
-        XCTAssertEqual(registry.deviceIDs, [a, b])
-        plantLegacy() // an old plist restored, or a migration that had not removed its keys
+        XCTAssertTrue(registry.deviceIDs.isEmpty, "audit S-1: a copy in UserDefaults is never a pin")
+        XCTAssertNil(defaults.string(forKey: "trusted.\(a).identityKey"), "and it is deleted")
+        for (id, key) in [(a, keyA), (b, keyB)] {
+            XCTAssertEqual(registry.replacePin(deviceID: id, expected: .absent, identityKey: key, name: "Phone", verifiedPlatform: "android", at: Date()), .created(deviceID: id))
+        }
+        plantLegacy() // an old plist restored
         XCTAssertTrue(registry.remove(deviceID: a))
         XCTAssertNil(defaults.string(forKey: "trusted.\(a).identityKey"))
-        XCTAssertEqual(defaults.stringArray(forKey: "trustedDeviceIDs"), [b])
         let reloaded = MacTrustRegistry(service: service, migrating: [defaults], revocations: revocations)
-        XCTAssertEqual(reloaded.deviceIDs, [b], "the forgotten device is not imported again")
+        XCTAssertEqual(reloaded.deviceIDs, [b], "the forgotten device is not back, the planted copy of the other one is not imported")
     }
 
     @MainActor

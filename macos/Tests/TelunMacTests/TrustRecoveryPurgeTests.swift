@@ -15,7 +15,7 @@ final class TrustRecoveryPurgeTests: XCTestCase {
         let keychain = FakeKeychain()
         let first = MacTrustRegistry(service: service, migrating: [], revocations: nil, keychain: keychain)
         for id in pins {
-            XCTAssertEqual(first.replacePin(deviceID: id, expected: .absent, identityKey: key, name: "P", verifiedPlatform: "android", at: Date()), .created(deviceID: id))
+            XCTAssertEqual(first.replacePin(deviceID: id, expected: .absent, identityKey: Data("key-\(id)".utf8).base64EncodedString(), name: "P", verifiedPlatform: "android", at: Date()), .created(deviceID: id))   // one key per device (S-3)
         }
         let restored = FakeKeychain()
         restored.seed(keychain.raw(service: service, account: trustAccount)!, service: service, account: trustAccount)

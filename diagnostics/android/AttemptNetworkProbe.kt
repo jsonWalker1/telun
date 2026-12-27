@@ -10,6 +10,22 @@ import java.security.MessageDigest
 // changes routing or triggers a lookup: hosts are classified by their literal text only. Exported
 // values are categories ("wifi", "ipv4_private", "yes"), never addresses.
 
+internal fun wifiBand(frequencyMhz: Int?): String = when {
+    frequencyMhz == null -> "unknown"
+    frequencyMhz in 2400..2500 -> "2.4"
+    frequencyMhz in 4900..5900 -> "5"
+    frequencyMhz in 5925..7125 -> "6"
+    else -> "unknown"
+}
+
+/** Signal in three words; the dBm value itself is not exported. */
+internal fun rssiBucket(dbm: Int?): String = when {
+    dbm == null -> "unknown"
+    dbm >= -60 -> "strong"
+    dbm >= -75 -> "medium"
+    else -> "weak"
+}
+
 /** The kind of an endpoint literal, without resolving it. */
 internal fun classifyEndpoint(host: String?): String {
     if (host.isNullOrBlank()) return "unknown"
@@ -137,6 +153,20 @@ internal class AndroidNetworkProbe(private val connectivity: ConnectivityManager
             endpointOnWifiSubnet = endpointOnSubnet(host, wifi),
         )
     }
+
+    /**
+     * Wi-Fi radio context for "why did it drop": band and signal bucket of the default Wi-Fi network. No SSID, no BSSID,
+     * no location permission (signalStrength and frequency come with the network capabilities). Never throws.
+     */
+    fun wifiContext(): Map<String, Any?> = runCatching {
+        val cm = connectivity ?: return emptyMap()
+        val network = cm.activeNetwork ?: return mapOf("wifi" to false)
+        val capabilities = cm.getNetworkCapabilities(network) ?: return emptyMap()
+        if (!capabilities.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)) return mapOf("wifi" to false)
+        val rssi = capabilities.signalStrength.takeIf { it != NetworkCapabilities.SIGNAL_STRENGTH_UNSPECIFIED }
+        val frequency = (capabilities.transportInfo as? android.net.wifi.WifiInfo)?.frequency?.takeIf { it > 0 }
+        mapOf("wifi" to true, "wifiBand" to wifiBand(frequency), "wifiSignal" to rssiBucket(rssi), "validated" to capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED))
+    }.getOrDefault(emptyMap())
 
     fun route(localAddress: String?, evidence: String): AttemptRoute =
         AttemptRoute(routeForLocalAddress(localAddress, networks()), if (localAddress == null) "none" else evidence)

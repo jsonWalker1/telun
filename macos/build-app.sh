@@ -19,7 +19,12 @@ mkdir -p "$APP_PATH/Contents/Resources"
 # The process is "Telun" (Activity Monitor, logs); the SwiftPM target keeps its TelunMac name.
 rm -f "$APP_PATH/Contents/MacOS/TelunMac"
 cp "$PACKAGE_ROOT/.build/$CONFIGURATION/TelunMac" "$APP_PATH/Contents/MacOS/Telun"
+# REL-15: a release binary ships without the symbol table (no function names for a reader of the binary).
+[ "$CONFIGURATION" = "release" ] && strip -x "$APP_PATH/Contents/MacOS/Telun"
 cp "Resources/Info.plist" "$APP_PATH/Contents/Info.plist"
+# Diagnostics header: which commit a report comes from.
+/usr/libexec/PlistBuddy -c "Delete :TelunBuildSha" "$APP_PATH/Contents/Info.plist" >/dev/null 2>&1 || true
+/usr/libexec/PlistBuddy -c "Add :TelunBuildSha string $(git -C "$PACKAGE_ROOT" rev-parse --short HEAD 2>/dev/null || echo unknown)" "$APP_PATH/Contents/Info.plist"
 for localization in Resources/*.lproj; do
   [ -d "$localization" ] || continue
   cp -R "$localization" "$APP_PATH/Contents/Resources/"

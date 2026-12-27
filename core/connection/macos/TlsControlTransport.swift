@@ -40,8 +40,8 @@ final class TlsControlTransport {
     /// The TLS connection of every attempt still running or registered, by attempt.
     private var connections: [TlsAttemptID: (connection: NWConnection, initiatedLocally: Bool)] = [:]
     private var handles: [TlsAttemptID: HandshakeHandle] = [:]
-    /// Audit C-03: every accepted TCP connection is admitted (pending and rate limits per source) BEFORE any TLS work (interfaces.md, C3);
-    /// its ticket is released when the attempt ends or registers.
+    /// Audit C-03 / TLS audit S-2: every accepted TCP connection is admitted (pending and rate limits per source) BEFORE any TLS work
+    /// (interfaces.md C3, wire.md §6, §7); its ticket is released when the attempt authenticates, is handed to pairing or ends.
     private let admission: ListenerAdmission
     private var tickets: [TlsAttemptID: AdmissionTicket] = [:]
     /// Monotonic (review I-2: a wall clock set back would silence the refusals).
@@ -235,6 +235,7 @@ final class TlsControlTransport {
                     // TLS STEP 4: pairing on the same port, only incoming and only while an offer exists; never through tls.auth.
                     if !initiatedLocally, NetworkTlsFacts.negotiatedProtocol(of: connection) == PairTls.alpn {
                         handedOverToPairing = true
+                        self.tickets.removeValue(forKey: id)?.release()
                         self.connections[id] = nil
                         self.registry.attemptFailed(id, .localClose)
                         self.handOverPairing(connection, leaf: leaf)
@@ -277,8 +278,8 @@ final class TlsControlTransport {
         }
         connection.start(queue: queue)
         // No dial holds the per-device slot forever: not authenticated after the deadline (still connecting, or in tls.auth, which
-        // hung 2026-12-25 right after a reinstall), fail it so the owner retries. Audit C-03: an accepted connection gets the same
-        // deadline, so one that never finishes TLS cannot hold its descriptor and admission ticket for good.
+        // hung 2026-12-25 right after a reinstall), fail it so the owner retries. Audit C-03 / TLS audit S-2: an accepted connection gets
+        // the same deadline from its accept, whatever it sends or does not send, so it cannot hold its descriptor and admission ticket for good.
         DispatchQueue.main.asyncAfter(deadline: .now() + dialDeadline) { [weak self] in
             guard let self, let state = self.registry.state(of: id), state == .connecting || state == .authenticating else { return }
             self.record(initiatedLocally ? "dial_deadline" : "accept_deadline", state == .connecting ? "connecting" : "authenticating", expectedPeer)

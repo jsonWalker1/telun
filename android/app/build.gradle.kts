@@ -46,6 +46,8 @@ android {
         targetSdk = 36
         versionCode = telunVersion.getProperty("VERSION_CODE").toInt()
         versionName = telunVersion.getProperty("VERSION_NAME")
+        // Diagnostics header: which commit a report comes from (a release versionName does not name it).
+        buildConfigField("String", "GIT_SHA", "\"$gitShortSha\"")
     }
 
     signingConfigs {

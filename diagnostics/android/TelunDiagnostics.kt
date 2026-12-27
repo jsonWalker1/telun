@@ -156,7 +156,7 @@ internal class TelunDiagnostics(
      * App start: records this run and how the previous one ended (its last persisted event). An
      * Android process is usually killed without a callback, so "ended_without_stop" is normal there.
      */
-    fun recordStart(appVersion: String, platformVersion: String) {
+    fun recordStart(appVersion: String, platformVersion: String, extra: Map<String, Any?> = emptyMap()) {
         val previous = log?.previousRun
         record(
             "app", "started", "ok",
@@ -171,7 +171,7 @@ internal class TelunDiagnostics(
                     else -> "ended_without_stop"
                 },
                 "previousRunLastEventAtMs" to previous?.optString("ts")?.let { runCatching { Instant.parse(it).toEpochMilli() }.getOrNull() },
-            ),
+            ) + extra,
         )
     }
 
