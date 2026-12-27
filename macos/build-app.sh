@@ -66,6 +66,41 @@ xcrun swiftc $SWIFT_OPTIMIZE -sdk "$SDK_PATH" -target "$(uname -m)-apple-macos15
   ShareExtension/ShareViewController.swift \
   -o "$APPEX_PATH/Contents/MacOS/TelunShare"
 
+# PROD-57: Control Center controls (macos/ControlsExtension), a WidgetKit .appex for macOS 26+ (older
+# macOS ignores it). swiftc emits the const values the App Intents metadata processor needs; Xcode would
+# do both. Skipped with a warning on an SDK without ControlWidget.
+CONTROLS_PATH="$APP_PATH/Contents/PlugIns/TelunControls.appex"
+rm -rf "$CONTROLS_PATH"
+SDK_MAJOR="$(xcrun --sdk macosx --show-sdk-version | cut -d. -f1)"
+if [ "$SDK_MAJOR" -ge 26 ]; then
+  CONTROLS_BUILD="$CACHE_ROOT/controls"
+  rm -rf "$CONTROLS_BUILD"; mkdir -p "$CONTROLS_BUILD" "$CONTROLS_PATH/Contents/MacOS" "$CONTROLS_PATH/Contents/Resources"
+  cp ControlsExtension/Info.plist "$CONTROLS_PATH/Contents/Info.plist"
+  /usr/libexec/PlistBuddy \
+    -c "Set :CFBundleShortVersionString $(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' Resources/Info.plist)" \
+    -c "Set :CFBundleVersion $(/usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' Resources/Info.plist)" \
+    "$CONTROLS_PATH/Contents/Info.plist"
+  xcrun swiftc -wmo $SWIFT_OPTIMIZE -sdk "$SDK_PATH" -target "$(uname -m)-apple-macos26.0" \
+    -module-name TelunControls -application-extension -parse-as-library \
+    -module-cache-path "$CACHE_ROOT/swift" \
+    -emit-const-values-path "$CONTROLS_BUILD/TelunControls.swiftconstvalues" \
+    -Xfrontend -const-gather-protocols-file -Xfrontend ControlsExtension/const-extract-protocols.json \
+    ControlsExtension/TelunControls.swift \
+    -o "$CONTROLS_PATH/Contents/MacOS/TelunControls"
+  echo "$PWD/ControlsExtension/TelunControls.swift" > "$CONTROLS_BUILD/sources.txt"
+  echo "$CONTROLS_BUILD/TelunControls.swiftconstvalues" > "$CONTROLS_BUILD/consts.txt"
+  xcrun appintentsmetadataprocessor --quiet-warnings --output "$CONTROLS_PATH/Contents/Resources" \
+    --toolchain-dir "$(dirname "$(dirname "$(dirname "$(xcrun --find swiftc)")")")" \
+    --module-name TelunControls --sdk-root "$SDK_PATH" \
+    --xcode-version "$(xcodebuild -version | sed -n 's/^Build version //p')" --platform-family macOS \
+    --deployment-target 26.0 --target-triple "$(uname -m)-apple-macos26.0" \
+    --source-file-list "$CONTROLS_BUILD/sources.txt" --swift-const-vals-list "$CONTROLS_BUILD/consts.txt" \
+    --binary-file "$CONTROLS_PATH/Contents/MacOS/TelunControls" >/dev/null
+  test -d "$CONTROLS_PATH/Contents/Resources/Metadata.appintents"
+else
+  echo "warning: macOS SDK $SDK_MAJOR has no ControlWidget; building without Control Center controls" >&2
+fi
+
 # Telun Phone / Telun Messages: launcher apps (macos/Launchers) inside Telun's Resources; Settings ▸
 # Labs copies them to ~/Applications. Each only opens telun://phone or telun://messages.
 LAUNCHERS_PATH="$APP_PATH/Contents/Resources/Launchers"
@@ -112,6 +147,10 @@ fi
 for bundle in "$LAUNCHERS_PATH"/*.app; do
   codesign --force --options runtime --timestamp=none --sign "${MACOS_SIGNING_IDENTITY:-${DEVELOPMENT_IDENTITY:--}}" "$bundle"
 done
+if [ -d "$CONTROLS_PATH" ]; then
+  codesign --force --options runtime --timestamp=none --entitlements ControlsExtension/ControlsExtension.entitlements \
+    --sign "${MACOS_SIGNING_IDENTITY:-${DEVELOPMENT_IDENTITY:--}}" "$CONTROLS_PATH"
+fi
 if [ -n "${MACOS_SIGNING_IDENTITY:-}" ]; then
   codesign --force --options runtime --timestamp --entitlements ShareExtension/ShareExtension.entitlements --sign "$MACOS_SIGNING_IDENTITY" "$APPEX_PATH"
   codesign --force --options runtime --timestamp --entitlements Resources/Telun.entitlements --sign "$MACOS_SIGNING_IDENTITY" "$APP_PATH"

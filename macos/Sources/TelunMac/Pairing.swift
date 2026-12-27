@@ -2560,6 +2560,10 @@ final class PairingCoordinator: ObservableObject {
 
     /// From the Telun Phone / Telun Messages launchers. With Labs off, it says where to turn it on.
     func openAppLink(_ link: TelunAppLink) {
+        switch link {
+        case .toggleBluetoothOnly, .toggleConnection: toggleFromControlCenter(link); return
+        case .phone, .messages: break
+        }
         guard settings.phoneAppsEnabled else {
             NSApp.activate(ignoringOtherApps: true)
             let alert = NSAlert()
@@ -2571,6 +2575,24 @@ final class PairingCoordinator: ObservableObject {
         switch link {
         case .phone: showPhoneApp()
         case let .messages(to): showMessagesApp(address: to)
+        case .toggleBluetoothOnly, .toggleConnection: break
+        }
+    }
+
+    /// PROD-57: a Control Center control. It acts on the routed phone, else on the one that is not Automatic, else on
+    /// the only paired phone; with several and none of those it does nothing (it never guesses among phones).
+    private func toggleFromControlCenter(_ link: TelunAppLink) {
+        let paired = trustedDevices.map(\.id)
+        let target = deviceDirectory.first(where: \.isRouted)?.deviceID
+            ?? paired.first { connectionModes.mode(of: $0) != .automatic }
+            ?? (paired.count == 1 ? paired.first : nil)
+        guard let target else { return }
+        let current = connectionModes.mode(of: target)
+        diagnostics.record(category: "reconnect", event: "control_center", outcome: link == .toggleConnection ? "connection" : "bluetooth_only", peer: target)
+        switch link {
+        case .toggleConnection: current == .disconnected ? connect(deviceID: target) : setConnectionMode(.disconnected, for: target)
+        case .toggleBluetoothOnly: setConnectionMode(current == .bluetoothOnly ? .automatic : .bluetoothOnly, for: target)
+        case .phone, .messages: break
         }
     }
 
