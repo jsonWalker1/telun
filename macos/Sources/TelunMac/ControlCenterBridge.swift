@@ -16,10 +16,12 @@ final class ControlCenterBridge {
         var connected: Bool
         var bluetoothOnly: Bool
         var phoneName: String?
+        /// The phone rings because this Mac asked it to (Find Phone).
+        var ringing: Bool
     }
 
     struct Request: Codable {
-        /// "connection" or "bluetoothOnly" (a toggle, `value` is its new state), or "action" (a notch quick action).
+        /// "connection", "bluetoothOnly" or "ring" (a toggle, `value` is its new state), or "action" (a notch quick action).
         var control: String
         var value: Bool
         var at: Double
@@ -28,7 +30,7 @@ final class ControlCenterBridge {
     }
 
     /// The quick actions a Control Center button may ask for (TelunAction in the extension).
-    static let actions: Set<String> = ["clipboard", "ring", "link", "call", "files", "screen", "webcam"]
+    static let actions: Set<String> = ["clipboard", "link", "call", "files", "screen", "webcam"]
 
     private let container: URL
     private var token: Int32 = NOTIFY_TOKEN_INVALID
@@ -66,7 +68,7 @@ final class ControlCenterBridge {
         try? FileManager.default.removeItem(at: url)
         let now = Date().timeIntervalSince1970
         guard request.at > lastRequestAt, abs(now - request.at) < 10,
-              ["connection", "bluetoothOnly", "action"].contains(request.control),
+              ["connection", "bluetoothOnly", "ring", "action"].contains(request.control),
               request.control != "action" || request.action.map(Self.actions.contains) == true else { return nil }
         lastRequestAt = request.at
         return request

@@ -15,6 +15,8 @@ enum TelunShared {
         var connected: Bool
         var bluetoothOnly: Bool
         var phoneName: String?
+        /// The phone rings because this Mac asked it to (Find Phone); missing in a state written by an older app.
+        var ringing: Bool?
     }
 
     static var container: URL? {
@@ -25,7 +27,7 @@ enum TelunShared {
     static func state() -> State {
         guard let url = container?.appendingPathComponent("controls-state.json"), let data = try? Data(contentsOf: url),
               let state = try? JSONDecoder().decode(State.self, from: data) else {
-            return State(available: false, connected: false, bluetoothOnly: false, phoneName: nil)
+            return State(available: false, connected: false, bluetoothOnly: false, phoneName: nil, ringing: nil)
         }
         return state
     }
@@ -48,6 +50,20 @@ struct ConnectionValue: ControlValueProvider {
 struct BluetoothOnlyValue: ControlValueProvider {
     var previewValue: Bool { false }
     func currentValue() async throws -> Bool { TelunShared.state().bluetoothOnly }
+}
+
+struct RingingValue: ControlValueProvider {
+    var previewValue: Bool { false }
+    func currentValue() async throws -> Bool { TelunShared.state().ringing ?? false }
+}
+
+struct SetFindPhoneIntent: SetValueIntent {
+    static let title: LocalizedStringResource = "Find Phone"
+    @Parameter(title: "Ringing") var value: Bool
+    func perform() async throws -> some IntentResult {
+        TelunShared.request("ring", value)
+        return .result()
+    }
 }
 
 struct SetConnectionIntent: SetValueIntent {
@@ -92,21 +108,33 @@ struct BluetoothOnlyControl: ControlWidget {
     }
 }
 
+/// Find Phone as a toggle: on rings the phone, off stops it; it shows whether the phone rings.
+struct FindPhoneControl: ControlWidget {
+    var body: some ControlWidgetConfiguration {
+        StaticControlConfiguration(kind: "dev.telun.mac.controls.ring", provider: RingingValue()) { isOn in
+            ControlWidgetToggle("Find Phone", isOn: isOn, action: SetFindPhoneIntent()) { on in
+                Label(on ? "Ringing" : "Off", systemImage: on ? "bell.and.waves.left.and.right.fill" : "bell.and.waves.left.and.right")
+            }
+        }
+        .displayName("Telun Find Phone")
+        .description("Ring your phone, and stop it again.")
+    }
+}
+
 /// The notch quick actions as Control Center buttons; each acts on the phone Telun.app routes to. The raw values are
 /// ControlCenterBridge.actions in the app.
 enum TelunAction: String, AppEnum {
-    case clipboard, ring, link, call, files, screen, webcam
+    case clipboard, link, call, files, screen, webcam
 
     static let typeDisplayRepresentation: TypeDisplayRepresentation = "Telun Action"
     static let caseDisplayRepresentations: [TelunAction: DisplayRepresentation] = [
-        .clipboard: "Send Clipboard", .ring: "Find Phone", .link: "Send Link", .call: "Call from Clipboard",
+        .clipboard: "Send Clipboard", .link: "Send Link", .call: "Call from Clipboard",
         .files: "Send Files", .screen: "Screen Share", .webcam: "Phone Webcam",
     ]
 
     var title: String {
         switch self {
         case .clipboard: "Send Clipboard"
-        case .ring: "Find Phone"
         case .link: "Send Link"
         case .call: "Call from Clipboard"
         case .files: "Send Files"
@@ -118,7 +146,6 @@ enum TelunAction: String, AppEnum {
     var symbol: String {
         switch self {
         case .clipboard: "doc.on.clipboard"
-        case .ring: "bell.and.waves.left.and.right"
         case .link: "link"
         case .call: "phone.arrow.up.right"
         case .files: "doc.badge.arrow.up"
@@ -149,7 +176,6 @@ private func actionControl(_ action: TelunAction) -> some ControlWidgetConfigura
 }
 
 struct ClipboardControl: ControlWidget { var body: some ControlWidgetConfiguration { actionControl(.clipboard) } }
-struct FindPhoneControl: ControlWidget { var body: some ControlWidgetConfiguration { actionControl(.ring) } }
 struct LinkControl: ControlWidget { var body: some ControlWidgetConfiguration { actionControl(.link) } }
 struct CallControl: ControlWidget { var body: some ControlWidgetConfiguration { actionControl(.call) } }
 struct FilesControl: ControlWidget { var body: some ControlWidgetConfiguration { actionControl(.files) } }

@@ -839,7 +839,8 @@ final class PairingCoordinator: ObservableObject {
             }
         controlCenter = ControlCenterBridge { [weak self] in self?.applyControlRequest($0) }
         if controlCenter != nil {
-            controlCenterCancellable = $connectionModesRevision.combineLatest($deviceDirectoryRevision)
+            // The find state too: Find Phone shows whether the phone rings (its find.started / find.stopped).
+            controlCenterCancellable = Publishers.CombineLatest3($connectionModesRevision, $deviceDirectoryRevision, $find)
                 .debounce(for: .milliseconds(300), scheduler: RunLoop.main)
                 .sink { [weak self] _ in self?.publishControlCenterState() }
         }
@@ -2622,12 +2623,15 @@ final class PairingCoordinator: ObservableObject {
         let current = connectionModes.mode(of: target)
         if request.control == "action" {
             let commands: [String: DeviceCommand] = [
-                "clipboard": .clipboard, "ring": .ring, "link": .linkToPhone, "call": .callFromClipboard,
+                "clipboard": .clipboard, "link": .linkToPhone, "call": .callFromClipboard,
                 "files": .sendFiles, "screen": .screenShare, "webcam": .webcam,
             ]
             guard let action = request.action, let command = commands[action] else { return }
             diagnostics.record(category: "reconnect", event: "control_center", outcome: "action_\(action)", peer: target)
             PairingActions(pairing: self).perform(command, on: target)
+        } else if request.control == "ring" {
+            diagnostics.record(category: "reconnect", event: "control_center", outcome: request.value ? "ring" : "stop_ring", peer: target)
+            PairingActions(pairing: self).perform(request.value ? .ring : .stopRing, on: target)
         } else if request.control == "connection" {
             applyControlCenterMode(request.value ? (current == .disconnected ? .automatic : current) : .disconnected, for: target, control: "connection")
         } else {
@@ -2638,12 +2642,13 @@ final class PairingCoordinator: ObservableObject {
     private func publishControlCenterState(force: Bool = false) {
         guard let controlCenter else { return }
         guard let target = controlCenterTarget else {
-            controlCenter.publish(.init(available: false, connected: false, bluetoothOnly: false, phoneName: nil), force: force)
+            controlCenter.publish(.init(available: false, connected: false, bluetoothOnly: false, phoneName: nil, ringing: false), force: force)
             return
         }
         let mode = connectionModes.mode(of: target)
         controlCenter.publish(.init(available: true, connected: mode != .disconnected, bluetoothOnly: mode == .bluetoothOnly,
-                                    phoneName: trustedDevices.first { $0.id == target }?.name), force: force)
+                                    phoneName: trustedDevices.first { $0.id == target }?.name,
+                                    ringing: find.isRinging(target)), force: force)
     }
 
     private func applyControlCenterMode(_ mode: ConnectionMode, for target: String, control: String) {
