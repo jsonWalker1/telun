@@ -106,7 +106,14 @@ struct ShortcutSettingsView: View {
             Text("Shortcuts use Control + Option and the selected key.")
                 .font(.caption)
                 .foregroundStyle(.secondary)
-            Toggle("Also require Shift", isOn: Binding(get: { shortcuts.useShift }, set: shortcuts.setShift))
+            Toggle(isOn: Binding(get: { shortcuts.useShift }, set: shortcuts.setShift)) {
+                VStack(alignment: .leading, spacing: 1) {
+                    Text("Also require Shift")
+                    Text("Control + Option + Shift and the key, for when another app already uses Control + Option.")
+                        .font(.caption).foregroundStyle(.secondary)
+                }
+            }
+            .accessibilityElement(children: .combine)
             ForEach(ShortcutAction.allCases) { action in
                 Picker(action.title, selection: Binding(get: { shortcuts.keys[action] ?? ShortcutKeys.off },
                                                         set: { shortcuts.setKey($0, for: action) })) {

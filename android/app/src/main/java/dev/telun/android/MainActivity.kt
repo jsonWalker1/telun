@@ -1412,7 +1412,7 @@ private fun SettingsScreen(
                         val alerts = feature == TelunFeature.NOTIFICATIONS
                         SettingsSwitch(
                             title = if (alerts) "Show phone alerts on this Mac" else feature.title,
-                            subtitle = caption ?: if (alerts) "Notifications, calls and Now Playing appear on the Mac you're using." else null,
+                            subtitle = caption ?: if (alerts) "Notifications, calls and Now Playing appear on the Mac you're using." else feature.settingsSubtitle,
                             // The switch shows what is in effect: off here, or off on the other device.
                             checked = globallyOn && !remotelyOff && state.deviceFeatures[device.id]?.get(feature) != false,
                             enabled = globallyOn && !remotelyOff,
