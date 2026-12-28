@@ -70,6 +70,8 @@ class AcceptedFindingsTests(unittest.TestCase):
         self.accepted = self.root / "accepted.json"
 
     def run_gate(self, data, entries, name="java.sarif"):
+        for old in (self.root / "sarif").glob("*.sarif"):
+            old.unlink()
         (self.root / "sarif" / name).write_text(json.dumps(data))
         self.accepted.write_text(json.dumps(entries))
         return check_sarif.main(str(self.root / "sarif"), str(self.accepted), str(self.root))
