@@ -1033,10 +1033,17 @@ private struct SettingsView: View {
                 .focused($nameFocused)
                 .onSubmit(saveName)
                 .onChange(of: nameFocused) { _, focused in if !focused { saveName() } }
-            Toggle("Launch at login", isOn: Binding(
+            Toggle(isOn: Binding(
                 get: { settings.launchAtLogin },
                 set: { settings.setLaunchAtLogin($0) }
-            ))
+            )) {
+                VStack(alignment: .leading, spacing: 1) {
+                    Text("Launch at login")
+                    Text("\(ProductName.display) starts when you log in, so your phone connects without opening it first.")
+                        .font(.caption).foregroundStyle(.secondary)
+                }
+            }
+            .accessibilityElement(children: .combine)
             if let message = settings.loginItemMessage { Text(message).font(.caption).foregroundStyle(.red) }
         }
         Section("Setup") {
@@ -1242,7 +1249,7 @@ private struct SettingsView: View {
         return Toggle(isOn: binding) {
             VStack(alignment: .leading, spacing: 1) {
                 Text(feature.title)
-                if let caption { Text(caption).font(.caption).foregroundStyle(.secondary) }
+                Text(caption ?? feature.settingsSubtitle).font(.caption).foregroundStyle(.secondary)
             }
         }
         .disabled(globallyOff || remotelyOff)
@@ -1531,10 +1538,19 @@ private struct SettingsView: View {
         }
         Section("Quick Actions") {
             // PROD-57: which buttons the panel and the notch show (the same on every phone's card). Disconnect is not here.
-            ForEach([("clipboard", "Clipboard"), ("sendFiles", "Send Files"), ("ping", "Ping"), ("ring", "Ring"),
-                     ("bluetoothOnly", "Bluetooth Only")], id: \.0) { name, title in
-                Toggle(title, isOn: Binding(get: { !settings.hiddenQuickActions.contains(name) },
-                                            set: { settings.setQuickActionShown(name, $0) }))
+            ForEach([("clipboard", "Clipboard", "Sends this Mac's clipboard to the phone."),
+                     ("sendFiles", "Send Files", "Chooses files on this Mac and sends them to the phone."),
+                     ("ping", "Ping", "Plays a short alert on the phone."),
+                     ("ring", "Ring", "Rings the phone so you can find it."),
+                     ("bluetoothOnly", "Bluetooth Only", "Switches the connection with the phone to Bluetooth only, and back.")], id: \.0) { name, title, detail in
+                Toggle(isOn: Binding(get: { !settings.hiddenQuickActions.contains(name) },
+                                     set: { settings.setQuickActionShown(name, $0) })) {
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text(title)
+                        Text(detail).font(.caption).foregroundStyle(.secondary)
+                    }
+                }
+                .accessibilityElement(children: .combine)
             }
         }
         Section {
