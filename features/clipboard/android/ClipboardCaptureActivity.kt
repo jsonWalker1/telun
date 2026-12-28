@@ -11,6 +11,8 @@ class ClipboardCaptureActivity : Activity() {
     companion object {
         /** Send the copied link (not the clipboard) to this device id. */
         const val EXTRA_LINK_TO = "dev.telun.android.extra.LINK_TO"
+        /** Send the clipboard to this device id (the camera ring's tile); without it, the target-less choice. */
+        const val EXTRA_CLIPBOARD_TO = "dev.telun.android.extra.CLIPBOARD_TO"
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -37,9 +39,8 @@ class ClipboardCaptureActivity : Activity() {
                 val appContext = applicationContext
                 val decision = pairing.clipboardDecision(clip.description, text)
                 val sensitive = (decision as? ClipboardDecision.Send)?.sensitive
-                pairing.sendClipboardText(decision) { result ->
-                    val message = if (result == ClipboardSendResult.DELIVERED && sensitive != null) ClipboardSensitivity.delivered(sensitive, "your Mac")
-                        else ClipboardSensitivity.message(result, "Clipboard")
+                pairing.sendClipboardText(decision, intent.getStringExtra(EXTRA_CLIPBOARD_TO)) { result, mac ->
+                    val message = ClipboardSensitivity.tileMessage(result, sensitive, mac)
                     Handler(Looper.getMainLooper()).post { Toast.makeText(appContext, message, Toast.LENGTH_SHORT).show() }
                 }
             }

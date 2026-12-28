@@ -43,8 +43,8 @@ internal object ClipboardProtectionCopy {
             "While it's on the Mac clipboard, any app on that Mac can read it. That's how the macOS clipboard works, and ${ProductName.DISPLAY} can't prevent it.\n\n" +
                 "Clipboard history apps that ignore the private mark may keep it.\n\n" +
                 "${ProductName.DISPLAY} recognises a code by its shape. A PIN of 6 to 8 digits copied from a password manager is treated as a code.\n\n" +
-                "On Android 12 and older, apps can't mark what they copy as private, so ${ProductName.DISPLAY} can't tell codes and passwords from other text. " +
-                "They're sent like any other text, without this protection.",
+                "On Android 12 and older, only some apps mark what they copy as private. ${ProductName.DISPLAY} can't tell unmarked codes and passwords from other text, " +
+                "so they're sent like any other text, without this protection.",
         ),
     )
 }

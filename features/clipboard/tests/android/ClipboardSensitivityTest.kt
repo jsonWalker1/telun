@@ -77,5 +77,11 @@ class ClipboardSensitivityTest {
         assertTrue(ClipboardSensitivity.message(ClipboardSendResult.REFUSED_PASSWORD, "Clipboard").contains("Don't send passwords"))
         assertTrue(ClipboardSensitivity.macTooOld("MacBook").contains("Update"))
         assertEquals("Code sent to MacBook. It clears from the Mac in 1 minute.", ClipboardSensitivity.delivered(SensitiveKind.CODE, "MacBook"))
+        // Code review 2026-12-28: the tile's toast names the Mac.
+        assertEquals("Code sent to MacBook. It clears from the Mac in 1 minute.",
+            ClipboardSensitivity.tileMessage(ClipboardSendResult.DELIVERED, SensitiveKind.CODE, "MacBook"))
+        assertEquals("Clipboard sent to MacBook", ClipboardSensitivity.tileMessage(ClipboardSendResult.DELIVERED, null, "MacBook"))
+        assertEquals(ClipboardSensitivity.macTooOld("MacBook"), ClipboardSensitivity.tileMessage(ClipboardSendResult.MAC_TOO_OLD, SensitiveKind.CODE, "MacBook"))
+        assertEquals("Clipboard is empty", ClipboardSensitivity.tileMessage(ClipboardSendResult.EMPTY, null, null))
     }
 }

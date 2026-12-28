@@ -909,8 +909,10 @@ internal object RingActions {
     fun run(context: Context, app: TelunApplication, tile: IslandTile, deviceId: String) {
         when (tile) {
             // Android lets an app read the clipboard only while it is in front.
+            // The Mac its label named, never another one (code review 2026-12-28).
             IslandTile.CLIPBOARD -> context.startActivity(
                 Intent(context, ClipboardCaptureActivity::class.java)
+                    .putExtra(ClipboardCaptureActivity.EXTRA_CLIPBOARD_TO, deviceId)
                     .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_NO_ANIMATION),
             )
             IslandTile.LINK -> context.startActivity(

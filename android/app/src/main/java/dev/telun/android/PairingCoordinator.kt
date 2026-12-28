@@ -938,6 +938,7 @@ class PairingCoordinator(
     /** ux 2026-12-28: the first refused 2FA code of a user the setup guide never asked: the device it was for (the app asks once). */
     private val mutableTwoFactorCodesPrompt = MutableStateFlow<String?>(null)
     val twoFactorCodesPrompt: StateFlow<String?> = mutableTwoFactorCodesPrompt
+    @Volatile private var twoFactorCodesPromptAt = 0L
     // MD-6: every transfer belongs to one peer and is keyed (deviceId, transferId).
     private val pendingFileAccepts = FileTransferTable<CompletableDeferred<Boolean>>()
     private val pendingFileCompletions = FileTransferTable<CompletableDeferred<Boolean>>()
@@ -2068,18 +2069,27 @@ class PairingCoordinator(
     }
 
     /**
-     * Target-less (Quick Settings tile): the clipboard the capture activity read, decided like an in-app send. A refusal
-     * comes back as its result, for the toast.
+     * The clipboard the capture activity read, decided like an in-app send. [requested]: the Mac the camera ring's tile
+     * named, and only that one (code review 2026-12-28: the label said A while the send picked B); null (Quick Settings
+     * tile, notification action): the only eligible Mac, else the attention Mac. A refusal comes back as its result;
+     * [onResult] also gets the Mac's name, for the toast.
      */
-    internal fun sendClipboardText(decision: ClipboardDecision, onResult: (ClipboardSendResult) -> Unit = {}) {
-        val deviceId = ClipboardTarget.forTargetlessSend(targets(FeatureApplicability.Feature.CLIPBOARD).map { it.deviceId }, attention.target)
+    internal fun sendClipboardText(
+        decision: ClipboardDecision,
+        requested: String? = null,
+        onResult: (ClipboardSendResult, String?) -> Unit = { _, _ -> },
+    ) {
+        val deviceId = requested
+            ?: ClipboardTarget.forTargetlessSend(targets(FeatureApplicability.Feature.CLIPBOARD).map { it.deviceId }, attention.target)
+        val done: (ClipboardSendResult) -> Unit = { onResult(it, deviceId?.let(::displayName)) }
         when {
-            decision is ClipboardDecision.Send && decision.sensitive == null -> sendText(decision.text, onResult)
             // No single target: the same "choose a device" answer as any target-less send.
-            deviceId == null && decision is ClipboardDecision.Send -> sendText(decision.text, onResult)
+            deviceId == null && decision is ClipboardDecision.Send && decision.sensitive == null -> sendText(decision.text, done)
+            // A code or password is never handed to sendText, which picks a target again and sends it plain (reviews 2026-12-28).
+            deviceId == null && decision is ClipboardDecision.Send -> noClipboardTarget(done)
             // The tile's activity is gone at once: a first refused code is asked about when the app is next open.
-            deviceId == null -> refuseClipboard(if (decision == ClipboardDecision.RefuseCode) ClipboardSendResult.REFUSED_CODE else ClipboardSendResult.REFUSED_PASSWORD, onResult)
-            else -> sendClipboardDecision(deviceId, decision, html = null, onResult = onResult)
+            deviceId == null -> refuseClipboard(if (decision == ClipboardDecision.RefuseCode) ClipboardSendResult.REFUSED_CODE else ClipboardSendResult.REFUSED_PASSWORD, done)
+            else -> sendClipboardDecision(deviceId, decision, html = null, onResult = done)
         }
     }
 
@@ -2088,7 +2098,10 @@ class PairingCoordinator(
             ClipboardDecision.RefusePassword -> refuseClipboard(ClipboardSendResult.REFUSED_PASSWORD, onResult)
             ClipboardDecision.RefuseCode -> {
                 refuseClipboard(ClipboardSendResult.REFUSED_CODE, onResult)
-                if (!settings.state.value.twoFactorCodesChosen) mutableTwoFactorCodesPrompt.value = deviceId
+                if (!settings.state.value.twoFactorCodesChosen) {
+                    twoFactorCodesPromptAt = SystemClock.elapsedRealtime()
+                    mutableTwoFactorCodesPrompt.value = deviceId
+                }
             }
             is ClipboardDecision.Send -> sendClipboardContent(deviceId, decision.text, if (decision.sensitive == null) html else null, onResult, decision.sensitive)
         }
@@ -2107,12 +2120,33 @@ class PairingCoordinator(
     fun macProtectsSensitiveClipboard(deviceId: String): Boolean? =
         (peers.capabilities(deviceId) ?: linkCapabilities.of(deviceId))?.let { it[ClipboardSensitivity.MAC_CAPABILITY] == true }
 
-    /** The answer to [twoFactorCodesPrompt]: saved as the user's choice; "send" sends the clipboard to that Mac again. */
+    /**
+     * The answer to [twoFactorCodesPrompt]: saved as the user's choice. "Send" sends the refused code to that Mac only
+     * while it is fresh and still on the clipboard (code review 2026-12-28: asked hours later, it sent whatever was copied
+     * by then); otherwise the user sends it again.
+     */
     fun answerTwoFactorCodesPrompt(send: Boolean) {
         val deviceId = mutableTwoFactorCodesPrompt.value ?: return
         mutableTwoFactorCodesPrompt.value = null
         settings.setAllowTwoFactorCodes(send)
-        if (send) sendClipboard(deviceId)
+        if (!send) return
+        if (SystemClock.elapsedRealtime() - twoFactorCodesPromptAt <= TWO_FACTOR_PROMPT_FRESH_MILLIS && clipboardHoldsCode()) {
+            sendClipboard(deviceId)
+        } else {
+            mutableClipboardStatus.value = "2FA codes are allowed now. Send the code again."
+        }
+    }
+
+    private fun clipboardHoldsCode(): Boolean {
+        val clip = appContext.getSystemService(ClipboardManager::class.java).primaryClip ?: return false
+        val text = clip.takeIf { it.itemCount > 0 }?.getItemAt(0)?.coerceToText(appContext)?.toString() ?: return false
+        return (clipboardDecision(clip.description, text) as? ClipboardDecision.Send)?.sensitive == SensitiveKind.CODE
+    }
+
+    private fun noClipboardTarget(onResult: (ClipboardSendResult) -> Unit) {
+        val anyConnected = peers.connectedInOrder().isNotEmpty()
+        mutableClipboardStatus.value = if (anyConnected) "Choose a device in ${ProductName.DISPLAY} to send the clipboard" else "Not connected — clipboard was not sent"
+        onResult(if (anyConnected) ClipboardSendResult.NO_TARGET else ClipboardSendResult.NOT_CONNECTED)
     }
 
     /**
@@ -2122,9 +2156,7 @@ class PairingCoordinator(
     fun sendText(text: String, onResult: (ClipboardSendResult) -> Unit = {}) {
         val deviceId = ClipboardTarget.forTargetlessSend(targets(FeatureApplicability.Feature.CLIPBOARD).map { it.deviceId }, attention.target)
         if (deviceId == null) {
-            val anyConnected = peers.connectedInOrder().isNotEmpty()
-            mutableClipboardStatus.value = if (anyConnected) "Choose a device in ${ProductName.DISPLAY} to send the clipboard" else "Not connected — clipboard was not sent"
-            onResult(if (anyConnected) ClipboardSendResult.NO_TARGET else ClipboardSendResult.NOT_CONNECTED)
+            noClipboardTarget(onResult)
             return
         }
         sendClipboardContent(deviceId, text, html = null, onResult = onResult)
@@ -5435,6 +5467,8 @@ class PairingCoordinator(
     }
 
     private companion object {
+        /** How long "Send codes to my Mac" still sends the refused code (code review 2026-12-28). */
+        const val TWO_FACTOR_PROMPT_FRESH_MILLIS = 60_000L
         /** HOTSPOT: the (hidden) system broadcast for a tethering change, received by its documented action string. */
         const val TETHER_STATE_CHANGED = "android.net.conn.TETHER_STATE_CHANGED"
         /** C-17: how often the hotspot is looked at while a linked Mac has no session. */

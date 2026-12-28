@@ -260,6 +260,10 @@ private struct TelunPanel: View {
                 .panelInset()
                 if !connectedItems.isEmpty { deviceShell }
                 if !pausedItems.isEmpty { pausedDevices }
+                // Code review 2026-12-28: the countdown and Clear now also with the notch off.
+                if let arrival = state.clipboardArrival, arrival.sensitive != nil {
+                    SensitiveClipboardRow(arrival: arrival, actions: actions).panelInset()
+                }
                 if !state.recentFiles.isEmpty { recentFilesSection }
                 // Nearby with "Looking for phones…" only until a phone is paired; after that it shows when it lists
                 // anyone (discovery always runs, it also finds the paired phones). A new phone: Pair New Phone….

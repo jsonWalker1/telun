@@ -2082,6 +2082,12 @@ final class PairingCoordinator: ObservableObject {
             clipboardAutoSendGate.noteOwnWrite(changeCount: NSPasteboard.general.changeCount)
             diagnostics.record(category: "clipboard", event: "sensitive_cleared", outcome: "user")
         }
+        sensitiveClipboardEnded()
+    }
+
+    /// The received code or password is gone (cleared, or the user copied something else): no countdown is left.
+    func sensitiveClipboardEnded() {
+        guard let arrival = clipboardArrival, arrival.sensitive != nil else { return }
         clipboardArrival = ClipboardArrival(count: arrival.count, deviceName: arrival.deviceName)
     }
 
@@ -3775,6 +3781,11 @@ final class PairingCoordinator: ObservableObject {
     /// Network path, sleep/wake and termination, for the persistent log. The one thing here that drives connections: a new
     /// network (its gateways changed) retries at once each paired phone without a session that announced a hotspot (HOTSPOT).
     private func startDiagnosticObservers() {
+        // Reviews 2026-12-28: a code or password a crashed Telun left on the clipboard goes now.
+        if sensitiveClipboardExpiry.clearLeftover() {
+            clipboardAutoSendGate.noteOwnWrite(changeCount: NSPasteboard.general.changeCount)
+            diagnostics.record(category: "clipboard", event: "sensitive_cleared", outcome: "leftover")
+        }
         let monitor = NWPathMonitor()
         monitor.pathUpdateHandler = { [weak self] path in
             let types = [(NWInterface.InterfaceType.wifi, "wifi"), (.wiredEthernet, "ethernet"), (.cellular, "cellular"), (.other, "other")]
@@ -3815,7 +3826,11 @@ final class PairingCoordinator: ObservableObject {
             workspace.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
                 MainActor.assumeIsolated {
                     self?.diagnostics.record(category: "power", event: event, outcome: outcome)
-                    if name == NSWorkspace.willSleepNotification { self?.announceSleep() }
+                    if name == NSWorkspace.willSleepNotification {
+                        // Reviews 2026-12-28: a code or password is not left readable on the clipboard across the sleep.
+                        self?.sensitiveClipboardExpiry.clearPending()
+                        self?.announceSleep()
+                    }
                     if name == NSWorkspace.didWakeNotification {
                         self?.systemSleeping = false
                         // PROD-63: the retries skipped while asleep were no failures, so the backoff starts over (hardware
@@ -3834,6 +3849,8 @@ final class PairingCoordinator: ObservableObject {
                 // Review N3: without Telun the Control Center toggles show off, not the last state.
                 self.controlCenter?.publish(.init(available: false, connected: false, bluetoothOnly: false, phoneName: nil, ringing: false))
                 self.recordPresence(self.presenceDebouncer.flushAll(nowMs: Self.presenceNowMs()))
+                // Reviews 2026-12-28: a received code or password does not stay on the clipboard without Telun to clear it.
+                self.sensitiveClipboardExpiry.clearPending()
                 // TLS-30: a Forget still waiting for its notice is not lost with the app.
                 for deviceID in Array(self.pendingForgets.waiting.keys) { self.finishPendingForget(deviceID, outcome: "app_quit") }
                 // Audit C-23: the phone learns at once that this Mac is gone (its sessions close, the advert is withdrawn, the

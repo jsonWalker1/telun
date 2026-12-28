@@ -60,7 +60,7 @@ final class SensitiveClipboardTests: XCTestCase {
 
     func testTheExpiryClearsOnlyWhatItWrote() throws {
         let incoming = try XCTUnwrap(IncomingClipboard(kind: "clipboard.rich", body: body(#"{"version":2,"text":"123456","sensitive":"code"}"#)))
-        let expiry = SensitiveClipboardExpiry(pasteboard: pasteboard)
+        let expiry = SensitiveClipboardExpiry(pasteboard: pasteboard, defaults: nil)
         let written = ClipboardPasteboard.write(incoming, to: pasteboard)
         // The user copied something else meanwhile: it stays.
         pasteboard.clearContents()
@@ -75,11 +75,47 @@ final class SensitiveClipboardTests: XCTestCase {
 
     func testTheScheduledClearRunsAfterTheLifetime() throws {
         let incoming = try XCTUnwrap(IncomingClipboard(kind: "clipboard.rich", body: body(#"{"version":2,"text":"123456","sensitive":"code"}"#)))
-        let expiry = SensitiveClipboardExpiry(pasteboard: pasteboard, lifetime: 0.05)
+        let expiry = SensitiveClipboardExpiry(pasteboard: pasteboard, lifetime: 0.05, defaults: nil)
         let cleared = expectation(description: "cleared")
-        expiry.schedule(changeCount: ClipboardPasteboard.write(incoming, to: pasteboard)) { cleared.fulfill() }
+        expiry.schedule(changeCount: ClipboardPasteboard.write(incoming, to: pasteboard)) { if $0 { cleared.fulfill() } }
         wait(for: [cleared], timeout: 2)
         XCTAssertNil(pasteboard.string(forType: .string))
+    }
+
+    /// Sleep and quit end it at once (reviews 2026-12-28); the user's own copy since is kept, and the countdown ends too.
+    func testSleepAndQuitClearAtOnce() throws {
+        let incoming = try XCTUnwrap(IncomingClipboard(kind: "clipboard.rich", body: body(#"{"version":2,"text":"123456","sensitive":"code"}"#)))
+        let expiry = SensitiveClipboardExpiry(pasteboard: pasteboard, defaults: nil)
+        var ended: [Bool] = []
+        expiry.schedule(changeCount: ClipboardPasteboard.write(incoming, to: pasteboard)) { ended.append($0) }
+        XCTAssertTrue(expiry.clearPending())
+        XCTAssertNil(pasteboard.string(forType: .string))
+        XCTAssertFalse(expiry.clearPending(), "nothing pending any more")
+
+        expiry.schedule(changeCount: ClipboardPasteboard.write(incoming, to: pasteboard)) { ended.append($0) }
+        pasteboard.clearContents()
+        pasteboard.setString("mine", forType: .string)
+        XCTAssertFalse(expiry.clearPending())
+        XCTAssertEqual(pasteboard.string(forType: .string), "mine")
+        XCTAssertEqual(ended, [true, false])
+    }
+
+    /// A crash leaves the change count behind; the next launch clears the code if the pasteboard still holds it.
+    func testALaunchClearsWhatACrashLeft() throws {
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: "dev.telun.tests.\(UUID().uuidString)"))
+        let incoming = try XCTUnwrap(IncomingClipboard(kind: "clipboard.rich", body: body(#"{"version":2,"text":"123456","sensitive":"code"}"#)))
+        SensitiveClipboardExpiry(pasteboard: pasteboard, defaults: defaults).schedule(changeCount: ClipboardPasteboard.write(incoming, to: pasteboard))
+        let relaunched = SensitiveClipboardExpiry(pasteboard: pasteboard, defaults: defaults)
+        XCTAssertTrue(relaunched.clearLeftover())
+        XCTAssertNil(pasteboard.string(forType: .string))
+        XCTAssertFalse(relaunched.clearLeftover(), "once")
+
+        // The user's own copy after the crash stays.
+        SensitiveClipboardExpiry(pasteboard: pasteboard, defaults: defaults).schedule(changeCount: ClipboardPasteboard.write(incoming, to: pasteboard))
+        pasteboard.clearContents()
+        pasteboard.setString("mine", forType: .string)
+        XCTAssertFalse(SensitiveClipboardExpiry(pasteboard: pasteboard, defaults: defaults).clearLeftover())
+        XCTAssertEqual(pasteboard.string(forType: .string), "mine")
     }
 
     func testTheLifetimeIsOneMinute() {

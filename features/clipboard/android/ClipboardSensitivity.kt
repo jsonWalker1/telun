@@ -35,6 +35,17 @@ object ClipboardSensitivity {
         ClipboardSendResult.MAC_TOO_OLD -> macTooOld("your Mac")
     }
 
+    /** The toast after a tile or notification send, naming the Mac it went to ([mac]; code review 2026-12-28). */
+    fun tileMessage(result: ClipboardSendResult, sensitive: SensitiveKind?, mac: String?): String {
+        val name = mac ?: "your Mac"
+        return when {
+            result == ClipboardSendResult.DELIVERED && sensitive != null -> delivered(sensitive, name)
+            result == ClipboardSendResult.DELIVERED -> "Clipboard sent to $name"
+            result == ClipboardSendResult.MAC_TOO_OLD -> macTooOld(name)
+            else -> message(result, "Clipboard")
+        }
+    }
+
     const val PASSWORD_REFUSED = "Password not sent. \"Don't send passwords\" is on in Settings → Privacy."
     const val CODE_REFUSED = "2FA code not sent. Turn on \"Allow 2FA codes\" in Settings → Privacy."
     fun macTooOld(mac: String) = "Not sent. Update ${ProductName.DISPLAY} on $mac to receive codes and passwords safely."

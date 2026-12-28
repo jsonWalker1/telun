@@ -42,10 +42,13 @@ extension PairingCoordinator {
         let event = incoming.sensitive != nil ? "sensitive_received" : incoming.html == nil ? "text_received" : "rich_received"
         diagnostics.record(category: "clipboard", event: event, outcome: route ?? "ok")
         if incoming.sensitive != nil {
-            sensitiveClipboardExpiry.schedule(changeCount: changeCount) { [weak self] in
+            sensitiveClipboardExpiry.schedule(changeCount: changeCount) { [weak self] cleared in
                 guard let self else { return }
-                clipboardAutoSendGate.noteOwnWrite(changeCount: NSPasteboard.general.changeCount)
-                diagnostics.record(category: "clipboard", event: "sensitive_cleared")
+                if cleared {
+                    clipboardAutoSendGate.noteOwnWrite(changeCount: NSPasteboard.general.changeCount)
+                    diagnostics.record(category: "clipboard", event: "sensitive_cleared")
+                }
+                sensitiveClipboardEnded()
             }
         }
         noteClipboardArrival(from: deviceID, sensitive: incoming.sensitive, changeCount: changeCount)
