@@ -3818,6 +3818,9 @@ final class PairingCoordinator: ObservableObject {
                     if name == NSWorkspace.willSleepNotification { self?.announceSleep() }
                     if name == NSWorkspace.didWakeNotification {
                         self?.systemSleeping = false
+                        // PROD-63: the retries skipped while asleep were no failures, so the backoff starts over (hardware
+                        // 2026-12-28: attempt 6 after the wake, one failed first dial waited 31 s for the next).
+                        self?.reconnectAttempts.removeAll()
                         self?.connectivityChanged(reason: "wake")
                     }
                 }
