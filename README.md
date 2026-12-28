@@ -9,6 +9,8 @@ clipboard, files, photos (even straight into your iCloud Photos) and more, with 
 
 - **Your phone, on your Mac.** Notifications, calls, what is playing, even your texts and contacts show up
   on the Mac, and you can act on them there.
+- **Made to feel native.** Telun tries to live where you already look, not in a window of its own: the notch,
+  the menu bar, Services, the Share menu and the system Share sheet. See [below](#made-to-feel-native).
 - **Move things both ways.** Send files and text between the devices, and sync new phone photos to the Mac.
 - **Stays on your network.** Devices talk directly, paired by QR code, over TLS 1.3. One phone can work
   with several Macs and each Mac with several phones.
@@ -18,6 +20,26 @@ clipboard, files, photos (even straight into your iCloud Photos) and more, with 
 > of polish. Expect rough edges, and tell us about them. There are no packaged releases yet, so for now you build from source:
 > [docs/build.md](docs/build.md). Questions and bugs: [Issues](../../issues). New here? Read
 > [CONTRIBUTING.md](CONTRIBUTING.md).
+
+## Made to feel native
+
+Telun is not meant to be one more app you have to open. We try to wire every feature into the system, so that
+sending a file or answering a call feels like part of the Mac and the phone themselves. It is a beta, and some edges are still rough.
+
+**On the Mac**
+- Drag a file anywhere and drop it on the notch island ("Drop to send") to send it to your phone
+  (this needs the Accessibility permission).
+- Select files or text in any app and use **Services ▸ Send with Telun…**, **Send Text with Telun** or **Call with Telun**,
+  or **Share ▸ Telun**.
+- Notifications, calls and media appear in the notch and the menu bar.
+
+**On Android**
+- Every paired Mac is a target in the top row of the system Share sheet, one tap away.
+- A Quick Settings tile sends your clipboard to the Mac.
+- Drag files from another app (split screen, DeX) onto Telun's home screen to send them.
+- Telun Phone and Telun Messages are regular Mac apps you can pin to the Dock.
+
+Behaviour differs between phone makers and Android versions.
 
 ## What it does
 
@@ -41,7 +63,7 @@ for now, **beta** means it is newer or has known rough edges, and **alpha** mean
 | **Media from the phone** | What plays on the phone (Spotify, YouTube, any media session) in the Mac menu bar with artwork, progress and controls; the Mac's media keys control the phone | stable |
 | **Media on the Mac** | Control Music or Spotify on the Mac from the phone; optionally pause it during calls | stable |
 | **Clipboard** | Text and rich text, sent to the device you choose; an Android Quick Settings tile | stable |
-| **Files** | Streaming transfers with progress, cancel, retry and SHA-256 verification; received files go to `Downloads/Telun`. On the Mac: Services ▸ Send to Telun…, Send Files… and a Share extension. On Android: each paired Mac in the Share sheet and a Send to Mac action. Mac-to-Mac transfer is off by default | stable |
+| **Files** | Streaming transfers with progress, cancel, retry and SHA-256 verification; received files go to `Downloads/Telun`. On the Mac: Services ▸ Send with Telun…, Send Files… and a Share extension. On Android: each paired Mac in the Share sheet and a Send to Mac action. Mac-to-Mac transfer is off by default | stable |
 | **Photos to iCloud** | New photos and videos you take on the phone go straight into Photos on your Mac, and with iCloud Photos on they land in your iCloud library and on your other devices. Or send them to a folder you pick, or both: it is your choice. Only new photos by default; you can also send your existing library. Opt-in | stable |
 | **Web links** | Send copied links, or a page from the Share sheet, to the other device | alpha |
 
@@ -207,7 +229,7 @@ sync, files); camera (QR pairing and Webcam); Bluetooth (the Bluetooth fallback)
 
 **macOS:** Local Network (discovery and direct connections); Notifications (show phone notifications);
 Input Monitoring (see the keyboard's media keys); Accessibility (let a media key meant for the phone stop at
-Telun instead of also opening Music); Automation (control Music or Spotify from the phone).
+Telun instead of also opening Music, and drop files on the notch); Automation (control Music or Spotify from the phone).
 
 ## Feedback
 

@@ -15,7 +15,7 @@ photos feature uses to send media (`sendSyncAsset`).
 | `macos/` | `FileTransferWindow` |
 | `android/` | `ReceivedFileNotifier` |
 | `macos/FileTransfers.swift`, `android/FileTransfers.kt` | per-peer keys, tables, target resolution, Mac <-> Mac policy (MD-6) |
-| `macos/FileSendService.swift` | Finder "Send to Telun…" service |
+| `macos/FileSendService.swift` | Finder "Send with Telun…" service |
 | macos | `IncomingFileTransfer` (receiving one file: partial file, hash, rename), `TransferProgress` (the progress line) |
 | still elsewhere | the sending engine (`OutgoingFileTransfer`), Android's `IncomingFileTransfer`, and the `files.*` handlers in `Pairing.swift` / `PairingCoordinator.kt` |
 
@@ -43,7 +43,7 @@ correlates a message from one peer with another peer's transfer. The sender of a
   [photos](../photos/README.md)).
 
 ## Sending files on macOS
-- **Finder (primary):** select one or more files → right-click → **Services → "Send to Telun…"**.
+- **Finder (primary):** select one or more files → right-click → **Services → "Send with Telun…"**.
   An `NSServices` entry in Info.plist (`NSSendFileTypes` `public.item`), handled inside the running
   app (`macos/FileSendService.swift`; macOS launches Telun if needed, which then waits a few
   seconds for peers). One eligible peer: a one-step "Send … to <peer>?" confirmation; several: the

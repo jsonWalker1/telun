@@ -2,8 +2,8 @@ import AppKit
 import Combine
 import SwiftUI
 
-/// File drop targets (POC, Labs): drag a file anywhere on the Mac and drop it on a small black circle
-/// in a screen corner (or on the notch) to send it to a phone. Nothing shows until a file drag starts.
+/// File drop targets: drag a file anywhere on the Mac and drop it on the notch or on a small black circle
+/// in a screen corner to send it to a phone. Nothing shows until a file drag starts.
 
 /// Which devices a dropped file can go to: connected over Wi-Fi (files need the TCP session) and
 /// offering "Send Files". Never the routed device by default; the user picks the circle.
