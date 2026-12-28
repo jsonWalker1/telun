@@ -370,7 +370,7 @@ class MainActivity : ComponentActivity() {
             SetupStep.PHOTOS -> if (again) openAppSettings() else setupPhotosLauncher.launch(MEDIA_SYNC_PERMISSIONS)
             SetupStep.NOTIFICATION_FORWARDING -> startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS))
             SetupStep.CAMERA_RING -> { telunSettings.setCameraRingEnabled(true); openKvmAccessibilitySettings() }
-            SetupStep.WELCOME, SetupStep.DONE -> Unit
+            SetupStep.CLIPBOARD_CODES, SetupStep.WELCOME, SetupStep.DONE -> Unit
         }
     }
 
@@ -831,6 +831,7 @@ private fun TelunApp(
                 onPocketModeChanged = onRequestPocketMode,
                 onAutoPocketDetectionChanged = settings::setAutoPocketDetectionEnabled,
                 onRefuseSensitiveClipboardChanged = settings::setRefuseSensitiveClipboard,
+                onAllowTwoFactorCodesChanged = settings::setAllowTwoFactorCodes,
                 onOpenDocumentsInGoogleAppsChanged = settings::setOpenDocumentsInGoogleApps,
                 onFilesAppChanged = settings::setFilesApp,
                 onFolderLimitChanged = settings::setFolderLimitGb,
@@ -951,14 +952,36 @@ private fun TelunApp(
                 cameraRing = settingsState.cameraRingEnabled && kvmAccessibilityEnabled,
                 pairedCount = setupPaired.size,
                 onlyMacName = setupPaired.singleOrNull()?.name,
+                twoFactorCodesChosen = settingsState.twoFactorCodesChosen,
+                codesMacTooOld = setupPaired.singleOrNull()?.let { pairing.macProtectsSensitiveClipboard(it.id) == false } ?: false,
             ),
             onPrimary = onSetupPrimary,
             onStep = onSetupStep,
             onFinish = onOnboardingComplete,
             onSecurityInfo = { onSecurityInfo(true) },
+            onTwoFactorCodes = settings::setAllowTwoFactorCodes,
         )
     }
     if (showSecurityInfo) SecurityInfoScreen(securityLevel) { onSecurityInfo(false) }
+
+    // ux 2026-12-28: a 2FA code was refused and the setup guide never asked (an existing user): ask once, here.
+    val codesPrompt by pairing.twoFactorCodesPrompt.collectAsStateWithLifecycle()
+    var codesProtection by remember { mutableStateOf(false) }
+    if (codesPrompt != null && !showOnboarding) {
+        AlertDialog(
+            onDismissRequest = { pairing.answerTwoFactorCodesPrompt(false) }, // no answer counts as "keep", and is not asked again
+            title = { Text(SetupSteps.copy(SetupStep.CLIPBOARD_CODES, SetupStatus(false, false, true, false, false)).title) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(SetupSteps.copy(SetupStep.CLIPBOARD_CODES, SetupStatus(false, false, true, false, false)).body)
+                    TextButton(onClick = { codesProtection = true }) { Text(ClipboardProtectionCopy.LINK) }
+                }
+            },
+            confirmButton = { TextButton(onClick = { pairing.answerTwoFactorCodesPrompt(true) }) { Text("Send codes to my Mac") } },
+            dismissButton = { TextButton(onClick = { pairing.answerTwoFactorCodesPrompt(false) }) { Text("Keep codes on this phone") } },
+        )
+        if (codesProtection) ClipboardProtectionDialog { codesProtection = false }
+    }
 
     // BLE CONTROL PLANE: a feature that needs the network was used while only Bluetooth is up.
     appState.notices.wifiRequired?.let { notice ->
@@ -1200,6 +1223,7 @@ private fun SettingsScreen(
     onPocketModeChanged: (Boolean) -> Unit,
     onAutoPocketDetectionChanged: (Boolean) -> Unit,
     onRefuseSensitiveClipboardChanged: (Boolean) -> Unit,
+    onAllowTwoFactorCodesChanged: (Boolean) -> Unit,
     onOpenDocumentsInGoogleAppsChanged: (Boolean) -> Unit,
     onFilesAppChanged: (String) -> Unit,
     onFolderLimitChanged: (Int) -> Unit,
@@ -1487,8 +1511,20 @@ private fun SettingsScreen(
             page == SettingsPage.PRIVACY -> {
                 item { SettingsHeader("Clipboard") }
                 item {
-                    SettingsSwitch("Don't send passwords", "Passwords copied from a password manager stay on this phone.",
+                    SettingsSwitch(ClipboardProtectionCopy.PASSWORDS_TITLE, ClipboardProtectionCopy.PASSWORDS_SUBTITLE,
                                    state.refuseSensitiveClipboard, true, onChanged = onRefuseSensitiveClipboardChanged)
+                }
+                item {
+                    // ux 2026-12-28: under "Don't send passwords"; with passwords sent, codes go too (shown on, not editable).
+                    val follows = !state.refuseSensitiveClipboard
+                    SettingsSwitch(ClipboardProtectionCopy.CODES_TITLE,
+                                   if (follows) ClipboardProtectionCopy.CODES_FOLLOW_PASSWORDS else ClipboardProtectionCopy.CODES_SUBTITLE,
+                                   follows || state.allowTwoFactorCodes, !follows, indent = true, onChanged = onAllowTwoFactorCodesChanged)
+                }
+                item {
+                    var protection by remember { mutableStateOf(false) }
+                    SettingsLink(ClipboardProtectionCopy.LINK, null) { protection = true }
+                    if (protection) ClipboardProtectionDialog { protection = false }
                 }
                 item {
                     SettingsNote("Diagnostics", "Export a bounded event log without clipboard text, notification content, file names, addresses, or device identifiers.")

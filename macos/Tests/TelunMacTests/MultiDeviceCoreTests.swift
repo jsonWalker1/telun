@@ -342,7 +342,7 @@ final class MultiDeviceCoreTests: XCTestCase {
             XCTAssertNotNil(activePeer)
             for deviceID in [a, b] {
                 let payload = PeerFeatureState.payload(for: deviceID, isEnabled: isEnabled)
-                XCTAssertEqual(payload.count, TelunFeature.allCases.count)
+                XCTAssertEqual(payload.count, TelunFeature.allCases.count + 1) // + clipboard_sensitive, not a setting
                 XCTAssertEqual(payload[TelunFeature.clipboard.rawValue], true, "inactive \(deviceID) is never sent disabled capabilities")
                 XCTAssertTrue(payload.values.contains(true))
             }

@@ -79,9 +79,15 @@ class SendToMacActivity : ComponentActivity() {
 internal object SendToMac {
     val TILES = setOf(IslandTile.CLIPBOARD, IslandTile.SEND_FILES, IslandTile.LINK)
 
-    /** The routed connected Mac, else the first connected one. */
-    fun target(state: AppState): DeviceState? =
-        state.connectedDevices.firstOrNull { it.isRouted } ?: state.connectedDevices.firstOrNull()
+    /**
+     * The only connected Mac; with several, the one phone alerts go to (attention: chosen by the user or the one in use,
+     * owner 2026-12-28), as a target-less clipboard send picks it (ClipboardTarget); else the routed one, else the first.
+     */
+    fun target(state: AppState): DeviceState? {
+        val connected = state.connectedDevices
+        return connected.singleOrNull() ?: connected.firstOrNull { it.item.alerts == PhoneAlerts.HERE }
+            ?: connected.firstOrNull { it.isRouted } ?: connected.firstOrNull()
+    }
 
     /**
      * Where a drop on the camera goes: the Mac the user chose, also while it is away (its files then

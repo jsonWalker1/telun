@@ -146,6 +146,19 @@ struct NotificationArrival: Equatable {
 struct ClipboardArrival: Equatable {
     let count: Int
     let deviceName: String
+    /// A 2FA code or password: the notch says so, never the text, and that it clears in a minute.
+    var sensitive: SensitiveClipKind? = nil
+    /// For a sensitive one: when it arrived and the pasteboard's change count it left, so the overview shows it only while
+    /// it is still there (a copy of anything else, or Telun's clear, ends it).
+    var at = Date()
+    var changeCount: Int? = nil
+
+    /// The seconds until Telun clears it, or nil when it is not a sensitive clipboard still on the pasteboard.
+    func sensitiveRemaining(now: Date = Date(), pasteboardChangeCount: Int) -> TimeInterval? {
+        guard sensitive != nil, let changeCount, changeCount == pasteboardChangeCount else { return nil }
+        let left = SensitiveClipboardExpiry.lifetime - now.timeIntervalSince(at)
+        return left > 0 ? left : nil
+    }
 }
 
 /// What a phone said about its alerts (`attention.state`) and where this Mac's request to it stands (OD-29).
@@ -539,6 +552,8 @@ protocol AppActions {
     func replyToPhoneNotification(_ item: PhoneNotification, text: String)
     /// Recently Received: off the list only, the files stay where they were saved.
     func removeRecentFiles(_ urls: [URL]?)
+    /// "Clear now" on a received 2FA code or password (only if it is still on the clipboard).
+    func clearSensitiveClipboard()
     func exportDiagnostics()
     func revealDiagnostics()
     func testBleLinks()
@@ -624,6 +639,7 @@ struct PairingActions: AppActions {
     func clickPhoneNotification(_ item: PhoneNotification) { pairing.clickPhoneNotification(item) }
     func replyToPhoneNotification(_ item: PhoneNotification, text: String) { pairing.replyToPhoneNotification(item, text: text) }
     func removeRecentFiles(_ urls: [URL]?) { pairing.removeRecentFiles(urls) }
+    func clearSensitiveClipboard() { pairing.clearSensitiveClipboard() }
     func exportDiagnostics() { pairing.exportDiagnostics() }
     func revealDiagnostics() { pairing.revealDiagnosticsFolder() }
     func testBleLinks() { pairing.testBleLinks() }

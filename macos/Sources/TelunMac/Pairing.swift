@@ -589,6 +589,8 @@ final class PairingCoordinator: ObservableObject {
     var clipboardAutoSendGate = ClipboardAutoSendGate(changeCount: NSPasteboard.general.changeCount, now: ProcessInfo.processInfo.systemUptime)
     private var clipboardWatchTimer: Timer?
     private var clipboardAutoSendQueue = ClipboardAutoSendQueue()
+    /// A received 2FA code or password leaves this Mac's clipboard after a minute (SensitiveClipboard.swift).
+    let sensitiveClipboardExpiry = SensitiveClipboardExpiry()
     /// Phase 2: what this Mac reports about itself and its claims (AttentionReporter.swift). Memory only.
     private lazy var attentionReporter: AttentionReporter = makeAttentionReporter()
     private let presenceTracker = PresenceTracker()
@@ -2039,8 +2041,20 @@ final class PairingCoordinator: ObservableObject {
         NSWorkspace.shared.activateFileViewerSelecting([directory])
     }
 
-    func noteClipboardArrival(from deviceID: String) {
-        clipboardArrival = ClipboardArrival(count: (clipboardArrival?.count ?? 0) + 1, deviceName: displayName(deviceID))
+    func noteClipboardArrival(from deviceID: String, sensitive: SensitiveClipKind? = nil, changeCount: Int? = nil) {
+        clipboardArrival = ClipboardArrival(count: (clipboardArrival?.count ?? 0) + 1, deviceName: displayName(deviceID), sensitive: sensitive,
+                                            changeCount: sensitive == nil ? nil : changeCount)
+    }
+
+    /// "Clear now": the received code or password leaves the clipboard, if it is still there.
+    func clearSensitiveClipboard() {
+        guard let arrival = clipboardArrival, arrival.sensitive != nil, let changeCount = arrival.changeCount else { return }
+        sensitiveClipboardExpiry.cancel()
+        if sensitiveClipboardExpiry.clearIfUnchanged(changeCount) {
+            clipboardAutoSendGate.noteOwnWrite(changeCount: NSPasteboard.general.changeCount)
+            diagnostics.record(category: "clipboard", event: "sensitive_cleared", outcome: "user")
+        }
+        clipboardArrival = ClipboardArrival(count: arrival.count, deviceName: arrival.deviceName)
     }
 
     /// M1: a received file is announced with a notification (Show in Finder / Open) instead of
@@ -3607,23 +3621,8 @@ final class PairingCoordinator: ObservableObject {
                 send(to: deviceID, kind: "clipboard.ack", payload: Data(), messageID: messageID, deliveryClass: .smallControl)
                 return
             }
-            let text: String
-            var html: String?
-            if kind == "clipboard.rich" {
-                guard let payload = try? JSONDecoder().decode(RichClipboardContent.self, from: body),
-                      let content = payload.validated() else { return }
-                text = content.text
-                html = content.html
-            } else {
-                guard let decoded = String(data: body, encoding: .utf8), !decoded.isEmpty, clipboardTextFits(decoded) else { return }
-                text = decoded
-            }
-            NSPasteboard.general.clearContents()
-            NSPasteboard.general.setString(text, forType: .string)
-            if let html { NSPasteboard.general.setData(Data(html.utf8), forType: .html) }
-            clipboardAutoSendGate.noteOwnWrite(changeCount: NSPasteboard.general.changeCount) // not the user copying: it must not bounce back
-            diagnostics.record(category: "clipboard", event: html == nil ? "text_received" : "rich_received", outcome: "ble")
-            noteClipboardArrival(from: deviceID)
+            guard let incoming = IncomingClipboard(kind: kind, body: body) else { return }
+            applyIncomingClipboard(incoming, from: deviceID, route: "ble")
             send(to: deviceID, kind: "clipboard.ack", payload: Data(), messageID: messageID, deliveryClass: .smallControl)
         case "clipboard.ack", "clipboard.rejected":
             guard let messageID = parseBleClipboard(plaintext)?.messageID else { return }

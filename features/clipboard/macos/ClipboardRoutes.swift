@@ -29,15 +29,26 @@ extension PairingCoordinator {
         }
         guard let body = openPlainPayload(inbound.message),
               let incoming = IncomingClipboard(kind: inbound.message.kind, body: body) else { throw PairingError.invalidMessage }
-        let pasteboard = NSPasteboard.general
-        pasteboard.clearContents()
-        pasteboard.setString(incoming.text, forType: .string)
-        if let html = incoming.html { pasteboard.setData(Data(html.utf8), forType: .html) }
-        clipboardAutoSendGate.noteOwnWrite(changeCount: pasteboard.changeCount) // not the user copying: it must not bounce back
-        diagnostics.record(category: "clipboard", event: incoming.html == nil ? "text_received" : "rich_received")
+        applyIncomingClipboard(incoming, from: inbound.sender, route: nil)
         NSLog("PLUGIN clipboard received")
-        noteClipboardArrival(from: inbound.sender)
         session.send(acknowledgement)
+    }
+
+    /// Both routes (TCP and the BLE link) write a received clipboard here. [route]: the diagnostics outcome ("ble"), nil
+    /// over TCP. A sensitive one is concealed, kept on this Mac and cleared after a minute; its content is never logged.
+    func applyIncomingClipboard(_ incoming: IncomingClipboard, from deviceID: String, route: String?) {
+        let changeCount = ClipboardPasteboard.write(incoming)
+        clipboardAutoSendGate.noteOwnWrite(changeCount: changeCount) // not the user copying: it must not bounce back
+        let event = incoming.sensitive != nil ? "sensitive_received" : incoming.html == nil ? "text_received" : "rich_received"
+        diagnostics.record(category: "clipboard", event: event, outcome: route ?? "ok")
+        if incoming.sensitive != nil {
+            sensitiveClipboardExpiry.schedule(changeCount: changeCount) { [weak self] in
+                guard let self else { return }
+                clipboardAutoSendGate.noteOwnWrite(changeCount: NSPasteboard.general.changeCount)
+                diagnostics.record(category: "clipboard", event: "sensitive_cleared")
+            }
+        }
+        noteClipboardArrival(from: deviceID, sensitive: incoming.sensitive, changeCount: changeCount)
     }
 
     private func clipboardAnswered(_ inbound: FeatureRouter<Session>.Inbound, delivered: Bool) {

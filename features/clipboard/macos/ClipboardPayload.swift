@@ -28,16 +28,41 @@ struct RichClipboardContent: Codable, Equatable {
     }
 }
 
+/// The `features.update` key that says this Mac protects a sensitive clipboard (`clipboard.rich` version 2): concealed,
+/// this Mac only, cleared after [SensitiveClipboard.lifetime]. A phone sends codes and passwords only to a Mac that says so.
+let clipboardSensitiveCapability = "clipboard_sensitive"
+
+/// What the source app marked private on the phone: a 2FA code or a password (`clipboard.rich` version 2).
+enum SensitiveClipKind: String, Codable, Equatable {
+    case code, password
+}
+
+/// `clipboard.rich` version 2: plain text the phone's source app marked sensitive, never HTML.
+private struct SensitiveClipboardContent: Decodable {
+    let version: Int
+    let text: String
+    let sensitive: SensitiveClipKind
+}
+
 /// What a received `clipboard.update` or `clipboard.rich` puts on the pasteboard.
 struct IncomingClipboard: Equatable {
     let text: String
     let html: String?
+    /// Set for `clipboard.rich` version 2: written concealed and cleared after a minute.
+    var sensitive: SensitiveClipKind?
 
-    /// Nil when `body` is not valid for `kind`: not UTF-8 or over the limit for plain text, not a valid version-1 JSON for rich.
+    /// Nil when `body` is not valid for `kind`: not UTF-8 or over the limit for plain text, not a valid version-1 or
+    /// version-2 JSON for rich.
     init?(kind: String, body: Data) {
         if kind == "clipboard.rich" {
-            guard let content = (try? JSONDecoder().decode(RichClipboardContent.self, from: body))?.validated() else { return nil }
-            (text, html) = (content.text, content.html)
+            if let content = (try? JSONDecoder().decode(RichClipboardContent.self, from: body))?.validated() {
+                (text, html) = (content.text, content.html)
+            } else if let content = try? JSONDecoder().decode(SensitiveClipboardContent.self, from: body),
+                      content.version == 2, clipboardTextFits(content.text) {
+                (text, html, sensitive) = (content.text, nil, content.sensitive)
+            } else {
+                return nil
+            }
         } else {
             guard let plain = String(data: body, encoding: .utf8), clipboardTextFits(plain) else { return nil }
             (text, html) = (plain, nil)

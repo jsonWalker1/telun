@@ -148,7 +148,8 @@ class BleControlPlaneTest {
         val capabilities = parseLinkFeatureState(featuresJson(allOn + (TelunFeature.FILES.key to false))) { featureEnabledByLegacyPeer(it) }
         assertEquals(false, capabilities?.get(TelunFeature.FILES.key))
         assertEquals(true, capabilities?.get(TelunFeature.NOTIFICATIONS.key))
-        assertEquals(TelunFeature.entries.size, capabilities?.size)
+        assertEquals(TelunFeature.entries.size + 1, capabilities?.size) // + clipboard_sensitive (false: this Mac did not say it)
+        assertEquals(false, capabilities?.get(ClipboardSensitivity.MAC_CAPABILITY))
     }
 
     @Test fun aFeatureALegacyPeerMayOmitCountsAsOffAnyOtherMissingOneIsInvalid() {
