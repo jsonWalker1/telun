@@ -432,10 +432,10 @@ class TelunConnectionService : Service() {
             notification.addAction(android.R.drawable.ic_menu_send, "Send clipboard", pendingCapture)
         }
         if (status == NO_WIFI_STATUS) {
-            val wifiSettings = Intent(
-                if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.Q) android.provider.Settings.Panel.ACTION_WIFI
-                else android.provider.Settings.ACTION_WIFI_SETTINGS,
-            ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            // The panel is answered by the system Settings app only; naming its package keeps the PendingIntent from reaching any other app.
+            val wifiSettings = Intent(android.provider.Settings.Panel.ACTION_WIFI)
+                .setPackage("com.android.settings")
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
             notification.addAction(
                 android.R.drawable.ic_menu_manage,
                 "Wi-Fi",
