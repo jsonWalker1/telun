@@ -165,7 +165,8 @@ extension BonjourDiscovery: NetServiceDelegate {
             guard let self else { return }
             TelunLog.discovery("resolve failed service=\(sender.name)")
             guard isRunning, services[sender.name] === sender, resolveRetried.insert(sender.name).inserted else { return }
-            DispatchQueue.main.asyncAfter(deadline: .now() + 2) { [weak self] in
+            Task { @MainActor [weak self] in
+                try? await Task.sleep(for: .seconds(2))
                 guard let self, self.isRunning, self.services[sender.name] === sender else { return }
                 sender.resolve(withTimeout: 5)
             }

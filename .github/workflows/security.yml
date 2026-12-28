@@ -40,8 +40,13 @@ jobs:
         with:
           category: /language:java-kotlin
           output: sarif-results
-          # A private repository has no code scanning to upload to: the gate below reads the SARIF files itself.
-          upload: ${{ github.event.repository.private && 'never' || 'always' }}
+          # The gate below reads the SARIF files itself; they are uploaded to code scanning in a separate step.
+          upload: never
+      - uses: github/codeql-action/upload-sarif@v4
+        if: ${{ !github.event.repository.private && always() && hashFiles('sarif-results/*.sarif') != '' }}
+        with:
+          sarif_file: sarif-results
+          category: /language:java-kotlin
       - name: Enforce security and quality gate
         run: |
           python3 -m unittest discover -s ci -p 'test_*.py'
@@ -67,8 +72,13 @@ jobs:
         with:
           category: /language:swift
           output: sarif-results
-          # A private repository has no code scanning to upload to: the gate below reads the SARIF files itself.
-          upload: ${{ github.event.repository.private && 'never' || 'always' }}
+          # The gate below reads the SARIF files itself; they are uploaded to code scanning in a separate step.
+          upload: never
+      - uses: github/codeql-action/upload-sarif@v4
+        if: ${{ !github.event.repository.private && always() && hashFiles('sarif-results/*.sarif') != '' }}
+        with:
+          sarif_file: sarif-results
+          category: /language:swift
       - name: Enforce security and quality gate
         run: |
           python3 -m unittest discover -s ci -p 'test_*.py'
