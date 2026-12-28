@@ -71,7 +71,7 @@ for now, **beta** means it is newer or has known rough edges, and **alpha** mean
 
 | Feature | What you get | Status |
 |---|---|---|
-| **Several devices at once** | Several Macs per phone and several phones per Mac, each with its own independent encrypted session, per-device feature switches and per-device connection mode. See [below](#several-macs-and-phones-at-once) | stable |
+| **Several devices at once** | Several Macs per phone and several phones per Mac, each with its own independent encrypted session, per-device feature switches and per-device connection mode. With several Macs, phone alerts follow the one you use (automatic routing). See [below](#several-macs-and-phones-at-once) | stable |
 | **Device status** | Battery, storage, memory, CPU and temperature of the other device, sampled only while you look at it | stable |
 | **Find and Ping** | Make a device ring until you stop it, or send a short ping | stable |
 | **Connection modes** | Automatic, Bluetooth only, or Disconnected, per device; quick actions as Control Center buttons on macOS 26+ | stable |
@@ -91,10 +91,18 @@ Every installation is an equal peer. Pair as many devices as you like; none of t
   Ping, Find, device status and clipboard go to the device you select.
 - **Per-device switches.** Every feature can be turned on or off globally and per device, and each device has
   its own connection mode (Automatic, Bluetooth only, Disconnected).
-- **Alerts go to one Mac, the one that matters.** With several Macs, the phone decides which one receives its
-  notifications, calls and now-playing, the *attention Mac*. Each Mac reports its own state and the phone picks
-  one automatically; the other Macs keep no copies, and only the target Mac can dismiss or act. Going the
-  other way, a Mac shows notifications from every eligible phone and answers each one to the phone it came from.
+- **Automatic routing: alerts follow you.** With several Macs, the phone sends its notifications, calls and
+  now-playing to one Mac at a time, the *attention Mac*, and picks it for you. No setup:
+  - The Mac you actually use takes over. Sending the clipboard from a Mac, Find, Ping or sustained
+    input on it all count as "I am here", and a Mac that is asleep or locked away is not chosen.
+  - It does not jump around. A Mac keeps attention while it is reachable (over Wi-Fi or Bluetooth), a short
+    drop changes nothing, and a Mac that merely reconnects or wakes up does not steal it. Rate limits and
+    quiet periods stop two Macs from ping-ponging, and a call in progress is never moved.
+  - If the Mac that holds attention disappears, the best remaining one takes over by itself.
+  - You stay in control: pick the Mac by hand any time, or turn automatic switching off per Mac. A Mac cannot
+    turn it off on its own, the phone's user has to allow it.
+  - Only the target Mac can dismiss or act on an alert, and the other Macs keep no copies. Going the other
+    way, a Mac shows notifications from every eligible phone and answers each one to the phone it came from.
 - **You choose the destination for the rest.** Files, web links and Books handoff go to an explicit device (one
   device: direct; several: you choose); photo sync goes to the Mac you picked and never falls back to another
   one; Phone & Messages is allowed per Mac on the phone, and its Mac windows are bound to a phone you chose.
