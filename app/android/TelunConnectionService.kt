@@ -4,7 +4,6 @@ import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
 import android.app.Service
-import android.content.ComponentName
 import android.content.Intent
 import android.os.IBinder
 import android.os.Handler
@@ -164,8 +163,7 @@ class TelunConnectionService : Service() {
      *  flow a manual "Start" tap would - Android's mandatory permission dialog still requires its
      *  own separate tap, which this cannot and must not bypass. */
     private fun buildRemoteStartNotification(peerName: String): android.app.Notification {
-        val startIntent = Intent()
-            .setComponent(ComponentName(this, MainActivity::class.java))
+        val startIntent = Intent(this, MainActivity::class.java)
             .putExtra(MainActivity.EXTRA_REMOTE_START, true)
             .apply {
                 flags = Intent.FLAG_ACTIVITY_NEW_TASK or
@@ -229,8 +227,7 @@ class TelunConnectionService : Service() {
     private fun transferIntent(action: String, requestCode: Int, ids: List<String>) = PendingIntent.getService(
         this,
         requestCode,
-        Intent()
-            .setComponent(ComponentName(this, TelunConnectionService::class.java))
+        Intent(this, TelunConnectionService::class.java)
             .setAction(action)
             .putExtra(EXTRA_TRANSFER_IDS, ids.toTypedArray()),
         PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
@@ -302,7 +299,7 @@ class TelunConnectionService : Service() {
             val name = pairing.deviceDirectory().firstOrNull { it.deviceId == deviceId }?.name ?: "your Mac"
             val clear = PendingIntent.getService(
                 this, queuedNotificationId(deviceId),
-                Intent().setComponent(ComponentName(this, TelunConnectionService::class.java))
+                Intent(this, TelunConnectionService::class.java)
                     .setAction(ACTION_CLEAR_QUEUED).putExtra(EXTRA_DEVICE_ID, deviceId),
                 PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
             )
@@ -375,8 +372,7 @@ class TelunConnectionService : Service() {
     }
 
     private fun buildNotification(status: String): android.app.Notification {
-        val openAppIntent = Intent()
-            .setComponent(ComponentName(this, MainActivity::class.java)).apply {
+        val openAppIntent = Intent(this, MainActivity::class.java).apply {
             flags = Intent.FLAG_ACTIVITY_NEW_TASK or
                 Intent.FLAG_ACTIVITY_CLEAR_TOP or
                 Intent.FLAG_ACTIVITY_SINGLE_TOP
@@ -387,8 +383,7 @@ class TelunConnectionService : Service() {
             openAppIntent,
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
         )
-        val captureIntent = Intent()
-            .setComponent(ComponentName(this, ClipboardCaptureActivity::class.java)).apply {
+        val captureIntent = Intent(this, ClipboardCaptureActivity::class.java).apply {
             flags = Intent.FLAG_ACTIVITY_NEW_TASK or
                 Intent.FLAG_ACTIVITY_NEW_DOCUMENT or
                 Intent.FLAG_ACTIVITY_MULTIPLE_TASK or
@@ -403,16 +398,14 @@ class TelunConnectionService : Service() {
         val restoreNotification = PendingIntent.getService(
             this,
             3,
-            Intent()
-                .setComponent(ComponentName(this, TelunConnectionService::class.java))
+            Intent(this, TelunConnectionService::class.java)
                 .setAction(ACTION_RESTORE_NOTIFICATION),
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
         )
         val turnOff = PendingIntent.getService(
             this,
             4,
-            Intent()
-                .setComponent(ComponentName(this, TelunConnectionService::class.java))
+            Intent(this, TelunConnectionService::class.java)
                 .setAction(ACTION_TURN_OFF),
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
         )
@@ -452,7 +445,7 @@ class TelunConnectionService : Service() {
         disconnectedMac()?.let { (id, _) ->
             notification.addAction(android.R.drawable.ic_menu_rotate, "Connect", PendingIntent.getService(
                 this, 6,
-                Intent().setComponent(ComponentName(this, TelunConnectionService::class.java)).setAction(ACTION_CONNECT).putExtra(EXTRA_DEVICE_ID, id),
+                Intent(this, TelunConnectionService::class.java).setAction(ACTION_CONNECT).putExtra(EXTRA_DEVICE_ID, id),
                 PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
             ))
         }
@@ -465,8 +458,7 @@ class TelunConnectionService : Service() {
         val stop = PendingIntent.getService(
             this,
             5,
-            Intent()
-                .setComponent(ComponentName(this, TelunConnectionService::class.java))
+            Intent(this, TelunConnectionService::class.java)
                 .setAction(ACTION_STOP_FINDING),
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
         )
