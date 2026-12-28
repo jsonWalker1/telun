@@ -50,7 +50,7 @@ jobs:
       - name: Enforce security and quality gate
         run: |
           python3 -m unittest discover -s ci -p 'test_*.py'
-          python3 ci/check_sarif.py sarif-results
+          python3 ci/check_sarif.py sarif-results ci/codeql-accepted.json
 
   codeql-macos:
     name: CodeQL macOS
@@ -82,7 +82,7 @@ jobs:
       - name: Enforce security and quality gate
         run: |
           python3 -m unittest discover -s ci -p 'test_*.py'
-          python3 ci/check_sarif.py sarif-results
+          python3 ci/check_sarif.py sarif-results ci/codeql-accepted.json
 
   invariants:
     name: Security invariants

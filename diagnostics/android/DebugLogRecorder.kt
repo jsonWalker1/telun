@@ -35,7 +35,7 @@ internal object DebugLogRecorder {
         runCatching {
             var file = rotateIfNeeded(directory)
             file.appendText(header(context))
-            val process = ProcessBuilder("logcat", "-v", "threadtime", "--pid=${Process.myPid()}")
+            val process = ProcessBuilder("/system/bin/logcat", "-v", "threadtime", "--pid=${Process.myPid()}")
                 .redirectErrorStream(true).start()
             process.inputStream.bufferedReader().useLines { lines ->
                 var written = file.length()

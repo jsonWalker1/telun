@@ -1,0 +1,16 @@
+[
+  {
+    "language": "java",
+    "ruleId": "java/android/cleartext-storage-shared-prefs",
+    "path": "android/app/src/main/java/dev/telun/android/TelunSettings.kt",
+    "code": "preferences.edit().putStringSet(KEY_PHONE_APPS_MACS, macs).remove(KEY_PHONE_APPS_ENABLED).apply()",
+    "reason": "KEY_PHONE_APPS_MACS holds the ids of paired Macs (public identifiers also sent in the protocol and advertised on mDNS and BLE), never keys or secrets; the file is app-private and allowBackup is false."
+  },
+  {
+    "language": "swift",
+    "ruleId": "swift/cleartext-storage-preferences",
+    "path": "macos/Sources/TelunMac/TelunSettings.swift",
+    "code": "defaults.set(deviceID, forKey: \"settings.routing.preferredDeviceID\")",
+    "reason": "The preferred device id is the public id of an already paired device; it only chooses among authenticated sessions and grants nothing; keys live in the Keychain and Secure Enclave."
+  }
+]

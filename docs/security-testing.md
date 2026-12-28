@@ -29,6 +29,9 @@ The project therefore uses layered checks:
   security findings or error-level quality results fail the job. A successful
   scan alone is no longer enough. Missing/failed reports fail closed. The gate
   has its own unit tests and does not suppress results or disable queries.
+  The only exceptions are listed in `ci/codeql-accepted.json`: each names one rule, one file and the exact source
+  line, with a reason, and covers at most `count` findings. An entry that no longer matches a finding fails the
+  gate, and an invalid file is an input error.
 
 - Resolved CodeQL `java/android/implicit-pendingintents`: the immutable call
   confirmation PendingIntent now targets a private, explicit Telun activity.

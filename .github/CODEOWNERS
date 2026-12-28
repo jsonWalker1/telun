@@ -1,0 +1,3 @@
+# The security gate, its exceptions and the workflows decide what CI lets through.
+/ci/ @jsonWalker1
+/.github/workflows/ @jsonWalker1
