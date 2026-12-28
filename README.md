@@ -52,7 +52,7 @@ for now, **beta** means it is newer or has known rough edges, and **alpha** mean
 | Feature | What you get | Status |
 |---|---|---|
 | **Notifications** | Phone notifications on the Mac, synchronized as *state*: what you dismiss on the phone disappears on the Mac, also after Clear All, a reconnect or a restart. Replies and actions where Android allows them, a per-app switch and click action, and a short note of what you missed after a reconnect | stable |
-| **Notch** | Notifications and calls appear in the Mac's notch island | beta |
+| **Notch** | Notifications and calls appear in the Mac's notch island, and you can drop files on it to send them to your phone | beta |
 | **Calls** | See ringing, active, ended and missed calls on the Mac, and Answer, Decline or Hang Up there. The call itself and its sound stay on the phone. You can also ask the phone to place a call from selected text, the clipboard, a `tel:` link or the Services menu; it asks for confirmation by default | stable |
 | **Telun Phone and Telun Messages** | Two Mac apps for your phone's calls and texts. Telun Phone has the keypad, contacts and recent calls; Telun Messages has your SMS and MMS conversations with attachments, and you send and receive texts there. Install them from Telun's Settings and they get their own icons in the Dock, Launchpad and Spotlight, like the Phone and Messages apps you know. Off by default; each Mac is allowed separately on the phone | stable, opt-in |
 
@@ -63,7 +63,7 @@ for now, **beta** means it is newer or has known rough edges, and **alpha** mean
 | **Media from the phone** | What plays on the phone (Spotify, YouTube, any media session) in the Mac menu bar with artwork, progress and controls; the Mac's media keys control the phone | stable |
 | **Media on the Mac** | Control Music or Spotify on the Mac from the phone; optionally pause it during calls | stable |
 | **Clipboard** | Text and rich text, sent to the device you choose; an Android Quick Settings tile | stable |
-| **Files** | Streaming transfers with progress, cancel, retry and SHA-256 verification; received files go to `Downloads/Telun`. On the Mac: Services ▸ Send with Telun…, Send Files… and a Share extension. On Android: each paired Mac in the Share sheet and a Send to Mac action. Mac-to-Mac transfer is off by default | stable |
+| **Files** | Streaming transfers with progress, cancel, retry and SHA-256 verification; received files go to `Downloads/Telun`. On the Mac: drag files onto the notch (it turns into a "Drop to send" target), Services ▸ Send with Telun…, Send Files… and a Share extension. On Android: each paired Mac in the Share sheet and a Send to Mac action. Mac-to-Mac transfer is off by default | stable |
 | **Photos to iCloud** | New photos and videos you take on the phone go straight into Photos on your Mac, and with iCloud Photos on they land in your iCloud library and on your other devices. Or send them to a folder you pick, or both: it is your choice. Only new photos by default; you can also send your existing library. Opt-in | stable |
 | **Web links** | Send copied links, or a page from the Share sheet, to the other device | alpha |
 
