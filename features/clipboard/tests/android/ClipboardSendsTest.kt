@@ -124,4 +124,12 @@ class ClipboardSendsTest {
         assertNull("several peers: the user must choose", ClipboardTarget.forTargetlessSend(listOf(a, b)))
         assertNull("no peers: nothing is sent", ClipboardTarget.forTargetlessSend(emptyList()))
     }
+
+    @Test
+    fun withSeveralPeersTheAttentionMacTakesATargetlessSend() {
+        assertEquals(b, ClipboardTarget.forTargetlessSend(listOf(a, b), attention = b))
+        assertEquals("the only eligible peer wins over attention elsewhere", a, ClipboardTarget.forTargetlessSend(listOf(a), attention = b))
+        assertNull("an attention Mac that cannot take it is no target", ClipboardTarget.forTargetlessSend(listOf(a, b), attention = "c"))
+        assertNull(ClipboardTarget.forTargetlessSend(emptyList(), attention = a))
+    }
 }

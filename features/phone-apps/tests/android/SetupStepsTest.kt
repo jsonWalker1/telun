@@ -37,7 +37,7 @@ class SetupStepsTest {
         val paired = none.copy(paired = true, pairedCount = 1, onlyMacName = "Tomas's MacBook")
         assertEquals(
             listOf(SetupStep.WELCOME, SetupStep.NOTIFICATIONS, SetupStep.BLUETOOTH, SetupStep.BACKGROUND, SetupStep.PHOTOS, SetupStep.CALLS,
-                   SetupStep.PHONE_APPS, SetupStep.NOTIFICATION_FORWARDING, SetupStep.DONE),
+                   SetupStep.PHONE_APPS, SetupStep.NOTIFICATION_FORWARDING, SetupStep.CLIPBOARD_CODES, SetupStep.DONE),
             walk(paired),
         )
         val done = SetupSteps.copy(SetupStep.DONE, paired)
@@ -64,7 +64,7 @@ class SetupStepsTest {
 
     @Test
     fun everythingInPlaceGoesStraightToDone() {
-        val all = SetupStatus(true, true, true, true, true, phoneApps = true, photos = true, calls = true)
+        val all = SetupStatus(true, true, true, true, true, phoneApps = true, photos = true, calls = true, twoFactorCodesChosen = true)
         assertEquals(SetupStep.DONE, SetupSteps.next(SetupStep.WELCOME, all))
         assertTrue(SetupSteps.open(all).isEmpty())
     }
@@ -73,8 +73,9 @@ class SetupStepsTest {
     fun positionCountsOnlyTheMiddleSteps() {
         assertNull(SetupSteps.position(SetupStep.WELCOME))
         assertNull(SetupSteps.position(SetupStep.DONE))
-        assertEquals(1 to 8, SetupSteps.position(SetupStep.NOTIFICATIONS))
-        assertEquals(8 to 8, SetupSteps.position(SetupStep.NOTIFICATION_FORWARDING))
+        assertEquals(1 to 9, SetupSteps.position(SetupStep.NOTIFICATIONS))
+        assertEquals(8 to 9, SetupSteps.position(SetupStep.NOTIFICATION_FORWARDING))
+        assertEquals(9 to 9, SetupSteps.position(SetupStep.CLIPBOARD_CODES))
     }
 
     @Test
@@ -110,13 +111,34 @@ class SetupStepsTest {
 
     @Test
     fun theCameraRingStepComesLastAfterPairingOnlyWhereTheBuildHasIt() {
-        val paired = none.copy(paired = true, pairedCount = 1, phoneApps = true, forwarding = true, notifications = true, bluetooth = true, background = true, photos = true, calls = true)
+        val paired = none.copy(paired = true, pairedCount = 1, phoneApps = true, forwarding = true, notifications = true, bluetooth = true, background = true, photos = true, calls = true, twoFactorCodesChosen = true)
         assertEquals(SetupStep.DONE, SetupSteps.next(SetupStep.WELCOME, paired))
         val offered = paired.copy(cameraRingOffered = true)
         assertEquals(SetupStep.CAMERA_RING, SetupSteps.next(SetupStep.WELCOME, offered))
         assertEquals(SetupStep.DONE, SetupSteps.next(SetupStep.WELCOME, offered.copy(cameraRing = true)))
-        assertEquals(8 to 9, SetupSteps.position(SetupStep.NOTIFICATION_FORWARDING, offered))
-        assertEquals(8 to 8, SetupSteps.position(SetupStep.NOTIFICATION_FORWARDING, paired))
+        assertEquals(8 to 10, SetupSteps.position(SetupStep.NOTIFICATION_FORWARDING, offered))
+        assertEquals(8 to 9, SetupSteps.position(SetupStep.NOTIFICATION_FORWARDING, paired))
         assertTrue(SetupSteps.copy(SetupStep.CAMERA_RING, offered).body.contains("does not read your screen"))
+    }
+
+    @Test
+    fun theTwoFactorCodesStepIsAChoiceAfterPairingAskedOnce() {
+        val paired = none.copy(paired = true, pairedCount = 1, phoneApps = true, forwarding = true, notifications = true, bluetooth = true, background = true, photos = true, calls = true)
+        assertEquals(SetupStep.CLIPBOARD_CODES, SetupSteps.next(SetupStep.WELCOME, paired))
+        assertEquals(SetupStep.DONE, SetupSteps.next(SetupStep.WELCOME, paired.copy(twoFactorCodesChosen = true)))
+        assertFalse("not before a Mac is paired", SetupSteps.next(SetupStep.WELCOME, none.copy(notifications = true, bluetooth = true, background = true, photos = true)) == SetupStep.CLIPBOARD_CODES)
+        assertFalse("a choice is never \"still off\"", SetupStep.CLIPBOARD_CODES in SetupSteps.open(paired))
+        assertTrue(SetupSteps.movesOnBySelf(SetupStep.CLIPBOARD_CODES, paired.copy(twoFactorCodesChosen = true)))
+        val c = SetupSteps.copy(SetupStep.CLIPBOARD_CODES, paired)
+        assertEquals("Send codes to my Mac", c.primary)
+        assertEquals("Keep codes on this phone", c.secondary)
+        assertTrue(c.body.contains("never sends anything by itself") && c.body.contains("Passwords"))
+    }
+
+    @Test
+    fun theCodesStepWarnsAboutAnOlderMacOnly() {
+        val paired = none.copy(paired = true, pairedCount = 1, onlyMacName = "MacBook")
+        assertNull(SetupSteps.codesNote(paired))
+        assertTrue(SetupSteps.codesNote(paired.copy(codesMacTooOld = true))!!.contains("Update"))
     }
 }

@@ -353,6 +353,29 @@ is UTF-8 text. `clipboard.rich` carries versioned UTF-8 JSON:
 }
 ```
 
+`clipboard.rich` version 2 is a clip the phone's source app marked sensitive
+(Android `EXTRA_IS_SENSITIVE`: a password manager or an authenticator), plain text
+only:
+
+```json
+{
+  "version": 2,
+  "text": "123456",
+  "sensitive": "code"
+}
+```
+
+`sensitive` is `code` (6 to 8 ASCII digits, sent without separators) or
+`password`. The Mac writes it for this Mac only (no Universal Clipboard), marks
+it `org.nspasteboard.ConcealedType` and `TransientType`, and clears it after 60 s
+unless the pasteboard changed meanwhile; its content is never logged. A Mac that
+does this says so with `"clipboard_sensitive": true` in its `features.update` /
+`features.link` map (not a user setting); the phone sends version 2 only to such
+a Mac and otherwise refuses locally ("Update Telun on <Mac>"). Version 2 goes
+over TCP and over the BLE control plane alike. Which sensitive clips the phone
+sends is the user's choice ("Don't send passwords", on by default; "Allow 2FA
+codes", off by default) and only on an explicit send, never automatically.
+
 The combined text and HTML content is limited to 32 KiB before encryption. The
 text field is mandatory and is always written as a fallback; supported clients
 also write the HTML representation. Receivers reject malformed, unsupported,

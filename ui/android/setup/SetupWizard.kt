@@ -11,6 +11,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -35,9 +36,12 @@ internal fun SetupWizard(
     onStep: (SetupStep) -> Unit,
     onFinish: () -> Unit,
     onSecurityInfo: () -> Unit = {},
+    /** The 2FA codes step: the user's answer (both are a choice; the step moves on once it is saved). */
+    onTwoFactorCodes: (Boolean) -> Unit = {},
 ) {
     val copy = SetupSteps.copy(step, status)
     var acted by remember(step) { mutableStateOf(false) }
+    var protection by remember(step) { mutableStateOf(false) }
     val satisfied = SetupSteps.isSatisfied(step, status)
     // Back from the system dialog or settings page with the permission granted: carry on.
     LaunchedEffect(step, satisfied) { if (SetupSteps.movesOnBySelf(step, status)) onStep(SetupSteps.next(step, status)) }
@@ -58,6 +62,15 @@ internal fun SetupWizard(
             }
             if (step == SetupStep.BLUETOOTH) Text(SecurityInfoCopy.bluetoothLine, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
             Spacer(Modifier.height(8.dp))
+            if (step == SetupStep.CLIPBOARD_CODES) {
+                // ux 2026-12-28: no preselection, so no switch and no primary button: two equal answers, after the explanation.
+                SetupSteps.codesNote(status)?.let { Text(it, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant) }
+                TextButton(onClick = { protection = true }) { Text(ClipboardProtectionCopy.LINK) }
+                OutlinedButton(modifier = Modifier.fillMaxWidth(), onClick = { onTwoFactorCodes(true) }) { Text(copy.primary) }
+                copy.secondary?.let { label -> OutlinedButton(modifier = Modifier.fillMaxWidth(), onClick = { onTwoFactorCodes(false) }) { Text(label) } }
+                if (protection) ClipboardProtectionDialog { protection = false }
+                return@Column
+            }
             Button(
                 modifier = Modifier.fillMaxWidth(),
                 onClick = {

@@ -56,6 +56,10 @@ data class TelunSettingsState(
     val pocketModeEnabled: Boolean,
     /** Clips the system marks sensitive (passwords) are never sent; on by default, can be turned off. */
     val refuseSensitiveClipboard: Boolean = true,
+    /** 2FA codes (6-8 digits) go even while passwords are refused; off by default, the setup guide asks (owner 2026-12-28). */
+    val allowTwoFactorCodes: Boolean = false,
+    /** The user answered the setup guide's 2FA codes step (either way): it is not asked again. */
+    val twoFactorCodesChosen: Boolean = false,
     /** Received PDFs and Office files open in Google's apps when no default is set (ux 2026-11-22). Off. */
     val openDocumentsInGoogleApps: Boolean = false,
     /** Which app "Show in Files" opens (user 2026-11-22): see [FilesApp]. */
@@ -244,6 +248,12 @@ class TelunSettings internal constructor(private val preferences: SharedPreferen
         mutableState.value = mutableState.value.copy(refuseSensitiveClipboard = refuse)
     }
 
+    /** Also the setup guide's answer: either value counts as chosen. */
+    fun setAllowTwoFactorCodes(allow: Boolean) {
+        preferences.edit().putBoolean(KEY_ALLOW_TWO_FACTOR_CODES, allow).putBoolean(KEY_TWO_FACTOR_CODES_CHOSEN, true).apply()
+        mutableState.value = mutableState.value.copy(allowTwoFactorCodes = allow, twoFactorCodesChosen = true)
+    }
+
     fun setAutoPocketDetectionEnabled(enabled: Boolean) {
         preferences.edit().putBoolean(KEY_AUTO_POCKET_DETECTION_ENABLED, enabled).apply()
         mutableState.value = mutableState.value.copy(autoPocketDetectionEnabled = enabled)
@@ -429,6 +439,8 @@ class TelunSettings internal constructor(private val preferences: SharedPreferen
             syncExistingLibraryEnabled = preferences.getBoolean(KEY_SYNC_EXISTING_LIBRARY, false),
             pocketModeEnabled = preferences.getBoolean(KEY_POCKET_MODE_ENABLED, false),
             refuseSensitiveClipboard = preferences.getBoolean(KEY_REFUSE_SENSITIVE_CLIPBOARD, true),
+            allowTwoFactorCodes = preferences.getBoolean(KEY_ALLOW_TWO_FACTOR_CODES, false),
+            twoFactorCodesChosen = preferences.getBoolean(KEY_TWO_FACTOR_CODES_CHOSEN, false),
             openDocumentsInGoogleApps = preferences.getBoolean(KEY_GOOGLE_DOCUMENT_APPS, false),
             filesApp = preferences.getString(KEY_FILES_APP, FilesApp.AUTO) ?: FilesApp.AUTO,
             cameraRingEnabled = preferences.getBoolean(KEY_CAMERA_RING_ENABLED, false),
@@ -459,6 +471,8 @@ class TelunSettings internal constructor(private val preferences: SharedPreferen
         private const val KEY_POCKET_MODE_ENABLED = "pocket_mode.enabled"
         private const val KEY_ATTENTION_AUTO_SWITCHING = "attention.auto_switching"
         private const val KEY_REFUSE_SENSITIVE_CLIPBOARD = "clipboard.refuse_sensitive"
+        private const val KEY_ALLOW_TWO_FACTOR_CODES = "clipboard.allow_two_factor_codes"
+        private const val KEY_TWO_FACTOR_CODES_CHOSEN = "clipboard.two_factor_codes_chosen"
         private const val KEY_GOOGLE_DOCUMENT_APPS = "files.google_document_apps"
         private const val KEY_FILES_APP = "files.files_app"
         private const val KEY_GOOGLE_APPS_OFFERED = "files.google_apps_offered"

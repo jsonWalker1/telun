@@ -4,7 +4,7 @@ package dev.telun.android
 // Pure logic and copy here (tested); the screen is SetupWizard.kt. Every step except pairing can be skipped
 // ("Not now"), a skipped step is never asked again by itself, and the wizard can be reopened from Settings.
 
-internal enum class SetupStep { WELCOME, NOTIFICATIONS, BLUETOOTH, BACKGROUND, PHOTOS, PAIR, CALLS, PHONE_APPS, NOTIFICATION_FORWARDING, CAMERA_RING, DONE }
+internal enum class SetupStep { WELCOME, NOTIFICATIONS, BLUETOOTH, BACKGROUND, PHOTOS, PAIR, CALLS, PHONE_APPS, NOTIFICATION_FORWARDING, CLIPBOARD_CODES, CAMERA_RING, DONE }
 
 /** What is true now, read live (never cached): a permission can be revoked at any time. */
 internal data class SetupStatus(
@@ -27,6 +27,10 @@ internal data class SetupStatus(
     /** Paired Macs, and the name of the only one (null with none or several). */
     val pairedCount: Int = if (paired) 1 else 0,
     val onlyMacName: String? = null,
+    /** The user answered whether 2FA codes go to the Mac (either way): a choice, not a permission, asked once. */
+    val twoFactorCodesChosen: Boolean = false,
+    /** The only paired Mac said it does not protect codes yet (an older Telun): the step says so; the choice still saves. */
+    val codesMacTooOld: Boolean = false,
 )
 
 internal data class SetupCopy(val title: String, val body: String, val primary: String, val secondary: String?)
@@ -45,6 +49,7 @@ internal object SetupSteps {
         SetupStep.CALLS -> status.calls
         SetupStep.CAMERA_RING -> status.cameraRing
         SetupStep.PHOTOS -> status.photos
+        SetupStep.CLIPBOARD_CODES -> status.twoFactorCodesChosen
     }
 
     /**
@@ -54,7 +59,7 @@ internal object SetupSteps {
      */
     private fun applies(step: SetupStep, status: SetupStatus) = when (step) {
         SetupStep.CAMERA_RING -> status.paired && status.cameraRingOffered
-        SetupStep.CALLS, SetupStep.PHONE_APPS, SetupStep.NOTIFICATION_FORWARDING -> status.paired
+        SetupStep.CALLS, SetupStep.PHONE_APPS, SetupStep.NOTIFICATION_FORWARDING, SetupStep.CLIPBOARD_CODES -> status.paired
         else -> true
     }
 
@@ -81,9 +86,9 @@ internal object SetupSteps {
         return if (i < 0) null else (i + 1) to middle.size
     }
 
-    /** Steps the user skipped or that are still open, for the Done screen. */
+    /** Steps the user skipped or that are still open, for the Done screen. The 2FA codes step is a choice: never "still off". */
     fun open(status: SetupStatus): List<SetupStep> =
-        order.filter { it != SetupStep.WELCOME && it != SetupStep.DONE && applies(it, status) && !isSatisfied(it, status) }
+        order.filter { it != SetupStep.WELCOME && it != SetupStep.DONE && it != SetupStep.CLIPBOARD_CODES && applies(it, status) && !isSatisfied(it, status) }
 
     fun copy(step: SetupStep, status: SetupStatus): SetupCopy = when (step) {
         SetupStep.WELCOME -> SetupCopy(
@@ -152,6 +157,13 @@ internal object SetupSteps {
                 "Android shows a settings page where you switch ${ProductName.DISPLAY} on yourself. It reads notifications to forward them to your paired Mac.",
             "Open settings", "Not now",
         )
+        // ux 2026-12-28: a real choice, nothing preselected; both answers are equal buttons (SetupWizard).
+        SetupStep.CLIPBOARD_CODES -> SetupCopy(
+            "2FA codes",
+            "Copying on this phone never sends anything by itself. When you send your clipboard to your Mac and it holds a sign-in code from an authenticator app, " +
+                "should ${ProductName.DISPLAY} send it? Passwords from a password manager stay on this phone either way; you can change that in Settings.",
+            "Send codes to my Mac", "Keep codes on this phone",
+        )
         SetupStep.CAMERA_RING -> SetupCopy(
             "A ring around your camera",
             "A thin ring around the front camera shows what your Mac sends to this phone; tap it for your Mac, the last file and quick actions. " +
@@ -176,6 +188,10 @@ internal object SetupSteps {
         }
     }
 
+    /** The 2FA codes step's note for an older Mac, or null. */
+    fun codesNote(status: SetupStatus): String? = if (!status.codesMacTooOld) null else
+        "Update ${ProductName.DISPLAY} on ${status.onlyMacName ?: "your Mac"} first. Until then, codes and passwords stay on this phone."
+
     fun label(step: SetupStep): String = when (step) {
         SetupStep.NOTIFICATIONS -> "notifications"
         SetupStep.BLUETOOTH -> "Bluetooth"
@@ -186,6 +202,7 @@ internal object SetupSteps {
         SetupStep.NOTIFICATION_FORWARDING -> "notification forwarding"
         SetupStep.CAMERA_RING -> "camera ring"
         SetupStep.PHOTOS -> "photos and videos"
+        SetupStep.CLIPBOARD_CODES -> "2FA codes"
         else -> ""
     }
 }

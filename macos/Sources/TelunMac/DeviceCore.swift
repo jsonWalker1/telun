@@ -622,6 +622,9 @@ enum PeerFeatureState {
     /// The real local feature state for one peer. Every connected session receives this, active or
     /// not: inactivity is routing, never a capability.
     static func payload(for deviceID: String, isEnabled: (TelunFeature, String) -> Bool) -> [String: Bool] {
-        Dictionary(uniqueKeysWithValues: TelunFeature.allCases.map { ($0.rawValue, isEnabled($0, deviceID)) })
+        var payload = Dictionary(uniqueKeysWithValues: TelunFeature.allCases.map { ($0.rawValue, isEnabled($0, deviceID)) })
+        // Not a setting: this Mac protects a received 2FA code or password (SensitiveClipboard.swift).
+        payload[clipboardSensitiveCapability] = true
+        return payload
     }
 }

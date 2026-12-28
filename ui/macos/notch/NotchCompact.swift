@@ -8,8 +8,8 @@ import SwiftUI
 enum NotchEvent: Equatable {
     /// A device connected: its name and, if known, its battery.
     case arrive(name: String, battery: Int?)
-    /// Text from a device landed on this Mac's clipboard.
-    case clipboard(from: String)
+    /// Text from a device landed on this Mac's clipboard ([sensitive]: a 2FA code or password, cleared in a minute).
+    case clipboard(from: String, sensitive: SensitiveClipKind? = nil)
     /// A phone notification (a message) alerted here: app and sender, never the text.
     case message(app: String, sender: String)
     /// A transfer finished: sent (outgoing) or received.
@@ -28,7 +28,7 @@ enum NotchEvents {
             events.append(.arrive(name: device.item.name, battery: device.battery.current?.level))
         }
         if let arrival = new.clipboardArrival, arrival.count != old.clipboardArrival?.count {
-            events.append(.clipboard(from: arrival.deviceName))
+            events.append(.clipboard(from: arrival.deviceName, sensitive: arrival.sensitive))
         }
         // A transfer that ended at full progress finished; a cancelled or failed one says nothing here
         // (the transfer window and notifications say it).
@@ -57,7 +57,7 @@ enum NotchEvents {
 /// What the compact wings show right now.
 enum NotchCompactContent: Hashable {
     case arrive(name: String, battery: Int?)
-    case clipboard(from: String)
+    case clipboard(from: String, sensitive: SensitiveClipKind? = nil)
     case message(app: String, sender: String)
     case transfer(name: String, outgoing: Bool, percent: Int?)
     case finished(outgoing: Bool, name: String, peer: String)
@@ -87,7 +87,12 @@ enum NotchCompactContent: Hashable {
     var announcement: String {
         switch self {
         case let .arrive(name, _): "\(name) connected"
-        case let .clipboard(from): "Clipboard from \(from)"
+        case let .clipboard(from, sensitive):
+            switch sensitive {
+            case .code?: "2FA code from \(from) on the clipboard. Clears in 1 minute."
+            case .password?: "Password from \(from) on the clipboard. Clears in 1 minute."
+            case nil: "Clipboard from \(from)"
+            }
         case let .message(app, sender): "\(app): \(sender)"
         case let .transfer(name, outgoing, _): outgoing ? "Sending \(name)" : "Receiving \(name)"
         case let .finished(outgoing, name, peer): outgoing ? "\(name) sent to \(peer)" : "\(name) received from \(peer)"
@@ -102,7 +107,7 @@ enum NotchCompactContent: Hashable {
     init(_ event: NotchEvent) {
         switch event {
         case let .arrive(name, battery): self = .arrive(name: name, battery: battery)
-        case let .clipboard(from): self = .clipboard(from: from)
+        case let .clipboard(from, sensitive): self = .clipboard(from: from, sensitive: sensitive)
         case let .message(app, sender): self = .message(app: app, sender: sender)
         case let .finished(outgoing, name, peer): self = .finished(outgoing: outgoing, name: name, peer: peer)
         case let .callEnded(title, who): self = .callEnded(title: title, who: who)
@@ -225,8 +230,8 @@ struct NotchCompactView: View {
         switch model.content {
         case let .arrive(name, _):
             Label(name, systemImage: "smartphone")
-        case let .clipboard(from):
-            Label(from, systemImage: "doc.on.clipboard")
+        case let .clipboard(from, sensitive):
+            Label(from, systemImage: sensitive == nil ? "doc.on.clipboard" : "key.fill")
         case let .message(_, sender):
             Label(sender, systemImage: "bubble.left.fill")
         case let .transfer(name, outgoing, _):
@@ -279,8 +284,13 @@ struct NotchCompactView: View {
                 InkStatusDot(status: .connected)
                 Text(battery.map { "\($0) %" } ?? "Connected").foregroundStyle(Ink.muted)
             }
-        case .clipboard:
-            Text("⌘V").foregroundStyle(Ink.muted)
+        case let .clipboard(_, sensitive):
+            // Never the code itself (screen sharing, recordings): what it is and that it leaves in a minute.
+            switch sensitive {
+            case .code?: Text("Code · ⌘V · 1 min").foregroundStyle(Ink.muted)
+            case .password?: Text("Password · ⌘V · 1 min").foregroundStyle(Ink.muted)
+            case nil: Text("⌘V").foregroundStyle(Ink.muted)
+            }
         case let .message(app, _):
             Text(app).foregroundStyle(Ink.muted)
         case let .transfer(_, _, percent):

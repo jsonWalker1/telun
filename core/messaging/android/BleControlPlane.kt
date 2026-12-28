@@ -117,7 +117,7 @@ internal fun parseLinkFeatureState(plaintext: ByteArray, enabledByLegacyPeer: (T
             value == null && !enabledByLegacyPeer(feature) -> false
             else -> return null
         }
-    }
+    } + (ClipboardSensitivity.MAC_CAPABILITY to (values.opt(ClipboardSensitivity.MAC_CAPABILITY) == true))
 }
 
 /** The notice shown when a feature that needs the TCP session is used while only the BLE link is up. */

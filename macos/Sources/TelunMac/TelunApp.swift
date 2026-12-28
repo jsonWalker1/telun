@@ -1407,6 +1407,13 @@ private struct SettingsView: View {
                         .font(.caption).foregroundStyle(.secondary)
                 }
             }
+            // ux 2026-12-28: information, not a choice: the protection is the floor; the phone decides what it sends.
+            VStack(alignment: .leading, spacing: 1) {
+                Text("Codes and passwords from your phone")
+                Text("Hidden from clipboard history, not passed on to your iPhone or iPad, and cleared after 1 minute unless you've copied something else. Which ones your phone sends is set on the phone.")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+            .accessibilityElement(children: .combine)
         }
         Section("Diagnostics") {
             Text("Exports a bounded event log without clipboard text, notification content, file names, or addresses; devices appear only as short identifier prefixes.")

@@ -79,8 +79,11 @@ internal enum class ClipboardReceiveAction {
 
 /**
  * The device a target-less clipboard entry point (tile, notification action, share) sends to: the
- * only eligible peer, or none - never a routed or "main" peer.
+ * only eligible peer; with several, the attention Mac (the one phone alerts go to: chosen by the user,
+ * or the one in use, Attention.kt) if it is eligible (owner 2026-12-28); otherwise none, and the user
+ * chooses. Never the transport's routed peer.
  */
 internal object ClipboardTarget {
-    fun forTargetlessSend(eligible: List<String>): String? = eligible.singleOrNull()
+    fun forTargetlessSend(eligible: List<String>, attention: String? = null): String? =
+        eligible.singleOrNull() ?: attention?.takeIf { it in eligible }
 }

@@ -88,6 +88,12 @@ enum class ClipboardSendResult {
     TOO_LARGE,
     /** MD-5: several peers can receive the clipboard and none was chosen (never a fallback peer). */
     NO_TARGET,
+    /** A password (marked sensitive) and "Don't send passwords" is on. */
+    REFUSED_PASSWORD,
+    /** A 2FA code and "Allow 2FA codes" is off. */
+    REFUSED_CODE,
+    /** A code or password for a Mac that does not protect it yet ([ClipboardSensitivity.MAC_CAPABILITY]). */
+    MAC_TOO_OLD,
 }
 
 data class FileTransferState(
@@ -927,6 +933,11 @@ class PairingCoordinator(
     /** MD-5: clipboard sends per (deviceId, messageId), and one completion per send. */
     private val clipboardSends = ClipboardSends()
     private val clipboardCompletions = ConcurrentHashMap<String, (ClipboardSendResult) -> Unit>()
+    /** Sends of a code or password, so their delivery says that it clears from the Mac in a minute. */
+    private val clipboardSensitiveSends = ConcurrentHashMap<String, Pair<SensitiveKind, String>>()
+    /** ux 2026-12-28: the first refused 2FA code of a user the setup guide never asked: the device it was for (the app asks once). */
+    private val mutableTwoFactorCodesPrompt = MutableStateFlow<String?>(null)
+    val twoFactorCodesPrompt: StateFlow<String?> = mutableTwoFactorCodesPrompt
     // MD-6: every transfer belongs to one peer and is keyed (deviceId, transferId).
     private val pendingFileAccepts = FileTransferTable<CompletableDeferred<Boolean>>()
     private val pendingFileCompletions = FileTransferTable<CompletableDeferred<Boolean>>()
@@ -2035,33 +2046,79 @@ class PairingCoordinator(
     fun isFeatureAvailable(feature: TelunFeature): Boolean =
         effectiveFeatureAvailable(featureEnabled(feature), mutableRemoteFeatures.value[feature] != false)
 
-    /** Passwords: a clip the system marks sensitive is not sent unless the user turned that off. */
-    fun refusesSensitive(description: android.content.ClipDescription?): Boolean =
-        settings.state.value.refuseSensitiveClipboard && ClipboardSensitivity.isSensitive(description)
+    /** Passwords and 2FA codes: what a clip the system marks sensitive becomes under the two settings (pure, ClipboardDecision). */
+    internal fun clipboardDecision(description: android.content.ClipDescription?, text: String): ClipboardDecision {
+        val state = settings.state.value
+        return ClipboardDecision.of(ClipboardSensitivity.isSensitive(description), text, state.refuseSensitiveClipboard, state.allowTwoFactorCodes)
+    }
 
     /** MD-5: sends this phone's clipboard to exactly [deviceId] (explicit send, never synchronized). */
     fun sendClipboard(deviceId: String) {
         val clipboard = appContext.getSystemService(ClipboardManager::class.java)
         val clip = clipboard.primaryClip
-        if (refusesSensitive(clip?.description)) {
-            mutableClipboardStatus.value = ClipboardSensitivity.REFUSAL
-            return
-        }
         val item = clip?.takeIf { it.itemCount > 0 }?.getItemAt(0)
         val text = item?.coerceToText(appContext)?.toString()
         if (text.isNullOrEmpty()) {
             mutableClipboardStatus.value = "Clipboard unavailable. Copy text, return to ${ProductName.DISPLAY}, and try again."
         } else {
-            sendClipboardContent(deviceId, text, item.htmlText)
+            sendClipboardDecision(deviceId, clipboardDecision(clip.description, text), item.htmlText)
         }
     }
 
     /**
-     * Target-less entry points (Quick Settings tile, notification action, share): sends only when
-     * exactly one connected peer can receive the clipboard - never to a routed or fallback peer.
+     * Target-less (Quick Settings tile): the clipboard the capture activity read, decided like an in-app send. A refusal
+     * comes back as its result, for the toast.
+     */
+    internal fun sendClipboardText(decision: ClipboardDecision, onResult: (ClipboardSendResult) -> Unit = {}) {
+        val deviceId = ClipboardTarget.forTargetlessSend(targets(FeatureApplicability.Feature.CLIPBOARD).map { it.deviceId }, attention.target)
+        when {
+            decision is ClipboardDecision.Send && decision.sensitive == null -> sendText(decision.text, onResult)
+            // No single target: the same "choose a device" answer as any target-less send.
+            deviceId == null && decision is ClipboardDecision.Send -> sendText(decision.text, onResult)
+            // The tile's activity is gone at once: a first refused code is asked about when the app is next open.
+            deviceId == null -> refuseClipboard(if (decision == ClipboardDecision.RefuseCode) ClipboardSendResult.REFUSED_CODE else ClipboardSendResult.REFUSED_PASSWORD, onResult)
+            else -> sendClipboardDecision(deviceId, decision, html = null, onResult = onResult)
+        }
+    }
+
+    private fun sendClipboardDecision(deviceId: String, decision: ClipboardDecision, html: String?, onResult: (ClipboardSendResult) -> Unit = {}) {
+        when (decision) {
+            ClipboardDecision.RefusePassword -> refuseClipboard(ClipboardSendResult.REFUSED_PASSWORD, onResult)
+            ClipboardDecision.RefuseCode -> {
+                refuseClipboard(ClipboardSendResult.REFUSED_CODE, onResult)
+                if (!settings.state.value.twoFactorCodesChosen) mutableTwoFactorCodesPrompt.value = deviceId
+            }
+            is ClipboardDecision.Send -> sendClipboardContent(deviceId, decision.text, if (decision.sensitive == null) html else null, onResult, decision.sensitive)
+        }
+    }
+
+    private fun refuseClipboard(result: ClipboardSendResult, onResult: (ClipboardSendResult) -> Unit) {
+        mutableClipboardStatus.value = ClipboardSensitivity.message(result, "Clipboard")
+        diagnostics.record("clipboard", "sensitive_refused", outcome = if (result == ClipboardSendResult.REFUSED_CODE) "code" else "password")
+        onResult(result)
+    }
+
+    /** The Mac said it protects a code or password: concealed, this Mac only, cleared in a minute (security review C6). */
+    private fun protectsSensitiveClipboard(deviceId: String): Boolean = macProtectsSensitiveClipboard(deviceId) == true
+
+    /** Whether [deviceId] protects codes and passwords; null until it has told us anything (no session or link state yet). */
+    fun macProtectsSensitiveClipboard(deviceId: String): Boolean? =
+        (peers.capabilities(deviceId) ?: linkCapabilities.of(deviceId))?.let { it[ClipboardSensitivity.MAC_CAPABILITY] == true }
+
+    /** The answer to [twoFactorCodesPrompt]: saved as the user's choice; "send" sends the clipboard to that Mac again. */
+    fun answerTwoFactorCodesPrompt(send: Boolean) {
+        val deviceId = mutableTwoFactorCodesPrompt.value ?: return
+        mutableTwoFactorCodesPrompt.value = null
+        settings.setAllowTwoFactorCodes(send)
+        if (send) sendClipboard(deviceId)
+    }
+
+    /**
+     * Target-less entry points (Quick Settings tile, notification action, share): the only peer that can
+     * receive the clipboard, else the attention Mac (ClipboardTarget); never the routed peer.
      */
     fun sendText(text: String, onResult: (ClipboardSendResult) -> Unit = {}) {
-        val deviceId = ClipboardTarget.forTargetlessSend(targets(FeatureApplicability.Feature.CLIPBOARD).map { it.deviceId })
+        val deviceId = ClipboardTarget.forTargetlessSend(targets(FeatureApplicability.Feature.CLIPBOARD).map { it.deviceId }, attention.target)
         if (deviceId == null) {
             val anyConnected = peers.connectedInOrder().isNotEmpty()
             mutableClipboardStatus.value = if (anyConnected) "Choose a device in ${ProductName.DISPLAY} to send the clipboard" else "Not connected — clipboard was not sent"
@@ -2085,6 +2142,7 @@ class PairingCoordinator(
         text: String,
         html: String?,
         onResult: (ClipboardSendResult) -> Unit = {},
+        sensitive: SensitiveKind? = null,
     ) {
         val name = displayName(deviceId)
         if (applicability(FeatureApplicability.Feature.CLIPBOARD, deviceId, localIsSource = true) != FeatureApplicabilityResult.OFFERED &&
@@ -2105,9 +2163,18 @@ class PairingCoordinator(
             onResult(ClipboardSendResult.TOO_LARGE)
             return
         }
-        val richContent = RichClipboardContent.create(text, html)
-        val plaintext = richContent?.encode() ?: text.toByteArray(Charsets.UTF_8)
-        val kind = if (richContent == null) "clipboard.update" else "clipboard.rich"
+        if (sensitive != null && !protectsSensitiveClipboard(deviceId)) {
+            mutableClipboardStatus.value = ClipboardSensitivity.macTooOld(name)
+            onResult(ClipboardSendResult.MAC_TOO_OLD)
+            return
+        }
+        val richContent = if (sensitive == null) RichClipboardContent.create(text, html) else null
+        val plaintext = when {
+            sensitive != null -> encodeSensitiveClipboard(text, sensitive)
+            richContent != null -> richContent.encode()
+            else -> text.toByteArray(Charsets.UTF_8)
+        }
+        val kind = if (sensitive == null && richContent == null) "clipboard.update" else "clipboard.rich"
         val messageId = UUID.randomUUID().toString()
         // BLE CONTROL PLANE: without a session only what fits one BLE message goes (no fragmentation).
         if (peers.connectedSession(deviceId) == null && bleClipboardPlaintext(messageId, plaintext) == null) {
@@ -2117,6 +2184,7 @@ class PairingCoordinator(
         }
         clipboardSends.begin(deviceId, messageId)
         clipboardCompletions[messageId] = onResult
+        if (sensitive != null) clipboardSensitiveSends[messageId] = sensitive to name
         if (!send(deviceId, kind, plaintext, messageId, DeliveryClass.SMALL_CONTROL)) {
             finishClipboardSend(messageId, ClipboardSendResult.NOT_CONNECTED, "$name is not connected — clipboard was not sent") {
                 clipboardSends.failed(deviceId, messageId)
@@ -2139,8 +2207,11 @@ class PairingCoordinator(
     /** Completes one send if [transition] still finds it pending; runs its completion once. */
     private fun finishClipboardSend(messageId: String, result: ClipboardSendResult, status: String, transition: () -> Boolean) {
         if (!transition()) return
+        val sensitive = clipboardSensitiveSends.remove(messageId)
         if (result == ClipboardSendResult.DELIVERED) mutableClipboardDeliveries.update { it + 1 }
-        mutableClipboardStatus.value = status
+        mutableClipboardStatus.value = if (result == ClipboardSendResult.DELIVERED && sensitive != null) {
+            ClipboardSensitivity.delivered(sensitive.first, sensitive.second)
+        } else status
         clipboardCompletions.remove(messageId)?.invoke(result)
     }
 
@@ -2149,7 +2220,10 @@ class PairingCoordinator(
         val ended = clipboardSends.deviceEnded(deviceId)
         if (ended.isEmpty()) return
         mutableClipboardStatus.value = "${displayName(deviceId)} disconnected — clipboard was not delivered"
-        ended.forEach { clipboardCompletions.remove(it)?.invoke(ClipboardSendResult.CONNECTION_LOST) }
+        ended.forEach {
+            clipboardSensitiveSends.remove(it)
+            clipboardCompletions.remove(it)?.invoke(ClipboardSendResult.CONNECTION_LOST)
+        }
     }
 
     // region Telemetry (MD-4c: per peer, in both directions)
@@ -5170,8 +5244,10 @@ class PairingCoordinator(
             if (values.opt(feature.key) !is Boolean) return failSession(current, "Invalid feature state")
             values.getBoolean(feature.key)
         }
-        // Core: every session keeps its own real negotiated capabilities.
-        val capabilities = received.mapKeys { it.key.key }
+        // Core: every session keeps its own real negotiated capabilities. The Mac's protection of a code or password is
+        // not a setting, but travels in the same map (absent: an older Mac, no codes or passwords to it).
+        val capabilities = received.mapKeys { it.key.key } +
+            (ClipboardSensitivity.MAC_CAPABILITY to (values.opt(ClipboardSensitivity.MAC_CAPABILITY) == true))
         val previousCapabilities = peers.capabilities(current.remoteDeviceId)
         peers.setCapabilities(capabilities, current)
         // BLE CONTROL PLANE: only while this session is still registered (an ended one may not persist).
