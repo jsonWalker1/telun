@@ -14,7 +14,8 @@ class ReconnectTimingTest {
         val source = AppSources.file("PairingCoordinator.kt").readText()
         assertTrue(source.contains("setConnectionMode(deviceId, ConnectionMode.DISCONNECTED) // PROD-57 (C-27)"))
         assertTrue(source.contains("if (!connectionModes.mode(expectedDeviceId).usesWiFi) {"))
-        assertTrue(source.contains("|| !connectionModes.mode(id).usesWiFi // PROD-57"))
+        assertTrue(source.contains("|| !connectionModes.mode(id).usesWiFi || // PROD-57"))
+        assertTrue(source.contains("peerSleep.isAsleep(id, now) // PROD-63")) // a sleeping Mac is not dialled
         assertTrue(source.contains("if (!connectionModes.mode(deviceId).usesWiFi) return // PROD-57"))
         assertTrue(source.contains("sendConnectionMode(id, connectionModes.state(id))"))
         assertTrue(source.contains("\"link.mode\" -> {"))
@@ -127,7 +128,7 @@ class ReconnectTimingTest {
     @Test fun `the coordinator arms the fallback from its discovery pass`() {
         val source = AppSources.file("PairingCoordinator.kt").readText()
         assertTrue(source.contains("armPeerDialsFallback()\n        }\n    }"))
-        assertTrue(source.contains("""filter { peerSkipReason(it) == "peer_dials" && connectionModes.mode(it).usesWiFi }"""))
+        assertTrue(source.contains("""peerSkipReason(it) == "peer_dials" && connectionModes.mode(it).usesWiFi && !peerSleep.isAsleep(it, now) // PROD-63"""))
         assertTrue(source.contains("""if (reason != "peer_dials" || presence == null || presence.endpoints.isEmpty())"""))
     }
 

@@ -30,6 +30,11 @@ internal data class ConnectionModeState(val mode: ConnectionMode, val changedAt:
         /** TLN-0037 (review D5): `{"status":"off"}` over the Bluetooth link = Telun is turning off on this phone. */
         fun turnedOffPayload(): ByteArray = JSONObject().put("status", "off").toString().toByteArray(Charsets.UTF_8)
 
+        /** PROD-63: `{"status":"sleep"}` over the Bluetooth link = the Mac goes to sleep. */
+        fun isSleep(bytes: ByteArray): Boolean = runCatching {
+            bytes.size <= 256 && JSONObject(bytes.toString(Charsets.UTF_8)).optString("status") == PeerSleep.STATUS
+        }.getOrDefault(false)
+
         /** The `link.mode` payload; null when not valid. */
         fun parse(bytes: ByteArray): ConnectionModeState? = runCatching {
             if (bytes.size > 256) return null

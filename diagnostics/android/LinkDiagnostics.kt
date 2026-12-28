@@ -14,7 +14,9 @@ import org.json.JSONObject
 /** Why a link failed or ended. UNKNOWN whenever the context does not prove a more specific cause. */
 internal enum class LinkReason {
     HEARTBEAT, NETWORK_LOST, HOST_UNREACHABLE, NETWORK_UNREACHABLE, CONNECTION_REFUSED, CONNECT_TIMEOUT,
-    PEER_CLOSED, READ_WRITE_ERROR, HANDSHAKE_TIMEOUT, PROTOCOL_ERROR, AUTH_ERROR, LOCAL_ERROR, UNKNOWN;
+    PEER_CLOSED, READ_WRITE_ERROR, HANDSHAKE_TIMEOUT, PROTOCOL_ERROR, AUTH_ERROR, LOCAL_ERROR, UNKNOWN,
+    /** PROD-63: the Mac said it goes to sleep; not an outage (no reconnect). */
+    PEER_ASLEEP;
 
     val token: String get() = name.lowercase()
 

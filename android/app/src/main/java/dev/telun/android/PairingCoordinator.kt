@@ -1427,7 +1427,8 @@ class PairingCoordinator(
                     // PROD-57: a Disconnected Mac's link is muted: only the control kinds pass.
                     diagnostics.record("transport", "ble_message_ignored", outcome = "disconnected", peer = deviceId)
                 } else if (kind == "link.mode") {
-                    ConnectionModeState.parse(plaintext)?.let { receiveConnectionMode(deviceId, it) }
+                    if (ConnectionModeState.isSleep(plaintext)) peerWentToSleep(deviceId, session = null)
+                    else ConnectionModeState.parse(plaintext)?.let { receiveConnectionMode(deviceId, it) }
                 } else if (kind == "features.link") {
                     // Bound to the link that delivered it (security review 2026-11-29 F1/F2).
                     scope.launch(bleControlMessages) { receiveLinkFeatureState(deviceId, plaintext, linkSession) }
@@ -2018,6 +2019,7 @@ class PairingCoordinator(
         notificationLinkTokens.forget(deviceId)
         linkCapabilities.forget(deviceId)
         linkClipboardIds.forget(deviceId)
+        peerSleep.forget(deviceId)
         synchronized(bleLock) { blePeripheral?.closeDevice(deviceId) }
         linkOutages.forget(deviceId)
         retryShadow.forget(deviceId)
@@ -3921,7 +3923,8 @@ class PairingCoordinator(
                 registry.presence(),
                 endpointIndex = { id -> reconnectAttempts[id] ?: 0 },
             ) { id ->
-                peers.isBusy(id) || reconnectJobs.containsKey(id) || !connectionModes.mode(id).usesWiFi // PROD-57
+                peers.isBusy(id) || reconnectJobs.containsKey(id) || !connectionModes.mode(id).usesWiFi || // PROD-57
+                    peerSleep.isAsleep(id, now) // PROD-63: a sleeping Mac stays in mDNS; a dial would wake it
             }.forEach { (id, endpoint) ->
                 val name = registry.presence()[id]?.name ?: "${ProductName.DISPLAY} device"
                 android.util.Log.i("Telun", "RECONNECT auto-pair match peer=${id.take(8)}")
@@ -3942,7 +3945,10 @@ class PairingCoordinator(
      * from the phone. Hardware 2026-12-26: the phone saw the Mac after an outage and waited, because only the lower id dials.
      */
     private fun armPeerDialsFallback() {
-        val waitFor = registry.trustedDeviceIds().filter { peerSkipReason(it) == "peer_dials" && connectionModes.mode(it).usesWiFi }.toSet()
+        val now = SystemClock.elapsedRealtime()
+        val waitFor = registry.trustedDeviceIds().filter {
+            peerSkipReason(it) == "peer_dials" && connectionModes.mode(it).usesWiFi && !peerSleep.isAsleep(it, now) // PROD-63
+        }.toSet()
         peerDialsFallback.arm(waitFor) { peer -> firePeerDialsFallback(peer) }.forEach { peer ->
             diagnostics.record("reconnect", "fallback_armed", "peer_dials", peer = peer, data = mapOf("graceMs" to PEER_DIALS_FALLBACK_GRACE_MILLIS))
         }
@@ -3952,6 +3958,7 @@ class PairingCoordinator(
         val reason = when {
             !running || identity == null -> "not_listening"
             !connectionModes.mode(peer).usesWiFi -> connectionModes.mode(peer).wire // PROD-57
+            peerSleep.isAsleep(peer, SystemClock.elapsedRealtime()) -> "asleep" // PROD-63
             else -> peerSkipReason(peer)
         }
         val presence = registry.presence()[peer]
@@ -3971,6 +3978,24 @@ class PairingCoordinator(
     private val newEndpointBypassAt = HashMap<String, Long>()
 
     private val peerDialsFallback = PeerDialsFallback { delayMillis, work -> scope.launch { delay(delayMillis); work() } }
+
+    /** PROD-63: Macs that went to sleep; not dialled until they speak again (PeerSleep). */
+    private val peerSleep = PeerSleep()
+
+    /**
+     * PROD-63: [deviceId] goes to sleep. Its session ends here without a reconnect (no heartbeat timeout, no redial that
+     * would wake it), any retry to it is dropped; it connects again by itself when it wakes. Other Macs are untouched.
+     */
+    private fun peerWentToSleep(deviceId: String, session: Session?) {
+        if (deviceId !in registry.trustedDeviceIds()) return
+        peerSleep.asleep(deviceId, SystemClock.elapsedRealtime())
+        reconnectJobs.remove(deviceId)?.cancel()
+        diagnostics.record("reconnect", "peer_asleep", if (session != null) "session" else "link", peer = deviceId)
+        session?.let {
+            if (it.closeReason == null) it.closeReason = LinkReason.PEER_ASLEEP
+            endSession(it, Reconnect.NONE)
+        }
+    }
 
     /**
      * RECONNECT DIAGNOSTICS: why each trusted peer is (not) dialled by this pass, recorded only when
@@ -4088,7 +4113,9 @@ class PairingCoordinator(
             "link.mode" -> {
                 val mode = ConnectionMode.fromWire(message.status)
                 val at = message.sequence
-                if (message.sessionId == current.id && peers.phase(current) == PeerSessionPhase.CONNECTED && mode != null && at != null && at >= 0) {
+                if (message.sessionId != current.id || peers.phase(current) != PeerSessionPhase.CONNECTED) Unit
+                else if (message.status == PeerSleep.STATUS) peers.connectedDeviceId(current)?.let { peerWentToSleep(it, current) }
+                else if (mode != null && at != null && at >= 0) {
                     peers.connectedDeviceId(current)?.let { receiveConnectionMode(it, ConnectionModeState(mode, at)) }
                 }
             }
@@ -4757,6 +4784,7 @@ class PairingCoordinator(
         // C-16 (hardware 2026-12-26): the backoff is not reset here but when the session has lived SHORT_SESSION_MILLIS
         // (reconnectAfterLoss); reset at every connect, sessions closed right after they start never let it grow.
         failureMessage = null
+        if (peerSleep.woke(id)) diagnostics.record("reconnect", "peer_woke", "session", peer = id)
         diagnostics.record(
             "session", "authenticated", peer = id, attempt = current.shadowAttempt, session = sessionPseudonym(current.id),
             data = mapOf("direction" to if (current.initiatedLocally) "outgoing" else "incoming"),
@@ -5095,6 +5123,7 @@ class PairingCoordinator(
 
     /** The Mac just reached this phone over its BLE link: a session to it that still exists is suspect. */
     private fun peerReachedOverLink(deviceId: String) {
+        if (peerSleep.woke(deviceId)) diagnostics.record("reconnect", "peer_woke", "link", peer = deviceId)
         if (peers.connectedSession(deviceId) != null && sessionSuspect.add(deviceId)) {
             diagnostics.record("transport", "tcp_suspected", outcome = "mac_uses_ble", peer = deviceId)
         }
@@ -5351,6 +5380,7 @@ class PairingCoordinator(
 
     private fun scheduleReconnect(deviceId: String) {
         if (!connectionModes.mode(deviceId).usesWiFi) return // PROD-57: Bluetooth only / Disconnected
+        if (peerSleep.isAsleep(deviceId, SystemClock.elapsedRealtime())) return // PROD-63: it dials when it wakes
         val attempt = reconnectAttempts[deviceId] ?: 0
         reconnectAttempts[deviceId] = (attempt + 1).coerceAtMost(30)
         // Jitter is added here (not inside reconnectDelayMillis, which stays a pure, tested

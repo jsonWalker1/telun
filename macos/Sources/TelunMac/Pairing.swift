@@ -1040,6 +1040,28 @@ final class PairingCoordinator: ObservableObject {
         refreshState()
     }
 
+    /// PROD-63: set at will-sleep, cleared at did-wake: no dial in between (dark wakes are not a wake for Telun).
+    private var systemSleeping = false
+
+    /**
+     * PROD-63: this Mac goes to sleep. Every phone hears it (`link.mode` status "sleep", over the session, else over the
+     * Bluetooth link) and stops dialling and heartbeating this Mac until it speaks again, so its dials no longer wake it
+     * (night 27.-28. 12.: 69 Wi-Fi/Bluetooth dark wakes). Best effort: a phone that misses it keeps its old behaviour.
+     */
+    private func announceSleep() {
+        systemSleeping = true
+        var told: [String] = []
+        for current in peers.identifiedSessions where peers.phase(of: current) == .connected {
+            current.send(PairingMessage(kind: "link.mode", sessionId: current.id,
+                                        sequence: connectionModes.state(of: current.remoteDeviceID).changedAt, status: PeerSleepWire.status))
+            told.append(current.remoteDeviceID)
+        }
+        for deviceID in bleLinkedDeviceIDs where !told.contains(deviceID) && registry.trustedDeviceIDs.contains(deviceID) {
+            if bleCentral?.sendMessage(to: deviceID, kind: "link.mode", plaintext: PeerSleepWire.linkPayload) == true { told.append(deviceID) }
+        }
+        diagnostics.record(category: "reconnect", event: "sleep_announced", outcome: told.isEmpty ? "nobody" : "ok", data: ["phones": told.count])
+    }
+
     /// TLN-0037: phones that said Telun is turning off on them (`link.mode` status "off"); shown as "Telun is off on <phone>".
     /// Cleared when a session with the phone authenticates again. In memory only.
     @Published private(set) var turnedOffDeviceIDs: Set<String> = []
@@ -1060,6 +1082,12 @@ final class PairingCoordinator: ObservableObject {
         // QR §8.2 item 2: only pinned devices are dialled (reconnect).
         guard let expectedDeviceID, registry.identityKey(for: expectedDeviceID) != nil else {
             NSLog("CONNECT skipped: not a paired device")
+            return
+        }
+        // PROD-63: between will-sleep and did-wake (dark wakes included) this Mac dials nobody: a dial would keep it awake,
+        // and the phones know it sleeps. It connects at the full wake (connectivityChanged "wake").
+        guard !systemSleeping else {
+            diagnostics.record(category: "connect", event: "skipped", outcome: "asleep", peer: expectedDeviceID)
             return
         }
         // C-27: a device the user disconnected is dialled only by the user's own Connect, which ends the pause.
@@ -3787,7 +3815,11 @@ final class PairingCoordinator: ObservableObject {
             workspace.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
                 MainActor.assumeIsolated {
                     self?.diagnostics.record(category: "power", event: event, outcome: outcome)
-                    if name == NSWorkspace.didWakeNotification { self?.connectivityChanged(reason: "wake") }
+                    if name == NSWorkspace.willSleepNotification { self?.announceSleep() }
+                    if name == NSWorkspace.didWakeNotification {
+                        self?.systemSleeping = false
+                        self?.connectivityChanged(reason: "wake")
+                    }
                 }
             }
         }
