@@ -37,7 +37,7 @@ internal fun retryFailureClass(reason: LinkReason, identityMismatch: Boolean): R
     LinkReason.HANDSHAKE_TIMEOUT -> RetryFailureClass.AUTH_UNCLEAR
     LinkReason.PROTOCOL_ERROR -> RetryFailureClass.PROTOCOL
     LinkReason.LOCAL_ERROR -> RetryFailureClass.LOCAL
-    LinkReason.HEARTBEAT, LinkReason.NETWORK_LOST, LinkReason.PEER_CLOSED, LinkReason.READ_WRITE_ERROR,
+    LinkReason.HEARTBEAT, LinkReason.NETWORK_LOST, LinkReason.PEER_CLOSED, LinkReason.READ_WRITE_ERROR, LinkReason.PEER_ASLEEP,
     LinkReason.UNKNOWN -> RetryFailureClass.UNKNOWN
 }
 

@@ -50,6 +50,15 @@ is untouched; an older peer ignores the kind.
 Bluetooth link `{"status":"off"}`. Telun is being turned off on the sender;
 the receiver changes no mode, it only shows that Telun is off there until the
 phone speaks again (a session, a link or a `link.mode`). Forget clears it.
+"Sleep" (PROD-63, Mac to phone): over the session `status: "sleep"`, over the
+Bluetooth link `{"status":"sleep"}`, sent at will-sleep. The phone ends that
+Mac's session without a reconnect and does not dial, wait for or retry it
+(a sleeping Mac stays in mDNS through the Bonjour Sleep Proxy and every dial
+woke it) until the Mac speaks again: a session or its Bluetooth link. Other
+Macs are untouched; with every Mac asleep the phone only listens. After 16 h
+without a word the Mac counts as awake again. Between will-sleep and did-wake
+(dark wakes included) the Mac dials nobody; it connects at the full wake. An
+older phone ignores the status.
 
 BLE (below) is unchanged and keeps its own encryption.
 

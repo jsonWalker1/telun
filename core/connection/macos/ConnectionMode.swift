@@ -98,3 +98,10 @@ func parseTurnedOff(_ data: Data) -> Bool {
     guard data.count <= 256, let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return false }
     return object["status"] as? String == "off"
 }
+
+/// PROD-63: "this Mac goes to sleep" (`link.mode` status "sleep"); the phone stops dialling it until it speaks again.
+enum PeerSleepWire {
+    static let status = "sleep"
+    /// Over the Bluetooth link: `{"status":"sleep"}`.
+    static let linkPayload = Data(#"{"status":"sleep"}"#.utf8)
+}
