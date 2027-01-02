@@ -54,7 +54,7 @@ for now, **beta** means it is newer or has known rough edges, and **alpha** mean
 | **Notifications** | Phone notifications on the Mac, synchronized as *state*: what you dismiss on the phone disappears on the Mac, also after Clear All, a reconnect or a restart. Replies and actions where Android allows them, a per-app switch and click action, and a short note of what you missed after a reconnect | stable |
 | **Notch** | Notifications and calls appear in the Mac's notch island, and you can drop files on it to send them to your phone | beta |
 | **Calls** | See ringing, active, ended and missed calls on the Mac, and Answer, Decline or Hang Up there. The call itself and its sound stay on the phone. You can also ask the phone to place a call from selected text, the clipboard, a `tel:` link or the Services menu; it asks for confirmation by default | stable |
-| **Telun Phone and Telun Messages** | Two Mac apps for your phone's calls and texts. Telun Phone has the keypad, contacts and recent calls; Telun Messages has your SMS and MMS conversations with attachments, and you send and receive texts there. Install them from Telun's Settings and they get their own icons in the Dock, Launchpad and Spotlight, like the Phone and Messages apps you know. Off by default; each Mac is allowed separately on the phone | stable, opt-in |
+| **Telun Phone and Telun Messages** | Two Mac apps for your phone's calls and texts. Telun Phone has the keypad, contacts and recent calls; Telun Messages has your SMS and MMS conversations with attachments, and you send and receive texts there. Install them from Telun's Settings and they get their own icons in the Dock, Launchpad and Spotlight, like the Phone and Messages apps you know. With Calendar on the Mac they also show your next meeting next to a call and whether the person you call is busy, read on the Mac only ([details](features/phone-apps/README.md#calendar)). Off by default; each Mac is allowed separately on the phone | stable, opt-in |
 
 ### Media, clipboard and files
 
@@ -237,7 +237,9 @@ sync, files); camera (QR pairing and Webcam); Bluetooth (the Bluetooth fallback)
 
 **macOS:** Local Network (discovery and direct connections); Notifications (show phone notifications);
 Input Monitoring (see the keyboard's media keys); Accessibility (let a media key meant for the phone stop at
-Telun instead of also opening Music, and drop files on the notch); Automation (control Music or Spotify from the phone).
+Telun instead of also opening Music, and drop files on the notch); Automation (control Music or Spotify from the phone);
+Calendar (Phone & Messages: your next meeting and whether the person you call is busy, read on this Mac only);
+Microphone (voice notes in Messages); Photos (add synced and received photos).
 
 ## Feedback
 
