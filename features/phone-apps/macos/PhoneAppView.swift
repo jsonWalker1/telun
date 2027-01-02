@@ -450,9 +450,12 @@ struct ContactDetailView: View {
         let parts = [card.nickname.isEmpty ? "" : "“\(card.nickname)”", work].filter { !$0.isEmpty }
         return parts.isEmpty ? nil : parts.joined(separator: "\n")
     }
+    /// The Calendar section: the rest of their day, when their calendar is in Calendar on this Mac.
+    private var schedule: [CalendarSpan]? { calendar.schedule(emails: contact.emails) }
     private var formHeight: CGFloat {
-        let rows = numbers.count + emails.count + (card.map { $0.addresses.count * 2 + $0.events.count + $0.websites.count } ?? 0)
-        let sections = 1 + (emails.isEmpty ? 0 : 1) + (card.map { ($0.addresses.isEmpty ? 0 : 1) + ($0.events.isEmpty && $0.websites.isEmpty ? 0 : 1) } ?? 0)
+        let calendarRows = calendar.access == .granted ? max(1, schedule?.count ?? 2) : 2
+        let rows = numbers.count + emails.count + calendarRows + (card.map { $0.addresses.count * 2 + $0.events.count + $0.websites.count } ?? 0)
+        let sections = 2 + (emails.isEmpty ? 0 : 1) + (card.map { ($0.addresses.isEmpty ? 0 : 1) + ($0.events.isEmpty && $0.websites.isEmpty ? 0 : 1) } ?? 0)
         let note = card.map { $0.note.isEmpty ? 0 : CGFloat(min(12, $0.note.count / 40 + 2)) * 18 + 30 } ?? 0
         return CGFloat(rows) * 36 + CGFloat(sections) * 24 + note + 40
     }
@@ -461,6 +464,44 @@ struct ContactDetailView: View {
         // Only mail and web links leave Telun (a contact's text is the phone's, not ours to trust).
         guard let url = URL(string: link), ["mailto", "http", "https"].contains(url.scheme?.lowercased() ?? "") else { return }
         NSWorkspace.shared.open(url)
+    }
+
+    /// Their day from Calendar on this Mac, or why there is none: no access yet, access off, or no
+    /// calendar named with one of their e-mails.
+    @ViewBuilder private var calendarRows: some View {
+        switch calendar.access {
+        case .unknown:
+            LabeledContent {
+                Button("Allow Calendar Access") { calendar.requestAccess() }
+            } label: {
+                Text("See if they are busy")
+                Text("From Calendar on this Mac. It stays here.")
+            }
+        case .denied:
+            LabeledContent {
+                Button("Open System Settings") {
+                    if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Calendars") { NSWorkspace.shared.open(url) }
+                }
+            } label: {
+                Text("Telun has no access to Calendar")
+                Text("Turn on Telun in Privacy & Security ▸ Calendars.")
+            }
+        case .granted:
+            if let schedule {
+                if schedule.isEmpty {
+                    Text("Nothing more today").foregroundStyle(PhoneAppsStyle.secondary)
+                }
+                ForEach(Array(schedule.enumerated()), id: \.offset) { _, span in
+                    LabeledContent(span.allDay ? "All day" : "\(CalendarMath.clock(span.start, now: Date()))–\(CalendarMath.clock(span.end, now: Date()))") {
+                        Text(span.title).textSelection(.enabled)
+                    }
+                }
+            } else {
+                Text("No calendar for them on this Mac").foregroundStyle(PhoneAppsStyle.secondary)
+                Text("Shown when Calendar has a calendar named with one of their e-mails, as a shared Google or Exchange calendar is.")
+                    .font(.caption).foregroundStyle(PhoneAppsStyle.secondary)
+            }
+        }
     }
 
     private func openInMaps(_ address: String) {
@@ -533,6 +574,7 @@ struct ContactDetailView: View {
                                 }
                             }
                         }
+                        Section("Calendar") { calendarRows }
                         if let card, !card.addresses.isEmpty {
                             Section {
                                 ForEach(card.addresses, id: \.self) { address in

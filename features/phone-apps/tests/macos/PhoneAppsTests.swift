@@ -435,6 +435,30 @@ final class CalendarMathTests: XCTestCase {
         XCTAssertEqual(CalendarMath.availability([span(-10, 20), span(22, 50), span(120, 150)], at: now), .busy(until: now.addingTimeInterval(50 * 60)))
     }
 
+    // Labs: the current meeting's title only when asked for, and never a free/busy-only "Busy".
+    func testBusyTitleOnlyWhenShownAndShared() {
+        let until = now.addingTimeInterval(50 * 60)
+        let spans = [span(-10, 20, title: "Sprint review"), span(22, 50, title: "Retro")]
+        XCTAssertEqual(CalendarMath.availability(spans, at: now), .busy(until: until))
+        XCTAssertEqual(CalendarMath.availability(spans, at: now, titles: true), .busy(until: until, title: "Sprint review"))
+        XCTAssertEqual(CalendarMath.availability([span(-10, 20, title: "Busy")], at: now, titles: true), .busy(until: now.addingTimeInterval(20 * 60)))
+        XCTAssertEqual(CalendarMath.availability([span(-10, 20, title: "  ")], at: now, titles: true), .busy(until: now.addingTimeInterval(20 * 60)))
+        XCTAssertTrue(CalendarMath.describe(.busy(until: until, title: "Sprint review"), at: now).hasSuffix(" · Sprint review"))
+        XCTAssertFalse(CalendarMath.describe(.busy(until: until), at: now).contains(" · "))
+    }
+
+    // The contact card: the rest of today, all-day first, titles only when shown and shared.
+    func testScheduleIsTheRestOfToday() {
+        let utc = { var c = Calendar(identifier: .gregorian); c.timeZone = TimeZone(identifier: "UTC")!; return c }()
+        let spans = [span(60, 90, title: "Retro"), span(-60, -30, title: "Past"), span(-5, 25, title: "Busy"),
+                     span(-600, 2000, allDay: true, title: "Trip"), span(10, 20, busy: false, title: "Free"), span(3000, 3030, title: "Tomorrow")]
+        let hidden = CalendarMath.schedule(spans, at: now, calendar: utc)
+        XCTAssertEqual(hidden.map(\.title), ["Busy", "Busy", "Busy"])
+        XCTAssertEqual(hidden.map(\.allDay), [true, false, false])
+        XCTAssertEqual(CalendarMath.schedule(spans, at: now, titles: true, calendar: utc).map(\.title), ["Trip", "Busy", "Retro"])
+        XCTAssertEqual(CalendarMath.schedule([], at: now, calendar: utc), [])
+    }
+
     func testFreeMeetingsAndFreeAllDayEventsDoNotCount() {
         let utc = { var c = Calendar(identifier: .gregorian); c.timeZone = TimeZone(identifier: "UTC")!; return c }()
         let result = CalendarMath.availability([span(-10, 20, busy: false), span(-600, 600, busy: false, allDay: true), span(30, 60)], at: now, calendar: utc)

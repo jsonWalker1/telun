@@ -1516,6 +1516,13 @@ private struct SettingsView: View {
                 Text("Pair a phone first.").font(.caption).foregroundStyle(.secondary)
             }
             if settings.phoneAppsEnabled {
+                Toggle(isOn: Binding(get: { settings.calendarTitlesEnabled }, set: { settings.setCalendarTitlesEnabled($0) })) {
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text("Show event titles from shared calendars")
+                        Text("Next to a call, the name of the meeting the other person is in, when their calendar in Calendar shares event details. Otherwise just busy or free. Stays on this Mac.")
+                            .font(.caption).foregroundStyle(.secondary)
+                    }
+                }
                 LabeledContent {
                     Button(PhoneAppsLaunchers.installed ? "Update" : "Add to Applications") {
                         launcherStatus = PhoneAppsLaunchers.install() ?? "Added to Applications in your home folder. Drag them to the Dock to keep them there."
