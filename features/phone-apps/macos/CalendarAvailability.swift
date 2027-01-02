@@ -7,7 +7,8 @@ import Foundation
 // - your next meeting ("In 10 min: Standup"), from your own calendars;
 // - whether the person you are about to call is busy, when their calendar is in Calendar (a shared
 //   or subscribed calendar named with their e-mail, as Google and Exchange name them). Only busy or
-//   free and until when: never the title of someone else's meeting.
+//   free and until when. The title of someone else's meeting only with Labs ▸ "Show event titles from
+//   shared calendars" (off), and only when their calendar shares details (free/busy-only reads "Busy").
 
 struct CalendarSpan: Equatable {
     let start: Date
@@ -18,8 +19,8 @@ struct CalendarSpan: Equatable {
 }
 
 enum Availability: Equatable {
-    /// In a meeting until [until].
-    case busy(until: Date)
+    /// In a meeting until [until]; [title] is the current meeting's, only when titles are shown.
+    case busy(until: Date, title: String? = nil)
     /// Free now; the next meeting starts at [next] (nil: nothing more today).
     case free(next: Date?)
 }
@@ -27,12 +28,14 @@ enum Availability: Equatable {
 enum CalendarMath {
     /// Busy now (merging back-to-back meetings), else free until the next busy span today.
     /// QA D7: an all-day event marked busy (out of office, a trip) is busy all day; a free one is not.
-    static func availability(_ spans: [CalendarSpan], at now: Date, calendar: Calendar = .current) -> Availability {
+    /// [titles]: the current meeting's title too (Labs), when the calendar gives one.
+    static func availability(_ spans: [CalendarSpan], at now: Date, titles: Bool = false, calendar: Calendar = .current) -> Availability {
         let relevant = spans.filter { $0.busy && $0.end > now }.sorted { $0.start < $1.start }
-        if var until = relevant.first(where: { $0.start <= now })?.end {
+        if let current = relevant.first(where: { $0.start <= now }) {
+            var until = current.end
             // Back to back (within 5 min) reads as one meeting.
             for span in relevant where span.start <= until.addingTimeInterval(300) && span.end > until { until = span.end }
-            return .busy(until: until)
+            return .busy(until: until, title: titles ? sharedTitle(current.title) : nil)
         }
         // QA D8: tomorrow's midnight, not 24 h (a DST day has 23 or 25).
         let endOfDay = calendar.date(byAdding: .day, value: 1, to: calendar.startOfDay(for: now)) ?? now.addingTimeInterval(24 * 3600)
@@ -63,6 +66,21 @@ enum CalendarMath {
         return "\(day) \(time)"
     }
 
+    /// The contact card's Calendar section: their busy spans from now to the end of today, all-day
+    /// first. A title only with [titles] and when their calendar gives one, else "Busy".
+    static func schedule(_ spans: [CalendarSpan], at now: Date, titles: Bool = false, calendar: Calendar = .current) -> [CalendarSpan] {
+        let endOfDay = calendar.date(byAdding: .day, value: 1, to: calendar.startOfDay(for: now)) ?? now.addingTimeInterval(24 * 3600)
+        return spans.filter { $0.busy && $0.end > now && $0.start < endOfDay }
+            .sorted { ($0.allDay ? 0 : 1, $0.start) < ($1.allDay ? 0 : 1, $1.start) }
+            .map { CalendarSpan(start: $0.start, end: $0.end, title: (titles ? sharedTitle($0.title) : nil) ?? "Busy", busy: true, allDay: $0.allDay) }
+    }
+
+    /// A free/busy-only calendar gives no title (EventKit reads "Busy" or nothing): then none.
+    static func sharedTitle(_ title: String) -> String? {
+        let title = title.trimmingCharacters(in: .whitespacesAndNewlines)
+        return title.isEmpty || title.lowercased() == "busy" ? nil : title
+    }
+
     /// QA D1/D6: a calendar named with an e-mail that is not its own account's is someone else's
     /// (Google and Exchange name shared calendars so); never "yours", whoever is calling.
     static func isSomeoneElses(title: String, accountTitle: String) -> Bool {
@@ -72,7 +90,8 @@ enum CalendarMath {
 
     static func describe(_ availability: Availability, at now: Date = Date(), calendar: Calendar = .current) -> String {
         switch availability {
-        case let .busy(until): "In a meeting until \(clock(until, now: now, calendar: calendar))"
+        case let .busy(until, nil): "In a meeting until \(clock(until, now: now, calendar: calendar))"
+        case let .busy(until, title?): "In a meeting until \(clock(until, now: now, calendar: calendar)) · \(title)"
         case let .free(next?): "Free until \(clock(next, now: now, calendar: calendar))"
         case .free(nil): "Free for the rest of the day"
         }
@@ -86,6 +105,10 @@ final class CalendarAvailability: ObservableObject {
     @Published private(set) var access: Access = .unknown
     /// Bumped when Calendar changes, so views re-read.
     @Published private(set) var revision = 0
+    /// Labs: the title of the meeting the other person is in (when their calendar shares it). Off.
+    var showsTheirTitles = false {
+        didSet { if showsTheirTitles != oldValue { revision += 1 } }
+    }
 
     private let store = EKEventStore()
     private var observer: NSObjectProtocol?
@@ -159,7 +182,17 @@ final class CalendarAvailability: ObservableObject {
         _ = revision
         let theirs = calendars(for: emails)
         guard !theirs.isEmpty else { return nil }
-        return CalendarMath.availability(spans(in: theirs, from: now.addingTimeInterval(-12 * 3600), to: now.addingTimeInterval(24 * 3600)), at: now)
+        return CalendarMath.availability(spans(in: theirs, from: now.addingTimeInterval(-12 * 3600), to: now.addingTimeInterval(24 * 3600)),
+                                         at: now, titles: showsTheirTitles)
+    }
+
+    /// The rest of their day for the contact card; nil: no calendar of theirs on this Mac (or no access).
+    func schedule(emails: [String], at now: Date = Date()) -> [CalendarSpan]? {
+        _ = revision
+        let theirs = calendars(for: emails)
+        guard !theirs.isEmpty else { return nil }
+        return CalendarMath.schedule(spans(in: theirs, from: now.addingTimeInterval(-12 * 3600), to: now.addingTimeInterval(24 * 3600)),
+                                     at: now, titles: showsTheirTitles)
     }
 
     /// Your next meeting from your own calendars: never one named with someone else's e-mail (QA D1),

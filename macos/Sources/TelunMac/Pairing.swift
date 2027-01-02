@@ -461,6 +461,7 @@ final class PairingCoordinator: ObservableObject {
     private weak var discovery: BonjourDiscovery?
     private var settingsCancellable: AnyCancellable?
     private var routingCancellable: AnyCancellable?
+    private var calendarTitlesCancellable: AnyCancellable?
     /// PROD-57: state and requests of the Control Center toggles; nil without an app group (tests, ad-hoc builds).
     private var controlCenter: ControlCenterBridge?
     private var controlCenterCancellable: AnyCancellable?
@@ -842,6 +843,8 @@ final class PairingCoordinator: ObservableObject {
             .sink { [weak self] _ in
                 DispatchQueue.main.async { self?.recomputeActivePeer() }
             }
+        calendarTitlesCancellable = settings.$calendarTitlesEnabled
+            .sink { [weak self] in self?.calendarAvailability.showsTheirTitles = $0 }
         controlCenter = ControlCenterBridge { [weak self] in self?.applyControlRequest($0) }
         if controlCenter != nil {
             // The find state too: Find Phone shows whether the phone rings (its find.started / find.stopped).

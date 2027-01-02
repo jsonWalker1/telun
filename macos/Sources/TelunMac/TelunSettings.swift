@@ -149,6 +149,9 @@ final class TelunSettings: ObservableObject {
     /// A request this Mac sent that the phone has not granted: waiting, declined, ... (not stored).
     @Published private(set) var phoneAppsRequests: [String: PhoneAppsRequestStatus] = [:]
     var phoneAppsEnabled: Bool { !phoneAppsPhones.isEmpty }
+    /// Labs, Phone & Messages (PROD-13): the title of the meeting the person you call is in, when their
+    /// shared calendar gives it. Off.
+    @Published private(set) var calendarTitlesEnabled: Bool
     /// The Screen button (the phone's screen in a window on this Mac) and that window. On; a choice of this Mac only.
     @Published private(set) var screenShareEnabled: Bool
     @Published private(set) var webcamQuality: String
@@ -201,6 +204,7 @@ final class TelunSettings: ObservableObject {
         webcamLens = storedDefaults.string(forKey: "settings.webcam.lens") ?? "1×"
         webcamEnabled = storedDefaults.bool(forKey: "settings.labs.webcam")
         phoneAppsPhones = Set(storedDefaults.stringArray(forKey: "settings.labs.phoneApps.phones") ?? [])
+        calendarTitlesEnabled = storedDefaults.bool(forKey: "settings.labs.calendarTitles")
         screenShareEnabled = LabsBuild.enabled && (storedDefaults.object(forKey: "settings.screenShare.enabled") as? Bool ?? true)   // REL-29
         webcamQuality = storedDefaults.string(forKey: "settings.webcam.quality") ?? "1080p"
         suggestWorkingFile = storedDefaults.object(forKey: "settings.files.suggestWorking") as? Bool ?? true
@@ -333,6 +337,11 @@ final class TelunSettings: ObservableObject {
     func setWebcamEnabled(_ enabled: Bool) {
         defaults.set(enabled, forKey: "settings.labs.webcam")
         webcamEnabled = enabled
+    }
+
+    func setCalendarTitlesEnabled(_ enabled: Bool) {
+        defaults.set(enabled, forKey: "settings.labs.calendarTitles")
+        calendarTitlesEnabled = enabled
     }
 
     func setWebcamLens(_ lens: String) {
