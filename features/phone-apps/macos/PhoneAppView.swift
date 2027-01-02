@@ -81,8 +81,12 @@ struct PhoneAppView: View {
     @State private var selectedCall: Int64?
     @State private var selectedContact: Int64?
     @State private var hoveredCall: Int64?
+    @State private var missedOnly = false
+    @State private var recentsSearch = ""
+    @State private var qrContact: PhoneContact?
     @FocusState private var numberFocused: Bool
     @FocusState private var searchFocused: Bool
+    @FocusState private var recentsSearchFocused: Bool
 
     var body: some View {
         VStack(spacing: 0) {
@@ -102,7 +106,9 @@ struct PhoneAppView: View {
         }
         .background(Color(nsColor: .windowBackgroundColor))
         .background { shortcuts }
+        .sheet(item: $qrContact) { ContactQRSheet(contact: $0, card: store.cards[$0.id]) }
         .onAppear {
+            ContactVCardFiles.purge()
             store.refresh("sims")
             store.refresh("calls")
             store.refresh("contacts")
@@ -126,7 +132,10 @@ struct PhoneAppView: View {
             Button("") { tab = .recents }.keyboardShortcut("1", modifiers: .command)
             Button("") { tab = .contacts }.keyboardShortcut("2", modifiers: .command)
             Button("") { tab = .keypad }.keyboardShortcut("3", modifiers: .command)
-            Button("") { tab = .contacts; searchFocused = true }.keyboardShortcut("f", modifiers: .command)
+            Button("") {
+                if tab == .recents { recentsSearchFocused = true } else { tab = .contacts; searchFocused = true }
+            }
+            .keyboardShortcut("f", modifiers: .command)
         }
         .hidden()
     }
@@ -168,14 +177,28 @@ struct PhoneAppView: View {
     // MARK: Recents
 
     private var recents: some View {
-        Group {
+        VStack(spacing: 0) {
             if store.calls.isEmpty {
                 PhoneAppsStatusView(phone: store.phoneName, status: store.status(of: "calls"), empty: "No Recent Calls") { store.refresh("calls") }
             } else {
+                HStack(spacing: 8) {
+                    PhoneSearchField(prompt: "Search Recents", text: $recentsSearch, focus: $recentsSearchFocused)
+                    Picker("", selection: $missedOnly) {
+                        Text("All").tag(false)
+                        Text("Missed").tag(true)
+                    }
+                    .pickerStyle(.segmented).labelsHidden().fixedSize()
+                }
+                .padding(10)
+                let groups = groupedCalls
+                if groups.isEmpty {
+                    PhoneAppsStatusView(phone: store.phoneName, status: .ready,
+                                        empty: recentsSearch.isEmpty ? "No Missed Calls" : "No results for “\(recentsSearch)”") {}
+                } else {
                 List(selection: $selectedCall) {
-                    ForEach(groupedCalls, id: \.day) { group in
+                    ForEach(groups, id: \.day) { group in
                         Section(PhoneAppsFormat.dayHeader(group.day)) {
-                            ForEach(group.calls) { call in recentRow(call).tag(call.id) }
+                            ForEach(group.entries) { entry in recentRow(entry.call, count: entry.count).tag(entry.id) }
                         }
                     }
                 }
@@ -185,18 +208,16 @@ struct PhoneAppView: View {
                 } primaryAction: { ids in
                     if let call = store.calls.first(where: { ids.contains($0.id) }) { dial(call.number, sim: call.subID) }
                 }
+                }
             }
         }
     }
 
-    private var groupedCalls: [(day: Date, calls: [PhoneCall])] {
-        let calendar = Calendar.current
-        var groups: [(day: Date, calls: [PhoneCall])] = []
-        for call in store.calls {
-            let day = calendar.startOfDay(for: call.date)
-            if groups.last?.day == day { groups[groups.count - 1].calls.append(call) } else { groups.append((day, [call])) }
+    /// PROD-67: repeated calls are one row with a count; All / Missed and a search by name or number.
+    private var groupedCalls: [(day: Date, entries: [RecentEntry])] {
+        RecentsGrouping.entries(store.calls, missedOnly: missedOnly, query: recentsSearch) { call in
+            call.name.isEmpty ? store.displayName(forNumber: call.number, fallback: "") : call.name
         }
-        return groups
     }
 
     private static func kindWord(_ kind: PhoneCall.Kind) -> String {
@@ -216,11 +237,15 @@ struct PhoneAppView: View {
             Button("Call") { dial(call.number) }
         }
         Button("Message") { actions.message(call.number) }
-        if let contact = store.contact(forNumber: call.number) { Button("View Contact") { openContact = contact } }
+        if let contact = store.contact(forNumber: call.number) {
+            Button("View Contact") { openContact = contact }
+        } else if !phoneNumberKey(call.number).hasPrefix("name:") {
+            Button("Add to Contacts on This Mac…") { ContactSharing.addNumberToMacContacts(call.number) }
+        }
         Button("Copy Number") { copyToPasteboard(call.number) }
     }
 
-    private func recentRow(_ call: PhoneCall) -> some View {
+    private func recentRow(_ call: PhoneCall, count: Int = 1) -> some View {
         let name = call.name.isEmpty ? store.displayName(forNumber: call.number) : call.name
         let contact = store.contact(forNumber: call.number)
         var detail = Self.kindWord(call.kind)
@@ -229,8 +254,9 @@ struct PhoneAppView: View {
         return HStack(spacing: 10) {
             PhoneAvatar(name: name)
             VStack(alignment: .leading, spacing: 1) {
-                Text(name.isEmpty ? call.number : name).font(.body)
-                    .foregroundStyle(call.kind == .missed ? PhoneAppsStyle.missed : Color.primary).lineLimit(1)
+                (Text(name.isEmpty ? call.number : name).foregroundStyle(call.kind == .missed ? PhoneAppsStyle.missed : Color.primary)
+                    + Text(count > 1 ? " (\(count))" : "").foregroundStyle(PhoneAppsStyle.secondary))
+                    .font(.body).lineLimit(1)
                 HStack(spacing: 4) {
                     Text(detail)
                     if let availability { Text("·"); Image(systemName: "calendar"); Text(availability) }
@@ -249,7 +275,7 @@ struct PhoneAppView: View {
         .padding(.vertical, 4)
         .onHover { hoveredCall = $0 ? call.id : (hoveredCall == call.id ? nil : hoveredCall) }
         .accessibilityElement(children: .combine)
-        .accessibilityLabel([name.isEmpty ? call.number : name, "\(Self.kindWord(call.kind).lowercased()) call",
+        .accessibilityLabel([name.isEmpty ? call.number : name, count > 1 ? "\(count) \(Self.kindWord(call.kind).lowercased()) calls" : "\(Self.kindWord(call.kind).lowercased()) call",
                              call.date.formatted(date: .omitted, time: .shortened), availability].compactMap { $0 }.joined(separator: ", "))
     }
 
@@ -288,8 +314,14 @@ struct PhoneAppView: View {
                         ForEach(contact.numbers, id: \.self) { number in
                             Button("Call \(number.label.isEmpty ? number.number : number.label)") { dial(number.number) }
                         }
-                        Button("Message") { actions.message(contact.numbers[0].number) }
-                        Button("Copy Number") { copyToPasteboard(contact.numbers[0].number) }
+                        if let first = contact.numbers.first {
+                            Button("Message") { actions.message(first.number) }
+                            Button("Copy Number") { copyToPasteboard(first.number) }
+                        }
+                        Divider()
+                        Button("Share…") { ContactSharing.share(contact, card: store.cards[contact.id]) }
+                        Button("Show QR Code") { store.loadCard(contact.id); qrContact = contact }
+                        Button("Add to Contacts on This Mac…") { ContactSharing.addToMacContacts(contact, card: store.cards[contact.id]) }
                     }
                 } primaryAction: { ids in
                     openContact = store.contacts.first { ids.contains($0.id) }
@@ -434,6 +466,7 @@ struct ContactDetailView: View {
     @ObservedObject var calendar: CalendarAvailability
     let actions: PhoneAppsActions
     var onBack: (() -> Void)?
+    @State private var showQR = false
 
     /// The whole card once the phone sent it; until then what the list knows.
     private var card: PhoneContactCard? { store.cards[contact.id] }
@@ -532,14 +565,16 @@ struct ContactDetailView: View {
                             PhoneAvatar(name: contact.name, size: 72)
                         }
                     }
+                    // Drag the picture out for a .vcf (Finder, Mail, Messages).
+                    .draggable(ContactVCardFile(name: contact.name, text: ContactVCard.make(contact, card: card)))
                     .padding(.top, 18)
                     Text(contact.name).font(.title).multilineTextAlignment(.center).textSelection(.enabled)
                     if let subtitle { Text(subtitle).font(.subheadline).foregroundStyle(PhoneAppsStyle.secondary).multilineTextAlignment(.center) }
                     if let availability = calendar.availability(emails: contact.emails) {
                         AvailabilityLabel(text: CalendarMath.describe(availability))
                     }
-                    if let first = contact.numbers.first {
-                        HStack(spacing: 8) {
+                    HStack(spacing: 8) {
+                        if let first = contact.numbers.first {
                             CallMenu(store: store, number: first.number, actions: actions) { Label("Call", systemImage: "phone.fill") }
                             Button { actions.message(first.number) } label: { Label("Message", systemImage: "message.fill") }
                             if let email = emails.first {
@@ -548,9 +583,18 @@ struct ContactDetailView: View {
                                 Button { copyToPasteboard(first.number) } label: { Label("Copy Number", systemImage: "doc.on.doc") }
                             }
                         }
-                        .buttonStyle(.bordered).controlSize(.large)
-                        .padding(.vertical, 6)
+                        Menu {
+                            Button("Share…") { ContactSharing.share(contact, card: card) }
+                            Button("Show QR Code") { showQR = true }
+                            Button("Save vCard…") { ContactSharing.save(contact, card: card) }
+                            Divider()
+                            Button("Add to Contacts on This Mac…") { ContactSharing.addToMacContacts(contact, card: card) }
+                        } label: { Label("Share", systemImage: "square.and.arrow.up") }
+                        .menuIndicator(.hidden).fixedSize()
+                        .help("Share, QR code, vCard")
                     }
+                    .buttonStyle(.bordered).controlSize(.large)
+                    .padding(.vertical, 6)
                     Form {
                         Section {
                             ForEach(numbers, id: \.self) { number in
@@ -612,6 +656,7 @@ struct ContactDetailView: View {
             }
         }
         .onAppear { store.loadCard(contact.id) }
+        .sheet(isPresented: $showQR) { ContactQRSheet(contact: contact, card: card) }
         .background(Color(nsColor: .windowBackgroundColor))
     }
 }
